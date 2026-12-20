@@ -133,6 +133,18 @@ pub(crate) async fn content(
     ApiQuery(query): ApiQuery<ContentQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let download = matches!(query.download.as_deref(), Some("1" | "true"));
+    serve_item_file(&state, file_id, download, &headers).await
+}
+
+/// Stream a file of the library (`Range`, `ETag`, ...). Shared by the REST route and the OPDS
+/// download route, which differ only in how the caller signs in.
+pub(crate) async fn serve_item_file(
+    state: &AppState,
+    file_id: i64,
+    download: bool,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let file = items::get_file(&state.db, file_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such file."))?;
@@ -159,14 +171,13 @@ pub(crate) async fn content(
     })?;
 
     let content_type = content_type_for(&file.path);
-    let download = matches!(query.download.as_deref(), Some("1" | "true"));
     let name = Path::new(&file.path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("file");
     serve_file(
         opened,
-        &headers,
+        headers,
         &ServeOptions {
             content_type,
             disposition: Some(content_disposition(download, name)),

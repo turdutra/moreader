@@ -40,7 +40,7 @@ pub enum CoverSize {
 #[into_params(parameter_in = Query)]
 pub struct CoverQuery {
     /// `thumb` (about 300 px wide, JPEG) or `full` (default).
-    size: Option<CoverSize>,
+    pub(crate) size: Option<CoverSize>,
 }
 
 /// Decode `original`, scale it down and write the JPEG thumbnail to `dest`. Blocking.
@@ -135,6 +135,16 @@ pub(crate) async fn get(
     ApiQuery(query): ApiQuery<CoverQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    serve_cover(&state, work_id, query.size.unwrap_or_default(), &headers).await
+}
+
+/// The cover of a work (full or thumbnail). Shared by the REST route and the OPDS cover route.
+pub(crate) async fn serve_cover(
+    state: &AppState,
+    work_id: i64,
+    size: CoverSize,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let no_cover = || ApiError::new(StatusCode::NOT_FOUND, "no_cover", "This work has no cover.");
     let cover = covers::get(&state.db, work_id)
         .await?
@@ -145,10 +155,10 @@ pub(crate) async fn get(
         Err(e) => return Err(e.into()),
     };
 
-    let (path, content_type) = match query.size.unwrap_or_default() {
+    let (path, content_type) = match size {
         CoverSize::Full => (original, covers::mime_for_path(&cover.path)),
         CoverSize::Thumb => {
-            if ensure_thumbnail(&state, &cover, &original).await {
+            if ensure_thumbnail(state, &cover, &original).await {
                 (
                     covers::thumbnail_path(state.config_dir(), work_id),
                     "image/jpeg",
@@ -167,7 +177,7 @@ pub(crate) async fn get(
     })?;
     serve_file(
         file,
-        &headers,
+        headers,
         &ServeOptions {
             content_type,
             disposition: None,

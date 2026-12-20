@@ -16,9 +16,12 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+pub mod app_passwords;
+pub mod catalog;
 pub mod covers;
 pub mod devices;
 pub mod items;
+pub mod kosync;
 pub mod libraries;
 pub mod users;
 pub mod works;

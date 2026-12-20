@@ -262,7 +262,7 @@ fn retry_secs(wait: std::time::Duration) -> u64 {
     wait.as_secs() + u64::from(wait.subsec_nanos() > 0)
 }
 
-fn too_many(denied: Denied) -> ApiError {
+pub(crate) fn too_many(denied: Denied) -> ApiError {
     ApiError::too_many_attempts(retry_secs(denied.retry_after))
 }
 

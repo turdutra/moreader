@@ -1,11 +1,13 @@
 //! Sign-in rate limiting: a small in-memory map of counters.
 //!
-//! Three kinds of key share one map (the prefix keeps them apart, so a stolen session guessing
+//! Five kinds of key share one map (the prefix keeps them apart, so a stolen session guessing
 //! at the password change cannot lock the owner out of logging in):
 //! - `login:<username>|<ip>`: failed logins for one account from one address,
 //! - `pw:<username>|<ip>`: wrong current passwords in the password change,
 //! - `ip:<ip>`: failed logins from one address across all usernames (a separate, higher limit),
-//!   so spraying many usernames from one address is limited too.
+//!   so spraying many usernames from one address is limited too,
+//! - `app:<username>|<ip>` and `appip:<ip>`: the same two for app passwords (OPDS, KOReader sync),
+//!   apart from the login ones.
 //!
 //! After `max_failures` failures a key is locked for `base_lockout`, doubling with every further
 //! failure up to `max_lockout`. A success clears an account key (never an `ip:` key, or an
@@ -64,6 +66,9 @@ pub struct Denied {
     pub retry_after: Duration,
 }
 
+/// Attempts with an app password that may be in flight at once per key.
+pub const APP_PARALLEL: u32 = 32;
+
 /// What a refused attempt is told when only parallel attempts are in the way, not a lock.
 const BUSY_RETRY: Duration = Duration::from_secs(1);
 
@@ -111,6 +116,10 @@ struct Limits {
     max_in_flight: u32,
     /// A success clears the failures (account keys) or leaves them (`ip:` keys).
     success_clears: bool,
+    /// Attempts that may be in flight at once even when no failure is left in the budget (at
+    /// least 1). Logins verify an argon2 hash and so stay at 1; app passwords are checked with a
+    /// hash lookup, and apps fetch many covers in parallel.
+    parallel_floor: u32,
 }
 
 #[derive(Debug)]
@@ -197,6 +206,7 @@ impl LoginLimiter {
             max_failures: self.config.max_failures,
             max_in_flight: u32::MAX,
             success_clears: true,
+            parallel_floor: 1,
         }
     }
 
@@ -216,6 +226,7 @@ impl LoginLimiter {
             max_failures: self.config.ip_max_failures,
             max_in_flight: self.config.max_in_flight_per_ip,
             success_clears: false,
+            parallel_floor: 1,
         };
         self.begin(
             vec![
@@ -234,6 +245,36 @@ impl LoginLimiter {
         self.begin(
             vec![(Self::account_key("pw", username, ip), self.account_limits())],
             Instant::now(),
+        )
+    }
+
+    /// Reserve an attempt to sign in with an app password (OPDS, KOReader sync): `app:` keys per
+    /// account and address and `appip:` per address, apart from the login ones, so a misbehaving
+    /// app cannot lock anyone out of the web login. Failures count and lock like logins. Checking
+    /// is cheap, so up to [`APP_PARALLEL`] attempts per key may be in flight at once.
+    pub fn begin_app(&self, username: &str, ip: &str) -> Result<Attempt<'_>, Denied> {
+        self.begin_app_at(username, ip, Instant::now())
+    }
+
+    fn begin_app_at(&self, username: &str, ip: &str, now: Instant) -> Result<Attempt<'_>, Denied> {
+        let ip_limits = Limits {
+            max_failures: self.config.ip_max_failures,
+            max_in_flight: u32::MAX,
+            success_clears: false,
+            parallel_floor: APP_PARALLEL,
+        };
+        let account_limits = Limits {
+            max_failures: self.config.max_failures,
+            max_in_flight: u32::MAX,
+            success_clears: true,
+            parallel_floor: APP_PARALLEL,
+        };
+        self.begin(
+            vec![
+                (format!("appip:{}", Self::ip_part(ip)), ip_limits),
+                (Self::account_key("app", username, ip), account_limits),
+            ],
+            now,
         )
     }
 
@@ -259,7 +300,7 @@ impl LoginLimiter {
             let allowed = limits
                 .max_failures
                 .saturating_sub(failures)
-                .max(1)
+                .max(limits.parallel_floor)
                 .min(limits.max_in_flight);
             if entry.in_flight >= allowed {
                 return Err(Denied {
@@ -674,5 +715,62 @@ mod tests {
             LoginLimiter::account_key("login", "alice", "1.2.3.4"),
             LoginLimiter::account_key("pw", "alice", "1.2.3.4")
         );
+    }
+
+    #[test]
+    fn app_password_failures_lock_apart_from_logins_and_checks_may_overlap() {
+        let l = limiter();
+        let now = Instant::now();
+        for _ in 0..3 {
+            l.begin_app_at("alice", "1.1.1.1", now)
+                .unwrap()
+                .failure_at(now);
+        }
+        let denied = l.begin_app_at("alice", "1.1.1.1", now).unwrap_err();
+        assert_eq!(denied.retry_after, Duration::from_secs(10));
+        // The web login of the same account and address is not affected, nor another address.
+        assert_eq!(wait(&l, "alice", "1.1.1.1", now), None);
+        l.begin_app_at("alice", "2.2.2.2", now).unwrap().abandon();
+        // And a password failure does not count against app passwords.
+        fail(&l, "bob", "1.1.1.1", now);
+        l.begin_app_at("bob", "1.1.1.1", now).unwrap().abandon();
+
+        // Checking an app password is cheap and apps fetch many covers at once: up to
+        // APP_PARALLEL attempts may overlap, even with failures on the account.
+        let l = limiter();
+        l.begin_app_at("carol", "3.3.3.3", now)
+            .unwrap()
+            .failure_at(now);
+        let held: Vec<_> = (0..APP_PARALLEL)
+            .map(|_| l.begin_app_at("carol", "3.3.3.3", now).unwrap())
+            .collect();
+        assert!(l.begin_app_at("carol", "3.3.3.3", now).is_err());
+        for attempt in held {
+            attempt.abandon();
+        }
+        l.begin_app_at("carol", "3.3.3.3", now).unwrap().abandon();
+    }
+
+    #[test]
+    fn an_app_password_success_clears_the_account_but_not_the_address() {
+        let l = LoginLimiter::new(LimiterConfig {
+            ip_max_failures: 4,
+            ..config()
+        });
+        let now = Instant::now();
+        for _ in 0..2 {
+            l.begin_app_at("dave", "4.4.4.4", now)
+                .unwrap()
+                .failure_at(now);
+        }
+        l.begin_app_at("dave", "4.4.4.4", now).unwrap().success();
+        // The account is clear again (it would lock at 3), but the address kept its 2 failures:
+        // two more from anywhere on it lock it for every user name.
+        for name in ["x", "y"] {
+            l.begin_app_at(name, "4.4.4.4", now)
+                .unwrap()
+                .failure_at(now);
+        }
+        assert!(l.begin_app_at("dave", "4.4.4.4", now).is_err());
     }
 }

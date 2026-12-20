@@ -11,11 +11,13 @@ base64 = "0.23.1"
 db = { version = "0.1.0", path = "../db" }
 httpdate = "1.0.4"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+md-5 = "0.11.0"
 percent-encoding = "2.3.2"
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
+subtle = "2.6.1"
 tokio = { version = "1.54.2", features = ["rt", "sync", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 tracing = "0.1.45"
@@ -26,6 +28,8 @@ workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+roxmltree = "0.21.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5.3", features = ["util"] }

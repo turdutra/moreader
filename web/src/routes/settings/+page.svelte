@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import AppPasswords from '../../lib/components/AppPasswords.svelte';
 	import { changePassword, deleteDevice, listDevices, type DeviceInfo } from '../../lib/api/auth';
 	import { errorMessage, formatTimestamp, passwordErrorMessage } from '../../lib/format';
 	import { session } from '../../lib/session.svelte';
@@ -138,6 +139,8 @@
 		</ul>
 	{/if}
 </section>
+
+<AppPasswords />
 
 <style>
 	form {

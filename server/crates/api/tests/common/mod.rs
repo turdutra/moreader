@@ -87,6 +87,24 @@ impl Req {
     pub fn cookie(self, token: &str) -> Self {
         self.header("cookie", &format!("moreader_session={token}"))
     }
+    /// HTTP Basic credentials (OPDS).
+    pub fn basic(self, user: &str, password: &str) -> Self {
+        use base64::Engine;
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+        self.header("authorization", &format!("Basic {encoded}"))
+    }
+    /// The headers KOReader's sync plugin sends: the username and the MD5 hex of the password.
+    pub fn kosync(self, user: &str, password: &str) -> Self {
+        use md5::{Digest, Md5};
+        let key: String = Md5::digest(password.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        self.header("x-auth-user", user)
+            .header("x-auth-key", &key)
+            .header("accept", "application/vnd.koreader.v1+json")
+    }
     pub fn csrf(self) -> Self {
         self.header("x-requested-with", "moreader")
     }
@@ -183,6 +201,22 @@ impl App {
         let r = self.login(name, PASSWORD, device).await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
         r.json["token"].as_str().unwrap().to_owned()
+    }
+
+    /// Create an app password for the owner of `token`; returns `(id, secret)`.
+    pub async fn app_password(&self, token: &str, name: &str, purpose: &str) -> (i64, String) {
+        let r = self
+            .send(
+                Req::post("/api/v1/auth/app-passwords")
+                    .bearer(token)
+                    .json(json!({"name": name, "purpose": purpose})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
+        (
+            r.json["id"].as_i64().unwrap(),
+            r.json["secret"].as_str().unwrap().to_owned(),
+        )
     }
 
     pub async fn me_status(&self, token: &str) -> StatusCode {

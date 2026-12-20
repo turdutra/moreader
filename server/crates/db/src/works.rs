@@ -354,8 +354,46 @@ fn like_contains(text: &str) -> String {
     pattern
 }
 
-fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &WorkFilter) {
+/// Extra conditions and an order for [`search_ext`] (the OPDS catalogue uses them).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Extra {
+    /// Only works credited to this person (any role).
+    pub author_id: Option<i64>,
+    /// Only works in this series.
+    pub series_id: Option<i64>,
+    /// Only works with at least one item that is present on disk.
+    pub only_present: bool,
+    pub order: Order,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// By title, ignoring ASCII case.
+    #[default]
+    Title,
+    /// Most recently added first.
+    Recent,
+    /// By position in the series, then title.
+    SeriesIndex,
+}
+
+fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &WorkFilter, extra: &Extra) {
     qb.push(" WHERE 1 = 1");
+    if let Some(author_id) = extra.author_id {
+        qb.push(
+            " AND EXISTS (SELECT 1 FROM work_authors x WHERE x.work_id = w.id AND x.author_id = ",
+        )
+        .push_bind(author_id)
+        .push(")");
+    }
+    if let Some(series_id) = extra.series_id {
+        qb.push(" AND w.series_id = ").push_bind(series_id);
+    }
+    if extra.only_present {
+        qb.push(
+            " AND EXISTS (SELECT 1 FROM items p WHERE p.work_id = w.id AND p.missing_since IS NULL)",
+        );
+    }
     if filter.library_id.is_some() || filter.kind.is_some() {
         qb.push(" AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id");
         if let Some(library_id) = filter.library_id {
@@ -384,10 +422,21 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &WorkFilter) 
 /// One page of the works that match `filter`, ordered by title (ignoring ASCII case), then id,
 /// with the total number of matches. The page and the total come from one snapshot.
 pub async fn search(db: &Db, filter: &WorkFilter, limit: i64, offset: i64) -> Result<WorkPage> {
+    search_ext(db, filter, &Extra::default(), limit, offset).await
+}
+
+/// [`search`] with the extra conditions and orders of [`Extra`].
+pub(crate) async fn search_ext(
+    db: &Db,
+    filter: &WorkFilter,
+    extra: &Extra,
+    limit: i64,
+    offset: i64,
+) -> Result<WorkPage> {
     let mut tx = db.pool().begin().await?;
 
     let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM works w");
-    push_filters(&mut count, filter);
+    push_filters(&mut count, filter, extra);
     let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
 
     let mut page = sqlx::QueryBuilder::new(
@@ -399,11 +448,17 @@ pub async fn search(db: &Db, filter: &WorkFilter, limit: i64, offset: i64) -> Re
                     (SELECT DISTINCT kind FROM items WHERE work_id = w.id ORDER BY kind)) AS kinds
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
     );
-    push_filters(&mut page, filter);
-    page.push(" ORDER BY w.title COLLATE NOCASE, w.id LIMIT ")
-        .push_bind(limit)
-        .push(" OFFSET ")
-        .push_bind(offset);
+    push_filters(&mut page, filter, extra);
+    page.push(match extra.order {
+        Order::Title => " ORDER BY w.title COLLATE NOCASE, w.id LIMIT ",
+        Order::Recent => " ORDER BY w.created_at DESC, w.id DESC LIMIT ",
+        Order::SeriesIndex => {
+            " ORDER BY w.series_index IS NULL, w.series_index, w.title COLLATE NOCASE, w.id LIMIT "
+        }
+    })
+    .push_bind(limit)
+    .push(" OFFSET ")
+    .push_bind(offset);
     let rows: Vec<SummaryRow> = page.build_query_as().fetch_all(&mut *tx).await?;
 
     let ids = format!(

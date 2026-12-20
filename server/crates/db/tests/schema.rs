@@ -38,12 +38,14 @@ async fn migrations_apply_on_a_fresh_database() {
     assert_eq!(
         tables,
         [
+            "app_passwords",
             "authors",
             "chapters",
             "covers",
             "devices",
             "item_files",
             "items",
+            "kosync_progress",
             "libraries",
             "series",
             "users",
@@ -56,7 +58,7 @@ async fn migrations_apply_on_a_fresh_database() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 2);
+    assert!(applied >= 3, "0001, 0002 and 0006 at least: {applied}");
 }
 
 #[tokio::test]

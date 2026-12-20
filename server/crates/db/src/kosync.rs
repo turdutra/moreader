@@ -1,0 +1,125 @@
+//! KOReader sync: reading positions per user and KOReader document hash, and the link from a
+//! KOReader document hash to the files of the library.
+//!
+//! KOReader names a book by a hash of the file (by default the partial MD5, see
+//! `api::koreader`). `item_files.koreader_md5` holds that hash for our files, filled in lazily
+//! by the `api` crate with [`files_to_hash`] and [`set_file_md5`].
+
+use sqlx::FromRow;
+
+use crate::{Db, Result};
+
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct Progress {
+    pub user_id: i64,
+    pub document: String,
+    pub progress: String,
+    pub percentage: f64,
+    pub device: String,
+    pub device_id: String,
+    pub updated_at: i64,
+}
+
+/// Save the position of `document` for a user (replaces the previous one).
+pub async fn put_progress(db: &Db, p: &Progress) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO kosync_progress
+             (user_id, document, progress, percentage, device, device_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id, document) DO UPDATE SET
+             progress = excluded.progress, percentage = excluded.percentage,
+             device = excluded.device, device_id = excluded.device_id,
+             updated_at = excluded.updated_at",
+    )
+    .bind(p.user_id)
+    .bind(&p.document)
+    .bind(&p.progress)
+    .bind(p.percentage)
+    .bind(&p.device)
+    .bind(&p.device_id)
+    .bind(p.updated_at)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+pub async fn get_progress(db: &Db, user_id: i64, document: &str) -> Result<Option<Progress>> {
+    let row = sqlx::query_as("SELECT * FROM kosync_progress WHERE user_id = ? AND document = ?")
+        .bind(user_id)
+        .bind(document)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(row)
+}
+
+/// A KOReader position together with the library file it belongs to, if we know it.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct MappedProgress {
+    #[sqlx(flatten)]
+    pub progress: Progress,
+    pub file_id: Option<i64>,
+    pub item_id: Option<i64>,
+    pub work_id: Option<i64>,
+}
+
+/// All KOReader positions of a user, most recent first, each with the file that has the same
+/// KOReader hash (the first one if several files are identical).
+pub async fn list_progress(db: &Db, user_id: i64) -> Result<Vec<MappedProgress>> {
+    let rows = sqlx::query_as(
+        "SELECT k.*, f.id AS file_id, f.item_id AS item_id, i.work_id AS work_id
+         FROM kosync_progress k
+         LEFT JOIN item_files f ON f.id = (SELECT MIN(f2.id) FROM item_files f2
+                                           WHERE f2.koreader_md5 = k.document
+                                             AND f2.missing_since IS NULL)
+         LEFT JOIN items i ON i.id = f.item_id
+         WHERE k.user_id = ?
+         ORDER BY k.updated_at DESC, k.document",
+    )
+    .bind(user_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
+
+/// A file whose KOReader hash is still to be computed.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct FileToHash {
+    pub id: i64,
+    pub library_id: i64,
+    pub path: String,
+}
+
+/// Up to `limit` present EPUB and PDF files that have no KOReader hash yet.
+pub async fn files_to_hash(db: &Db, limit: i64) -> Result<Vec<FileToHash>> {
+    let rows = sqlx::query_as(
+        "SELECT f.id, f.library_id, f.path
+         FROM item_files f JOIN items i ON i.id = f.item_id
+         WHERE f.koreader_md5 IS NULL AND f.missing_since IS NULL
+           AND i.missing_since IS NULL AND i.kind IN ('epub', 'pdf')
+         ORDER BY f.id LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
+
+/// Record the KOReader hash of a file (`""` for a file that cannot be hashed).
+pub async fn set_file_md5(db: &Db, file_id: i64, md5: &str) -> Result<()> {
+    sqlx::query("UPDATE item_files SET koreader_md5 = ? WHERE id = ?")
+        .bind(md5)
+        .bind(file_id)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
+/// The KOReader hash of a file, `None` if not computed (or not a file).
+pub async fn file_md5(db: &Db, file_id: i64) -> Result<Option<String>> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT koreader_md5 FROM item_files WHERE id = ?")
+            .bind(file_id)
+            .fetch_optional(db.pool())
+            .await?;
+    Ok(row.and_then(|r| r.0))
+}

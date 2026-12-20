@@ -1,6 +1,7 @@
 // Component tests: render on the server side (no DOM needed) and check the HTML.
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
+import AppPasswords from './AppPasswords.svelte';
 import Cover from './Cover.svelte';
 import KindBadge from './KindBadge.svelte';
 
@@ -36,5 +37,17 @@ describe('Cover', () => {
 		expect(html).not.toContain('<b>Dune'); // escaped, never HTML
 		expect(html).toContain('&lt;b>Dune&lt;/b>');
 		expect(html).toContain('Frank Herbert');
+	});
+});
+
+describe('AppPasswords', () => {
+	it('explains the addresses of the OPDS catalogue and the sync server', () => {
+		const html = render(AppPasswords, {}).body;
+		expect(html).toContain('Apps and devices');
+		expect(html).toContain('Custom sync');
+		expect(html).toContain('OPDS');
+		expect(html).toContain('Create app password');
+		// Nothing is shown before a password is made.
+		expect(html).not.toContain('shown only once');
 	});
 });

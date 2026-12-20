@@ -1,0 +1,299 @@
+//! KOReader sync, the `kosync` protocol of KOReader's "Progress sync" plugin, under `/koreader`.
+//!
+//! Point KOReader's custom sync server at `http://<server>/koreader`. The plugin then calls
+//! (paths relative to that URL, see `plugins/kosync.koplugin/api.json` in KOReader):
+//!
+//! | call | |
+//! |---|---|
+//! | `POST/PUT /users/create` | refused (403): accounts are made in moreader, the user creates an app password |
+//! | `GET /users/auth` | 200 `{"authorized":"OK"}` or 401 |
+//! | `PUT /syncs/progress` | store `{document, progress, percentage, device, device_id}` |
+//! | `GET /syncs/progress/{document}` | the stored position, or `{}` if there is none |
+//!
+//! Every call except `create` carries `x-auth-user` (the moreader username) and `x-auth-key`
+//! (what KOReader derives from the password the user typed: its MD5, in lowercase hex). The user
+//! types an app password with purpose `kosync` or `any`; see [`crate::appauth`].
+//!
+//! Positions are stored per user and per *document*, KOReader's name for a book: a hash of the
+//! file. KOReader's default is the "binary" method, the partial MD5 of the file ([`partial_md5`]);
+//! its "filename" method (MD5 of the file name) is stored too but cannot be linked to a file.
+//! For the binary hash, the files of the library get a `koreader_md5` lazily
+//! ([`hash_pending_files`]) so that [`list_progress`] can tell which book a position belongs to.
+//! The positions are NOT merged into the reading progress of the web reader yet.
+//!
+//! These routes are not part of `openapi.json` (a protocol of its own, not the REST API); the
+//! mapping route `GET /api/v1/koreader/progress` is.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use db::app_passwords::Purpose;
+use db::{kosync, libraries};
+use md5::{Digest, Md5};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use utoipa::ToSchema;
+
+use crate::appauth::{self, AppUser, Proof, hex};
+use crate::auth::ClientIp;
+use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
+use crate::serve::resolve_in_root;
+use crate::session::AuthUser;
+use crate::state::{AppState, unix_now};
+
+const MAX_DOCUMENT_CHARS: usize = 256;
+const MAX_PROGRESS_CHARS: usize = 4096;
+const MAX_DEVICE_CHARS: usize = 200;
+/// Files hashed per call of [`hash_pending_files`].
+const HASH_BATCH: i64 = 300;
+
+/// KOReader's partial MD5 of a file (`util.partialMD5` in KOReader's `frontend/util.lua`):
+/// the MD5 of up to 1024 bytes read at each of the offsets 0, 1024, 4096, 16384, ... (1024 shifted
+/// left by 2*i for i = 0..=10, after one more at offset 0 for i = -1, whose shift count wraps to 30
+/// and gives 2^40 mod 2^32 = 0), stopping at the first offset past the end of the file. Lowercase hex.
+///
+/// Blocking: call it from a blocking task.
+pub fn partial_md5(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut md5 = Md5::new();
+    let mut buf = [0u8; 1024];
+    for i in -1i32..=10 {
+        let offset: u64 = if i < 0 { 0 } else { 1024u64 << (2 * i) };
+        file.seek(SeekFrom::Start(offset))?;
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = file.read(&mut buf[filled..])?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        if filled == 0 {
+            break; // `file:read` returns nil at the end of the file
+        }
+        md5.update(&buf[..filled]);
+    }
+    Ok(hex(&md5.finalize()))
+}
+
+/// Compute the KOReader hash of up to `limit` files that have none. Files that are gone from
+/// disk get `""` (so they are not tried again until their content changes); other I/O problems
+/// leave them for the next call.
+pub(crate) async fn hash_pending_files(state: &AppState, limit: i64) -> Result<usize, ApiError> {
+    let files = kosync::files_to_hash(&state.db, limit).await?;
+    let mut roots: HashMap<i64, Option<String>> = HashMap::new();
+    let mut done = 0;
+    for file in files {
+        if let Entry::Vacant(slot) = roots.entry(file.library_id) {
+            let root = libraries::get(&state.db, file.library_id)
+                .await?
+                .map(|l| l.root);
+            slot.insert(root);
+        }
+        let Some(Some(root)) = roots.get(&file.library_id) else {
+            kosync::set_file_md5(&state.db, file.id, "").await?;
+            continue;
+        };
+        let md5 = match resolve_in_root(Path::new(root), &file.path).await {
+            Ok(path) => match tokio::task::spawn_blocking(move || partial_md5(&path)).await {
+                Ok(Ok(md5)) => md5,
+                Ok(Err(e)) => {
+                    tracing::warn!(file_id = file.id, error = %e, "cannot hash a file for KOReader");
+                    continue;
+                }
+                Err(e) => return Err(ApiError::internal(e)),
+            },
+            Err(crate::serve::ResolveError::Io(e)) => {
+                tracing::warn!(file_id = file.id, error = %e, "cannot hash a file for KOReader");
+                continue;
+            }
+            Err(_) => String::new(),
+        };
+        kosync::set_file_md5(&state.db, file.id, &md5).await?;
+        done += 1;
+    }
+    Ok(done)
+}
+
+/// `x-auth-user` and `x-auth-key` -> the user, through the rate limiter.
+async fn sync_user(state: &AppState, ip: &str, headers: &HeaderMap) -> Result<AppUser, ApiError> {
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let (Some(user), Some(key)) = (get("x-auth-user"), get("x-auth-key")) else {
+        return Err(ApiError::unauthorized_basic());
+    };
+    appauth::authenticate(state, ip, user, Proof::KosyncKey(key), Purpose::Kosync).await
+}
+
+fn json_response(status: StatusCode, body: Value) -> (StatusCode, Json<Value>) {
+    (status, Json(body))
+}
+
+/// `POST/PUT /koreader/users/create`: KOReader's "Register" button. Refused with a pointer to the
+/// app passwords.
+pub(crate) async fn create_user() -> (StatusCode, Json<Value>) {
+    json_response(
+        StatusCode::FORBIDDEN,
+        json!({
+            "message": "moreader does not create accounts here. In moreader open Settings > Apps \
+                        and devices, create an app password for KOReader, then use your moreader \
+                        username and that app password and press Login."
+        }),
+    )
+}
+
+/// `GET /koreader/healthcheck`
+pub(crate) async fn healthcheck() -> Json<Value> {
+    Json(json!({ "state": "OK" }))
+}
+
+/// `GET /koreader/users/auth`
+pub(crate) async fn auth(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    sync_user(&state, &ip, &headers).await?;
+    Ok(Json(json!({ "authorized": "OK" })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PutProgress {
+    document: String,
+    /// KOReader sends a string; a number is accepted too.
+    progress: Value,
+    percentage: f64,
+    #[serde(default)]
+    device: String,
+    #[serde(default)]
+    device_id: String,
+}
+
+fn valid_document(document: &str) -> bool {
+    !document.is_empty()
+        && document.chars().count() <= MAX_DOCUMENT_CHARS
+        && !document.chars().any(char::is_control)
+}
+
+fn bad(message: &str) -> ApiError {
+    ApiError::bad_request("invalid_request", message)
+}
+
+/// `PUT /koreader/syncs/progress`
+pub(crate) async fn put_progress(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<PutProgress>,
+) -> Result<Json<Value>, ApiError> {
+    let user = sync_user(&state, &ip, &headers).await?;
+    if !valid_document(&body.document) {
+        return Err(bad("document must be 1 to 256 printable characters."));
+    }
+    let progress = match &body.progress {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return Err(bad("progress must be a string.")),
+    };
+    if progress.chars().count() > MAX_PROGRESS_CHARS {
+        return Err(bad("progress is too long."));
+    }
+    if !body.percentage.is_finite() {
+        return Err(bad("percentage must be a number."));
+    }
+    let now = unix_now();
+    kosync::put_progress(
+        &state.db,
+        &kosync::Progress {
+            user_id: user.id,
+            document: body.document.clone(),
+            progress,
+            percentage: body.percentage.clamp(0.0, 1.0),
+            device: body.device.chars().take(MAX_DEVICE_CHARS).collect(),
+            device_id: body.device_id.chars().take(MAX_DEVICE_CHARS).collect(),
+            updated_at: now,
+        },
+    )
+    .await?;
+    Ok(Json(json!({ "document": body.document, "timestamp": now })))
+}
+
+/// `GET /koreader/syncs/progress/{document}`
+pub(crate) async fn get_progress(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    ApiPath(document): ApiPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    let user = sync_user(&state, &ip, &headers).await?;
+    let Some(p) = kosync::get_progress(&state.db, user.id, &document).await? else {
+        // KOReader shows "No progress found for this document".
+        return Ok(Json(json!({})));
+    };
+    Ok(Json(json!({
+        "document": p.document,
+        "progress": p.progress,
+        "percentage": p.percentage,
+        "device": p.device,
+        "device_id": p.device_id,
+        "timestamp": p.updated_at,
+    })))
+}
+
+/// A KOReader reading position and the book it belongs to, if known.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct KoreaderProgress {
+    /// KOReader's name for the book: the hash of the file.
+    pub document: String,
+    /// KOReader's own position (an xpointer for EPUB, a page number for PDF).
+    pub progress: String,
+    /// 0 to 1.
+    pub percentage: f64,
+    pub device: String,
+    pub device_id: String,
+    /// Unix seconds.
+    pub updated_at: i64,
+    /// The library file whose KOReader partial MD5 is `document`. `null` if no file of the library
+    /// has this hash (another book, or KOReader's "filename" matching method).
+    pub file_id: Option<i64>,
+    pub item_id: Option<i64>,
+    pub work_id: Option<i64>,
+}
+
+/// The KOReader sync positions of the signed-in user, most recent first, each linked to the item
+/// it belongs to when the file's hash is known. Hashes of new files are computed on demand (up to
+/// 300 files per request, so the first call after a big scan may need repeating).
+#[utoipa::path(
+    get, path = "/api/v1/koreader/progress", operation_id = "list_koreader_progress", tag = "items",
+    security(("bearer" = []), ("cookie" = [])),
+    responses(
+        (status = 200, body = Vec<KoreaderProgress>),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn list_progress(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Vec<KoreaderProgress>>, ApiError> {
+    hash_pending_files(&state, HASH_BATCH).await?;
+    let rows = kosync::list_progress(&state.db, user.id).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|m| KoreaderProgress {
+                document: m.progress.document,
+                progress: m.progress.progress,
+                percentage: m.progress.percentage,
+                device: m.progress.device,
+                device_id: m.progress.device_id,
+                updated_at: m.progress.updated_at,
+                file_id: m.file_id,
+                item_id: m.item_id,
+                work_id: m.work_id,
+            })
+            .collect(),
+    ))
+}
