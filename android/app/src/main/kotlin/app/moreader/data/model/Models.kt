@@ -1,0 +1,88 @@
+package app.moreader.data.model
+
+/** The app's own view of server data: what the UI shows and the cache stores. */
+data class Contributor(
+    val id: Long,
+    val name: String,
+    val role: ContributorRole,
+)
+
+data class SeriesRef(
+    val id: Long,
+    val name: String,
+    val index: Double?,
+)
+
+data class WorkSummary(
+    val id: Long,
+    val title: String,
+    val subtitle: String?,
+    val contributors: List<Contributor>,
+    /** Absolute thumbnail URL, or null when the work has no cover. */
+    val coverUrl: String?,
+    val kinds: List<ItemKind>,
+    val missing: Boolean,
+    val ratingHalfStars: Int?,
+    val readStatus: ReadStatus?,
+    val series: SeriesRef?,
+) {
+    fun credited(role: ContributorRole): List<Contributor> = contributors.filter { it.role == role }
+
+    /** "A, B" for the authors, or the first credited people when nobody is marked as author. */
+    val authorsLine: String
+        get() = (credited(ContributorRole.Author).ifEmpty { contributors }).joinToString(", ") { it.name }
+}
+
+data class WorkItem(
+    val id: Long,
+    val libraryId: Long,
+    val kind: ItemKind,
+    val filesCount: Int,
+    val missing: Boolean,
+    val addedAt: Long,
+    val durationSeconds: Double?,
+    val pages: Int?,
+)
+
+data class WorkDetail(
+    val summary: WorkSummary,
+    /** Absolute URL of the full-size cover, or null. */
+    val coverFullUrl: String?,
+    /** Plain text: markup from the metadata providers is stripped. */
+    val description: String?,
+    val isbn: String?,
+    val asin: String?,
+    val language: String?,
+    val publishedYear: Int?,
+    val items: List<WorkItem>,
+    /** False while only the list-level data is cached (no detail fetched yet). */
+    val hasDetail: Boolean,
+)
+
+data class ContinueItem(
+    val itemId: Long,
+    val workId: Long,
+    val kind: ItemKind,
+    val title: String,
+    val subtitle: String?,
+    val contributors: List<Contributor>,
+    val coverUrl: String?,
+    val percent: Double,
+    val positionSeconds: Double?,
+    val durationSeconds: Double?,
+    val updatedAt: Long,
+)
+
+data class UserInfo(
+    val id: Long,
+    val username: String,
+    val role: Role,
+)
+
+data class ServerRecord(
+    val id: Long,
+    val url: String,
+    val name: String,
+    val version: String,
+    val allowCleartext: Boolean,
+)

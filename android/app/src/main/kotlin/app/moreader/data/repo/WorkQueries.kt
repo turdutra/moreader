@@ -1,0 +1,32 @@
+package app.moreader.data.repo
+
+import androidx.sqlite.db.SimpleSQLiteQuery
+import app.moreader.data.model.ItemKind
+import java.util.Locale
+
+/** The offline version of `GET /works`: same filters, same order (title), applied to the cache. */
+internal object WorkQueries {
+    fun page(
+        serverId: Long,
+        query: String?,
+        kind: ItemKind?,
+        limit: Int,
+        offset: Int,
+    ): SimpleSQLiteQuery {
+        val args = mutableListOf<Any>(serverId)
+        val sql = StringBuilder("SELECT * FROM works WHERE serverId = ?")
+        // Every word must appear. instr() instead of LIKE: no wildcard characters to escape.
+        query.orEmpty().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach {
+            sql.append(" AND instr(searchText, ?) > 0")
+            args += it
+        }
+        if (kind != null && kind != ItemKind.Unknown) {
+            sql.append(" AND instr(kinds, ?) > 0")
+            args += ",${kind.wire},"
+        }
+        sql.append(" ORDER BY sortTitle, id LIMIT ? OFFSET ?")
+        args += limit
+        args += offset
+        return SimpleSQLiteQuery(sql.toString(), args.toTypedArray())
+    }
+}

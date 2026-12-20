@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- aapt2 only finds the adaptive launcher icon when its folder carries the -v26 qualifier,
+         although minSdk is 26 (lint would like the plain `mipmap-anydpi`). -->
+    <issue id="ObsoleteSdkInt">
+        <ignore regexp="mipmap-anydpi-v26" />
+        <ignore path="**/mipmap-anydpi-v26" />
+    </issue>
+</lint>

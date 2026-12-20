@@ -5,6 +5,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 server := "server"
 web := "web"
+android := "android"
 
 default:
     @just --list
@@ -80,6 +81,33 @@ web-e2e: web-build
 [private]
 _web-deps:
     [ {{web}}/node_modules/.package-lock.json -nt {{web}}/package-lock.json ] || (cd {{web}} && npm ci)
+
+# The Android toolchain env script exists on the dev machine only; CI installs the JDK and SDK with actions.
+# Gradle runs with --no-daemon: the dev machine is memory-tight (limits are in android/gradle.properties).
+
+# Build the debug APK: android/app/build/outputs/apk/debug/app-debug.apk
+android-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    env_script="${MOREADER_ANDROID_ENV:-$HOME/projects/.toolchains/android/env.sh}"
+    [ ! -f "$env_script" ] || . "$env_script"
+    cd {{android}} && ./gradlew --no-daemon assembleDebug
+
+# ktlint, Android lint and the unit and Robolectric UI tests (the API contract test reads openapi.json)
+android-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    env_script="${MOREADER_ANDROID_ENV:-$HOME/projects/.toolchains/android/env.sh}"
+    [ ! -f "$env_script" ] || . "$env_script"
+    cd {{android}} && ./gradlew --no-daemon ktlintCheck lint test
+
+# Reformat the Android Kotlin code with ktlint
+android-fmt:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    env_script="${MOREADER_ANDROID_ENV:-$HOME/projects/.toolchains/android/env.sh}"
+    [ ! -f "$env_script" ] || . "$env_script"
+    cd {{android}} && ./gradlew --no-daemon ktlintFormat
 
 # Build the Docker image (needs Docker; CI does this on GitHub)
 docker tag="moreader:dev":

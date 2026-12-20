@@ -11,14 +11,17 @@ propose a new ADR instead.
 - `web/`: web client (TypeScript + SvelteKit, static build, ADR 0001). Its API types are generated
   from `openapi.json` into `web/src/lib/api/schema.d.ts` (`just openapi`). No `$lib` alias: SvelteKit 3
   removed it, use relative imports.
-- `android/`: Kotlin + Compose app (Readium, Media3, Room, WorkManager). Its API client is generated.
+- `android/`: Kotlin + Compose app (Readium, Media3, Room, WorkManager). Its API client is hand-written
+  and checked against `openapi.json` by `ApiContractTest` (`just android-test`, `just android-build`).
 - `fixtures/`: public domain test books and audiobooks. Never add copyrighted files.
 - `docs/adr/`: decision records, `NNNN-title.md`.
 
 ## Rules
 - The API contract is `openapi.json`, generated from the server code. Change the server, run
-  `just openapi` (it also regenerates the web client types), regenerate the Android client. Never
-  edit generated clients by hand.
+  `just openapi` (it also regenerates the web client types), then `just android-test`: the Android
+  client (`android/app/src/main/kotlin/app/moreader/data/api`) is hand-written, and `ApiContractTest`
+  fails with what to change when it no longer matches `openapi.json`. Never edit the generated web
+  client types by hand.
 - Database changes go only through new files in `server/crates/db/migrations/`. Never edit a
   migration that has already been merged.
 - `domain` does no IO. Providers, the filesystem and the DB stay behind traits or in their own crates.

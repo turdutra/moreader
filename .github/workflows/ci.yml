@@ -81,6 +81,46 @@ jobs:
           path: web/test-results/
           if-no-files-found: ignore
 
+  # The Android app (android/): ktlint, Android lint, unit and Robolectric tests, and a debug APK to
+  # download from the run page and install on a phone. The API contract test reads openapi.json.
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # Accepts the SDK licences and installs what the build asks for (androidx needs compileSdk 37.1).
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.1 build-tools;36.1.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # Robolectric downloads the Android framework jar it emulates (API 36) on first use.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
+      - run: ./gradlew --no-daemon ktlintCheck lint test assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moreader-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-reports
+          path: |
+            android/app/build/reports/
+            android/app/build/test-results/
+          if-no-files-found: ignore
+
   docker:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Why the platform allows cleartext here, and what actually restricts it.
+
+  networkSecurityConfig is static XML: it cannot name "the host the user typed at runtime", and it
+  cannot express a CIDR range such as the tailnet's 100.64.0.0/10 (domains only, no IP ranges).
+  OkHttp also asks the platform before it connects over http://, so a platform-level "no" would
+  make a user-confirmed host impossible.
+
+  So the platform policy stays open and the app enforces the real rule itself: CleartextPolicy +
+  CleartextGuardInterceptor (data/net/Http.kt) reject every plain http:// request unless the user
+  confirmed that exact host and port in the dialog, and every network call of the app goes through
+  that one OkHttpClient (a unit test fails if main code touches HttpURLConnection or other clients).
+  See android/README.md, "Cleartext and Tailscale".
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
