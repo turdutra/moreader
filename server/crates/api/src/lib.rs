@@ -23,10 +23,12 @@ mod limiter;
 mod matching;
 mod me;
 mod opds;
+mod pages;
 mod password;
 mod progress;
 mod reviews;
 mod scan;
+mod series;
 mod serve;
 mod session;
 mod state;
@@ -64,6 +66,7 @@ pub use me::{
     ChangesInfo, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
     StatsInfo, TopAuthor, YearCount,
 };
+pub use pages::{DEFAULT_CACHE_BYTES, PageInfo, PagesResponse};
 pub use progress::{
     ChapterInfo, ContinueEntry, ListeningInfo, ListeningRequest, ProgressConflict, ProgressInfo,
     ProgressSync, PutProgressRequest,
@@ -76,6 +79,7 @@ pub use scan::{
     ChannelScanTrigger, LoggingScanTrigger, ScanBoard, ScanCounts, ScanState, ScanStatus,
     ScanTrigger,
 };
+pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
 pub use state::{AppState, AuthConfig};
 pub use users::{CreateUserRequest, UserDetail};
@@ -197,6 +201,10 @@ impl Modify for SecurityAddon {
         me::my_stats,
         me::changes,
         item::get,
+        pages::list,
+        pages::page,
+        series::list,
+        series::get,
         progress::get,
         progress::put,
         progress::list,
@@ -221,7 +229,8 @@ impl Modify for SecurityAddon {
         MatchResult, MatchResponse, CandidateList, ApplyRequest, SeriesEdit, WorkEdit,
         editing::CoverUpload, MergeRequest, SplitResponse,
         FileInfo, covers::CoverSize, AppPurpose, AppPasswordInfo, CreateAppPasswordRequest,
-        CreatedAppPassword, KoreaderProgress
+        CreatedAppPassword, KoreaderProgress,
+        PagesResponse, PageInfo, ReadingDirection, SeriesPage, SeriesSummary, SeriesDetail, SeriesWork
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -320,6 +329,10 @@ pub fn routes() -> Router<AppState> {
             post(progress::add_listening),
         )
         .route("/api/v1/items/{id}/chapters", get(progress::chapters))
+        .route("/api/v1/items/{id}/pages", get(pages::list))
+        .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
+        .route("/api/v1/series", get(series::list))
+        .route("/api/v1/series/{id}", get(series::get))
         .route("/api/v1/progress", get(progress::list))
         .route("/api/v1/continue", get(progress::continue_list))
         .merge(protocol_routes())
@@ -342,6 +355,7 @@ fn protocol_routes() -> Router<AppState> {
         .route("/opds/opensearch.xml", get(opds::opensearch))
         .route("/opds/works/{id}/cover", get(opds::cover))
         .route("/opds/files/{id}/content", get(opds::content))
+        .route("/opds/files/{id}/pages/{page}", get(opds::page))
         .route("/koreader/healthcheck", get(koreader::healthcheck))
         .route(
             "/koreader/users/create",

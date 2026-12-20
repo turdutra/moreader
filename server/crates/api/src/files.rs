@@ -47,6 +47,9 @@ pub struct FileInfo {
 
 /// The `Content-Type` for a file name, from its extension.
 pub(crate) fn content_type_for(path: &str) -> &'static str {
+    if path.to_ascii_lowercase().ends_with(".fb2.zip") {
+        return "application/fb2+zip";
+    }
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
@@ -58,6 +61,17 @@ pub(crate) fn content_type_for(path: &str) -> &'static str {
         Some("m4b" | "m4a") => "audio/mp4",
         Some("flac") => "audio/flac",
         Some("ogg" | "opus") => "audio/ogg",
+        Some("cbz") => "application/vnd.comicbook+zip",
+        Some("cbr") => "application/vnd.comicbook-rar",
+        Some("cb7") => "application/x-cb7",
+        Some("cbt") => "application/x-cbt",
+        Some("zip") => "application/zip",
+        Some("rar") => "application/vnd.rar",
+        Some("7z") => "application/x-7z-compressed",
+        Some("tar") => "application/x-tar",
+        Some("mobi") => "application/x-mobipocket-ebook",
+        Some("azw" | "azw3" | "kf8") => "application/vnd.amazon.ebook",
+        Some("fb2") => "application/x-fictionbook+xml",
         _ => "application/octet-stream",
     }
 }

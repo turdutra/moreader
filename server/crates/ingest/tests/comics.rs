@@ -1,0 +1,220 @@
+//! Comics, FB2 and folders of images through the ingest (ADR 0012): works grouped into series
+//! with volume and chapter numbers, covers, page counts, moves.
+
+mod common;
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use common::*;
+use db::series::{self, SeriesFilter};
+use db::works;
+use domain::{MediaKind, ReadingDirection};
+
+fn page(n: u32) -> Vec<u8> {
+    let mut b = PNG.to_vec();
+    b.extend_from_slice(format!("page-{n}").as_bytes());
+    b
+}
+
+fn write_cbz(path: &Path, pages: u32, info: Option<&str>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 1..=pages {
+        zip.start_file(format!("{i:03}.png"), opts).unwrap();
+        zip.write_all(&page(i)).unwrap();
+    }
+    if let Some(info) = info {
+        zip.start_file("ComicInfo.xml", opts).unwrap();
+        zip.write_all(info.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+fn user_series_works(env: &Env, name: &str) -> Vec<db::series::SeriesWork> {
+    futures_block(async {
+        let page = series::list(&env.db, 0, &SeriesFilter::default(), 100, 0)
+            .await
+            .unwrap();
+        let row = page
+            .rows
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("no series {name}: {:?}", page.rows));
+        series::works(&env.db, 0, row.id).await.unwrap()
+    })
+}
+
+fn futures_block<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn comics_become_works_of_series_with_numbers_and_covers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let info = "<ComicInfo><Series>Berserk</Series><Title>The Black Swordsman</Title><Number>1</Number>\
+        <Volume>1</Volume><Writer>Kentaro Miura</Writer><Genre>Dark Fantasy, Seinen</Genre>\
+        <AgeRating>Mature 17+</AgeRating><Manga>YesAndRightToLeft</Manga></ComicInfo>";
+    write_cbz(&root.join("Manga/Berserk v01.cbz"), 4, Some(info));
+    write_cbz(&root.join("Manga/Berserk v02.cbz"), 3, None);
+    write_cbz(&root.join("Manga/Vagabond v01.cbz"), 2, None);
+    write_cbz(&root.join("Series X/Vol 1/Chapter 2.cbz"), 2, None);
+    write_cbz(&root.join("Series X/Vol 1/Chapter 10.cbz"), 2, None);
+    write_cbz(&root.join("Series X/Omake.cbz"), 2, None);
+    write_cbz(&root.join("Manga/Akira.cbz"), 5, None);
+    let env = Env::new(root).await;
+    let s = env.rescan(1_000).await;
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    assert_eq!((s.new_works, s.new_items, s.new_files), (7, 7, 7), "{s}");
+    assert_eq!(env.count("series").await, 3, "Berserk, Vagabond, Series X");
+
+    let berserk = user_series_works(&env, "Berserk");
+    assert_eq!(berserk.len(), 2);
+    let v1 = &berserk[0].work;
+    assert_eq!(v1.title, "Berserk - Vol. 1 Ch. 1");
+    assert_eq!(v1.subtitle.as_deref(), Some("The Black Swordsman"));
+    assert_eq!(
+        (v1.volume_number, v1.chapter_number),
+        (Some(1.0), Some(1.0))
+    );
+    assert_eq!(v1.series_index, Some(1.0));
+    assert_eq!(v1.direction(), Some(ReadingDirection::Rtl));
+    assert_eq!(v1.age_rating.as_deref(), Some("Mature 17+"));
+    assert_eq!(v1.genre_list(), ["Dark Fantasy", "Seinen"]);
+    assert!(berserk[0].has_cover, "the first page is the cover");
+    let v2 = &berserk[1].work;
+    assert_eq!((v2.volume_number, v2.chapter_number), (Some(2.0), None));
+    assert_eq!(v2.direction(), None);
+    assert_eq!(v2.title, "Berserk - Vol. 2");
+
+    let item = env
+        .items()
+        .await
+        .into_iter()
+        .find(|i| i.work_id == v1.id)
+        .unwrap();
+    assert_eq!(item.kind, MediaKind::Comic);
+    assert_eq!(item.pages, Some(4));
+    let credits = works::get(&env.db, v1.id).await.unwrap().unwrap().authors;
+    assert_eq!(credits[0].name, "Kentaro Miura");
+
+    // Chapter-only file names take the series and volume from the folders; the special follows
+    // the chapters.
+    let series_x = user_series_works(&env, "Series X");
+    let order: Vec<_> = series_x
+        .iter()
+        .map(|w| (w.work.volume_number, w.work.chapter_number))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (Some(1.0), Some(2.0)),
+            (Some(1.0), Some(10.0)),
+            (None, None)
+        ],
+        "chapter 2 before chapter 10, the special last"
+    );
+
+    // The standalone title has no series; two series sharing a folder were not merged.
+    let all = works::list(&env.db, 100, 0).await.unwrap();
+    let akira = all.iter().find(|w| w.work.title == "Akira").unwrap();
+    assert_eq!(akira.work.series_id, None);
+    assert_eq!(user_series_works(&env, "Vagabond").len(), 1);
+
+    // Nothing changes when nothing changed.
+    let before = env.dump().await;
+    let again = env.rescan(2_000).await;
+    assert!(again.is_noop(), "{again}");
+    assert_eq!(env.dump().await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_comic_keeps_its_work_and_a_changed_one_its_page_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_cbz(&root.join("a/Series v01.cbz"), 3, None);
+    let env = Env::new(root).await;
+    env.rescan(1_000).await;
+    let work_id = env.items().await[0].work_id;
+
+    fs::create_dir_all(root.join("b")).unwrap();
+    fs::rename(root.join("a/Series v01.cbz"), root.join("b/Renamed.cbz")).unwrap();
+    let s = env.rescan(2_000).await;
+    assert_eq!((s.relocated, s.new_works), (1, 0), "{s}");
+    assert_eq!(env.items().await[0].work_id, work_id);
+
+    // Same path, new content: five pages now.
+    write_cbz(&root.join("b/Renamed.cbz"), 5, None);
+    let s = env.rescan(3_000).await;
+    assert_eq!(s.changed, 1, "{s}");
+    assert_eq!(env.items().await[0].pages, Some(5));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_of_images_and_fb2_books_are_ingested() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for chapter in ["Chapter 1", "Chapter 2"] {
+        for n in 1..=3 {
+            let p = root.join("Webtoon").join(chapter).join(format!("{n}.jpg"));
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, page(n)).unwrap();
+        }
+    }
+    fs::write(
+        root.join("Anna.fb2"),
+        r#"<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info>
+<author><first-name>Leo</first-name><last-name>Tolstoy</last-name></author><book-title>Anna Karenina</book-title>
+<lang>ru</lang><sequence name="Novels" number="2"/></title-info></description><body/></FictionBook>"#,
+    )
+    .unwrap();
+    let env = Env::new(root).await;
+    let s = env.rescan(1_000).await;
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    assert_eq!((s.new_works, s.new_items), (3, 3), "{s}");
+
+    let chapters = user_series_works(&env, "Webtoon");
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0].work.chapter_number, Some(1.0));
+    assert!(chapters[0].has_cover);
+    let items = env.items().await;
+    let folder = items
+        .iter()
+        .find(|i| i.root_path == "Webtoon/Chapter 1")
+        .unwrap();
+    assert_eq!((folder.kind, folder.pages), (MediaKind::Comic, Some(3)));
+    let file = &db::items::files(&env.db, folder.id).await.unwrap()[0];
+    assert_eq!(file.path, "Webtoon/Chapter 1");
+    assert!(file.fingerprint.starts_with("v2:dir:3-"));
+
+    let anna = items.iter().find(|i| i.kind == MediaKind::Fb2).unwrap();
+    let work = works::get(&env.db, anna.work_id).await.unwrap().unwrap();
+    assert_eq!(work.work.title, "Anna Karenina");
+    assert_eq!(work.work.language.as_deref(), Some("ru"));
+    assert_eq!(work.work.series_index, Some(2.0));
+
+    // Renaming the folder keeps the comic (its fingerprint does not depend on the name).
+    fs::rename(root.join("Webtoon/Chapter 1"), root.join("Webtoon/Ch 1")).unwrap();
+    let s = env.rescan(2_000).await;
+    assert_eq!((s.relocated, s.new_works, s.missing), (1, 0, 0), "{s}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn comics_are_left_out_of_the_book_matcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_cbz(&root.join("Series v01.cbz"), 2, None);
+    fs::write(root.join("Anna.fb2"), r#"<FictionBook><description><title-info><book-title>Anna</book-title></title-info></description></FictionBook>"#).unwrap();
+    let env = Env::new(root).await;
+    env.rescan(1_000).await;
+    let pending = db::matching::pending_works(&env.db, i64::MAX, 10)
+        .await
+        .unwrap();
+    let all = works::list(&env.db, 10, 0).await.unwrap();
+    let anna = all.iter().find(|w| w.work.title == "Anna").unwrap();
+    assert_eq!(pending, [anna.work.id], "only the book is looked up");
+}

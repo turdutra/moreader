@@ -157,13 +157,16 @@ pub async fn record_failure(
 
 /// Up to `limit` works the background job should look at: never looked at, or `unmatched` and
 /// due (`next_attempt_at` is empty or not after `now`). Oldest first. Works whose files are all
-/// missing are left out (nothing to identify).
+/// missing are left out (nothing to identify), and so are comics: the providers know books, and
+/// would rename a manga volume after the wrong novel (ADR 0012). A person can still match one
+/// by hand.
 pub async fn pending_works(db: &Db, now: i64, limit: i64) -> Result<Vec<i64>> {
     let ids = sqlx::query_scalar(
         "SELECT w.id FROM works w LEFT JOIN work_match m ON m.work_id = w.id
          WHERE (m.work_id IS NULL OR (m.state = 'unmatched'
                 AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ?1)))
-           AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.missing_since IS NULL)
+           AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.missing_since IS NULL
+                       AND i.kind <> 'comic')
          ORDER BY w.id LIMIT ?2",
     )
     .bind(now)

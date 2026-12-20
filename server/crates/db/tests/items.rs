@@ -1442,3 +1442,44 @@ async fn purge_missing_deletes_old_missing_items_and_orphaned_works() {
         items::Purged::default()
     );
 }
+
+#[tokio::test]
+async fn set_pages_changes_the_count_and_only_touches_updated_at_when_it_differs() {
+    let db = new_db().await;
+    let work = new_work(&db).await;
+    let item = items::insert(
+        &db,
+        &NewItem {
+            library_id: LIB,
+            work_id: work,
+            kind: ItemKind::Comic,
+            root_path: "a.cbz".into(),
+            duration_s: None,
+            pages: Some(10),
+            files: vec![file("a.cbz", "fp", None)],
+        },
+    )
+    .await
+    .unwrap();
+    let before = items::get(&db, item).await.unwrap().unwrap();
+    assert_eq!((before.kind, before.pages), (ItemKind::Comic, Some(10)));
+
+    items::set_pages(&db, item, 10, before.updated_at + 100)
+        .await
+        .unwrap();
+    let same = items::get(&db, item).await.unwrap().unwrap();
+    assert_eq!(
+        same.updated_at, before.updated_at,
+        "same count: nothing written"
+    );
+
+    items::set_pages(&db, item, 12, before.updated_at + 100)
+        .await
+        .unwrap();
+    let changed = items::get(&db, item).await.unwrap().unwrap();
+    assert_eq!(
+        (changed.pages, changed.updated_at),
+        (Some(12), before.updated_at + 100)
+    );
+    items::set_pages(&db, 999, 1, 1).await.unwrap();
+}

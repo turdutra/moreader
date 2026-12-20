@@ -29,6 +29,8 @@ function work(overrides: Partial<WorkDetail> = {}): WorkDetail {
 			{ id: 1, name: 'Frank Herbert', role: 'author' },
 			{ id: 2, name: 'Scott Brick', role: 'narrator' }
 		],
+		genres: [],
+		tags: [],
 		items: [],
 		cover_url: null,
 		locked_fields: ['title'],

@@ -11,7 +11,7 @@ use sqlx::FromRow;
 
 use crate::{ContributorRole, Db, ItemKind, Result};
 
-#[derive(Debug, Clone, PartialEq, FromRow)]
+#[derive(Debug, Clone, Default, PartialEq, FromRow)]
 pub struct Work {
     pub id: i64,
     pub title: String,
@@ -29,6 +29,18 @@ pub struct Work {
     /// JSON array of the fields a person set by hand; matching leaves them alone. Use
     /// [`Work::locked`].
     pub locked_fields: String,
+    /// Comics: the volume this file is (`v03` is 3.0), when it is one.
+    pub volume_number: Option<f64>,
+    /// Comics: the chapter this file is (`c044.5` is 44.5), when it is one.
+    pub chapter_number: Option<f64>,
+    /// `ltr`, `rtl` or `webtoon`; `None` means left to right. Use [`Work::direction`].
+    pub reading_direction: Option<String>,
+    /// Free text from ComicInfo (`Teen`, `Mature 17+`).
+    pub age_rating: Option<String>,
+    /// JSON array of strings. Use [`Work::genre_list`].
+    pub genres: String,
+    /// JSON array of strings. Use [`Work::tag_list`].
+    pub tags: String,
 }
 
 impl Work {
@@ -36,6 +48,38 @@ impl Work {
     pub fn locked(&self) -> Vec<String> {
         crate::edit::parse_locked(&self.locked_fields)
     }
+
+    /// The reading direction, if one is set (and valid).
+    pub fn direction(&self) -> Option<domain::ReadingDirection> {
+        self.reading_direction
+            .as_deref()
+            .and_then(|d| d.parse().ok())
+    }
+
+    pub fn genre_list(&self) -> Vec<String> {
+        parse_string_array(&self.genres)
+    }
+
+    pub fn tag_list(&self) -> Vec<String> {
+        parse_string_array(&self.tags)
+    }
+}
+
+/// The strings of a JSON array column (anything else gives an empty list).
+pub(crate) fn parse_string_array(json: &str) -> Vec<String> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+/// A list of names as the JSON array stored in `genres` and `tags`: trimmed, without empty
+/// strings or case-insensitive repeats.
+pub fn string_array_json(values: &[String]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let list: Vec<&str> = values
+        .iter()
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty() && seen.insert(v.to_lowercase()))
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned())
 }
 
 /// A person credited on a work.
@@ -66,6 +110,13 @@ pub struct NewWork {
     pub language: Option<String>,
     pub isbn: Option<String>,
     pub asin: Option<String>,
+    /// Comics (ADR 0012).
+    pub volume_number: Option<f64>,
+    pub chapter_number: Option<f64>,
+    pub reading_direction: Option<domain::ReadingDirection>,
+    pub age_rating: Option<String>,
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
     /// Credits in order. A name that matches exactly one existing author by `name_key` reuses it;
     /// otherwise (no match, or several people already share the name) a new author is created.
     pub authors: Vec<NewContributor>,
@@ -92,8 +143,9 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     // IMMEDIATE takes the write lock up front, so two inserts cannot both miss the same new author.
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let (work_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO works (title, subtitle, description, series_id, series_index, language, isbn, asin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO works (title, subtitle, description, series_id, series_index, language, isbn, asin,
+                            volume_number, chapter_number, reading_direction, age_rating, genres, tags)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&new.title)
     .bind(&new.subtitle)
@@ -103,6 +155,12 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind(&new.language)
     .bind(&new.isbn)
     .bind(&new.asin)
+    .bind(new.volume_number)
+    .bind(new.chapter_number)
+    .bind(new.reading_direction.map(domain::ReadingDirection::as_str))
+    .bind(&new.age_rating)
+    .bind(string_array_json(&new.genres))
+    .bind(string_array_json(&new.tags))
     .fetch_one(&mut *tx)
     .await?;
 

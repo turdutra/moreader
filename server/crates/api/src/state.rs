@@ -62,6 +62,8 @@ pub struct AppState {
     scan_board: Arc<ScanBoard>,
     /// Limits how many cover thumbnails are generated at once (decoding is memory-hungry).
     pub(crate) thumbnail_gate: Arc<Semaphore>,
+    /// Extracted and resized comic pages (ADR 0012), bounded.
+    pub(crate) page_cache: Arc<crate::pages::PageCache>,
     /// Metadata matching (providers). `None`: the routes that need it answer 503.
     matcher: Option<Arc<Matcher>>,
     match_trigger: MatchTrigger,
@@ -89,6 +91,7 @@ impl AppState {
             scan: Arc::new(LoggingScanTrigger),
             scan_board: Arc::new(ScanBoard::new()),
             thumbnail_gate: Arc::new(Semaphore::new(THUMBNAIL_JOBS)),
+            page_cache: Arc::new(crate::pages::PageCache::new()),
             matcher: None,
             match_trigger: MatchTrigger::new(),
         }
@@ -98,6 +101,14 @@ impl AppState {
     #[must_use]
     pub fn with_config_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.config_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// The most disk the cache of comic pages (`<config>/cache/pages`) may use before the least
+    /// recently used folders are deleted. Default 2 GiB.
+    #[must_use]
+    pub fn with_page_cache_limit(self, bytes: u64) -> Self {
+        self.page_cache.set_limit(bytes);
         self
     }
 

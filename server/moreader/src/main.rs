@@ -30,6 +30,9 @@
 //!   be applied without asking; below it the book goes to the Inbox.
 //! - `MOREADER_AUTO_MATCH` (default on): set to `0`/`false`/`off` to stop the background job that
 //!   asks the metadata providers about new books after each scan (manual matching still works).
+//! - `MOREADER_PAGE_CACHE_MB` (default `2048`): how much disk the cache of comic pages
+//!   (`<config>/cache/pages`: pages of 7z and RAR comics, resized pages) may use before the least
+//!   recently used are deleted. It is only a cache: deleting it loses nothing.
 //! - `MOREADER_HARDCOVER_TOKEN`, `MOREADER_GOOGLE_BOOKS_KEY`: keys of the metadata providers
 //!   (Hardcover is off without its token). Open Library and Audnexus need no key.
 //! - `RUST_LOG` (default `info`).
@@ -152,6 +155,9 @@ async fn main() -> anyhow::Result<()> {
         },
     )
     .with_config_dir(&config_dir)
+    .with_page_cache_limit(page_cache_bytes(
+        non_empty_env("MOREADER_PAGE_CACHE_MB").as_deref(),
+    )?)
     .with_matcher(matcher)
     .with_match_trigger(match_trigger)
     .with_scan_board(board)
@@ -237,5 +243,34 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {},
         () = sigterm => {},
+    }
+}
+
+/// `MOREADER_PAGE_CACHE_MB` as bytes (default 2048 MB; `0` keeps almost nothing).
+fn page_cache_bytes(text: Option<&str>) -> anyhow::Result<u64> {
+    match text {
+        None => Ok(api::DEFAULT_CACHE_BYTES),
+        Some(t) => t
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .and_then(|mb| mb.checked_mul(1024 * 1024))
+            .ok_or_else(|| {
+                anyhow::anyhow!("MOREADER_PAGE_CACHE_MB must be a whole number of megabytes: {t:?}")
+            }),
+    }
+}
+
+#[cfg(test)]
+mod page_cache_tests {
+    use super::page_cache_bytes;
+
+    #[test]
+    fn the_page_cache_size_is_read_in_megabytes() {
+        assert_eq!(page_cache_bytes(None).unwrap(), 2 * 1024 * 1024 * 1024);
+        assert_eq!(page_cache_bytes(Some(" 512 ")).unwrap(), 512 * 1024 * 1024);
+        assert_eq!(page_cache_bytes(Some("0")).unwrap(), 0);
+        assert!(page_cache_bytes(Some("lots")).is_err());
+        assert!(page_cache_bytes(Some("-1")).is_err());
     }
 }

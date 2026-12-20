@@ -375,9 +375,12 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     };
     let new: i64 = sqlx::query_scalar(
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language,
-                            isbn, asin, published_year, locked_fields, created_at, updated_at)
+                            isbn, asin, published_year, locked_fields, volume_number,
+                            chapter_number, reading_direction, age_rating, genres, tags,
+                            created_at, updated_at)
          SELECT title, subtitle, description, series_id, series_index, language, isbn, asin,
-                published_year, locked_fields, ?1, ?1 FROM works WHERE id = ?2
+                published_year, locked_fields, volume_number, chapter_number, reading_direction,
+                age_rating, genres, tags, ?1, ?1 FROM works WHERE id = ?2
          RETURNING id",
     )
     .bind(now)
@@ -430,4 +433,21 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
         old_work_id: old,
         new_work_id: new,
     }))
+}
+
+/// Set (or clear, with `None`) how a comic is read. `updated_at` becomes `now`. Returns false if
+/// there is no such work.
+pub async fn set_reading_direction(
+    db: &Db,
+    work_id: i64,
+    direction: Option<crate::ReadingDirection>,
+    now: i64,
+) -> Result<bool> {
+    let done = sqlx::query("UPDATE works SET reading_direction = ?, updated_at = ? WHERE id = ?")
+        .bind(direction.map(crate::ReadingDirection::as_str))
+        .bind(now)
+        .bind(work_id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected() > 0)
 }

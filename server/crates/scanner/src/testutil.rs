@@ -183,3 +183,225 @@ pub fn make_pdf(path: &Path, pages: u32, title: Option<&str>, author: Option<&st
     doc.trailer.set("Info", info_id);
     doc.save(path).unwrap();
 }
+
+/// What [`write_mobi`] puts in the file.
+#[derive(Default)]
+pub struct MobiSpec<'a> {
+    pub title: &'a str,
+    pub authors: &'a [&'a str],
+    pub publisher: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub isbn: Option<&'a str>,
+    pub asin: Option<&'a str>,
+    pub subject: Option<&'a str>,
+    pub language: Option<&'a str>,
+    /// An image, stored as the record `first_image_index` points the cover offset at.
+    pub cover: Option<&'a [u8]>,
+    /// The PalmDOC header says the text is encrypted (DRM).
+    pub encrypted: bool,
+}
+
+/// Writes a tiny MOBI: a PalmDB header, record 0 (PalmDOC header, MOBI header, EXTH records,
+/// title), one text record and, if given, a cover image record. The text is not compressed or
+/// meaningful: only what the scanner reads (the headers and the cover) is real.
+pub fn write_mobi(path: &Path, spec: &MobiSpec<'_>) {
+    fn be32(out: &mut Vec<u8>, v: u32) {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+    fn be16(out: &mut Vec<u8>, v: u16) {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+    let mut exth_records: Vec<(u32, Vec<u8>)> = Vec::new();
+    for a in spec.authors {
+        exth_records.push((100, a.as_bytes().to_vec()));
+    }
+    for (id, v) in [
+        (101, spec.publisher),
+        (103, spec.description),
+        (104, spec.isbn),
+        (105, spec.subject),
+        (113, spec.asin),
+        (524, spec.language),
+    ] {
+        if let Some(v) = v {
+            exth_records.push((id, v.as_bytes().to_vec()));
+        }
+    }
+    if spec.cover.is_some() {
+        exth_records.push((201, 0u32.to_be_bytes().to_vec()));
+    }
+    let mut exth = Vec::new();
+    exth.extend_from_slice(b"EXTH");
+    let exth_len: u32 = 12
+        + exth_records
+            .iter()
+            .map(|(_, d)| 8 + d.len() as u32)
+            .sum::<u32>();
+    be32(&mut exth, exth_len);
+    be32(&mut exth, exth_records.len() as u32);
+    for (id, data) in &exth_records {
+        be32(&mut exth, *id);
+        be32(&mut exth, 8 + data.len() as u32);
+        exth.extend_from_slice(data);
+    }
+    while exth.len() % 4 != 0 {
+        exth.push(0);
+    }
+
+    let record_count: u16 = if spec.cover.is_some() { 3 } else { 2 };
+    let text = b"Call me Ishmael.".to_vec();
+    let name_offset = 16 + 232 + exth.len() as u32;
+
+    let mut rec0 = Vec::new();
+    // PalmDOC header.
+    be16(&mut rec0, 1); // no compression
+    be16(&mut rec0, 0);
+    be32(&mut rec0, text.len() as u32);
+    be16(&mut rec0, 1); // text records
+    be16(&mut rec0, 4096);
+    be16(&mut rec0, if spec.encrypted { 2 } else { 0 });
+    be16(&mut rec0, 0);
+    // MOBI header, 232 bytes.
+    rec0.extend_from_slice(b"MOBI");
+    be32(&mut rec0, 232);
+    be32(&mut rec0, 2); // type: book
+    be32(&mut rec0, 65001); // UTF-8
+    be32(&mut rec0, 1234); // id
+    be32(&mut rec0, 6); // version
+    for _ in 0..4 {
+        be32(&mut rec0, 0xFFFF_FFFF);
+    }
+    for _ in 0..6 {
+        be32(&mut rec0, 0xFFFF_FFFF);
+    }
+    be32(&mut rec0, 2); // first non-book record
+    be32(&mut rec0, name_offset);
+    be32(&mut rec0, spec.title.len() as u32);
+    be16(&mut rec0, 0);
+    rec0.push(0); // locale
+    rec0.push(9); // language: English
+    be32(&mut rec0, 0);
+    be32(&mut rec0, 0);
+    be32(&mut rec0, 6);
+    be32(&mut rec0, 2); // first image record
+    for _ in 0..4 {
+        be32(&mut rec0, 0);
+    }
+    be32(&mut rec0, 0x40); // EXTH present
+    rec0.extend_from_slice(&[0u8; 32]);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    be32(&mut rec0, if spec.encrypted { 0 } else { 0xFFFF_FFFF }); // drm_offset
+    be32(&mut rec0, if spec.encrypted { 1 } else { 0 }); // drm_count
+    be32(&mut rec0, 0);
+    be32(&mut rec0, 0);
+    rec0.extend_from_slice(&[0u8; 8]);
+    be16(&mut rec0, 1);
+    be16(&mut rec0, 1);
+    be32(&mut rec0, 1);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    be32(&mut rec0, 1);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    be32(&mut rec0, 1);
+    rec0.extend_from_slice(&[0u8; 8]);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    be32(&mut rec0, 0);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    be32(&mut rec0, 0);
+    be32(&mut rec0, 0xFFFF_FFFF);
+    assert_eq!(rec0.len(), 16 + 232, "the MOBI header is 232 bytes");
+    rec0.extend_from_slice(&exth);
+    rec0.extend_from_slice(spec.title.as_bytes());
+    while rec0.len() % 4 != 0 {
+        rec0.push(0);
+    }
+
+    let mut records: Vec<Vec<u8>> = vec![rec0, text];
+    if let Some(cover) = spec.cover {
+        records.push(cover.to_vec());
+    }
+    let mut out = Vec::new();
+    let mut name = b"test-book".to_vec();
+    name.resize(32, 0);
+    out.extend_from_slice(&name);
+    be16(&mut out, 0);
+    be16(&mut out, 0);
+    for _ in 0..6 {
+        be32(&mut out, 0);
+    }
+    out.extend_from_slice(b"BOOK");
+    out.extend_from_slice(b"MOBI");
+    be32(&mut out, 0);
+    be32(&mut out, 0);
+    be16(&mut out, record_count);
+    assert_eq!(out.len(), 78);
+    let mut offset = 78 + 8 * u32::from(record_count) + 2;
+    for (i, r) in records.iter().enumerate() {
+        be32(&mut out, offset);
+        be32(&mut out, 2 * i as u32);
+        offset += r.len() as u32;
+    }
+    be16(&mut out, 0);
+    for r in &records {
+        out.extend_from_slice(r);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, out).unwrap();
+}
+
+/// A distinct, valid 1x1 PNG for each `n` (a marker is appended after the image data, which
+/// decoders ignore), so tests can tell which page they got.
+pub fn page_bytes(n: u32) -> Vec<u8> {
+    let mut bytes = PNG.to_vec();
+    bytes.extend_from_slice(format!("page-{n}").as_bytes());
+    bytes
+}
+
+/// Writes a plain (ustar) tar with the given entries.
+pub fn write_tar(path: &Path, entries: &[(&str, &[u8])]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut builder = tar::Builder::new(fs::File::create(path).unwrap());
+    for (name, data) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, name, *data).unwrap();
+    }
+    builder.finish().unwrap();
+}
+
+/// Writes a 7z with the given entries (LZMA2, one solid block).
+pub fn write_7z(path: &Path, entries: &[(&str, &[u8])]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut writer = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+    for (name, data) in entries {
+        writer
+            .push_archive_entry(
+                sevenz_rust2::ArchiveEntry::new_file(name),
+                Some(std::io::Cursor::new(data.to_vec())),
+            )
+            .unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+/// Writes a RAR 5 archive (compressed, solid if asked) with the given entries.
+pub fn write_rar(path: &Path, entries: &[(&str, &[u8])], solid: bool) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut builder = rars::Builder::new(rars::ArchiveVersion::Rar50).solid(solid);
+    for (name, data) in entries {
+        builder
+            .add_bytes(name.as_bytes().to_vec(), data.to_vec(), None, None)
+            .unwrap();
+    }
+    fs::write(path, builder.to_bytes().unwrap()).unwrap();
+}

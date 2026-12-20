@@ -83,6 +83,9 @@ pub struct WorkEdit {
     pub authors: Option<Vec<String>>,
     /// All the narrators, in order.
     pub narrators: Option<Vec<String>>,
+    /// Comics: how the reader turns pages (`ltr`, `rtl`, or `webtoon` for one long scroll).
+    /// Not locked: a rescan never changes it.
+    pub reading_direction: Option<crate::series::ReadingDirection>,
     /// Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,
     /// `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
     /// `narrators`, `cover`. Wins over a lock caused by editing the same field in this request.
@@ -241,7 +244,13 @@ pub(crate) async fn edit_work(
     ApiPath(id): ApiPath<i64>,
     ApiJson(req): ApiJson<WorkEdit>,
 ) -> Result<Json<WorkDetail>, ApiError> {
+    let direction = req.reading_direction;
     let (patch, unlock) = build_patch(req)?;
+    if let Some(direction) = direction
+        && !edit::set_reading_direction(&state.db, id, Some(direction.into()), unix_now()).await?
+    {
+        return Err(ApiError::not_found("No such work."));
+    }
     let lock = patch.fields();
     let unlock: Vec<&str> = unlock.iter().map(String::as_str).collect();
     if !edit::apply(&state.db, id, &patch, &lock, &unlock, unix_now()).await? {

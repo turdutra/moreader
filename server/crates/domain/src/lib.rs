@@ -74,6 +74,13 @@ string_enum! {
         Epub => "epub",
         Pdf => "pdf",
         Audio => "audio",
+        /// A comic or manga: a `.cbz`/`.cbr`/`.cb7`/`.cbt` archive (or the zip/rar/7z/tar it
+        /// really is) or a folder of images; pages are served by the server (ADR 0012).
+        Comic => "comic",
+        /// `.mobi`, `.azw`, `.azw3`, `.kf8` (DRM-free only).
+        Mobi => "mobi",
+        /// `.fb2` or `.fb2.zip` (FictionBook).
+        Fb2 => "fb2",
     }
 }
 
@@ -83,13 +90,41 @@ pub type ItemKind = MediaKind;
 impl MediaKind {
     /// Guess the kind from a file extension (without the dot, any case).
     /// Returns `None` for files the scanner ignores.
+    ///
+    /// `zip` and `rar` count as comics (a zip of images is a comic; one that is not is reported
+    /// by the scanner and left out). `fb2.zip` has two extensions: use [`Self::from_file_name`].
     pub fn from_extension(ext: &str) -> Option<Self> {
         match ext.to_ascii_lowercase().as_str() {
             "epub" => Some(Self::Epub),
             "pdf" => Some(Self::Pdf),
             "m4b" | "m4a" | "mp3" | "flac" | "ogg" | "opus" => Some(Self::Audio),
+            "cbz" | "zip" | "cbr" | "rar" | "cb7" | "7z" | "cbt" | "tar" => Some(Self::Comic),
+            "mobi" | "azw" | "azw3" | "kf8" => Some(Self::Mobi),
+            "fb2" => Some(Self::Fb2),
             _ => None,
         }
+    }
+
+    /// Guess the kind from a file name. Like [`Self::from_extension`], plus the double extension
+    /// `.fb2.zip` (a zipped FictionBook, not a comic).
+    pub fn from_file_name(name: &str) -> Option<Self> {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".fb2.zip") {
+            return Some(Self::Fb2);
+        }
+        Self::from_extension(lower.rsplit_once('.')?.1)
+    }
+}
+
+string_enum! {
+    /// The direction a comic is read in (`works.reading_direction`).
+    ReadingDirection {
+        /// Left to right (western comics).
+        Ltr => "ltr",
+        /// Right to left (manga): the first page is on the right.
+        Rtl => "rtl",
+        /// One long vertical scroll (webtoons).
+        Webtoon => "webtoon",
     }
 }
 
@@ -117,6 +152,7 @@ string_enum! {
         Ebooks => "ebooks",
         Audiobooks => "audiobooks",
         Mixed => "mixed",
+        Comics => "comics",
     }
 }
 
@@ -166,6 +202,43 @@ mod tests {
         assert_eq!(MediaKind::from_extension("pdf"), Some(MediaKind::Pdf));
         assert_eq!(MediaKind::from_extension("M4B"), Some(MediaKind::Audio));
         assert_eq!(MediaKind::from_extension("mp3"), Some(MediaKind::Audio));
+        for ext in ["cbz", "CBR", "cb7", "cbt", "zip", "rar", "7z", "tar"] {
+            assert_eq!(
+                MediaKind::from_extension(ext),
+                Some(MediaKind::Comic),
+                "{ext}"
+            );
+        }
+        for ext in ["mobi", "AZW", "azw3", "kf8"] {
+            assert_eq!(
+                MediaKind::from_extension(ext),
+                Some(MediaKind::Mobi),
+                "{ext}"
+            );
+        }
+        assert_eq!(MediaKind::from_extension("fb2"), Some(MediaKind::Fb2));
+    }
+
+    #[test]
+    fn a_zipped_fictionbook_is_not_a_comic() {
+        assert_eq!(
+            MediaKind::from_file_name("Book.fb2.zip"),
+            Some(MediaKind::Fb2)
+        );
+        assert_eq!(
+            MediaKind::from_file_name("BOOK.FB2.ZIP"),
+            Some(MediaKind::Fb2)
+        );
+        assert_eq!(
+            MediaKind::from_file_name("Book.zip"),
+            Some(MediaKind::Comic)
+        );
+        assert_eq!(
+            MediaKind::from_file_name("Book.cbz"),
+            Some(MediaKind::Comic)
+        );
+        assert_eq!(MediaKind::from_file_name("noextension"), None);
+        assert_eq!(MediaKind::from_file_name("x.txt"), None);
     }
 
     #[test]
@@ -177,8 +250,22 @@ mod tests {
 
     #[test]
     fn enums_round_trip_through_their_string_form() {
-        for kind in [MediaKind::Epub, MediaKind::Pdf, MediaKind::Audio] {
+        for kind in [
+            MediaKind::Epub,
+            MediaKind::Pdf,
+            MediaKind::Audio,
+            MediaKind::Comic,
+            MediaKind::Mobi,
+            MediaKind::Fb2,
+        ] {
             assert_eq!(kind.as_str().parse(), Ok(kind));
+        }
+        for dir in [
+            ReadingDirection::Ltr,
+            ReadingDirection::Rtl,
+            ReadingDirection::Webtoon,
+        ] {
+            assert_eq!(dir.as_str().parse(), Ok(dir));
         }
         for role in [UserRole::Admin, UserRole::User] {
             assert_eq!(role.to_string().parse(), Ok(role));
@@ -211,6 +298,7 @@ mod tests {
             LibraryKind::Ebooks,
             LibraryKind::Audiobooks,
             LibraryKind::Mixed,
+            LibraryKind::Comics,
         ] {
             assert_eq!(kind.as_str().parse(), Ok(kind));
         }

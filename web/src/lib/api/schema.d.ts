@@ -304,6 +304,40 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/{id}/pages': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The pages of the comic in an item. */
+		get: operations['list_item_pages'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/pages/{index}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One page of a comic: the image. */
+		get: operations['get_item_page'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}/progress': {
 		parameters: {
 			query?: never;
@@ -537,6 +571,40 @@ export interface paths {
 		head?: never;
 		/** Change one of your reads. */
 		patch: operations['update_read'];
+		trace?: never;
+	};
+	'/api/v1/series': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The series, by name. */
+		get: operations['list_series'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/series/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** A series and its works. */
+		get: operations['get_series'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
 		trace?: never;
 	};
 	'/api/v1/setup': {
@@ -1194,7 +1262,7 @@ export interface components {
 		 * @description The format of an item.
 		 * @enum {string}
 		 */
-		ItemKind: 'epub' | 'pdf' | 'audio';
+		ItemKind: 'epub' | 'pdf' | 'audio' | 'comic' | 'mobi' | 'fb2';
 		/** @description A KOReader reading position and the book it belongs to, if known. */
 		KoreaderProgress: {
 			device: string;
@@ -1248,7 +1316,7 @@ export interface components {
 		 * @description What a library folder mostly holds. Only a hint for the scanner (ADR 0004).
 		 * @enum {string}
 		 */
-		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed';
+		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed' | 'comics';
 		/** @description A library as any signed-in user may see it: no folder path (that is the admin's business). */
 		LibrarySummary: {
 			/** Format: int64 */
@@ -1353,6 +1421,29 @@ export interface components {
 			/** Format: int64 */
 			unknown: number;
 		};
+		/** @description One page of a comic. */
+		PageInfo: {
+			/** Format: int32 */
+			height?: number | null;
+			/**
+			 * Format: int32
+			 * @description The number to put in the page URL (0 is the first page).
+			 */
+			index: number;
+			/** @description The name of the image inside the archive or folder. */
+			name: string;
+			/**
+			 * Format: int32
+			 * @description Pixels; null: not known without decoding the image.
+			 */
+			width?: number | null;
+		};
+		/** @description The pages of a comic in reading order. */
+		PagesResponse: {
+			/** Format: int32 */
+			count: number;
+			pages: components['schemas']['PageInfo'][];
+		};
 		/** @description The `409` body of `PUT /api/v1/items/{id}/progress`: the stored position is newer. */
 		ProgressConflict: {
 			/** @description The row the server keeps. */
@@ -1379,7 +1470,8 @@ export interface components {
 			 * @description A Readium Locator: `href`, `type`, `title`, `locations` (`progression` in the chapter,
 			 *     `totalProgression`, `position`, `fragments`, and `cfi`, an EPUB CFI) and `text`. For a PDF
 			 *     `locations.position` is the 1-based page. For audio: `{"file_id", "position_s" (whole
-			 *     book), "offset_s" (in that file), "total_s"}`.
+			 *     book), "offset_s" (in that file), "total_s"}`. For a comic: `{"type": "comic", "page"
+			 *     (1-based, 0 = not started), "pages" (the page count)}`; `percent` is `page / pages`.
 			 */
 			locator: {
 				[key: string]: unknown;
@@ -1515,6 +1607,11 @@ export interface components {
 			id: number;
 			title: string;
 		};
+		/**
+		 * @description The direction a comic is read in.
+		 * @enum {string}
+		 */
+		ReadingDirection: 'ltr' | 'rtl' | 'webtoon';
 		/** @description A review in the changes feed. */
 		ReviewChange: components['schemas']['ReviewInfo'] & {
 			/** @description True: it was deleted. The other fields are then empty. */
@@ -1699,6 +1796,29 @@ export interface components {
 			/** @description Up to 10 authors, most finished reads first. */
 			top_authors: components['schemas']['TopAuthor'][];
 		};
+		/** @description A series with its works in reading order. */
+		SeriesDetail: {
+			/** @description The first age rating a work has. */
+			age_rating?: string | null;
+			/** @description The people credited as authors of its works (each once). */
+			authors: components['schemas']['ContributorInfo'][];
+			cover_url?: string | null;
+			/** Format: int64 */
+			cover_work_id?: number | null;
+			/** Format: int64 */
+			finished_count: number;
+			/** @description The genres of its works, each once, in the order of the works. */
+			genres: string[];
+			/** Format: int64 */
+			id: number;
+			name: string;
+			reading_direction?: components['schemas']['ReadingDirection'] | null;
+			tags: string[];
+			/** Format: int64 */
+			work_count: number;
+			/** @description By volume, then chapter, then title; works with neither (specials) last. */
+			works: components['schemas']['SeriesWork'][];
+		};
 		/** @description A series and the position in it. */
 		SeriesEdit: {
 			/**
@@ -1707,6 +1827,19 @@ export interface components {
 			 */
 			index?: number | null;
 			name: string;
+		};
+		/** @description One page of the list of series. */
+		SeriesPage: {
+			items: components['schemas']['SeriesSummary'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many series match in all, not only on this page.
+			 */
+			total: number;
 		};
 		/** @description The series a work belongs to. */
 		SeriesRef: {
@@ -1718,6 +1851,63 @@ export interface components {
 			 */
 			index?: number | null;
 			name: string;
+		};
+		/** @description A series as the grid shows it. */
+		SeriesSummary: {
+			/** @description `/api/v1/works/{id}/cover` of that work. */
+			cover_url?: string | null;
+			/**
+			 * Format: int64
+			 * @description The work whose cover stands for the series: the first one, in reading order, with a cover.
+			 */
+			cover_work_id?: number | null;
+			/**
+			 * Format: int64
+			 * @description How many of its works you finished.
+			 */
+			finished_count: number;
+			/** Format: int64 */
+			id: number;
+			name: string;
+			/**
+			 * Format: int64
+			 * @description How many works the series has.
+			 */
+			work_count: number;
+		};
+		/** @description One work of a series. */
+		SeriesWork: {
+			/** Format: double */
+			chapter_number?: number | null;
+			cover_url?: string | null;
+			/**
+			 * Format: int64
+			 * @description The work id.
+			 */
+			id: number;
+			/**
+			 * Format: int64
+			 * @description The item to open in the reader: a comic that is on disk, else any item.
+			 */
+			item_id?: number | null;
+			kinds: components['schemas']['ItemKind'][];
+			/** @description None of its files is on disk now. */
+			missing: boolean;
+			my_read_status?: components['schemas']['ReadStatus'] | null;
+			/**
+			 * Format: double
+			 * @description How far you got in it, 0 to 100; null if you never opened it.
+			 */
+			progress_percent?: number | null;
+			/**
+			 * Format: double
+			 * @description Position in the series (the volume, else the chapter), if known.
+			 */
+			series_index?: number | null;
+			subtitle?: string | null;
+			title: string;
+			/** Format: double */
+			volume_number?: number | null;
 		};
 		/** @description Basic facts about the running server. */
 		ServerInfo: {
@@ -1819,8 +2009,15 @@ export interface components {
 		};
 		/** @description A work with everything the detail page needs. */
 		WorkDetail: {
+			/** @description Free text from ComicInfo, e.g. `Teen`. */
+			age_rating?: string | null;
 			asin?: string | null;
 			authors: components['schemas']['ContributorInfo'][];
+			/**
+			 * Format: double
+			 * @description Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
+			 */
+			chapter_number?: number | null;
 			cover_url?: string | null;
 			/**
 			 * Format: int64
@@ -1828,6 +2025,7 @@ export interface components {
 			 */
 			created_at: number;
 			description?: string | null;
+			genres: string[];
 			/** Format: int64 */
 			id: number;
 			isbn?: string | null;
@@ -1852,14 +2050,21 @@ export interface components {
 			 * @description The year it was published, when known.
 			 */
 			published_year?: number | null;
+			reading_direction?: components['schemas']['ReadingDirection'] | null;
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
+			tags: string[];
 			title: string;
 			/**
 			 * Format: int64
 			 * @description Unix seconds.
 			 */
 			updated_at: number;
+			/**
+			 * Format: double
+			 * @description Comics: the volume this work is (`v03` is 3), if it is one.
+			 */
+			volume_number?: number | null;
 		};
 		/**
 		 * @description What to change on a work. A field that is left out stays as it is; `null` clears the fields
@@ -1880,6 +2085,7 @@ export interface components {
 			narrators?: string[] | null;
 			/** Format: int64 */
 			published_year?: number | null;
+			reading_direction?: components['schemas']['ReadingDirection'] | null;
 			series?: components['schemas']['SeriesEdit'] | null;
 			subtitle?: string | null;
 			/** @description 1 to 500 characters. */
@@ -1908,6 +2114,11 @@ export interface components {
 		WorkSummary: {
 			/** @description Everyone credited (authors, narrators, translators), in credit order. */
 			authors: components['schemas']['ContributorInfo'][];
+			/**
+			 * Format: double
+			 * @description Comics: the chapter this work is, if it is one.
+			 */
+			chapter_number?: number | null;
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
 			/** Format: int64 */
@@ -1925,6 +2136,11 @@ export interface components {
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
+			/**
+			 * Format: double
+			 * @description Comics: the volume this work is, if it is one.
+			 */
+			volume_number?: number | null;
 		};
 		/** @description Finished reads in a year, by format. */
 		YearCount: {
@@ -2782,6 +2998,131 @@ export interface operations {
 			};
 		};
 	};
+	list_item_pages: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PagesResponse'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item, it is not a comic (`not_a_comic`), or its file is not on disk (`file_missing`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The archive cannot be read (`not_a_comic`) */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_item_page: {
+		parameters: {
+			query?: {
+				/**
+				 * @description Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,
+				 *     or when the page is not wider, the original image is sent.
+				 */
+				width?: number;
+				/** @description What OPDS-PSE clients call `width`. */
+				maxWidth?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+				/** @description Page number from `GET /api/v1/items/{id}/pages`, 0 is the first */
+				index: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The image: the original (`image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/gif`), or a JPEG scaled to `width` */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'image/*': components['schemas']['Binary'];
+				};
+			};
+			/** @description Unchanged since `If-None-Match` */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Bad `width` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item or page (`no_such_page`), not a comic (`not_a_comic`), or the file is not on disk (`file_missing`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The archive cannot be read (`not_a_comic`) */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_progress: {
 		parameters: {
 			query?: never;
@@ -3602,6 +3943,92 @@ export interface operations {
 			};
 			/** @description It would be a second open read of the work (`open_read_exists`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_series: {
+		parameters: {
+			query?: {
+				/** @description Page size, 1 to 200 (default 50). */
+				limit?: number;
+				/** @description How many series to skip (default 0). */
+				offset?: number;
+				/** @description Every word must appear in the name of the series, ignoring case. */
+				q?: string;
+				/** @description Only series with a work that has an item in this library. */
+				library_id?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SeriesPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_series: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Series id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SeriesDetail'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such series */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

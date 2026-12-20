@@ -1,6 +1,7 @@
 # build output
 /server/target/
 /server/target-orch/
+/server/target-formats/
 /web/node_modules/
 /web/build/
 /web/.svelte-kit/
@@ -16,3 +17,4 @@
 .env
 *.env.local
 /fixtures/library/
+/fixtures/formats/

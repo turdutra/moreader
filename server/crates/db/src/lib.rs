@@ -30,11 +30,12 @@ pub mod matching;
 pub mod progress;
 pub mod reads;
 pub mod reviews;
+pub mod series;
 pub mod stats;
 pub mod users;
 pub mod works;
 
-pub use domain::{ContributorRole, ItemKind, LibraryKind, MediaKind, UserRole};
+pub use domain::{ContributorRole, ItemKind, LibraryKind, MediaKind, ReadingDirection, UserRole};
 
 /// What the repository functions return on failure.
 #[derive(Debug, thiserror::Error)]

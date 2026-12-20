@@ -38,6 +38,13 @@ pub enum ItemKind {
     Epub,
     Pdf,
     Audio,
+    /// A comic or manga (a `.cbz`/`.cbr`/`.cb7`/`.cbt` archive or a folder of images): read with
+    /// `GET /api/v1/items/{id}/pages`.
+    Comic,
+    /// `.mobi`, `.azw`, `.azw3`, `.kf8` (DRM-free).
+    Mobi,
+    /// `.fb2`, `.fb2.zip`.
+    Fb2,
 }
 
 impl From<db::ItemKind> for ItemKind {
@@ -46,6 +53,9 @@ impl From<db::ItemKind> for ItemKind {
             db::ItemKind::Epub => Self::Epub,
             db::ItemKind::Pdf => Self::Pdf,
             db::ItemKind::Audio => Self::Audio,
+            db::ItemKind::Comic => Self::Comic,
+            db::ItemKind::Mobi => Self::Mobi,
+            db::ItemKind::Fb2 => Self::Fb2,
         }
     }
 }
@@ -56,6 +66,9 @@ impl From<ItemKind> for db::ItemKind {
             ItemKind::Epub => Self::Epub,
             ItemKind::Pdf => Self::Pdf,
             ItemKind::Audio => Self::Audio,
+            ItemKind::Comic => Self::Comic,
+            ItemKind::Mobi => Self::Mobi,
+            ItemKind::Fb2 => Self::Fb2,
         }
     }
 }
@@ -96,6 +109,10 @@ pub struct WorkSummary {
     /// Everyone credited (authors, narrators, translators), in credit order.
     pub authors: Vec<ContributorInfo>,
     pub series: Option<SeriesRef>,
+    /// Comics: the volume this work is, if it is one.
+    pub volume_number: Option<f64>,
+    /// Comics: the chapter this work is, if it is one.
+    pub chapter_number: Option<f64>,
     /// The formats this work is available in, without repeats.
     pub kinds: Vec<ItemKind>,
     /// `/api/v1/works/{id}/cover` when the work has a cover, else null.
@@ -150,6 +167,16 @@ pub struct WorkDetail {
     pub asin: Option<String>,
     /// The year it was published, when known.
     pub published_year: Option<i64>,
+    /// Comics: the volume this work is (`v03` is 3), if it is one.
+    pub volume_number: Option<f64>,
+    /// Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
+    pub chapter_number: Option<f64>,
+    /// Comics: how it is read; null means left to right (`ltr`).
+    pub reading_direction: Option<crate::series::ReadingDirection>,
+    /// Free text from ComicInfo, e.g. `Teen`.
+    pub age_rating: Option<String>,
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
     pub authors: Vec<ContributorInfo>,
     pub items: Vec<ItemInfo>,
     pub cover_url: Option<String>,
@@ -257,6 +284,8 @@ pub(crate) async fn list(
             id: s.work.id,
             title: s.work.title,
             subtitle: s.work.subtitle,
+            volume_number: s.work.volume_number,
+            chapter_number: s.work.chapter_number,
             authors: s.authors.into_iter().map(Into::into).collect(),
             kinds: s.kinds.into_iter().map(Into::into).collect(),
             cover_url: cover_url(s.work.id, s.has_cover),
@@ -301,6 +330,8 @@ pub(crate) async fn load_detail(
         .ok_or_else(|| ApiError::not_found("No such work."))?;
     let work = found.work;
     let locked_fields = work.locked();
+    let reading_direction = work.direction().map(Into::into);
+    let (genres, tags) = (work.genre_list(), work.tag_list());
     let series = match work.series_id {
         Some(series_id) => works::series_name(db, series_id)
             .await?
@@ -344,6 +375,12 @@ pub(crate) async fn load_detail(
         isbn: work.isbn,
         asin: work.asin,
         published_year: work.published_year,
+        volume_number: work.volume_number,
+        chapter_number: work.chapter_number,
+        reading_direction,
+        age_rating: work.age_rating,
+        genres,
+        tags,
         locked_fields,
         match_state,
         authors: found.authors.into_iter().map(Into::into).collect(),

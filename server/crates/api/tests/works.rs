@@ -80,7 +80,7 @@ async fn bad_query_parameters_get_the_standard_error() {
         "/api/v1/works?limit=-1",
         "/api/v1/works?offset=-1",
         "/api/v1/works?limit=abc",
-        "/api/v1/works?kind=comic",
+        "/api/v1/works?kind=video",
         "/api/v1/works?library_id=x",
     ] {
         let r = lib.get(uri).await;

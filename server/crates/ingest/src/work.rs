@@ -136,8 +136,21 @@ pub(crate) fn describe(item: &ScannedItem) -> Described {
         },
     };
     let (isbn, asin) = identifiers(item);
+    let comic = item.metadata.comic.as_ref();
 
     let work = NewWork {
+        volume_number: comic.and_then(|c| c.volume),
+        chapter_number: comic.and_then(|c| c.chapter),
+        reading_direction: comic.and_then(|c| c.reading_direction),
+        age_rating: first_text(item, |m| m.age_rating.as_ref()),
+        genres: layers(item)
+            .find(|m| !m.genres.is_empty())
+            .map(|m| m.genres.clone())
+            .unwrap_or_default(),
+        tags: layers(item)
+            .find(|m| !m.tags.is_empty())
+            .map(|m| m.tags.clone())
+            .unwrap_or_default(),
         title,
         subtitle: first_text(item, |m| m.subtitle.as_ref()),
         description: first_text(item, |m| m.description.as_ref())

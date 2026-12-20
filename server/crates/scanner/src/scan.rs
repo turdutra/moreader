@@ -2,11 +2,14 @@
 
 use crate::audio::{self, AudioInfo};
 use crate::clues::{self, Clue};
+use crate::comic;
 use crate::companion;
 use crate::epub;
+use crate::fb2;
 use crate::fingerprint::fingerprint_sized;
 use crate::group::{AudioCandidate, group_audio, playing_order};
 use crate::limits::{MAX_DEPTH, MIN_FILE_AGE};
+use crate::mobi;
 use crate::model::*;
 use crate::pdf;
 use crate::util::{natural_cmp, push_unique_identifier};
@@ -100,9 +103,18 @@ struct Listing {
 }
 
 fn media_kind(path: &Path) -> Option<MediaKind> {
+    // Names need not be UTF-8: the extension is ASCII, so a lossy conversion decides the same.
+    path.file_name()
+        .and_then(|n| MediaKind::from_file_name(&n.to_string_lossy()))
+}
+
+/// A `.cbz`, `.cbr`, `.cb7` or `.cbt`: the extension says it is a comic. A plain `.zip`, `.rar`,
+/// `.7z` or `.tar` might be anything (a backup, a game), so one that does not hold images is not
+/// reported as a broken comic.
+fn says_comic(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .and_then(MediaKind::from_extension)
+        .is_some_and(|e| e.to_ascii_lowercase().starts_with("cb"))
 }
 
 fn name_lossy(path: &Path) -> String {
@@ -187,6 +199,14 @@ impl Scanner<'_> {
             return;
         }
 
+        // A folder that holds nothing but images is one comic (ADR 0012).
+        if dir != root && is_image_folder(&listing) {
+            if let Some(item) = self.image_folder_item(root, dir) {
+                self.report.items.push(item);
+            }
+            return;
+        }
+
         let mut items = self.items_in_folder(root, dir, &listing.files);
         self.attach_companion_if_alone(&mut items, &listing.files);
         self.report.items.extend(items);
@@ -259,7 +279,7 @@ impl Scanner<'_> {
                 .iter()
                 .partition(|f| media_kind(f) != Some(MediaKind::Audio));
             for f in other {
-                if let Some(kind @ (MediaKind::Epub | MediaKind::Pdf)) = media_kind(f)
+                if let Some(kind) = media_kind(f).filter(|k| *k != MediaKind::Audio)
                     && let Some(item) = self.ebook_item(root, path, f, kind)
                 {
                     self.report.items.push(item);
@@ -288,12 +308,12 @@ impl Scanner<'_> {
         let mut audio_files = Vec::new();
         for path in files {
             match media_kind(path) {
-                Some(kind @ (MediaKind::Epub | MediaKind::Pdf)) => {
+                Some(MediaKind::Audio) => audio_files.push(path.clone()),
+                Some(kind) => {
                     if let Some(item) = self.ebook_item(root, dir, path, kind) {
                         items.push(item);
                     }
                 }
-                Some(MediaKind::Audio) => audio_files.push(path.clone()),
                 None => {}
             }
         }
@@ -367,6 +387,42 @@ impl Scanner<'_> {
         let extracted = match kind {
             MediaKind::Epub => epub::read(path).map(|i| (i.metadata, i.cover)),
             MediaKind::Pdf => pdf::read(path).map(|m| (m, None)),
+            MediaKind::Mobi => mobi::read(path).map(|i| {
+                if i.drm {
+                    item.needs_review = true;
+                    item.review_reasons.push(ReviewReason::DrmProtected);
+                }
+                (i.metadata, i.cover)
+            }),
+            MediaKind::Fb2 => fb2::read(path).map(|i| (i.metadata, i.cover)),
+            MediaKind::Comic => {
+                let folders = comic_folder_names(root, dir);
+                let ctx = comic::name_context(&file_stem(path), &folders);
+                match comic::read_archive(path) {
+                    Ok(read) => {
+                        if let Some(e) = read.info_error {
+                            self.report
+                                .errors
+                                .push((path.to_path_buf(), format!("ComicInfo.xml ignored: {e}")));
+                        }
+                        let metadata =
+                            comic::metadata(read.info.as_ref(), &ctx, Some(read.page_count));
+                        Ok((metadata, read.cover))
+                    }
+                    Err(e) if !says_comic(path) => {
+                        // A zip, rar, 7z or tar that is not a comic: leave it alone.
+                        self.report
+                            .errors
+                            .push((path.to_path_buf(), format!("not a comic, ignored: {e}")));
+                        return None;
+                    }
+                    Err(e) => {
+                        // A comic that cannot be read still gets an item, grouped by its name.
+                        item.metadata = comic::metadata(None, &ctx, None);
+                        Err(e)
+                    }
+                }
+            }
             MediaKind::Audio => unreachable!("audio is handled by audiobook_items"),
         };
         match extracted {
@@ -377,10 +433,113 @@ impl Scanner<'_> {
             Err(e) => {
                 self.report.errors.push((path.to_path_buf(), e));
                 item.needs_review = true;
-                item.review_reasons.push(ReviewReason::UnreadableMetadata);
+                if !item
+                    .review_reasons
+                    .contains(&ReviewReason::UnreadableMetadata)
+                {
+                    item.review_reasons.push(ReviewReason::UnreadableMetadata);
+                }
             }
         }
+        if item.review_reasons.contains(&ReviewReason::DrmProtected) {
+            self.report.errors.push((
+                path.to_path_buf(),
+                "DRM-protected: this file cannot be opened by any reader here".into(),
+            ));
+        }
         Some(item)
+    }
+
+    /// A folder of images as one comic (ADR 0012). Its single "file" is the folder itself: the
+    /// fingerprint comes from the names and sizes of the pages ([`comic::folder_fingerprint`]),
+    /// so renaming or moving the folder keeps the comic.
+    fn image_folder_item(&mut self, root: &Path, dir: &Path) -> Option<ScannedItem> {
+        let images = match comic::list_folder_images(dir) {
+            Ok(images) => images,
+            Err(e) => {
+                self.report
+                    .errors
+                    .push((dir.to_path_buf(), format!("cannot read the images: {e}")));
+                return None;
+            }
+        };
+        if images.len() < 2 {
+            return None;
+        }
+        // Still being copied? The newest page decides.
+        let newest = images
+            .iter()
+            .filter_map(|i| {
+                fs::metadata(dir.join(&i.name))
+                    .and_then(|m| m.modified())
+                    .ok()
+            })
+            .max();
+        if let Some(modified) = newest
+            && is_too_recent(modified, self.options.min_file_age)
+        {
+            self.skip(dir, "folder of images is still being written");
+            return None;
+        }
+        let fingerprint = match comic::folder_fingerprint(dir, &images) {
+            Ok(fp) => fp,
+            Err(e) => {
+                self.report.errors.push((
+                    dir.to_path_buf(),
+                    format!("cannot fingerprint the images: {e}"),
+                ));
+                return None;
+            }
+        };
+        let size: u64 = images.iter().map(|i| i.size).sum();
+        let folders = comic_folder_names(root, dir.parent().unwrap_or(root));
+        let ctx = comic::name_context(&name_lossy(dir), &folders);
+        let (info, info_error) = match std::fs::File::open(dir.join("ComicInfo.xml"))
+            .or_else(|_| std::fs::File::open(dir.join("comicinfo.xml")))
+        {
+            Ok(file) => {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                match file
+                    .take(crate::limits::MAX_COMIC_INFO_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                {
+                    Ok(_) => match crate::comicinfo::parse(&bytes) {
+                        Ok(info) => (Some(info), None),
+                        Err(e) => (None, Some(e)),
+                    },
+                    Err(e) => (None, Some(e.to_string())),
+                }
+            }
+            Err(_) => (None, None),
+        };
+        if let Some(e) = info_error {
+            self.report
+                .errors
+                .push((dir.to_path_buf(), format!("ComicInfo.xml ignored: {e}")));
+        }
+        let page_count = u32::try_from(images.len()).ok();
+        let mut clues = folder_clues(root, dir, true);
+        sort_clues(&mut clues);
+        Some(ScannedItem {
+            kind: MediaKind::Comic,
+            root_path: root.to_path_buf(),
+            path: dir.to_path_buf(),
+            files: vec![ScannedFile {
+                path: dir.to_path_buf(),
+                size,
+                fingerprint,
+                track: None,
+                disc: None,
+                duration: None,
+            }],
+            metadata: comic::metadata(info.as_ref(), &ctx, page_count),
+            clues,
+            cover: comic::folder_cover(dir, &images),
+            companion: Companion::default(),
+            needs_review: false,
+            review_reasons: Vec::new(),
+        })
     }
 
     /// Reads the tags of each file. Pictures are not read here (see [`ReadAudio::cover_read`]),
@@ -605,6 +764,41 @@ fn disc_layout(listing: &Listing) -> Option<Vec<(u32, PathBuf)>> {
     }
     discs.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| by_name(&a.1, &b.1)));
     Some(discs)
+}
+
+/// A folder with no subfolders, at least two images and nothing else but housekeeping files
+/// (`ComicInfo.xml`, `Thumbs.db`): one comic made of loose pages.
+fn is_image_folder(listing: &Listing) -> bool {
+    if !listing.subdirs.is_empty() {
+        return false;
+    }
+    let mut images = 0;
+    for file in &listing.files {
+        let name = name_lossy(file);
+        if crate::archive::is_page_name(&name) {
+            images += 1;
+        } else if !comic::is_folder_junk(&name) {
+            return false;
+        }
+    }
+    images >= 2
+}
+
+/// The names of the folders from `dir` up to (not including) the library root, nearest first.
+fn comic_folder_names(root: &Path, dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut cur = dir;
+    while cur != root && cur.starts_with(root) && names.len() < 6 {
+        let name = dir_name(cur);
+        if !name.is_empty() {
+            names.push(name);
+        }
+        match cur.parent() {
+            Some(p) => cur = p,
+            None => break,
+        }
+    }
+    names
 }
 
 fn attach_companion(item: &mut ScannedItem, companion: Companion) {
