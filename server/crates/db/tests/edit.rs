@@ -388,9 +388,17 @@ async fn merging_moves_reviews_and_reads_and_keeps_progress() {
         ["finished", "finished"]
     );
     // The changes feed shows the moved rows (updated_at = the merge time).
-    let rev = reviews::changed_since(&db, bob, 1000).await.unwrap();
+    let rev = reviews::changed_since(&db, &db::access::Access::unrestricted(bob), 1000)
+        .await
+        .unwrap();
     assert_eq!((rev.len(), rev[0].work_id), (1, into));
-    assert_eq!(reads::changed_since(&db, bob, 1000).await.unwrap().len(), 2);
+    assert_eq!(
+        reads::changed_since(&db, &db::access::Access::unrestricted(bob), 1000)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
     assert!(
         db::progress::get(&db, alice, a_item)
             .await

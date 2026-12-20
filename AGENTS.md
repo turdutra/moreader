@@ -22,6 +22,11 @@ propose a new ADR instead.
   client (`android/app/src/main/kotlin/app/moreader/data/api`) is hand-written, and `ApiContractTest`
   fails with what to change when it no longer matches `openapi.json`. Never edit the generated web
   client types by hand.
+- Who may see what is decided in one place, `db::access` (ADR 0014). Every route that returns or
+  takes a work, item, file, cover, page, position, review, statistic or feed entry builds its query
+  with `Access::work_cond/item_cond` and checks ids with `access::require_*` (404, never 403).
+  A new route needs an entry in `PROBES` in `server/crates/api/tests/access.rs`: that test fails
+  until it has one.
 - Database changes go only through new files in `server/crates/db/migrations/`. Never edit a
   migration that has already been merged.
 - `domain` does no IO. Providers, the filesystem and the DB stay behind traits or in their own crates.

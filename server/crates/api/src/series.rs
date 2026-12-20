@@ -70,6 +70,8 @@ pub struct ListSeriesQuery {
     q: Option<String>,
     /// Only series with a work that has an item in this library.
     library_id: Option<i64>,
+    /// Count the works you hid too (a series whose works are all hidden is listed only then).
+    include_hidden: Option<bool>,
 }
 
 /// The series, by name.
@@ -110,14 +112,22 @@ pub(crate) async fn list(
     let filter = SeriesFilter {
         q: query.q,
         library_id: query.library_id,
+        include_hidden: query.include_hidden.unwrap_or(false),
     };
-    let page = series::list(&state.db, user.id, &filter, limit, offset).await?;
+    let page = series::list(&state.db, &user.access, &filter, limit, offset).await?;
     Ok(Json(SeriesPage {
         total: page.total,
         limit,
         offset,
         items: page.rows.into_iter().map(Into::into).collect(),
     }))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SeriesQuery {
+    /// Also list the works you hid (marked `hidden`). Default false.
+    include_hidden: Option<bool>,
 }
 
 /// One work of a series.
@@ -141,6 +151,10 @@ pub struct SeriesWork {
     pub my_read_status: Option<ReadStatus>,
     /// How far you got in it, 0 to 100; null if you never opened it.
     pub progress_percent: Option<f64>,
+    /// You hid it (only listed with `include_hidden=true`). Always sent (not required in the
+    /// schema, see `WorkSummary`).
+    #[schema(required = false)]
+    pub hidden: bool,
 }
 
 /// A series with its works in reading order.
@@ -211,7 +225,7 @@ fn union(lists: impl Iterator<Item = Vec<String>>) -> Vec<String> {
 #[utoipa::path(
     get, path = "/api/v1/series/{id}", operation_id = "get_series", tag = "works",
     security(("bearer" = []), ("cookie" = [])),
-    params(("id" = i64, Path, description = "Series id")),
+    params(("id" = i64, Path, description = "Series id"), SeriesQuery),
     responses(
         (status = 200, body = SeriesDetail),
         (status = 401, description = "Not signed in", body = ErrorBody),
@@ -222,15 +236,17 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     user: AuthUser,
     ApiPath(id): ApiPath<i64>,
+    ApiQuery(query): ApiQuery<SeriesQuery>,
 ) -> Result<Json<SeriesDetail>, ApiError> {
     let db = &state.db;
-    let row = series::get(db, user.id, id)
+    let include_hidden = query.include_hidden.unwrap_or(false);
+    let row = series::get(db, &user.access, id, include_hidden)
         .await?
         .ok_or_else(|| ApiError::not_found("No such series."))?;
-    let rows = series::works(db, user.id, id).await?;
+    let rows = series::works(db, &user.access, id, include_hidden).await?;
     let ids: Vec<i64> = rows.iter().map(|w| w.work.id).collect();
     let marks = reads::marks(db, user.id, &ids).await?;
-    let authors = series::authors(db, id, 20).await?;
+    let authors = series::authors(db, &user.access, id, 20).await?;
 
     let genres = union(rows.iter().map(|w| w.work.genre_list()));
     let tags = union(rows.iter().map(|w| w.work.tag_list()));
@@ -263,6 +279,7 @@ pub(crate) async fn get(
                 missing: w.missing,
                 item_id: w.item_id,
                 progress_percent: w.progress_percent,
+                hidden: w.hidden,
             }
         })
         .collect();

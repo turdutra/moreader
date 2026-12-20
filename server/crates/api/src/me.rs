@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use db::reads::{ReadFilter, ReadWithWork};
 use db::stats::{self, FormatCounts, ScopeStats};
-use db::{dates, reads, reviews};
+use db::{annotations, collections, dates, hidden, reads, reviews};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -114,7 +114,7 @@ pub(crate) async fn history(
         status: query.status.map(Into::into),
         year: query.year.map(check_year).transpose()?,
     };
-    let page = reads::list(&state.db, user.id, &filter, limit, offset).await?;
+    let page = reads::list(&state.db, &user.access, &filter, limit, offset).await?;
     Ok(Json(ReadPage {
         total: page.total,
         limit,
@@ -257,7 +257,7 @@ pub(crate) async fn my_stats(
             dates::year_of_unix(unix_now() + i64::from(tz_offset_minutes) * 60).clamp(1000, 9999)
         }
     };
-    let s = stats::compute_with_offset(&state.db, user.id, year, tz_offset_minutes).await?;
+    let s = stats::compute_with_offset(&state.db, &user.access, year, tz_offset_minutes).await?;
     Ok(Json(StatsInfo {
         year: s.year,
         available_years: s.available_years,
@@ -309,7 +309,62 @@ pub struct ReadChange {
     pub deleted: bool,
 }
 
-/// Your reviews and reads that changed, for syncing a device.
+/// A folder in the changes feed (yours only; folders you follow are read through the API).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CollectionChange {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub description: Option<String>,
+    /// `folder` or `smart`.
+    pub kind: String,
+    pub ordered: bool,
+    /// The saved filter of a smart folder, as JSON.
+    #[schema(value_type = Option<Object>)]
+    pub filter: Option<serde_json::Value>,
+    /// `private` or `shared`.
+    pub visibility: String,
+    pub cover_work_id: Option<i64>,
+    pub position: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// True: it was deleted (with everything under it).
+    pub deleted: bool,
+}
+
+/// A work added to or removed from one of your folders.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CollectionWorkChange {
+    pub collection_id: i64,
+    pub work_id: i64,
+    /// Its place in a reading list.
+    pub position: i64,
+    pub added_at: i64,
+    pub updated_at: i64,
+    /// True: it was removed from the folder.
+    pub deleted: bool,
+}
+
+/// A work you hid or unhid.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HiddenChange {
+    pub work_id: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// True: you unhid it.
+    pub deleted: bool,
+}
+
+/// An annotation (a bookmark now, highlights later) in the changes feed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AnnotationChange {
+    #[serde(flatten)]
+    pub annotation: crate::bookmarks::BookmarkInfo,
+    /// True: it was deleted. The other fields are then still the last known values.
+    pub deleted: bool,
+}
+
+/// Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ChangesInfo {
     /// The server's clock 5 seconds back, unix seconds (the margin covers writes that were still
@@ -317,6 +372,10 @@ pub struct ChangesInfo {
     pub server_time: i64,
     pub reviews: Vec<ReviewChange>,
     pub reads: Vec<ReadChange>,
+    pub collections: Vec<CollectionChange>,
+    pub collection_works: Vec<CollectionWorkChange>,
+    pub hidden_works: Vec<HiddenChange>,
+    pub annotations: Vec<AnnotationChange>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -356,10 +415,63 @@ pub(crate) async fn changes(
         ));
     }
     let server_time = sync_time();
-    let review_rows = reviews::changed_since(&state.db, user.id, since).await?;
-    let read_rows = reads::changed_since(&state.db, user.id, since).await?;
+    let access = &user.access;
+    let review_rows = reviews::changed_since(&state.db, access, since).await?;
+    let read_rows = reads::changed_since(&state.db, access, since).await?;
+    let collection_rows = collections::changed_since(&state.db, user.id, since).await?;
+    let member_rows = collections::members_changed_since(&state.db, access, since).await?;
+    let hidden_rows = hidden::changed_since(&state.db, access, since).await?;
+    let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
     Ok(Json(ChangesInfo {
         server_time,
+        collections: collection_rows
+            .into_iter()
+            .map(|c| CollectionChange {
+                filter: c
+                    .filter_json
+                    .as_deref()
+                    .and_then(|f| serde_json::from_str(f).ok()),
+                deleted: c.deleted_at.is_some(),
+                id: c.id,
+                parent_id: c.parent_id,
+                name: c.name,
+                description: c.description,
+                kind: c.kind,
+                ordered: c.ordered,
+                visibility: c.visibility,
+                cover_work_id: c.cover_work_id,
+                position: c.position,
+                created_at: c.created_at,
+                updated_at: c.updated_at,
+            })
+            .collect(),
+        collection_works: member_rows
+            .into_iter()
+            .map(|m| CollectionWorkChange {
+                deleted: m.deleted_at.is_some(),
+                collection_id: m.collection_id,
+                work_id: m.work_id,
+                position: m.position,
+                added_at: m.added_at,
+                updated_at: m.updated_at,
+            })
+            .collect(),
+        hidden_works: hidden_rows
+            .into_iter()
+            .map(|h| HiddenChange {
+                deleted: h.deleted_at.is_some(),
+                work_id: h.work_id,
+                created_at: h.created_at,
+                updated_at: h.updated_at,
+            })
+            .collect(),
+        annotations: annotation_rows
+            .into_iter()
+            .map(|a| AnnotationChange {
+                deleted: a.deleted_at.is_some(),
+                annotation: a.into(),
+            })
+            .collect(),
         reviews: review_rows
             .into_iter()
             .map(|r| {

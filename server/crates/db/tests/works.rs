@@ -378,19 +378,37 @@ mod search {
         for t in ["banana", "Cherry", "apple", "Date", "elder"] {
             add(&f, t, "Someone", &[(f.books, ItemKind::Epub, t)]).await;
         }
-        let all = works::search(&f.db, &WorkFilter::default(), 10, 0)
-            .await
-            .unwrap();
+        let all = works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &WorkFilter::default(),
+            10,
+            0,
+        )
+        .await
+        .unwrap();
         assert_eq!(all.total, 5);
         assert_eq!(titles(&all), ["apple", "banana", "Cherry", "Date", "elder"]);
-        let page = works::search(&f.db, &WorkFilter::default(), 2, 2)
-            .await
-            .unwrap();
+        let page = works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &WorkFilter::default(),
+            2,
+            2,
+        )
+        .await
+        .unwrap();
         assert_eq!(page.total, 5, "total counts all matches, not the page");
         assert_eq!(titles(&page), ["Cherry", "Date"]);
-        let past = works::search(&f.db, &WorkFilter::default(), 2, 10)
-            .await
-            .unwrap();
+        let past = works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &WorkFilter::default(),
+            2,
+            10,
+        )
+        .await
+        .unwrap();
         assert_eq!((past.total, past.works.len()), (5, 0));
     }
 
@@ -408,7 +426,11 @@ mod search {
         let s = |q_: &str| {
             let filter = q(q_);
             let db = f.db.clone();
-            async move { works::search(&db, &filter, 50, 0).await.unwrap() }
+            async move {
+                works::search(&db, &db::access::Access::unrestricted(0), &filter, 50, 0)
+                    .await
+                    .unwrap()
+            }
         };
         assert_eq!(titles(&s("hobb").await), ["The Hobbit"]);
         assert_eq!(titles(&s("HOBBIT").await), ["The Hobbit"]);
@@ -449,14 +471,24 @@ mod search {
             library_id: Some(f.books),
             ..Default::default()
         };
-        let p = works::search(&f.db, &by_library, 50, 0).await.unwrap();
+        let p = works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &by_library,
+            50,
+            0,
+        )
+        .await
+        .unwrap();
         assert_eq!((p.total, ids(&p)), (2, vec![both, only_epub]));
 
         let by_kind = WorkFilter {
             kind: Some(ItemKind::Audio),
             ..Default::default()
         };
-        let p = works::search(&f.db, &by_kind, 50, 0).await.unwrap();
+        let p = works::search(&f.db, &db::access::Access::unrestricted(0), &by_kind, 50, 0)
+            .await
+            .unwrap();
         assert_eq!(ids(&p), vec![both, only_audio]);
 
         // Same item must match both: Both has an epub in `books` and an audio in `audio`.
@@ -465,7 +497,13 @@ mod search {
             kind: Some(ItemKind::Audio),
             ..Default::default()
         };
-        assert_eq!(works::search(&f.db, &mixed, 50, 0).await.unwrap().total, 0);
+        assert_eq!(
+            works::search(&f.db, &db::access::Access::unrestricted(0), &mixed, 50, 0)
+                .await
+                .unwrap()
+                .total,
+            0
+        );
     }
 
     #[tokio::test]
@@ -508,9 +546,15 @@ mod search {
             .await
             .unwrap();
 
-        let page = works::search(&f.db, &WorkFilter::default(), 10, 0)
-            .await
-            .unwrap();
+        let page = works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &WorkFilter::default(),
+            10,
+            0,
+        )
+        .await
+        .unwrap();
         let s = &page.works[0];
         assert_eq!(s.series_name.as_deref(), Some("Discworld"));
         assert_eq!(s.work.series_index, Some(8.0));
@@ -536,18 +580,30 @@ mod search {
         // Missing only when every item is missing.
         items::mark_item_missing(&f.db, epub, 1).await.unwrap();
         items::mark_item_missing(&f.db, audio, 1).await.unwrap();
-        let s = &works::search(&f.db, &WorkFilter::default(), 10, 0)
-            .await
-            .unwrap()
-            .works[0];
+        let s = &works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &WorkFilter::default(),
+            10,
+            0,
+        )
+        .await
+        .unwrap()
+        .works[0];
         assert!(s.has_cover);
         assert!(!s.missing, "one item is still present");
         let third = items::for_work(&f.db, id).await.unwrap()[2].id;
         items::mark_item_missing(&f.db, third, 1).await.unwrap();
-        let s = &works::search(&f.db, &WorkFilter::default(), 10, 0)
-            .await
-            .unwrap()
-            .works[0];
+        let s = &works::search(
+            &f.db,
+            &db::access::Access::unrestricted(0),
+            &WorkFilter::default(),
+            10,
+            0,
+        )
+        .await
+        .unwrap()
+        .works[0];
         assert!(s.missing);
         assert_eq!(
             works::series_name(&f.db, series).await.unwrap().as_deref(),

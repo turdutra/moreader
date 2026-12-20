@@ -527,6 +527,156 @@
         ]
       }
     },
+    "/api/v1/bookmarks/{id}": {
+      "delete": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Delete a bookmark.",
+        "operationId": "delete_bookmark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Bookmark id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such bookmark of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Change the note or the colour of a bookmark.",
+        "operationId": "update_bookmark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Bookmark id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBookmarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookmarkInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Text too long (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such bookmark of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/candidates/cover": {
       "get": {
         "tags": [
@@ -623,6 +773,798 @@
         ]
       }
     },
+    "/api/v1/collections": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Your folders and the ones other users shared. Yours come first (tree order: by parent, then\nposition, then name), then the others by owner.",
+        "operationId": "list_collections",
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "query",
+            "description": "Only the folders inside this folder; `0` for the top level. Without it, every level (a\nflat list you can turn into a tree with `parent_id`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "shared",
+            "in": "query",
+            "description": "`true`: only the folders other users shared with you. `false`: only yours. Without it:\nyours, then the shared ones.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CollectionInfo"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Make a folder.",
+        "operationId": "create_collection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCollectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name, parent, depth or filter (`invalid_request`, `invalid_filter`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{id}": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "One folder you can read.",
+        "operationId": "get_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder (or it is someone else's and not shared)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Delete one of your folders and everything inside it. The works stay in the library.",
+        "operationId": "delete_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Change one of your folders (not its place in the tree: see `POST .../move`).",
+        "operationId": "update_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCollectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad value (`invalid_request`, `invalid_filter`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{id}/move": {
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Move one of your folders (with everything inside it) under another, or to the top. It becomes\nthe last of its new siblings.",
+        "operationId": "move_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Into itself, into a smart folder, or more than 8 levels deep (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{id}/order": {
+      "put": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Set the order of a reading list. The listed works come first, in this order; works of the\nfolder that are not listed follow in their old order. Only for a folder with `ordered`.",
+        "operationId": "set_collection_order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "description": "Not a reading list, or a work that is not in the folder (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{id}/works": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "The works in a folder you can read: only the ones you may access. A smart folder is evaluated\nnow, for you.",
+        "operationId": "list_collection_works",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many works to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`title`, `added`, `series`, `rating`, `last_read`, with `-` to reverse (see\n`GET /api/v1/works`). A reading list is in its own order unless you give one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Smart folders only: also list the works you hid. (A normal folder always lists them,\nmarked `hidden`.)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`, `invalid_sort`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Put works in one of your (normal) folders, at the end. Every id must be a work you can see,\nor nothing is added (404).",
+        "operationId": "add_collection_works",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedWorks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many works, or the folder is a smart folder (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder or work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{id}/works/{work_id}": {
+      "delete": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Take a work out of one of your folders.",
+        "operationId": "remove_collection_work",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Folder id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "work_id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder, or the work is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/continue": {
       "get": {
         "tags": [
@@ -639,6 +1581,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Also list the works you hid (marked `hidden`). Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -771,6 +1722,175 @@
           },
           "416": {
             "description": "The range does not fit the file (`range_not_satisfiable`); `Content-Range: bytes */size`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/files/{id}/send": {
+      "post": {
+        "tags": [
+          "ereaders"
+        ],
+        "summary": "Mail a file to one of your e-readers (EPUB, PDF, MOBI or AZW3 only).",
+        "operationId": "send_file_to_ereader",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id (from `GET /api/v1/items/{id}/files`)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an EPUB, PDF, MOBI or AZW3 (`unsupported_format`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or e-reader of yours, the file is not on disk (`file_missing`), or the server cannot send mail (`send_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is bigger than `MOREADER_SEND_MAX_MB` (`too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "You sent too many today (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The mail server refused it (`send_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/filters/validate": {
+      "post": {
+        "tags": [
+          "works"
+        ],
+        "summary": "Check a filter without saving it, and count what it matches for you.",
+        "description": "Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,\n`series` (a name or an id), `genre`, `tag`, `language`, `age_rating` (`\"Teen\"`,\n`{\"max\": \"Teen\"}` or `\"unrated\"`), `read_status` (`unread want reading finished abandoned`),\n`rating` (`{\"min\": 1..10, \"max\": 1..10}` in half stars, or `\"none\"`), `finished_on` and\n`added_at` (`{\"from\": \"2026-01-01\", \"to\": \"2026-12-31\"}`), `has_progress`, `in_collection`\n(a folder id) and `text`. Combine them with `{\"all\": [...]}` and `{\"any\": [...]}`. A bad\nfilter is answered with `valid: false`, not an HTTP error.",
+        "operationId": "validate_filter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateFilterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateFilterResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
             "content": {
               "application/json": {
                 "schema": {
@@ -936,6 +2056,178 @@
           },
           "404": {
             "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/bookmarks": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The bookmarks you made in an item, by page.",
+        "operationId": "list_item_bookmarks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookmarkInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Bookmark a page of a comic. One bookmark per page: bookmarking a page again returns the\nexisting one (with the new note or colour) and status 200.",
+        "operationId": "create_item_bookmark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBookmarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "You already had one on that page (or this id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookmarkInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookmarkInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The item is not a comic (`unsupported_item`), the page is outside 1..pages, the id or text is bad (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The id belongs to something else (`conflict`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2179,6 +3471,397 @@
         ]
       }
     },
+    "/api/v1/me/ereaders": {
+      "get": {
+        "tags": [
+          "ereaders"
+        ],
+        "summary": "Your saved e-readers, oldest first.",
+        "operationId": "list_ereaders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EreaderInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ereaders"
+        ],
+        "summary": "Save an e-reader address (at most 10; the same address twice is refused).",
+        "operationId": "create_ereader",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEreaderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EreaderInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name or address, or you have 10 already (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You saved this address already (`conflict`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/ereaders/{id}": {
+      "delete": {
+        "tags": [
+          "ereaders"
+        ],
+        "summary": "Forget an e-reader.",
+        "operationId": "delete_ereader",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "E-reader id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such e-reader of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/hidden": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The works you hid, by title (with `hidden: true`).",
+        "operationId": "list_hidden_works",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many works to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "works"
+        ],
+        "summary": "Hide works for you. Every id must be a work you can see, or nothing is hidden (404).",
+        "operationId": "hide_works",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HideResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many works (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A work does not exist or you cannot see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/hidden/{work_id}": {
+      "delete": {
+        "tags": [
+          "works"
+        ],
+        "summary": "Show a work again.",
+        "operationId": "unhide_work",
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is shown again"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You had not hidden it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/reads": {
       "get": {
         "tags": [
@@ -2606,6 +4289,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Count the works you hid too (a series whose works are all hidden is listed only then).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2665,6 +4357,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Also list the works you hid (marked `hidden`). Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2987,6 +4688,104 @@
             "cookie": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Change a user's role and what they may see: libraries and age rating (ADR 0014). It applies\nfrom the user's next request. The last admin cannot be demoted.",
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown age rating, a library that does not exist or too many ids (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It would leave no admin (`last_admin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
       }
     },
     "/api/v1/works": {
@@ -3043,6 +4842,33 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "A filter, as JSON text (URL-encoded): `{\"all\": [{\"kind\": \"epub\"}, {\"author\": \"Le Guin\"}]}`.\nSee `POST /api/v1/filters/validate` for the fields; a bad filter is a 400\n(`invalid_filter`) that says where it is wrong.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`title` (default), `added` (newest first), `series`, `rating` (yours, best first) or\n`last_read` (yours, latest first); a `-` in front reverses it (`-title`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Also list the works you hid (marked `hidden`). Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4311,6 +6137,41 @@
   },
   "components": {
     "schemas": {
+      "AddedWorks": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/collections/{id}/works`.",
+        "required": [
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many were newly added (works that were already in it do not count).",
+            "minimum": 0
+          }
+        }
+      },
+      "AnnotationChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BookmarkInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "deleted"
+            ],
+            "properties": {
+              "deleted": {
+                "type": "boolean",
+                "description": "True: it was deleted. The other fields are then still the last known values."
+              }
+            }
+          }
+        ],
+        "description": "An annotation (a bookmark now, highlights later) in the changes feed."
+      },
       "AppPasswordInfo": {
         "type": "object",
         "description": "An app password as listed (the secret itself is never shown again).",
@@ -4376,6 +6237,66 @@
         "type": "string",
         "format": "binary",
         "description": "Placeholder schema for responses that are raw bytes."
+      },
+      "BookmarkInfo": {
+        "type": "object",
+        "description": "A bookmark.",
+        "required": [
+          "id",
+          "item_id",
+          "kind",
+          "locator",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "string",
+            "description": "A UUID (chosen by the client when it creates it offline)."
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`bookmark` (`highlight` and `note` are for EPUBs, later)."
+          },
+          "locator": {
+            "type": "object",
+            "description": "`{\"type\":\"comic\",\"page\":n,\"pages\":count}`; `page` is 1-based."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The page of a comic bookmark (the same as `locator.page`)."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          }
+        }
       },
       "CandidateInfo": {
         "type": "object",
@@ -4519,13 +6440,41 @@
       },
       "ChangesInfo": {
         "type": "object",
-        "description": "Your reviews and reads that changed, for syncing a device.",
+        "description": "Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device.",
         "required": [
           "server_time",
           "reviews",
-          "reads"
+          "reads",
+          "collections",
+          "collection_works",
+          "hidden_works",
+          "annotations"
         ],
         "properties": {
+          "annotations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationChange"
+            }
+          },
+          "collection_works": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionWorkChange"
+            }
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionChange"
+            }
+          },
+          "hidden_works": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HiddenChange"
+            }
+          },
           "reads": {
             "type": "array",
             "items": {
@@ -4577,6 +6526,249 @@
           }
         }
       },
+      "CollectionChange": {
+        "type": "object",
+        "description": "A folder in the changes feed (yours only; folders you follow are read through the API).",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "ordered",
+          "visibility",
+          "position",
+          "created_at",
+          "updated_at",
+          "deleted"
+        ],
+        "properties": {
+          "cover_work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "True: it was deleted (with everything under it)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The saved filter of a smart folder, as JSON."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`folder` or `smart`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "ordered": {
+            "type": "boolean"
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`private` or `shared`."
+          }
+        }
+      },
+      "CollectionInfo": {
+        "type": "object",
+        "description": "A folder.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "ordered",
+          "visibility",
+          "position",
+          "owner",
+          "mine",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover_work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The work whose cover stands for the folder, if one was chosen (and you can see it)."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A smart folder's filter (see `POST /api/v1/filters/validate`); null for a normal folder."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CollectionKind"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "It is yours (you can change it)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "ordered": {
+            "type": "boolean",
+            "description": "A reading list: its works keep the order they were put in (`PUT .../order`)."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Who made it."
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The folder it is in; null at the top. Always null for a folder that is not yours."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its place among the folders next to it."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
+          },
+          "work_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many works of a normal folder you can see in it; null for a smart folder (open it)."
+          }
+        }
+      },
+      "CollectionKind": {
+        "type": "string",
+        "description": "What a folder holds.",
+        "enum": [
+          "folder",
+          "smart"
+        ]
+      },
+      "CollectionRef": {
+        "type": "object",
+        "description": "A folder of yours, as a work lists the ones it is in.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CollectionWorkChange": {
+        "type": "object",
+        "description": "A work added to or removed from one of your folders.",
+        "required": [
+          "collection_id",
+          "work_id",
+          "position",
+          "added_at",
+          "updated_at",
+          "deleted"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "collection_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "True: it was removed from the folder."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its place in a reading list."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ContinueEntry": {
         "type": "object",
         "description": "One entry of the Continue row.",
@@ -4610,6 +6802,10 @@
             ],
             "format": "double",
             "description": "Audio: total length in seconds."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "You hid the work (only listed with `include_hidden=true`). Always sent (not required in\nthe schema, see `WorkSummary`)."
           },
           "item_id": {
             "type": "integer",
@@ -4715,6 +6911,130 @@
           },
           "purpose": {
             "$ref": "#/components/schemas/AppPurpose"
+          }
+        }
+      },
+      "CreateBookmarkRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/items/{id}/bookmarks` takes: the page, as `page` or as a comic `locator`.",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 32 characters, e.g. `yellow`."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A UUID (8 to 64 letters, digits and dashes). Without one the server makes it. Sending the\nsame id again is harmless (a retry)."
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "`{\"type\":\"comic\",\"page\":n,\"pages\":count}`. The server stores its own `pages` (the real\ncount of the comic) and refuses a `page` past the end."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 2000 characters."
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The page, 1 to the number of pages. Give this or `locator`."
+          }
+        }
+      },
+      "CreateCollectionRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/collections` takes.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 5000 characters."
+          },
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A smart folder's filter (required for `smart`, refused for `folder`)."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollectionKind",
+                "description": "`folder` (default) or `smart`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 200 characters."
+          },
+          "ordered": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Make it a reading list. Not for a smart folder."
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The folder to put it in (one of yours, not a smart folder); absent or null for the top.\nFolders nest at most 8 levels deep."
+          },
+          "visibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Visibility",
+                "description": "`private` (default) or `shared`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CreateEreaderRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/me/ereaders` takes.",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "A mail address (at most 254 characters)."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
           }
         }
       },
@@ -4868,6 +7188,34 @@
           }
         }
       },
+      "EreaderInfo": {
+        "type": "object",
+        "description": "A saved e-reader.",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email": {
+            "type": "string",
+            "description": "Its address, e.g. `someone_abc123@kindle.com`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "What the user calls it, e.g. \"Kindle Paperwhite\"."
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "The body of every error response.",
@@ -4883,6 +7231,19 @@
           "message": {
             "type": "string",
             "description": "Human-readable explanation."
+          }
+        }
+      },
+      "Features": {
+        "type": "object",
+        "description": "Optional features, switched on by the server's configuration.",
+        "required": [
+          "send_to_ereader"
+        ],
+        "properties": {
+          "send_to_ereader": {
+            "type": "boolean",
+            "description": "Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set\nthe SMTP environment variables."
           }
         }
       },
@@ -4950,6 +7311,66 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "HiddenChange": {
+        "type": "object",
+        "description": "A work you hid or unhid.",
+        "required": [
+          "work_id",
+          "created_at",
+          "updated_at",
+          "deleted"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "True: you unhid it."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "HideRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/me/hidden` takes.",
+        "required": [
+          "work_ids"
+        ],
+        "properties": {
+          "work_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The works to hide, at most 500."
+          }
+        }
+      },
+      "HideResponse": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/me/hidden`.",
+        "required": [
+          "hidden"
+        ],
+        "properties": {
+          "hidden": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many were newly hidden (works you had already hidden do not count).",
+            "minimum": 0
           }
         }
       },
@@ -5284,6 +7705,14 @@
           }
         }
       },
+      "LibraryAccess": {
+        "type": "string",
+        "description": "Which libraries a user may use.",
+        "enum": [
+          "all",
+          "some"
+        ]
+      },
       "LibraryInfo": {
         "type": "object",
         "description": "A library folder.",
@@ -5562,6 +7991,20 @@
           "unknown": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "MoveRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/collections/{id}/move` takes.",
+        "properties": {
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The folder to move it into (one of yours, a normal folder, not itself or inside itself);\nnull for the top level."
           }
         }
       },
@@ -6313,6 +8756,33 @@
           }
         }
       },
+      "SendRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/files/{id}/send` takes.",
+        "required": [
+          "ereader_id"
+        ],
+        "properties": {
+          "ereader_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "One of your saved e-readers (`GET /api/v1/me/ereaders`). There is no other way to name a\nrecipient."
+          }
+        }
+      },
+      "SendResponse": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/files/{id}/send`.",
+        "required": [
+          "sent_to"
+        ],
+        "properties": {
+          "sent_to": {
+            "type": "string",
+            "description": "The name of the e-reader the mail went to."
+          }
+        }
+      },
       "SeriesDetail": {
         "type": "object",
         "description": "A series with its works in reading order.",
@@ -6546,6 +9016,10 @@
               "null"
             ]
           },
+          "hidden": {
+            "type": "boolean",
+            "description": "You hid it (only listed with `include_hidden=true`). Always sent (not required in the\nschema, see `WorkSummary`)."
+          },
           "id": {
             "type": "integer",
             "format": "int64",
@@ -6620,9 +9094,22 @@
         "required": [
           "name",
           "version",
-          "setup_required"
+          "setup_required",
+          "features",
+          "age_ratings"
         ],
         "properties": {
+          "age_ratings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The age ratings an admin can limit a user to (`PATCH /api/v1/users/{id}`), most\npermissive first. Ratings with the same rank are equivalent."
+          },
+          "features": {
+            "$ref": "#/components/schemas/Features",
+            "description": "What this server can do beyond the basics."
+          },
           "name": {
             "type": "string"
           },
@@ -6749,6 +9236,82 @@
           }
         }
       },
+      "UpdateBookmarkRequest": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/bookmarks/{id}` takes. A field that is absent stays; `null` clears it.",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateCollectionRequest": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/collections/{id}` takes. A field that is absent stays; `null` clears the\nones that can be empty.",
+        "properties": {
+          "cover_work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The cover: a work you can see; `null` removes it."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Replace a smart folder's filter."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordered": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Turn the reading order on or off (positions are kept)."
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its place among the folders next to it."
+          },
+          "visibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Visibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "UpdateLibraryRequest": {
         "type": "object",
         "description": "Fields that are left out stay as they are.",
@@ -6818,6 +9381,57 @@
           }
         }
       },
+      "UpdateUserRequest": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/users/{id}` takes: every field is optional and absent ones stay.",
+        "properties": {
+          "allow_unrated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "library_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryAccess",
+                "description": "`all` or `some`. Takes effect on the user's next request."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "library_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Replaces the user's list of libraries (ids of existing libraries)."
+          },
+          "max_age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`\n(`age_ratings`), case does not matter."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "UserDetail": {
         "type": "object",
         "description": "A user as admins see them.",
@@ -6825,9 +9439,16 @@
           "id",
           "username",
           "role",
-          "created_at"
+          "created_at",
+          "library_access",
+          "library_ids",
+          "allow_unrated"
         ],
         "properties": {
+          "allow_unrated": {
+            "type": "boolean",
+            "description": "Works with no (or an unknown) age rating stay visible while a limit is set."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64",
@@ -6836,6 +9457,25 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "library_access": {
+            "$ref": "#/components/schemas/LibraryAccess",
+            "description": "`all`: every library. `some`: only `library_ids`. Admins always see everything."
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The libraries a `some` user may use (kept when switching back to `all`)."
+          },
+          "max_age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The highest age rating the user may see (`Everyone`, `Teen`, `Mature 17+`, ... see\n`GET /api/v1/info`), or null for no limit."
           },
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -6865,6 +9505,62 @@
             "type": "string"
           }
         }
+      },
+      "ValidateFilterRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/filters/validate` takes: a filter as a JSON value (not text).",
+        "required": [
+          "filter"
+        ],
+        "properties": {
+          "filter": {
+            "type": "object",
+            "description": "The filter, e.g. `{\"all\": [{\"kind\": \"epub\"}, {\"author\": \"Le Guin\"}]}`."
+          }
+        }
+      },
+      "ValidateFilterResponse": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/filters/validate`.",
+        "required": [
+          "valid"
+        ],
+        "properties": {
+          "matches": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many works match it right now, for you (only when valid)."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong, for a person. Null when valid."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the first problem is, e.g. `all[2].kind` (empty for the top level or when valid)."
+          },
+          "valid": {
+            "type": "boolean",
+            "description": "Is the filter good (and its references, such as folders, usable)?"
+          }
+        }
+      },
+      "Visibility": {
+        "type": "string",
+        "description": "Who can see a folder.",
+        "enum": [
+          "private",
+          "shared"
+        ]
       },
       "WorkDetail": {
         "type": "object",
@@ -6908,6 +9604,13 @@
             "format": "double",
             "description": "Comics: the chapter this work is (`c044.5` is 44.5), if it is one."
           },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionRef"
+            },
+            "description": "Your folders that contain it (`GET /api/v1/collections/{id}`), by name. Always sent."
+          },
           "cover_url": {
             "type": [
               "string",
@@ -6930,6 +9633,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "You hid it (ADR 0014). Always sent (not required in the schema, see `WorkSummary`)."
           },
           "id": {
             "type": "integer",
@@ -7156,6 +9863,23 @@
         },
         "additionalProperties": false
       },
+      "WorkIds": {
+        "type": "object",
+        "description": "A list of work ids (`POST .../works` and `PUT .../order`).",
+        "required": [
+          "work_ids"
+        ],
+        "properties": {
+          "work_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "At most 500."
+          }
+        }
+      },
       "WorkPage": {
         "type": "object",
         "description": "One page of the list of works.",
@@ -7219,6 +9943,10 @@
               "null"
             ],
             "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. Always\nsent (marked not required in the schema only so that clients written before ADR 0014 keep\ncompiling)."
           },
           "id": {
             "type": "integer",
@@ -7353,6 +10081,14 @@
     {
       "name": "progress",
       "description": "Reading and listening position, sync and the Continue row"
+    },
+    {
+      "name": "collections",
+      "description": "Your folders: virtual folders, reading lists and smart folders (ADR 0014)"
+    },
+    {
+      "name": "ereaders",
+      "description": "Your e-reader addresses and sending books to them by e-mail"
     },
     {
       "name": "metadata",

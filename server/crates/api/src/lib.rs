@@ -9,17 +9,22 @@
 //! `State<AppState>`. New route
 //! groups are added in [`routes`] with `.merge(..)`, and their handlers go into [`ApiDoc`].
 
+mod access;
 mod appauth;
 mod auth;
+mod bookmarks;
 mod bootstrap;
+mod collections;
 mod covers;
 mod editing;
 mod error;
 mod files;
+mod hidden;
 mod item;
 mod koreader;
 mod libraries;
 mod limiter;
+pub mod mail;
 mod matching;
 mod me;
 mod opds;
@@ -28,6 +33,7 @@ mod password;
 mod progress;
 mod reviews;
 mod scan;
+mod send;
 mod series;
 mod serve;
 mod session;
@@ -47,10 +53,16 @@ pub use appauth::{AppPasswordInfo, AppPurpose, CreateAppPasswordRequest, Created
 pub use auth::{
     ChangePasswordRequest, DeviceInfo, LoginRequest, LoginResponse, Role, SetupRequest, UserInfo,
 };
+pub use bookmarks::{BookmarkInfo, CreateBookmarkRequest, UpdateBookmarkRequest};
 pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
+pub use collections::{
+    AddedWorks, CollectionInfo, CollectionKind, CreateCollectionRequest, MoveRequest,
+    UpdateCollectionRequest, Visibility, WorkIds,
+};
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
+pub use hidden::{HideRequest, HideResponse};
 pub use item::ItemDetail;
 pub use koreader::{KoreaderProgress, partial_md5};
 pub use libraries::{
@@ -63,8 +75,9 @@ pub use matching::{
     MatchResult, MatchState,
 };
 pub use me::{
-    ChangesInfo, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
-    StatsInfo, TopAuthor, YearCount,
+    AnnotationChange, ChangesInfo, CollectionChange, CollectionWorkChange, HiddenChange,
+    MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo, StatsInfo,
+    TopAuthor, YearCount,
 };
 pub use pages::{DEFAULT_CACHE_BYTES, PageInfo, PagesResponse};
 pub use progress::{
@@ -79,13 +92,14 @@ pub use scan::{
     ChannelScanTrigger, LoggingScanTrigger, ScanBoard, ScanCounts, ScanState, ScanStatus,
     ScanTrigger,
 };
+pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
 pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
 pub use state::{AppState, AuthConfig};
-pub use users::{CreateUserRequest, UserDetail};
+pub use users::{CreateUserRequest, LibraryAccess, UpdateUserRequest, UserDetail};
 pub use works::{
-    ContributorInfo, ContributorRole, ItemInfo, ItemKind, SeriesRef, WorkDetail, WorkPage,
-    WorkSummary,
+    CollectionRef, ContributorInfo, ContributorRole, ItemInfo, ItemKind, SeriesRef,
+    ValidateFilterRequest, ValidateFilterResponse, WorkDetail, WorkPage, WorkSummary,
 };
 
 /// Liveness check, used by Docker/TrueNAS.
@@ -102,6 +116,19 @@ pub struct ServerInfo {
     /// True while there are no users: clients should offer the first-run setup
     /// (`POST /api/v1/setup`) instead of the login form.
     pub setup_required: bool,
+    /// What this server can do beyond the basics.
+    pub features: Features,
+    /// The age ratings an admin can limit a user to (`PATCH /api/v1/users/{id}`), most
+    /// permissive first. Ratings with the same rank are equivalent.
+    pub age_ratings: Vec<String>,
+}
+
+/// Optional features, switched on by the server's configuration.
+#[derive(Serialize, ToSchema)]
+pub struct Features {
+    /// Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set
+    /// the SMTP environment variables.
+    pub send_to_ereader: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -120,6 +147,13 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
         name: "moreader".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         setup_required: db::users::count(&state.db).await? == 0,
+        features: Features {
+            send_to_ereader: state.mail().is_some(),
+        },
+        age_ratings: db::access::AGE_SCALE
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect(),
     }))
 }
 
@@ -167,6 +201,7 @@ impl Modify for SecurityAddon {
         users::list,
         users::create,
         users::delete,
+        users::update,
         libraries::list,
         libraries::summary,
         libraries::create,
@@ -176,6 +211,28 @@ impl Modify for SecurityAddon {
         libraries::scan_status,
         works::list,
         works::get,
+        works::validate_filter,
+        hidden::list,
+        hidden::hide,
+        hidden::unhide,
+        collections::list,
+        collections::create,
+        collections::get,
+        collections::update,
+        collections::delete,
+        collections::works,
+        collections::add_works,
+        collections::remove_work,
+        collections::set_order,
+        collections::move_to,
+        bookmarks::list,
+        bookmarks::create,
+        bookmarks::update,
+        bookmarks::delete,
+        send::list,
+        send::create,
+        send::delete,
+        send::send,
         covers::get,
         matching::inbox,
         matching::match_work,
@@ -230,7 +287,13 @@ impl Modify for SecurityAddon {
         editing::CoverUpload, MergeRequest, SplitResponse,
         FileInfo, covers::CoverSize, AppPurpose, AppPasswordInfo, CreateAppPasswordRequest,
         CreatedAppPassword, KoreaderProgress,
-        PagesResponse, PageInfo, ReadingDirection, SeriesPage, SeriesSummary, SeriesDetail, SeriesWork
+        PagesResponse, PageInfo, ReadingDirection, SeriesPage, SeriesSummary, SeriesDetail, SeriesWork,
+        Features, CollectionRef, ValidateFilterRequest, ValidateFilterResponse, HideRequest,
+        HideResponse, CollectionKind, Visibility, CollectionInfo, CreateCollectionRequest,
+        UpdateCollectionRequest, WorkIds, AddedWorks, MoveRequest, BookmarkInfo,
+        CreateBookmarkRequest, UpdateBookmarkRequest, EreaderInfo, CreateEreaderRequest,
+        SendRequest, SendResponse, LibraryAccess, UpdateUserRequest, CollectionChange,
+        CollectionWorkChange, HiddenChange, AnnotationChange
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -241,6 +304,8 @@ impl Modify for SecurityAddon {
         (name = "items", description = "The files of a book and their content"),
         (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
         (name = "progress", description = "Reading and listening position, sync and the Continue row"),
+        (name = "collections", description = "Your folders: virtual folders, reading lists and smart folders (ADR 0014)"),
+        (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
         (name = "metadata", description = "Metadata matching, the Inbox and editing works (admin only)")
     )
 )]
@@ -266,7 +331,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/auth/app-passwords/{id}", delete(appauth::delete))
         .route("/api/v1/koreader/progress", get(koreader::list_progress))
         .route("/api/v1/users", get(users::list).post(users::create))
-        .route("/api/v1/users/{id}", delete(users::delete))
+        .route(
+            "/api/v1/users/{id}",
+            patch(users::update).delete(users::delete),
+        )
         .route(
             "/api/v1/libraries",
             get(libraries::list).post(libraries::create),
@@ -281,6 +349,43 @@ pub fn routes() -> Router<AppState> {
             get(libraries::scan_status).post(libraries::scan),
         )
         .route("/api/v1/works", get(works::list))
+        .route("/api/v1/filters/validate", post(works::validate_filter))
+        .route("/api/v1/me/hidden", get(hidden::list).post(hidden::hide))
+        .route("/api/v1/me/hidden/{work_id}", delete(hidden::unhide))
+        .route(
+            "/api/v1/collections",
+            get(collections::list).post(collections::create),
+        )
+        .route(
+            "/api/v1/collections/{id}",
+            get(collections::get)
+                .patch(collections::update)
+                .delete(collections::delete),
+        )
+        .route(
+            "/api/v1/collections/{id}/works",
+            get(collections::works).post(collections::add_works),
+        )
+        .route(
+            "/api/v1/collections/{id}/works/{work_id}",
+            delete(collections::remove_work),
+        )
+        .route(
+            "/api/v1/collections/{id}/order",
+            put(collections::set_order),
+        )
+        .route("/api/v1/collections/{id}/move", post(collections::move_to))
+        .route(
+            "/api/v1/items/{id}/bookmarks",
+            get(bookmarks::list).post(bookmarks::create),
+        )
+        .route(
+            "/api/v1/bookmarks/{id}",
+            patch(bookmarks::update).delete(bookmarks::delete),
+        )
+        .route("/api/v1/me/ereaders", get(send::list).post(send::create))
+        .route("/api/v1/me/ereaders/{id}", delete(send::delete))
+        .route("/api/v1/files/{id}/send", post(send::send))
         .route("/api/v1/items/{id}", get(item::get))
         .route("/api/v1/works/merge", post(editing::merge))
         .route(

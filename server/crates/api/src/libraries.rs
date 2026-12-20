@@ -301,12 +301,16 @@ pub(crate) async fn list(
 )]
 pub(crate) async fn summary(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
 ) -> Result<Json<Vec<LibrarySummary>>, ApiError> {
     let mut out = Vec::new();
+    // Only the libraries the user may use, with the works they may see in them (ADR 0014).
     for library in libraries::list(&state.db).await? {
+        if !user.access.can_use_library(library.id) {
+            continue;
+        }
         out.push(LibrarySummary {
-            work_count: libraries::work_count(&state.db, library.id).await?,
+            work_count: libraries::work_count_visible(&state.db, &user.access, library.id).await?,
             id: library.id,
             name: library.name,
             kind_hint: library.kind_hint.map(Into::into),

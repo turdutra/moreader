@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use sqlx::FromRow;
 
+use crate::access::Access;
 use crate::works::Contributor;
 use crate::{Db, ItemKind, Result};
 
@@ -114,12 +115,14 @@ pub async fn put(
 /// The rows of `user_id` that the server stored at or after `since` (unix seconds, inclusive: a
 /// row written in the same second as the client's last sync is sent again, and clients merge by
 /// `updated_at`), oldest change first.
-pub async fn changed_since(db: &Db, user_id: i64, since: i64) -> Result<Vec<Progress>> {
-    let rows = sqlx::query_as(
-        "SELECT * FROM progress WHERE user_id = ? AND changed_at >= ?
-         ORDER BY changed_at, item_id",
-    )
-    .bind(user_id)
+pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<Progress>> {
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.* FROM progress p JOIN items i ON i.id = p.item_id
+         WHERE p.user_id = ? AND p.changed_at >= ? AND {}
+         ORDER BY p.changed_at, p.item_id",
+        access.item_cond("i")
+    )))
+    .bind(access.user_id)
     .bind(since)
     .fetch_all(db.pool())
     .await?;
@@ -138,6 +141,8 @@ pub struct ContinueEntry {
     pub has_cover: bool,
     /// Everyone credited on the work, in credit order.
     pub authors: Vec<Contributor>,
+    /// The user hid the work.
+    pub hidden: bool,
 }
 
 #[derive(FromRow)]
@@ -151,23 +156,39 @@ struct ContinueRow {
     title: String,
     subtitle: Option<String>,
     has_cover: bool,
+    hidden: bool,
 }
 
 /// The items `user_id` has started and not finished (above 0% and below [`FINISHED_PERCENT`]),
 /// most recently read first. Items whose files are all missing are left out.
-pub async fn continue_list(db: &Db, user_id: i64, limit: i64) -> Result<Vec<ContinueEntry>> {
+pub async fn continue_list(
+    db: &Db,
+    access: &Access,
+    include_hidden: bool,
+    limit: i64,
+) -> Result<Vec<ContinueEntry>> {
     let mut tx = db.pool().begin().await?;
-    let rows: Vec<ContinueRow> = sqlx::query_as(
+    let hidden = if include_hidden {
+        "1".to_owned()
+    } else {
+        access.not_hidden_cond("w")
+    };
+    let rows: Vec<ContinueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.*, i.work_id, i.kind, i.duration_s AS item_duration_s, w.title, w.subtitle,
-                EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover
+                EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
+                NOT ({shown}) AS hidden
          FROM progress p
          JOIN items i ON i.id = p.item_id
          JOIN works w ON w.id = i.work_id
          WHERE p.user_id = ?1 AND p.percent > 0 AND p.percent < ?2 AND i.missing_since IS NULL
+           AND {item} AND {work} AND {hidden}
          ORDER BY p.updated_at DESC, p.item_id
          LIMIT ?3",
-    )
-    .bind(user_id)
+        item = access.item_cond("i"),
+        work = access.work_cond("w"),
+        shown = access.not_hidden_cond("w"),
+    )))
+    .bind(access.user_id)
     .bind(FINISHED_PERCENT)
     .bind(limit)
     .fetch_all(&mut *tx)
@@ -215,6 +236,7 @@ pub async fn continue_list(db: &Db, user_id: i64, limit: i64) -> Result<Vec<Cont
             title: row.title,
             subtitle: row.subtitle,
             has_cover: row.has_cover,
+            hidden: row.hidden,
         })
         .collect())
 }

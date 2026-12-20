@@ -42,6 +42,13 @@ impl ApiError {
         }
     }
 
+    /// Add a `Retry-After` header (seconds).
+    #[must_use]
+    pub fn with_retry_after(mut self, secs: u64) -> Self {
+        self.retry_after = Some(secs);
+        self
+    }
+
     pub fn status(&self) -> StatusCode {
         self.status
     }

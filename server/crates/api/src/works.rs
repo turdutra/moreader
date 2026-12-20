@@ -2,12 +2,13 @@
 
 use axum::Json;
 use axum::extract::State;
-use db::works::{self, Contributor, WorkFilter};
+use db::filter::{self, Filter};
+use db::works::{self, Contributor, Sort, WorkFilter};
 use db::{covers, items, reads};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::reviews::ReadStatus;
 use crate::session::AuthUser;
 use crate::state::AppState;
@@ -123,6 +124,18 @@ pub struct WorkSummary {
     pub my_rating_half_stars: Option<i64>,
     /// The status of your latest read of it, if you have one.
     pub my_read_status: Option<ReadStatus>,
+    /// You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. Always
+    /// sent (marked not required in the schema only so that clients written before ADR 0014 keep
+    /// compiling).
+    #[schema(required = false)]
+    pub hidden: bool,
+}
+
+/// A folder of yours, as a work lists the ones it is in.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CollectionRef {
+    pub id: i64,
+    pub name: String,
 }
 
 /// One page of the list of works.
@@ -184,6 +197,12 @@ pub struct WorkDetail {
     pub my_rating_half_stars: Option<i64>,
     /// The status of your latest read of it, if you have one.
     pub my_read_status: Option<ReadStatus>,
+    /// You hid it (ADR 0014). Always sent (not required in the schema, see `WorkSummary`).
+    #[schema(required = false)]
+    pub hidden: bool,
+    /// Your folders that contain it (`GET /api/v1/collections/{id}`), by name. Always sent.
+    #[schema(required = false)]
+    pub collections: Vec<CollectionRef>,
     /// The fields a person edited by hand (`title`, `subtitle`, `description`, `series`,
     /// `language`, `isbn`, `asin`, `published_year`, `authors`, `narrators`, `cover`). Matching
     /// metadata from the providers never changes them.
@@ -218,6 +237,41 @@ pub struct ListWorksQuery {
     library_id: Option<i64>,
     /// Only works that have an item in this format.
     kind: Option<ItemKind>,
+    /// A filter, as JSON text (URL-encoded): `{"all": [{"kind": "epub"}, {"author": "Le Guin"}]}`.
+    /// See `POST /api/v1/filters/validate` for the fields; a bad filter is a 400
+    /// (`invalid_filter`) that says where it is wrong.
+    filter: Option<String>,
+    /// `title` (default), `added` (newest first), `series`, `rating` (yours, best first) or
+    /// `last_read` (yours, latest first); a `-` in front reverses it (`-title`).
+    sort: Option<String>,
+    /// Also list the works you hid (marked `hidden`). Default false.
+    include_hidden: Option<bool>,
+}
+
+/// Parse the `filter` and `sort` parameters; a problem is a 400 that says what.
+pub(crate) async fn parse_expr(
+    state: &AppState,
+    access: &db::access::Access,
+    filter: Option<&str>,
+) -> Result<Option<Filter>, ApiError> {
+    let Some(text) = filter.filter(|f| !f.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = Filter::parse(text).map_err(invalid_filter)?;
+    filter::check_references(&state.db, access, &parsed)
+        .await
+        .map_err(invalid_filter)?;
+    Ok(Some(parsed))
+}
+
+pub(crate) fn invalid_filter(e: filter::FilterError) -> ApiError {
+    ApiError::bad_request("invalid_filter", e.to_string())
+}
+
+pub(crate) fn parse_sort(sort: Option<&str>) -> Result<Option<Sort>, ApiError> {
+    sort.filter(|s| !s.is_empty())
+        .map(|s| Sort::parse(s).map_err(|m| ApiError::bad_request("invalid_sort", m)))
+        .transpose()
 }
 
 /// The works, ordered by title.
@@ -259,12 +313,38 @@ pub(crate) async fn list(
         q: query.q,
         library_id: query.library_id,
         kind: query.kind.map(Into::into),
+        expr: parse_expr(&state, &user.access, query.filter.as_deref()).await?,
+        include_hidden: query.include_hidden.unwrap_or(false),
+        sort: parse_sort(query.sort.as_deref())?,
+        ..WorkFilter::default()
     };
-    let page = works::search(&state.db, &filter, limit, offset).await?;
-    let ids: Vec<i64> = page.works.iter().map(|s| s.work.id).collect();
-    let marks = reads::marks(&state.db, user.id, &ids).await?;
-    let items = page
-        .works
+    let page = works::search(&state.db, &user.access, &filter, limit, offset).await?;
+    let items = summaries(&state, &user, page.works).await?;
+    Ok(Json(WorkPage {
+        total: page.total,
+        limit,
+        offset,
+        items,
+    }))
+}
+
+/// The list items of the works of a page, with the viewer's rating and read status.
+pub(crate) async fn summaries(
+    state: &AppState,
+    user: &AuthUser,
+    list: Vec<works::WorkSummary>,
+) -> Result<Vec<WorkSummary>, ApiError> {
+    summaries_for(&state.db, user.id, list).await
+}
+
+pub(crate) async fn summaries_for(
+    db: &db::Db,
+    user_id: i64,
+    list: Vec<works::WorkSummary>,
+) -> Result<Vec<WorkSummary>, ApiError> {
+    let ids: Vec<i64> = list.iter().map(|s| s.work.id).collect();
+    let marks = reads::marks(db, user_id, &ids).await?;
+    Ok(list
         .into_iter()
         .map(|s| WorkSummary {
             my_rating_half_stars: marks.get(&s.work.id).and_then(|m| m.rating_half_stars),
@@ -290,14 +370,9 @@ pub(crate) async fn list(
             kinds: s.kinds.into_iter().map(Into::into).collect(),
             cover_url: cover_url(s.work.id, s.has_cover),
             missing: s.missing,
+            hidden: s.hidden,
         })
-        .collect();
-    Ok(Json(WorkPage {
-        total: page.total,
-        limit,
-        offset,
-        items,
-    }))
+        .collect())
 }
 
 /// One work with its authors and items.
@@ -316,18 +391,22 @@ pub(crate) async fn get(
     user: AuthUser,
     ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<WorkDetail>, ApiError> {
-    Ok(Json(load_detail(&state.db, id, user.id).await?))
+    Ok(Json(load_detail(&state.db, &user.access, id).await?))
 }
 
 /// The detail of one work as `user_id` sees it (also what the editing routes answer with).
 pub(crate) async fn load_detail(
     db: &db::Db,
+    access: &db::access::Access,
     id: i64,
-    user_id: i64,
 ) -> Result<WorkDetail, ApiError> {
+    let user_id = access.user_id;
+    if !access.can_access_work(db, id).await? {
+        return Err(crate::access::no_such_work());
+    }
     let found = works::get(db, id)
         .await?
-        .ok_or_else(|| ApiError::not_found("No such work."))?;
+        .ok_or_else(crate::access::no_such_work)?;
     let work = found.work;
     let locked_fields = work.locked();
     let reading_direction = work.direction().map(Into::into);
@@ -343,7 +422,7 @@ pub(crate) async fn load_detail(
         None => None,
     };
     let mut item_infos = Vec::new();
-    for item in items::for_work(db, id).await? {
+    for item in items::for_work_visible(db, access, id).await? {
         item_infos.push(ItemInfo {
             files_count: items::file_count(db, item.id).await?,
             id: item.id,
@@ -363,7 +442,15 @@ pub(crate) async fn load_detail(
         .await?
         .remove(&id)
         .unwrap_or_default();
+    let hidden: bool = sqlx_hidden(db, user_id, id).await?;
+    let collections = db::collections::of_work(db, user_id, id)
+        .await?
+        .into_iter()
+        .map(|(id, name)| CollectionRef { id, name })
+        .collect();
     Ok(WorkDetail {
+        hidden,
+        collections,
         my_rating_half_stars: mark.rating_half_stars,
         my_read_status: mark.read_status.map(Into::into),
         id: work.id,
@@ -389,4 +476,79 @@ pub(crate) async fn load_detail(
         created_at: work.created_at,
         updated_at: work.updated_at,
     })
+}
+
+async fn sqlx_hidden(db: &db::Db, user_id: i64, work_id: i64) -> Result<bool, ApiError> {
+    Ok(db::hidden::is_hidden(db, user_id, work_id).await?)
+}
+
+/// What `POST /api/v1/filters/validate` takes: a filter as a JSON value (not text).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ValidateFilterRequest {
+    /// The filter, e.g. `{"all": [{"kind": "epub"}, {"author": "Le Guin"}]}`.
+    #[schema(value_type = Object)]
+    pub filter: serde_json::Value,
+}
+
+/// The answer of `POST /api/v1/filters/validate`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ValidateFilterResponse {
+    /// Is the filter good (and its references, such as folders, usable)?
+    pub valid: bool,
+    /// Where the first problem is, e.g. `all[2].kind` (empty for the top level or when valid).
+    pub path: Option<String>,
+    /// What is wrong, for a person. Null when valid.
+    pub message: Option<String>,
+    /// How many works match it right now, for you (only when valid).
+    pub matches: Option<i64>,
+}
+
+/// Check a filter without saving it, and count what it matches for you.
+///
+/// Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,
+/// `series` (a name or an id), `genre`, `tag`, `language`, `age_rating` (`"Teen"`,
+/// `{"max": "Teen"}` or `"unrated"`), `read_status` (`unread want reading finished abandoned`),
+/// `rating` (`{"min": 1..10, "max": 1..10}` in half stars, or `"none"`), `finished_on` and
+/// `added_at` (`{"from": "2026-01-01", "to": "2026-12-31"}`), `has_progress`, `in_collection`
+/// (a folder id) and `text`. Combine them with `{"all": [...]}` and `{"any": [...]}`. A bad
+/// filter is answered with `valid: false`, not an HTTP error.
+#[utoipa::path(
+    post, path = "/api/v1/filters/validate", operation_id = "validate_filter", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    request_body = ValidateFilterRequest,
+    responses(
+        (status = 200, body = ValidateFilterResponse),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn validate_filter(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(req): ApiJson<ValidateFilterRequest>,
+) -> Result<Json<ValidateFilterResponse>, ApiError> {
+    let bad = |e: filter::FilterError| ValidateFilterResponse {
+        valid: false,
+        path: Some(e.path),
+        message: Some(e.message),
+        matches: None,
+    };
+    let parsed = match Filter::from_value(&req.filter) {
+        Ok(f) => f,
+        Err(e) => return Ok(Json(bad(e))),
+    };
+    if let Err(e) = filter::check_references(&state.db, &user.access, &parsed).await {
+        return Ok(Json(bad(e)));
+    }
+    let probe = WorkFilter {
+        expr: Some(parsed),
+        include_hidden: true,
+        ..WorkFilter::default()
+    };
+    let page = works::search(&state.db, &user.access, &probe, 1, 0).await?;
+    Ok(Json(ValidateFilterResponse {
+        valid: true,
+        path: None,
+        message: None,
+        matches: Some(page.total),
+    }))
 }

@@ -240,30 +240,36 @@ pub(crate) async fn put_progress(
     };
     kosync::put_progress(&state.db, &stored).await?;
     // The KOReader position is stored; mirroring it to the web reader must not fail the push.
-    if let Err(e) = mirror_to_web(&state, &stored).await {
+    if let Err(e) = mirror_to_web(&state, &user.access, &stored).await {
         tracing::warn!(error = ?e, "cannot copy a KOReader position to the web progress");
     }
     Ok(Json(json!({ "document": body.document, "timestamp": now })))
 }
 
 /// The item a KOReader document hash belongs to. Hashes of files that were never looked at are
-/// computed on a miss, so the first push for a new book already links.
+/// computed on a miss, so the first push for a new book already links. A hash that belongs to
+/// an item the user may not see (ADR 0014) is treated as unknown.
 async fn document_item(
     state: &AppState,
+    access: &db::access::Access,
     document: &str,
 ) -> Result<Option<kosync::DocumentItem>, ApiError> {
-    if let Some(found) = kosync::item_for_document(&state.db, document).await? {
+    if let Some(found) = kosync::item_for_document(&state.db, access, document).await? {
         return Ok(Some(found));
     }
     if hash_pending_files(state, HASH_BATCH).await? == 0 {
         return Ok(None);
     }
-    Ok(kosync::item_for_document(&state.db, document).await?)
+    Ok(kosync::item_for_document(&state.db, access, document).await?)
 }
 
 /// Write a pushed KOReader position to the user's web `progress` row of the same item.
-async fn mirror_to_web(state: &AppState, p: &kosync::Progress) -> Result<(), ApiError> {
-    let Some(target) = document_item(state, &p.document).await? else {
+async fn mirror_to_web(
+    state: &AppState,
+    access: &db::access::Access,
+    p: &kosync::Progress,
+) -> Result<(), ApiError> {
+    let Some(target) = document_item(state, access, &p.document).await? else {
         return Ok(());
     };
     let percent = (p.percentage * 100.0).clamp(0.0, 100.0);
@@ -318,11 +324,12 @@ async fn mirror_to_web(state: &AppState, p: &kosync::Progress) -> Result<(), Api
 /// stored KOReader push, or 0) and KOReader can use it: a PDF page. See the module docs.
 async fn web_position_for_koreader(
     state: &AppState,
-    user_id: i64,
+    access: &db::access::Access,
     document: &str,
     than: i64,
 ) -> Result<Option<Value>, ApiError> {
-    let Some(target) = document_item(state, document).await? else {
+    let user_id = access.user_id;
+    let Some(target) = document_item(state, access, document).await? else {
         return Ok(None);
     };
     if target.kind != ItemKind::Pdf {
@@ -361,7 +368,7 @@ pub(crate) async fn get_progress(
     let user = sync_user(&state, &ip, &headers).await?;
     let stored = kosync::get_progress(&state.db, user.id, &document).await?;
     let than = stored.as_ref().map_or(0, |p| p.updated_at);
-    if let Some(web) = web_position_for_koreader(&state, user.id, &document, than).await? {
+    if let Some(web) = web_position_for_koreader(&state, &user.access, &document, than).await? {
         return Ok(Json(web));
     }
     let Some(p) = stored else {
@@ -414,7 +421,7 @@ pub(crate) async fn list_progress(
     user: AuthUser,
 ) -> Result<Json<Vec<KoreaderProgress>>, ApiError> {
     hash_pending_files(&state, HASH_BATCH).await?;
-    let rows = kosync::list_progress(&state.db, user.id).await?;
+    let rows = kosync::list_progress(&state.db, &user.access).await?;
     Ok(Json(
         rows.into_iter()
             .map(|m| KoreaderProgress {

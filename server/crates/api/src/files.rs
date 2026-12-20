@@ -100,12 +100,10 @@ pub(crate) fn disposition_for(content_type: &str, download: bool, name: &str) ->
 )]
 pub(crate) async fn list(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(item_id): ApiPath<i64>,
 ) -> Result<axum::Json<Vec<FileInfo>>, ApiError> {
-    if items::get(&state.db, item_id).await?.is_none() {
-        return Err(ApiError::not_found("No such item."));
-    }
+    crate::access::require_item(&state, &user.access, item_id).await?;
     let files = items::files(&state.db, item_id).await?;
     Ok(axum::Json(
         files
@@ -153,23 +151,25 @@ pub struct ContentQuery {
 )]
 pub(crate) async fn content(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(file_id): ApiPath<i64>,
     ApiQuery(query): ApiQuery<ContentQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let download = matches!(query.download.as_deref(), Some("1" | "true"));
-    serve_item_file(&state, file_id, download, &headers).await
+    serve_item_file(&state, &user.access, file_id, download, &headers).await
 }
 
 /// Stream a file of the library (`Range`, `ETag`, ...). Shared by the REST route and the OPDS
 /// download route, which differ only in how the caller signs in.
 pub(crate) async fn serve_item_file(
     state: &AppState,
+    access: &db::access::Access,
     file_id: i64,
     download: bool,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
+    crate::access::require_file(state, access, file_id).await?;
     let file = items::get_file(&state.db, file_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such file."))?;

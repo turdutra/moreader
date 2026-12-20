@@ -299,7 +299,7 @@ async fn the_indexes_of_items_are_recreated() {
     .unwrap();
     assert_eq!(
         names.into_iter().map(|n| n.0).collect::<Vec<_>>(),
-        ["items_root_path", "items_work_id"]
+        ["items_root_path", "items_work_id", "items_work_library"]
     );
     // Opening again changes nothing.
     db.close().await;

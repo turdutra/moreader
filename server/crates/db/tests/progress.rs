@@ -167,13 +167,13 @@ async fn users_do_not_see_each_others_progress() {
     );
     assert_eq!(progress::get(&f.db, f.bob, f.epub).await.unwrap(), None);
     assert!(
-        progress::changed_since(&f.db, f.bob, 0)
+        progress::changed_since(&f.db, &db::access::Access::unrestricted(f.bob), 0)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
-        progress::continue_list(&f.db, f.bob, 10)
+        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.bob), false, 10)
             .await
             .unwrap()
             .is_empty()
@@ -211,21 +211,27 @@ async fn changed_since_filters_on_the_server_time_and_is_inclusive() {
             .unwrap(),
     );
 
-    let all = progress::changed_since(&f.db, f.alice, 0).await.unwrap();
+    let all = progress::changed_since(&f.db, &db::access::Access::unrestricted(f.alice), 0)
+        .await
+        .unwrap();
     assert_eq!(
         all.iter().map(|p| p.item_id).collect::<Vec<_>>(),
         [f.epub, f.audio]
     );
-    let later = progress::changed_since(&f.db, f.alice, 1001).await.unwrap();
+    let later = progress::changed_since(&f.db, &db::access::Access::unrestricted(f.alice), 1001)
+        .await
+        .unwrap();
     assert_eq!(
         later.iter().map(|p| p.item_id).collect::<Vec<_>>(),
         [f.audio]
     );
     assert_eq!(later[0].position_s, Some(360.0));
-    let edge = progress::changed_since(&f.db, f.alice, 2000).await.unwrap();
+    let edge = progress::changed_since(&f.db, &db::access::Access::unrestricted(f.alice), 2000)
+        .await
+        .unwrap();
     assert_eq!(edge.len(), 1, "a row stored exactly at `since` is included");
     assert!(
-        progress::changed_since(&f.db, f.alice, 2001)
+        progress::changed_since(&f.db, &db::access::Access::unrestricted(f.alice), 2001)
             .await
             .unwrap()
             .is_empty()
@@ -258,7 +264,7 @@ async fn the_database_rejects_bad_values() {
 async fn continue_lists_started_unfinished_items_most_recent_first() {
     let f = fixture().await;
     assert!(
-        progress::continue_list(&f.db, f.alice, 10)
+        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
             .await
             .unwrap()
             .is_empty()
@@ -277,7 +283,10 @@ async fn continue_lists_started_unfinished_items_most_recent_first() {
             .unwrap(),
     );
 
-    let list = progress::continue_list(&f.db, f.alice, 10).await.unwrap();
+    let list =
+        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
+            .await
+            .unwrap();
     assert_eq!(
         list.iter().map(|e| e.progress.item_id).collect::<Vec<_>>(),
         [f.epub, f.audio]
@@ -291,7 +300,7 @@ async fn continue_lists_started_unfinished_items_most_recent_first() {
     assert_eq!(list[1].item_duration_s, Some(7200.0));
 
     assert_eq!(
-        progress::continue_list(&f.db, f.alice, 1)
+        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 1)
             .await
             .unwrap()
             .len(),
@@ -310,7 +319,7 @@ async fn continue_lists_started_unfinished_items_most_recent_first() {
             .unwrap(),
     );
     assert!(
-        progress::continue_list(&f.db, f.alice, 10)
+        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
             .await
             .unwrap()
             .is_empty()
@@ -327,7 +336,7 @@ async fn continue_skips_items_that_are_missing() {
     );
     items::mark_item_missing(&f.db, f.epub, 999).await.unwrap();
     assert!(
-        progress::continue_list(&f.db, f.alice, 10)
+        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
             .await
             .unwrap()
             .is_empty()

@@ -28,6 +28,18 @@ services:
       # Set to "1" if a reverse proxy (e.g. `tailscale serve`) is in front of the container, so the
       # login rate limit sees real client addresses.
       # MOREADER_TRUST_PROXY: "1"
+      # Send to e-reader (email a book to a Kindle, Kobo, PocketBook, ...): needs a mail server.
+      # Off unless MOREADER_SMTP_HOST is set. FROM is the sender address (for a Kindle add it to
+      # Amazon's "approved personal document e-mail list"). Port 587 uses STARTTLS, 465 plain TLS
+      # (or set MOREADER_SMTP_SECURITY to starttls, tls or none). Keep the password in a secret
+      # or an env file, not in this file.
+      # MOREADER_SMTP_HOST: smtp.example.org
+      # MOREADER_SMTP_PORT: "587"
+      # MOREADER_SMTP_USER: books@example.org
+      # MOREADER_SMTP_PASSWORD: change-me
+      # MOREADER_SMTP_FROM: "moreader <books@example.org>"
+      # The biggest file that may be mailed, in megabytes (default 50). Each user may send 20 an hour.
+      # MOREADER_SEND_MAX_MB: "50"
     volumes:
       - /mnt/POOL_main/media/books:/books:ro
       - /mnt/POOL_main/media/audiobooks:/audiobooks:ro

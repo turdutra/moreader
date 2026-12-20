@@ -10,6 +10,7 @@ use matcher::job::MatchTrigger;
 use tokio::sync::Semaphore;
 
 use crate::limiter::{LimiterConfig, LoginLimiter};
+use crate::mail::Mail;
 use crate::password::HashPool;
 use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
 
@@ -67,6 +68,8 @@ pub struct AppState {
     /// Metadata matching (providers). `None`: the routes that need it answer 503.
     matcher: Option<Arc<Matcher>>,
     match_trigger: MatchTrigger,
+    /// Send to e-reader (ADR 0014). `None`: SMTP is not set up, the route answers 404.
+    mail: Option<Arc<Mail>>,
 }
 
 /// How many cover thumbnails may be generated at the same time.
@@ -94,7 +97,19 @@ impl AppState {
             page_cache: Arc::new(crate::pages::PageCache::new()),
             matcher: None,
             match_trigger: MatchTrigger::new(),
+            mail: None,
         }
+    }
+
+    /// Turn on "send to e-reader" with this mail setup (ADR 0014).
+    #[must_use]
+    pub fn with_mail(mut self, mail: Mail) -> Self {
+        self.mail = Some(Arc::new(mail));
+        self
+    }
+
+    pub(crate) fn mail(&self) -> Option<&Mail> {
+        self.mail.as_deref()
     }
 
     /// The writable state folder (holds the database and `covers/`). Defaults to `/config`.

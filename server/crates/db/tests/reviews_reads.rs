@@ -258,14 +258,14 @@ async fn reviews_and_reads_go_when_the_work_or_the_user_goes() {
     for u in [alice, bob] {
         assert_eq!(reviews::get(&db, u, w).await.unwrap(), None);
         assert!(
-            reads::changed_since(&db, u, 0)
+            reads::changed_since(&db, &db::access::Access::unrestricted(u), 0)
                 .await
                 .unwrap()
                 .iter()
                 .all(|r| r.work_id != w)
         );
         assert!(
-            reviews::changed_since(&db, u, 0)
+            reviews::changed_since(&db, &db::access::Access::unrestricted(u), 0)
                 .await
                 .unwrap()
                 .iter()
@@ -280,13 +280,13 @@ async fn reviews_and_reads_go_when_the_work_or_the_user_goes() {
         .await
         .unwrap();
     assert!(
-        reviews::changed_since(&db, alice, 0)
+        reviews::changed_since(&db, &db::access::Access::unrestricted(alice), 0)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
-        reads::changed_since(&db, alice, 0)
+        reads::changed_since(&db, &db::access::Access::unrestricted(alice), 0)
             .await
             .unwrap()
             .is_empty()
@@ -602,9 +602,15 @@ async fn reads_of_a_work_and_the_history_list() {
         .collect();
     assert_eq!(dates, ["2024-01-01", "2022-12-31"], "newest first");
 
-    let page = reads::list(&db, alice, &ReadFilter::default(), 10, 0)
-        .await
-        .unwrap();
+    let page = reads::list(
+        &db,
+        &db::access::Access::unrestricted(alice),
+        &ReadFilter::default(),
+        10,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(page.total, 5, "bob's read is not mine");
     let order: Vec<_> = page
         .reads
@@ -629,42 +635,78 @@ async fn reads_of_a_work_and_the_history_list() {
         ..Default::default()
     };
     assert_eq!(
-        reads::list(&db, alice, &y(2024), 10, 0)
-            .await
-            .unwrap()
-            .total,
+        reads::list(
+            &db,
+            &db::access::Access::unrestricted(alice),
+            &y(2024),
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .total,
         3
     );
     assert_eq!(
-        reads::list(&db, alice, &y(2023), 10, 0)
-            .await
-            .unwrap()
-            .total,
+        reads::list(
+            &db,
+            &db::access::Access::unrestricted(alice),
+            &y(2023),
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .total,
         1
     );
     assert_eq!(
-        reads::list(&db, alice, &y(2022), 10, 0)
-            .await
-            .unwrap()
-            .total,
+        reads::list(
+            &db,
+            &db::access::Access::unrestricted(alice),
+            &y(2022),
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .total,
         1
     );
     assert_eq!(
-        reads::list(&db, alice, &y(2021), 10, 0)
-            .await
-            .unwrap()
-            .total,
+        reads::list(
+            &db,
+            &db::access::Access::unrestricted(alice),
+            &y(2021),
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .total,
         0
     );
     let f = ReadFilter {
         status: Some(ReadStatus::Finished),
         year: Some(2024),
     };
-    assert_eq!(reads::list(&db, alice, &f, 10, 0).await.unwrap().total, 2);
+    assert_eq!(
+        reads::list(&db, &db::access::Access::unrestricted(alice), &f, 10, 0)
+            .await
+            .unwrap()
+            .total,
+        2
+    );
     // Paging keeps the total.
-    let page = reads::list(&db, alice, &ReadFilter::default(), 2, 3)
-        .await
-        .unwrap();
+    let page = reads::list(
+        &db,
+        &db::access::Access::unrestricted(alice),
+        &ReadFilter::default(),
+        2,
+        3,
+    )
+    .await
+    .unwrap();
     assert_eq!((page.total, page.reads.len()), (5, 2));
     assert_eq!(page.reads[0].title, "Gamma");
 }
@@ -742,7 +784,8 @@ async fn the_changes_feed_has_everything_since_a_time_with_tombstones() {
         .await
         .unwrap();
 
-    let reviews_since = |t| reviews::changed_since(&db, alice, t);
+    let alice_access = db::access::Access::unrestricted(alice);
+    let reviews_since = |t| reviews::changed_since(&db, &alice_access, t);
     assert_eq!(reviews_since(0).await.unwrap().len(), 2);
     assert_eq!(
         reviews_since(200).await.unwrap().len(),
@@ -750,7 +793,7 @@ async fn the_changes_feed_has_everything_since_a_time_with_tombstones() {
         "since is inclusive"
     );
     assert_eq!(reviews_since(201).await.unwrap().len(), 0);
-    let ids: Vec<_> = reads::changed_since(&db, alice, 0)
+    let ids: Vec<_> = reads::changed_since(&db, &db::access::Access::unrestricted(alice), 0)
         .await
         .unwrap()
         .iter()
@@ -772,7 +815,9 @@ async fn the_changes_feed_has_everything_since_a_time_with_tombstones() {
         (None, ""),
         "the text is gone"
     );
-    let rd = reads::changed_since(&db, alice, 400).await.unwrap();
+    let rd = reads::changed_since(&db, &db::access::Access::unrestricted(alice), 400)
+        .await
+        .unwrap();
     assert_eq!(rd.len(), 1);
     assert_eq!((rd[0].id, rd[0].deleted_at), (r1.id, Some(410)));
     // A deleted review written again comes back live.
@@ -873,7 +918,9 @@ async fn moving_reviews_and_reads_to_another_work_resolves_conflicts() {
         assert_eq!(reads::for_work(&db, u, from).await.unwrap().len(), 0);
     }
     // The moved rows show up in the feed.
-    let changed = reviews::changed_since(&db, alice, 1000).await.unwrap();
+    let changed = reviews::changed_since(&db, &db::access::Access::unrestricted(alice), 1000)
+        .await
+        .unwrap();
     assert_eq!((changed.len(), changed[0].work_id), (1, to));
 
     assert_eq!(statuses(&db, alice, to).await, ["reading"]);

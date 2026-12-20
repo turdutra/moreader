@@ -64,18 +64,19 @@ pub struct MappedProgress {
 
 /// All KOReader positions of a user, most recent first, each with the file that has the same
 /// KOReader hash (the first one if several files are identical).
-pub async fn list_progress(db: &Db, user_id: i64) -> Result<Vec<MappedProgress>> {
-    let rows = sqlx::query_as(
+pub async fn list_progress(db: &Db, access: &crate::access::Access) -> Result<Vec<MappedProgress>> {
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT k.*, f.id AS file_id, f.item_id AS item_id, i.work_id AS work_id
          FROM kosync_progress k
          LEFT JOIN item_files f ON f.id = (SELECT MIN(f2.id) FROM item_files f2
                                            WHERE f2.koreader_md5 = k.document
                                              AND f2.missing_since IS NULL)
          LEFT JOIN items i ON i.id = f.item_id
-         WHERE k.user_id = ?
+         WHERE k.user_id = ? AND (i.id IS NULL OR {})
          ORDER BY k.updated_at DESC, k.document",
-    )
-    .bind(user_id)
+        access.item_cond("i")
+    )))
+    .bind(access.user_id)
     .fetch_all(db.pool())
     .await?;
     Ok(rows)
@@ -135,13 +136,21 @@ pub struct DocumentItem {
 
 /// The present file (and its item) whose KOReader hash is `document`; the first one if several
 /// files are identical. `None` if no file has this hash (or its hash is not computed yet).
-pub async fn item_for_document(db: &Db, document: &str) -> Result<Option<DocumentItem>> {
-    let row = sqlx::query_as(
+///
+/// Only a file the viewer may see counts: a document that belongs to a forbidden item is treated
+/// as unknown.
+pub async fn item_for_document(
+    db: &Db,
+    access: &crate::access::Access,
+    document: &str,
+) -> Result<Option<DocumentItem>> {
+    let row = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT f.id AS file_id, f.item_id AS item_id, i.kind AS kind
          FROM item_files f JOIN items i ON i.id = f.item_id
-         WHERE f.koreader_md5 = ? AND f.missing_since IS NULL AND i.missing_since IS NULL
+         WHERE f.koreader_md5 = ? AND f.missing_since IS NULL AND i.missing_since IS NULL AND {}
          ORDER BY f.id LIMIT 1",
-    )
+        access.item_cond("i")
+    )))
     .bind(document)
     .fetch_optional(db.pool())
     .await?;

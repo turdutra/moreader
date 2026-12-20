@@ -110,9 +110,15 @@ async fn works_are_listed_in_reading_order_with_specials_last() {
     let (v1, _) = f.comic("OP v01", Some("One Piece"), Some(1.0), None).await;
     let (other, _) = f.comic("Berserk 1", Some("Berserk"), Some(1.0), None).await;
 
-    let list = series::list(&f.db, f.user, &SeriesFilter::default(), 50, 0)
-        .await
-        .unwrap();
+    let list = series::list(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        &SeriesFilter::default(),
+        50,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(list.total, 2);
     let names: Vec<_> = list
         .rows
@@ -123,18 +129,21 @@ async fn works_are_listed_in_reading_order_with_specials_last() {
     assert_eq!(list.rows[0].cover_work_id, None, "no cover yet");
     let op = list.rows[1].id;
 
-    let order: Vec<i64> = series::works(&f.db, f.user, op)
-        .await
-        .unwrap()
-        .iter()
-        .map(|w| w.work.id)
-        .collect();
+    let order: Vec<i64> =
+        series::works(&f.db, &db::access::Access::unrestricted(f.user), op, false)
+            .await
+            .unwrap()
+            .iter()
+            .map(|w| w.work.id)
+            .collect();
     // A whole volume before its own chapters (chapter NULL sorts last), loose chapters after
     // the volumes, specials at the end.
     assert_eq!(order, [v1c2, v1c10, v1, v2, loose, special]);
     assert!(!order.contains(&other));
 
-    let w = &series::works(&f.db, f.user, op).await.unwrap()[0];
+    let w = &series::works(&f.db, &db::access::Access::unrestricted(f.user), op, false)
+        .await
+        .unwrap()[0];
     assert_eq!(w.kinds, [ItemKind::Comic]);
     assert!(!w.missing && !w.has_cover);
     assert!(w.item_id.is_some());
@@ -193,20 +202,40 @@ async fn covers_progress_and_finished_counts_are_per_user() {
     .await
     .unwrap();
 
-    let mine = series::list(&f.db, f.user, &SeriesFilter::default(), 50, 0)
-        .await
-        .unwrap();
+    let mine = series::list(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        &SeriesFilter::default(),
+        50,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         mine.rows[0].cover_work_id,
         Some(w2),
         "the first work that has a cover"
     );
     assert_eq!(mine.rows[0].finished_count, 0);
-    let works = series::works(&f.db, f.user, mine.rows[0].id).await.unwrap();
+    let works = series::works(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        mine.rows[0].id,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(works[0].progress_percent, Some(40.0));
     assert_eq!(works[1].progress_percent, None);
     assert!(works[1].has_cover);
-    let theirs = series::works(&f.db, bob, mine.rows[0].id).await.unwrap();
+    let theirs = series::works(
+        &f.db,
+        &db::access::Access::unrestricted(bob),
+        mine.rows[0].id,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         theirs[0].progress_percent, None,
         "someone else's progress is not mine"
@@ -226,14 +255,32 @@ async fn covers_progress_and_finished_counts_are_per_user() {
     )
     .await
     .unwrap();
-    let mine = series::get(&f.db, f.user, mine.rows[0].id)
-        .await
-        .unwrap()
-        .unwrap();
+    let mine = series::get(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        mine.rows[0].id,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(mine.finished_count, 1);
-    let bobs = series::get(&f.db, bob, mine.id).await.unwrap().unwrap();
+    let bobs = series::get(
+        &f.db,
+        &db::access::Access::unrestricted(bob),
+        mine.id,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(bobs.finished_count, 0);
-    assert!(series::get(&f.db, f.user, 999).await.unwrap().is_none());
+    assert!(
+        series::get(&f.db, &db::access::Access::unrestricted(f.user), 999, false)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -254,9 +301,15 @@ async fn the_list_filters_by_name_and_library_and_pages() {
     let names = |page: &db::series::SeriesPage| {
         page.rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>()
     };
-    let all = series::list(&f.db, f.user, &SeriesFilter::default(), 50, 0)
-        .await
-        .unwrap();
+    let all = series::list(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        &SeriesFilter::default(),
+        50,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         names(&all),
         ["Alpha Saga", "Beta Saga", "Gamma"],
@@ -267,50 +320,101 @@ async fn the_list_filters_by_name_and_library_and_pages() {
     let saga = SeriesFilter {
         q: Some("SAGA".into()),
         library_id: None,
+        include_hidden: false,
     };
     assert_eq!(
-        names(&series::list(&f.db, f.user, &saga, 50, 0).await.unwrap()),
+        names(
+            &series::list(
+                &f.db,
+                &db::access::Access::unrestricted(f.user),
+                &saga,
+                50,
+                0
+            )
+            .await
+            .unwrap()
+        ),
         ["Alpha Saga", "Beta Saga"]
     );
     let a_saga = SeriesFilter {
         q: Some("alpha saga".into()),
         library_id: None,
+        include_hidden: false,
     };
     assert_eq!(
-        names(&series::list(&f.db, f.user, &a_saga, 50, 0).await.unwrap()),
+        names(
+            &series::list(
+                &f.db,
+                &db::access::Access::unrestricted(f.user),
+                &a_saga,
+                50,
+                0
+            )
+            .await
+            .unwrap()
+        ),
         ["Alpha Saga"]
     );
     let wild = SeriesFilter {
         q: Some("%".into()),
         library_id: None,
+        include_hidden: false,
     };
     assert!(
-        series::list(&f.db, f.user, &wild, 50, 0)
-            .await
-            .unwrap()
-            .rows
-            .is_empty()
+        series::list(
+            &f.db,
+            &db::access::Access::unrestricted(f.user),
+            &wild,
+            50,
+            0
+        )
+        .await
+        .unwrap()
+        .rows
+        .is_empty()
     );
     let lib = SeriesFilter {
         q: None,
         library_id: Some(other_lib),
+        include_hidden: false,
     };
-    let in_other = series::list(&f.db, f.user, &lib, 50, 0).await.unwrap();
+    let in_other = series::list(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        &lib,
+        50,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(names(&in_other), ["Gamma"]);
     assert_eq!(
         in_other.rows[0].work_count, 2,
         "the count is of the series, not of the library"
     );
 
-    let page = series::list(&f.db, f.user, &SeriesFilter::default(), 1, 1)
-        .await
-        .unwrap();
+    let page = series::list(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        &SeriesFilter::default(),
+        1,
+        1,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         (names(&page), page.total),
         (vec!["Beta Saga".to_owned()], 3)
     );
 
-    let authors = series::authors(&f.db, all.rows[2].id, 10).await.unwrap();
+    let authors = series::authors(
+        &f.db,
+        &db::access::Access::unrestricted(f.user),
+        all.rows[2].id,
+        10,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         authors.len(),
         1,

@@ -158,12 +158,18 @@ pub async fn list_public(db: &Db, work_id: i64, except_user_id: i64) -> Result<V
 
 /// Every review of the user that changed at or after `since` (unix seconds), tombstones included
 /// (`deleted_at` set), oldest change first. For the sync feed.
-pub async fn changed_since(db: &Db, user_id: i64, since: i64) -> Result<Vec<Review>> {
-    let reviews = sqlx::query_as(
-        "SELECT * FROM reviews WHERE user_id = ? AND updated_at >= ?
-         ORDER BY updated_at, work_id",
-    )
-    .bind(user_id)
+pub async fn changed_since(
+    db: &Db,
+    access: &crate::access::Access,
+    since: i64,
+) -> Result<Vec<Review>> {
+    let reviews = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT r.* FROM reviews r JOIN works w ON w.id = r.work_id
+         WHERE r.user_id = ? AND r.updated_at >= ? AND {}
+         ORDER BY r.updated_at, r.work_id",
+        access.work_cond("w")
+    )))
+    .bind(access.user_id)
     .bind(since)
     .fetch_all(db.pool())
     .await?;

@@ -37,6 +37,9 @@ pub struct AuthUser {
     pub role: UserRole,
     /// The session (`devices` row) this request came in on.
     pub device_id: i64,
+    /// What this user may see (ADR 0014), loaded for this request: an admin's change of the
+    /// libraries or the age limit applies from the next request on.
+    pub access: db::access::Access,
 }
 
 impl AuthUser {
@@ -145,11 +148,13 @@ where
             devices::touch(db, device.id, now).await?;
         }
 
+        let access = db::access::for_user(db, &user).await?;
         let user = AuthUser {
             id: user.id,
             username: user.username,
             role: user.role,
             device_id: device.id,
+            access,
         };
         parts.extensions.insert(user.clone());
         Ok(user)

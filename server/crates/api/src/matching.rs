@@ -340,7 +340,7 @@ pub(crate) async fn match_work(
     Ok(Json(MatchResponse {
         result,
         message,
-        work: load_detail(&state.db, id, admin.id).await?,
+        work: load_detail(&state.db, &admin.access, id).await?,
     }))
 }
 
@@ -444,7 +444,7 @@ pub(crate) async fn apply(
         .apply(id, &req.provider, &req.external_id, unix_now())
         .await
         .map_err(matcher_error)?;
-    Ok(Json(load_detail(&state.db, id, admin.id).await?))
+    Ok(Json(load_detail(&state.db, &admin.access, id).await?))
 }
 
 /// Say that a work has no match: it leaves the Inbox and the background job leaves it alone

@@ -79,3 +79,80 @@ Migration `0008`.
   each operation is exercised by an access test (the same style as the existing route/schema test).
 - OPDS and KOReader honour hiding and access, so a restricted user's e-reader sees the same books.
 - The Android app gets folders, hiding and bookmarks in phase 7 (offline + sync).
+
+## Implementation notes (2026-12-20, server)
+The server side is built (migration `0008_organisation_and_access.sql`). What was decided while
+building it, and where it differs from the text above:
+
+### Access control
+- **One module**: `db::access`. `Access` is loaded for every request (`AuthUser.access`, and
+  `AppUser.access` for OPDS and KOReader), so a change by an admin applies from the user's next
+  request. It renders the SQL conditions `work_cond("w")`, `item_cond("i")` and `not_hidden_cond("w")`
+  (library ids are integers from the database and the rating names are constants, so nothing a user
+  typed reaches them), and answers `can_access_work/item/file/series/author` and
+  `visible_work_ids`. Handlers use `access::require_*` (404, "No such ..."), so an id the user may not
+  see looks like one that does not exist, down to the message. Where a route used to answer `no_cover`
+  for a missing work it still does, for an inaccessible one too.
+- **Completeness test**: `api/tests/access.rs` has `PROBES`, an entry for every operation of
+  `openapi.json` and every `/opds` and `/koreader` route (the protocol routes are read from the source
+  of `lib.rs`), and `every_route_has_an_access_probe` fails when a route has none. A `Direct` probe is run
+  as a restricted user against one allowed and two forbidden sets of resources (a work in a library
+  the user may not use; a work rated above the user's limit): the allowed set must succeed (so the
+  probe is not a typo) and both forbidden sets and a missing id must answer 404. A `Listing` probe
+  checks that the forbidden sets' titles, ids, authors and series are absent. Admin-only routes must
+  answer 403, and the few `Exempt` routes say why.
+- **Age scale**: `Early Childhood, Everyone = G, Kids to Adults, Everyone 10+ = PG, Teen, MA15+,
+  Mature 17+ = M, R18+, Adults Only 18+, X18+` (ranks 0 to 9; equal names are equivalent, a few
+  spellings such as `Everyone10+` are accepted). `Early Childhood` moved to the front: in the list
+  above it came after `Everyone`, which would hide it from a user limited to `Everyone`. A rating that
+  is not on the scale (`Unknown`, `Rating Pending`, free text) is "unrated". `GET /api/v1/info`
+  lists the names as `age_ratings`.
+- A work with items in several libraries is visible if one of its items is in the user's libraries;
+  its item list, files, kinds and counts then show only those items. Reads, reviews, history,
+  statistics, hours listened, the changes feed and the KOReader positions leave out what the user can no
+  longer see (nothing is deleted: it all returns if the admin lifts the limit). A user cannot remove
+  their own reads, hidden marks or folder entries for a work they cannot see (404).
+- OPDS has no folder feeds (folders are a web and Android feature for now).
+
+### Tables
+- `hidden_works` and `collection_works` also have `updated_at` and `deleted_at` (tombstones), so that
+  unhiding and removing a work from a folder reach an offline device through the changes feed.
+- `collections.depth` (1 to 8) is kept by the application when a folder moves (a trigger cannot run
+  a recursive query); triggers refuse a parent of another user and any cycle.
+- `users.max_age_rating` holds the canonical name; `allow_unrated` is on by default; the table
+  `user_libraries` is kept when a user is switched back to `all`.
+
+### API (additions and refinements of the contract)
+- `GET /api/v1/me/hidden` lists the hidden works (a `WorkPage`); `POST` takes `{work_ids}` (at most 500,
+  every one must be a work the user can see, otherwise 404 and nothing is hidden) and answers
+  `{hidden: n}`; `DELETE /me/hidden/{work_id}` is 204, or 404 if it was not hidden.
+- `WorkSummary.hidden`, `WorkDetail.hidden`, `ContinueEntry.hidden`, `SeriesWork.hidden`;
+  `include_hidden` on works, series (list and detail) and continue. A normal folder always lists its
+  works (marked `hidden`); a smart folder follows `include_hidden`.
+- `GET /collections`: yours first (tree order), then the shared ones of other users;
+  `parent_id=0` is the top level, `parent_id=N` the children of N, `shared=true` only other users'
+  shared folders, `shared=false` only yours. A folder that is not yours has `parent_id: null`. A change by
+  someone who can read but does not own the folder is `403 read_only`, an unreadable folder is 404.
+- `POST /collections/{id}/works` answers `{added: n}`; `PUT .../order` and `DELETE .../works/{w}` are
+  204; the listed works of an order come first, the others follow in their old order.
+  `CollectionInfo.work_count` counts the works the *viewer* can see and is null for a smart folder.
+- Filters: `invalid_filter` and `invalid_sort` (400) with the path of the problem; the sort names are
+  `title`, `added`, `series`, `rating`, `last_read` with `-` to reverse. `POST /filters/validate`
+  answers 200 with `{valid, path, message, matches}`. `in_collection` takes a normal folder the viewer
+  owns or that is shared (a smart folder cannot be used, so filters never recurse).
+- Bookmarks: `POST /items/{id}/bookmarks` takes `page` (1-based) or a comic `locator`, and an optional
+  `id` (a client UUID), `note`, `color`; it answers 201, or 200 with the existing bookmark when the page
+  (or the id) is already bookmarked. Only comics for now (`400 unsupported_item`).
+- `PATCH /users/{id}` also returns the new fields on `UserDetail` (`library_access`, `library_ids`,
+  `max_age_rating`, `allow_unrated`), as `GET /users` does.
+- `POST /files/{id}/send` answers `{sent_to}`; 404 `send_disabled` without SMTP, 400
+  `unsupported_format`, 413 `too_large`, 429 `rate_limited` (20 an hour per user), 502 `send_failed`.
+  `GET /info` has `features.send_to_ereader` and `age_ratings`. E-reader addresses are always
+  manageable, even without SMTP.
+- `GET /me/changes` has `collections`, `collection_works`, `hidden_works` and `annotations`, each row
+  with `deleted` for a tombstone.
+
+### Send to e-reader
+`lettre` 0.11 with `tokio1-rustls` and the `aws-lc-rs` provider (the one reqwest already brings in);
+no OpenSSL. The message is built in memory, so at most two are built at once. Tests use lettre's
+stub transport; no mail is ever sent by the tests.

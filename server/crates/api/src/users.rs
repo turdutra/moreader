@@ -1,9 +1,9 @@
-//! Admin-only user management: list, create, delete.
+//! Admin-only user management: list, create, delete, and what a user may see (ADR 0014).
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use db::users::{self, DeleteOutcome};
+use db::users::{self, DeleteOutcome, UpdateOutcome, UserPatch};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -21,17 +21,58 @@ pub struct UserDetail {
     pub role: Role,
     /// Unix seconds.
     pub created_at: i64,
+    /// `all`: every library. `some`: only `library_ids`. Admins always see everything.
+    pub library_access: LibraryAccess,
+    /// The libraries a `some` user may use (kept when switching back to `all`).
+    pub library_ids: Vec<i64>,
+    /// The highest age rating the user may see (`Everyone`, `Teen`, `Mature 17+`, ... see
+    /// `GET /api/v1/info`), or null for no limit.
+    pub max_age_rating: Option<String>,
+    /// Works with no (or an unknown) age rating stay visible while a limit is set.
+    pub allow_unrated: bool,
 }
 
-impl From<users::User> for UserDetail {
-    fn from(u: users::User) -> Self {
+/// Which libraries a user may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryAccess {
+    All,
+    Some,
+}
+
+impl UserDetail {
+    pub(crate) fn new(u: users::User, library_ids: Vec<i64>) -> Self {
         Self {
             id: u.id,
             username: u.username,
             role: u.role.into(),
             created_at: u.created_at,
+            library_access: if u.library_access == "some" {
+                LibraryAccess::Some
+            } else {
+                LibraryAccess::All
+            },
+            library_ids,
+            max_age_rating: u.max_age_rating,
+            allow_unrated: u.allow_unrated,
         }
     }
+}
+
+/// What `PATCH /api/v1/users/{id}` takes: every field is optional and absent ones stay.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateUserRequest {
+    pub role: Option<Role>,
+    /// `all` or `some`. Takes effect on the user's next request.
+    pub library_access: Option<LibraryAccess>,
+    /// Replaces the user's list of libraries (ids of existing libraries).
+    pub library_ids: Option<Vec<i64>>,
+    /// The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`
+    /// (`age_ratings`), case does not matter.
+    #[serde(default, deserialize_with = "crate::reviews::double_option")]
+    #[schema(value_type = Option<String>)]
+    pub max_age_rating: Option<Option<String>>,
+    pub allow_unrated: Option<bool>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -69,7 +110,15 @@ pub(crate) async fn list(
     _admin: AdminUser,
 ) -> Result<Json<Vec<UserDetail>>, ApiError> {
     let all = users::list(&state.db).await?;
-    Ok(Json(all.into_iter().map(UserDetail::from).collect()))
+    let mut libraries = db::access::all_user_library_ids(&state.db).await?;
+    Ok(Json(
+        all.into_iter()
+            .map(|u| {
+                let ids = libraries.remove(&u.id).unwrap_or_default();
+                UserDetail::new(u, ids)
+            })
+            .collect(),
+    ))
 }
 
 /// Create a user.
@@ -104,7 +153,7 @@ pub(crate) async fn create(
             ),
             other => other.into(),
         })?;
-    Ok((StatusCode::CREATED, Json(user.into())))
+    Ok((StatusCode::CREATED, Json(UserDetail::new(user, Vec::new()))))
 }
 
 /// Delete a user and sign out all their devices. You cannot delete yourself or the last admin.
@@ -137,6 +186,54 @@ pub(crate) async fn delete(
         DeleteOutcome::LastAdmin => Err(ApiError::conflict(
             "last_admin",
             "The last admin cannot be deleted.",
+        )),
+    }
+}
+
+/// Change a user's role and what they may see: libraries and age rating (ADR 0014). It applies
+/// from the user's next request. The last admin cannot be demoted.
+#[utoipa::path(
+    patch, path = "/api/v1/users/{id}", operation_id = "update_user", tag = "users",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "User id")),
+    request_body = UpdateUserRequest,
+    responses(
+        (status = 200, body = UserDetail),
+        (status = 400, description = "Unknown age rating, a library that does not exist or too many ids (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "No such user", body = ErrorBody),
+        (status = 409, description = "It would leave no admin (`last_admin`)", body = ErrorBody),
+    )
+)]
+pub(crate) async fn update(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(req): ApiJson<UpdateUserRequest>,
+) -> Result<Json<UserDetail>, ApiError> {
+    if req.library_ids.as_ref().is_some_and(|ids| ids.len() > 1000) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "At most 1000 libraries.",
+        ));
+    }
+    let patch = UserPatch {
+        role: req.role.map(Into::into),
+        limit_libraries: req.library_access.map(|a| a == LibraryAccess::Some),
+        library_ids: req.library_ids,
+        max_age_rating: req.max_age_rating,
+        allow_unrated: req.allow_unrated,
+    };
+    match users::update(&state.db, id, &patch).await? {
+        UpdateOutcome::Updated(user) => {
+            let ids = db::access::user_library_ids(&state.db, user.id).await?;
+            Ok(Json(UserDetail::new(*user, ids)))
+        }
+        UpdateOutcome::NotFound => Err(ApiError::not_found("No such user.")),
+        UpdateOutcome::LastAdmin => Err(ApiError::conflict(
+            "last_admin",
+            "The last admin cannot be demoted.",
         )),
     }
 }

@@ -171,7 +171,9 @@ async fn progress_is_kept_per_user_and_document_and_replaced() {
     assert_eq!(theirs.progress, "/body/9");
 
     // Unlinked positions list with no file, most recent first.
-    let all = kosync::list_progress(&db, alice).await.unwrap();
+    let all = kosync::list_progress(&db, &db::access::Access::unrestricted(alice))
+        .await
+        .unwrap();
     assert_eq!(
         all.iter()
             .map(|m| m.progress.document.as_str())
@@ -251,7 +253,9 @@ async fn koreader_hashes_are_filled_in_and_link_progress_to_files() {
         .await
         .unwrap();
     assert!(
-        kosync::list_progress(&db, alice).await.unwrap()[0]
+        kosync::list_progress(&db, &db::access::Access::unrestricted(alice))
+            .await
+            .unwrap()[0]
             .file_id
             .is_none()
     );
@@ -262,7 +266,9 @@ async fn koreader_hashes_are_filled_in_and_link_progress_to_files() {
         kosync::file_md5(&db, file).await.unwrap().as_deref(),
         Some("abc123")
     );
-    let linked = &kosync::list_progress(&db, alice).await.unwrap()[0];
+    let linked = &kosync::list_progress(&db, &db::access::Access::unrestricted(alice))
+        .await
+        .unwrap()[0];
     assert_eq!(
         (linked.file_id, linked.item_id, linked.work_id),
         (Some(file), Some(epub), Some(work))
@@ -271,7 +277,9 @@ async fn koreader_hashes_are_filled_in_and_link_progress_to_files() {
     // A file that is gone is not linked.
     items::mark_file_missing(&db, file, 5).await.unwrap();
     assert!(
-        kosync::list_progress(&db, alice).await.unwrap()[0]
+        kosync::list_progress(&db, &db::access::Access::unrestricted(alice))
+            .await
+            .unwrap()[0]
             .file_id
             .is_none()
     );

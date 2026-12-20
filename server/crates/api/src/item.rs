@@ -45,10 +45,11 @@ pub struct ItemDetail {
 )]
 pub(crate) async fn get(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(item_id): ApiPath<i64>,
 ) -> Result<Json<ItemDetail>, ApiError> {
     let db = &state.db;
+    crate::access::require_item(&state, &user.access, item_id).await?;
     let item = items::get(db, item_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such item."))?;
