@@ -23,6 +23,7 @@ with a **web client** and an **Android client** (phone and tablet).
 | F10 | Modern reader (Android first) | Themes, fonts, margins, page or scroll mode, two pages on tablets, a list of chapters, read aloud (TTS) with the current sentence highlighted. |
 | F11 | Annotations | Highlights in colours, notes on highlights, bookmarks (also in audiobooks, at a time). List per book, export to Markdown. |
 | F12 | Search | Search inside the open book (offline). Search the whole library by title/author/series on the server. |
+| F14 | Comics, manga, more formats (ADR 0012) | CBZ/CBR/CB7/CBT and image folders, MOBI/AZW3, FB2; series/volume/chapter grouping from ComicInfo.xml and names; comic reader with RTL, double page and webtoon modes; OPDS page streaming. On par with Kavita. |
 | F13 | Dictionary / translation | Long-press a word → popup with its definition (offline dictionary) or translation into a chosen language. Works offline after downloading dictionaries/language models. |
 
 ### Later (v2+)
@@ -33,8 +34,9 @@ with a **web client** and an **Android client** (phone and tablet).
 - Kobo sync, an iOS app.
 
 ### Out of scope
-- DRM, buying or downloading books, comics/manga, podcasts, transcoding audio on the server,
-  social features beyond the users on the same server.
+- DRM, buying or downloading books, podcasts, transcoding audio on the server, converting formats,
+  social features beyond the users on the same server. (Comics/manga were out of scope until
+  ADR 0012 brought them in.)
 
 ## 2. Build, fork or adopt? (the honest answer)
 
