@@ -1,0 +1,22 @@
+[package]
+name = "ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+db = { version = "0.1.0", path = "../db" }
+domain = { version = "0.1.0", path = "../domain" }
+scanner = { version = "0.1.0", path = "../scanner" }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt", "fs"] }
+tracing = "0.1.45"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+zip = { version = "9.10.0", default-features = false }
