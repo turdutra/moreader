@@ -19,7 +19,21 @@
 //! its "filename" method (MD5 of the file name) is stored too but cannot be linked to a file.
 //! For the binary hash, the files of the library get a `koreader_md5` lazily
 //! ([`hash_pending_files`]) so that [`list_progress`] can tell which book a position belongs to.
-//! The positions are NOT merged into the reading progress of the web reader yet.
+//!
+//! # Link to the web reader's progress (ADR 0011, amendment)
+//! When the document is one of our EPUB or PDF files, a push also writes the user's `progress` row
+//! of that item (`percent` = KOReader's `percentage` x 100, `updated_at` = now, the locator holds
+//! KOReader's own position in a `koreader` field), through the same last-write-wins rule as
+//! `PUT /items/{id}/progress`; a row that is somehow newer is left alone.
+//!
+//! KOReader's `GET` handling (`plugins/kosync.koplugin/main.lua`): it needs `percentage` (without it
+//! it says "No progress found"), shows `percentage` and `device` in its prompt, decides who is newer
+//! from `timestamp`, and jumps with `progress` only: `GotoPage(tonumber(progress))` for PDF-like
+//! documents and `GotoXPointer(progress)` for reflowable ones. A percentage alone cannot be applied.
+//! So when the web reader's position is newer than KOReader's, a PDF is answered with the web page
+//! number as `progress` (KOReader jumps there), but an EPUB, whose web position is a CFI that
+//! cannot be turned into a KOReader xpointer, gets KOReader's own stored position back (the web
+//! position then reaches KOReader only after KOReader pushes again). That is a known limit.
 //!
 //! These routes are not part of `openapi.json` (a protocol of its own, not the REST API); the
 //! mapping route `GET /api/v1/koreader/progress` is.
@@ -33,7 +47,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use db::app_passwords::Purpose;
-use db::{kosync, libraries};
+use db::progress::{self, NewProgress};
+use db::{ItemKind, kosync, libraries};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -214,20 +229,123 @@ pub(crate) async fn put_progress(
         return Err(bad("percentage must be a number."));
     }
     let now = unix_now();
-    kosync::put_progress(
-        &state.db,
-        &kosync::Progress {
-            user_id: user.id,
-            document: body.document.clone(),
-            progress,
-            percentage: body.percentage.clamp(0.0, 1.0),
-            device: body.device.chars().take(MAX_DEVICE_CHARS).collect(),
-            device_id: body.device_id.chars().take(MAX_DEVICE_CHARS).collect(),
-            updated_at: now,
-        },
-    )
-    .await?;
+    let stored = kosync::Progress {
+        user_id: user.id,
+        document: body.document.clone(),
+        progress,
+        percentage: body.percentage.clamp(0.0, 1.0),
+        device: body.device.chars().take(MAX_DEVICE_CHARS).collect(),
+        device_id: body.device_id.chars().take(MAX_DEVICE_CHARS).collect(),
+        updated_at: now,
+    };
+    kosync::put_progress(&state.db, &stored).await?;
+    // The KOReader position is stored; mirroring it to the web reader must not fail the push.
+    if let Err(e) = mirror_to_web(&state, &stored).await {
+        tracing::warn!(error = ?e, "cannot copy a KOReader position to the web progress");
+    }
     Ok(Json(json!({ "document": body.document, "timestamp": now })))
+}
+
+/// The item a KOReader document hash belongs to. Hashes of files that were never looked at are
+/// computed on a miss, so the first push for a new book already links.
+async fn document_item(
+    state: &AppState,
+    document: &str,
+) -> Result<Option<kosync::DocumentItem>, ApiError> {
+    if let Some(found) = kosync::item_for_document(&state.db, document).await? {
+        return Ok(Some(found));
+    }
+    if hash_pending_files(state, HASH_BATCH).await? == 0 {
+        return Ok(None);
+    }
+    Ok(kosync::item_for_document(&state.db, document).await?)
+}
+
+/// Write a pushed KOReader position to the user's web `progress` row of the same item.
+async fn mirror_to_web(state: &AppState, p: &kosync::Progress) -> Result<(), ApiError> {
+    let Some(target) = document_item(state, &p.document).await? else {
+        return Ok(());
+    };
+    let percent = (p.percentage * 100.0).clamp(0.0, 100.0);
+    let koreader = json!({
+        "document": p.document,
+        "progress": p.progress,
+        "device": p.device,
+    });
+    let (locator, position_s) = match target.kind {
+        ItemKind::Pdf => {
+            let mut locations = json!({ "totalProgression": p.percentage });
+            // For a PDF KOReader's `progress` is the page number (1-based, like ours).
+            if let Ok(page) = p.progress.trim().parse::<i64>()
+                && page >= 1
+            {
+                locations["position"] = json!(page);
+            }
+            (
+                json!({ "href": "pdf", "locations": locations, "koreader": koreader }),
+                None,
+            )
+        }
+        // An EPUB: KOReader's xpointer means nothing to foliate-js, so only the fraction of the
+        // book is shared (the web reader restores from `totalProgression`); the xpointer is kept
+        // in the extension field for whoever can use it.
+        ItemKind::Epub => (
+            json!({
+                "href": "",
+                "locations": { "totalProgression": p.percentage },
+                "koreader": koreader,
+            }),
+            None,
+        ),
+        ItemKind::Audio => return Ok(()),
+    };
+    let new = NewProgress {
+        locator_json: locator.to_string(),
+        percent,
+        position_s,
+        updated_at: p.updated_at,
+        device_id: None,
+    };
+    // Last write wins, as for PUT /items/{id}/progress: a newer web row (`Stale`) stays.
+    progress::put(&state.db, p.user_id, target.item_id, &new, p.updated_at).await?;
+    Ok(())
+}
+
+/// The web reader's position as a KOReader answer, if the web row is newer than `than` (the
+/// stored KOReader push, or 0) and KOReader can use it: a PDF page. See the module docs.
+async fn web_position_for_koreader(
+    state: &AppState,
+    user_id: i64,
+    document: &str,
+    than: i64,
+) -> Result<Option<Value>, ApiError> {
+    let Some(target) = document_item(state, document).await? else {
+        return Ok(None);
+    };
+    if target.kind != ItemKind::Pdf {
+        return Ok(None);
+    }
+    let Some(web) = progress::get(&state.db, user_id, target.item_id).await? else {
+        return Ok(None);
+    };
+    if web.updated_at <= than {
+        return Ok(None);
+    }
+    let locator: Value = serde_json::from_str(&web.locator_json).unwrap_or(Value::Null);
+    let Some(page) = locator["locations"]["position"]
+        .as_i64()
+        .filter(|page| *page >= 1)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(json!({
+        "document": document,
+        "progress": page.to_string(),
+        "percentage": (web.percent / 100.0).clamp(0.0, 1.0),
+        "device": "moreader web",
+        "device_id": "moreader-web",
+        "timestamp": web.updated_at,
+    })))
 }
 
 /// `GET /koreader/syncs/progress/{document}`
@@ -238,7 +356,12 @@ pub(crate) async fn get_progress(
     ApiPath(document): ApiPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let user = sync_user(&state, &ip, &headers).await?;
-    let Some(p) = kosync::get_progress(&state.db, user.id, &document).await? else {
+    let stored = kosync::get_progress(&state.db, user.id, &document).await?;
+    let than = stored.as_ref().map_or(0, |p| p.updated_at);
+    if let Some(web) = web_position_for_koreader(&state, user.id, &document, than).await? {
+        return Ok(Json(web));
+    }
+    let Some(p) = stored else {
         // KOReader shows "No progress found for this document".
         return Ok(Json(json!({})));
     };

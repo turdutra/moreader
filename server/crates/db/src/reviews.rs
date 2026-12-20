@@ -5,9 +5,10 @@
 //! author marked it `private`. Deleting a review keeps a tombstone (`deleted_at`) for the changes
 //! feed; every function here except [`changed_since`] ignores tombstones.
 //!
-//! [`move_reviews_and_reads`] is what a merge of two works must call.
+//! [`move_reviews_and_reads`] (or its `_tx` form) is what a merge of two works must call; see
+//! `edit::merge_works`.
 
-use sqlx::FromRow;
+use sqlx::{FromRow, Sqlite, Transaction};
 
 use crate::{Db, Error, Result};
 
@@ -198,22 +199,38 @@ pub async fn move_reviews_and_reads(
     to_work: i64,
     now: i64,
 ) -> Result<MoveCounts> {
+    if from_work == to_work {
+        return Ok(MoveCounts::default());
+    }
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let counts = move_reviews_and_reads_tx(&mut tx, from_work, to_work, now).await?;
+    tx.commit().await?;
+    Ok(counts)
+}
+
+/// [`move_reviews_and_reads`] inside a transaction the caller owns (so a merge moves the items,
+/// the reviews and the reads, and deletes the old work, all or nothing). The caller commits.
+pub async fn move_reviews_and_reads_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    from_work: i64,
+    to_work: i64,
+    now: i64,
+) -> Result<MoveCounts> {
     let mut counts = MoveCounts::default();
     if from_work == to_work {
         return Ok(counts);
     }
-    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
 
     let from_reviews: Vec<Review> = sqlx::query_as("SELECT * FROM reviews WHERE work_id = ?")
         .bind(from_work)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
     for from in from_reviews {
         let to: Option<Review> =
             sqlx::query_as("SELECT * FROM reviews WHERE user_id = ? AND work_id = ?")
                 .bind(from.user_id)
                 .bind(to_work)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut **tx)
                 .await?;
         let from_wins = match &to {
             None => true,
@@ -227,7 +244,7 @@ pub async fn move_reviews_and_reads(
                 sqlx::query("DELETE FROM reviews WHERE user_id = ? AND work_id = ?")
                     .bind(from.user_id)
                     .bind(to_work)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
                 counts.reviews_dropped += 1;
             }
@@ -238,14 +255,14 @@ pub async fn move_reviews_and_reads(
             .bind(now)
             .bind(from.user_id)
             .bind(from_work)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
             counts.reviews_moved += 1;
         } else {
             sqlx::query("DELETE FROM reviews WHERE user_id = ? AND work_id = ?")
                 .bind(from.user_id)
                 .bind(from_work)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             counts.reviews_dropped += 1;
         }
@@ -262,7 +279,7 @@ pub async fn move_reviews_and_reads(
     )
     .bind(from_work)
     .bind(to_work)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     for (from_id, to_id, from_status, to_status) in both {
         let loser = if from_status == "reading" && to_status == "want" {
@@ -273,7 +290,7 @@ pub async fn move_reviews_and_reads(
         sqlx::query("UPDATE reads SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2")
             .bind(now)
             .bind(loser)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         counts.reads_dropped += 1;
     }
@@ -281,10 +298,9 @@ pub async fn move_reviews_and_reads(
         .bind(to_work)
         .bind(now)
         .bind(from_work)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     counts.reads_moved = moved.rows_affected();
 
-    tx.commit().await?;
     Ok(counts)
 }

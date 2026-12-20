@@ -7,7 +7,7 @@
 
 use sqlx::FromRow;
 
-use crate::{Db, Result};
+use crate::{Db, ItemKind, Result};
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct Progress {
@@ -122,4 +122,28 @@ pub async fn file_md5(db: &Db, file_id: i64) -> Result<Option<String>> {
             .fetch_optional(db.pool())
             .await?;
     Ok(row.and_then(|r| r.0))
+}
+
+/// The library item a KOReader document hash belongs to.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct DocumentItem {
+    pub file_id: i64,
+    pub item_id: i64,
+    #[sqlx(try_from = "String")]
+    pub kind: ItemKind,
+}
+
+/// The present file (and its item) whose KOReader hash is `document`; the first one if several
+/// files are identical. `None` if no file has this hash (or its hash is not computed yet).
+pub async fn item_for_document(db: &Db, document: &str) -> Result<Option<DocumentItem>> {
+    let row = sqlx::query_as(
+        "SELECT f.id AS file_id, f.item_id AS item_id, i.kind AS kind
+         FROM item_files f JOIN items i ON i.id = f.item_id
+         WHERE f.koreader_md5 = ? AND f.missing_since IS NULL AND i.missing_since IS NULL
+         ORDER BY f.id LIMIT 1",
+    )
+    .bind(document)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(row)
 }
