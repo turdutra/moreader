@@ -359,6 +359,22 @@ pub(crate) async fn upload_cover(
         return Err(too_large());
     }
     let (mime, dimensions) = inspect_image(&bytes)?;
+    // Lock first, then store: the background matcher stores provider covers only while the
+    // cover is unlocked, deciding under the write lock (`store_cover_unless_locked`). Locking
+    // first means a match that is still downloading can no longer replace the upload; one that
+    // finished before the lock is simply overwritten below.
+    if !edit::apply(
+        &state.db,
+        id,
+        &WorkPatch::default(),
+        &["cover"],
+        &[],
+        unix_now(),
+    )
+    .await?
+    {
+        return Err(ApiError::not_found("No such work."));
+    }
     db::covers::store_cover(
         &state.db,
         state.config_dir(),
@@ -370,15 +386,6 @@ pub(crate) async fn upload_cover(
     )
     .await
     .map_err(ApiError::internal)?;
-    edit::apply(
-        &state.db,
-        id,
-        &WorkPatch::default(),
-        &["cover"],
-        &[],
-        unix_now(),
-    )
-    .await?;
     Ok(Json(load_detail(&state.db, id, admin.id).await?))
 }
 
