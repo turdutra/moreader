@@ -68,12 +68,17 @@ import app.moreader.R
 import app.moreader.audio.PlaybackPort
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.SeriesVolume
+import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
+import app.moreader.data.repo.toBookFormat
+import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LogoImage
@@ -88,6 +93,8 @@ import app.moreader.ui.onboarding.OnboardingViewModel
 import app.moreader.ui.player.MiniPlayer
 import app.moreader.ui.player.PlayerActions
 import app.moreader.ui.player.PlayerScreen
+import app.moreader.ui.reader.ReaderScreen
+import app.moreader.ui.reader.ReaderViewModel
 import app.moreader.ui.series.SeriesDetailScreen
 import app.moreader.ui.series.SeriesDetailViewModel
 import app.moreader.ui.series.SeriesListScreen
@@ -120,6 +127,8 @@ fun AppRoot(container: AppContainer) {
                             playback = container.playback,
                             comicSettings = container.comicSettings,
                             pageImageLoader = container.pageImageLoader,
+                            books = container.bookRepository(current.session),
+                            readerPrefs = container.readerPrefs,
                             saveScope = container.appScope,
                             onUnauthorized = container.sessions::onUnauthorized,
                         )
@@ -194,13 +203,23 @@ private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_PLAYER = "player"
 private const val ROUTE_READER = "reader/{itemId}"
+private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}"
 
-/** What the signed-in app needs besides the library: the API, the player, the comic reader's settings and image loader. */
+private fun readBookRoute(
+    item: WorkItem,
+    title: String,
+) = "read-book/${item.id}/${item.kind.wire}?title=${android.net.Uri.encode(title)}"
+
+/** What the signed-in app needs besides the library: the API, the player, the readers' settings, books and image loader. */
 class SignedInDeps(
     val api: MoreaderApi,
     val playback: PlaybackPort,
     val comicSettings: ComicSettingsStore,
     val pageImageLoader: ImageLoader,
+    /** The books of this server, downloaded with the app's one HTTP client (ADR 0013). */
+    val books: BookRepository,
+    /** The ebook reader's look, one set for every book on this device. */
+    val readerPrefs: ReaderPrefsStore,
     /** Outlives the screens: saving the last page when the reader closes. */
     val saveScope: CoroutineScope,
     val onUnauthorized: () -> Unit,
@@ -235,7 +254,7 @@ fun SignedInRoot(
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val showTabs = route == ROUTE_LIBRARY || route == ROUTE_SERIES
-    val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER
+    val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = player.active && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
 
@@ -250,10 +269,21 @@ fun SignedInRoot(
         navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
     }
 
-    fun read(itemId: Long) = navController.navigate("reader/$itemId") { launchSingleTop = true }
+    fun readComic(itemId: Long) = navController.navigate("reader/$itemId") { launchSingleTop = true }
+
+    /** Read: a comic opens the page reader, an ebook the Readium / foliate reader (which needs the title for its bar). */
+    fun read(
+        item: WorkItem,
+        title: String,
+    ) {
+        when {
+            item.kind == ItemKind.Comic -> readComic(item.id)
+            item.kind.toBookFormat() != null -> navController.navigate(readBookRoute(item, title)) { launchSingleTop = true }
+        }
+    }
 
     fun openVolume(volume: SeriesVolume) {
-        if (volume.isComic && volume.readable) read(volume.itemId!!) else navController.navigate("book/${volume.workId}")
+        if (volume.isComic && volume.readable) readComic(volume.itemId!!) else navController.navigate("book/${volume.workId}")
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -352,6 +382,38 @@ fun SignedInRoot(
                         state = player,
                         actions = playerActions(deps.playback, onClose = { navController.popBackStack() }),
                     )
+                }
+                composable(
+                    ROUTE_READ_BOOK,
+                    arguments =
+                        listOf(
+                            navArgument("itemId") { type = NavType.LongType },
+                            navArgument("kind") { type = NavType.StringType },
+                            navArgument("title") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                ) { entry ->
+                    val itemId = entry.arguments?.getLong("itemId") ?: return@composable
+                    val kind = ItemKind.entries.firstOrNull { it.wire == entry.arguments?.getString("kind") } ?: ItemKind.Unknown
+                    val title = entry.arguments?.getString("title").orEmpty()
+                    val viewModel: ReaderViewModel =
+                        viewModel(
+                            key = "book-${session.serverId}-${session.signedInAt}-$itemId",
+                            factory = viewModelFactory {
+                                initializer {
+                                    ReaderViewModel(
+                                        deps.books,
+                                        itemId,
+                                        kind,
+                                        title,
+                                        deps.readerPrefs,
+                                    )
+                                }
+                            },
+                        )
+                    ReaderScreen(viewModel, onExit = { navController.popBackStack() })
                 }
                 composable(ROUTE_READER, arguments = listOf(navArgument("itemId") { type = NavType.LongType })) { entry ->
                     val itemId = entry.arguments?.getLong("itemId") ?: return@composable
@@ -463,7 +525,7 @@ private fun WorkDetailRoute(
     workId: Long,
     onBack: (() -> Unit)?,
     onListen: (Long) -> Unit,
-    onRead: (Long) -> Unit,
+    onRead: (WorkItem, title: String) -> Unit,
     onOpenSeries: (Long) -> Unit,
 ) {
     val viewModel: WorkDetailViewModel =
@@ -477,7 +539,15 @@ private fun WorkDetailRoute(
         onRetry = viewModel::refresh,
         onBack = onBack,
         onListen = onListen,
-        onRead = onRead,
+        onRead = { item ->
+            onRead(
+                item,
+                state.work
+                    ?.summary
+                    ?.title
+                    .orEmpty(),
+            )
+        },
         onOpenSeries = onOpenSeries,
     )
 }

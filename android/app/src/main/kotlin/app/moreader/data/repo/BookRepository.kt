@@ -1,0 +1,192 @@
+package app.moreader.data.repo
+
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.FileDto
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.api.PutProgressRequestDto
+import app.moreader.data.api.PutProgressResult
+import app.moreader.data.model.ItemKind
+import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.locator.isFor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+/** The ebook formats the reader opens (`ItemKind` as the reader's [BookFormat]); null for audio and the rest. */
+fun ItemKind.toBookFormat(): BookFormat? =
+    when (this) {
+        ItemKind.Epub -> BookFormat.Epub
+        ItemKind.Pdf -> BookFormat.Pdf
+        ItemKind.Mobi -> BookFormat.Mobi
+        ItemKind.Fb2 -> BookFormat.Fb2
+        else -> null
+    }
+
+/** A book on the device: the file (in the app's cache), its format, and the file name the server knows it by. */
+data class LocalBook(
+    val file: File,
+    val format: BookFormat,
+    val sourceName: String,
+)
+
+/** The item has no file on disk right now (all of them are missing on the server). */
+class NoReadableFileException : IOException("The server has no file for this book right now.")
+
+/** What saving a position led to. */
+sealed interface SaveOutcome {
+    data object Saved : SaveOutcome
+
+    /** The server holds a newer position (another device read on): offer it to the reader. */
+    data class Newer(
+        val current: ProgressInfoDto,
+    ) : SaveOutcome
+
+    data class Failed(
+        val error: Throwable,
+    ) : SaveOutcome
+}
+
+/**
+ * Books and reading positions of one server: finds the file of an item, downloads it with the app's
+ * own HTTP client into the cache (Readium and the WebView reader both read local files, ADR 0013),
+ * and reads and writes the position.
+ *
+ * Downloaded books are cache, not downloads for offline use (that is phase 7): they are re-checked
+ * with the server's ETag on every open, an open book whose server is unreachable still opens from
+ * the cache, and the cache is trimmed to [maxCachedBooks] books.
+ */
+class BookRepository(
+    private val api: MoreaderApi,
+    private val booksDir: File,
+    private val onUnauthorized: () -> Unit,
+    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val maxCachedBooks: Int = 6,
+) {
+    /**
+     * The local copy of the item's book, downloading or refreshing it first. [onProgress] reports
+     * bytes (total is -1 when the server did not say). @throws IOException @throws ApiException
+     */
+    suspend fun prepare(
+        itemId: Long,
+        kind: ItemKind,
+        onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): LocalBook {
+        val format = kind.toBookFormat() ?: throw IOException("This is not a book the reader opens.")
+        val file =
+            try {
+                guarded { api.itemFiles(itemId) }.firstOrNull { !it.missing } ?: throw NoReadableFileException()
+            } catch (e: IOException) {
+                if (e is NoReadableFileException) throw e
+                // The server is unreachable: a copy from an earlier read is better than nothing.
+                return cachedCopy(itemId, format) ?: throw e
+            }
+        val target = cacheFile(itemId, file)
+        val etagFile = File(target.path + ".etag")
+        val known = if (target.isFile && target.length() == file.size) etagFile.takeIf { it.isFile }?.readText()?.trim() else null
+        try {
+            val download = guarded { api.downloadFile(file.id, target, ifNoneMatch = known, onProgress = onProgress) }
+            if (!download.notModified) {
+                withContext(Dispatchers.IO) {
+                    if (download.etag != null) etagFile.writeText(download.etag) else etagFile.delete()
+                }
+            }
+        } catch (e: IOException) {
+            if (target.isFile) return LocalBook(target, format, sourceNameOf(file)) // the copy we have will do
+            throw e
+        }
+        withContext(Dispatchers.IO) {
+            target.setLastModified(System.currentTimeMillis())
+            trim(keep = target)
+        }
+        return LocalBook(target, format, sourceNameOf(file))
+    }
+
+    /** The saved position, if it is one this kind of book can use. @throws IOException @throws ApiException */
+    suspend fun position(
+        itemId: Long,
+        format: BookFormat,
+    ): BookPosition? = guarded { api.progress(itemId) }?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+
+    /** Percent read (0 to 100) of an item, or null when not started. @throws IOException @throws ApiException */
+    suspend fun percent(itemId: Long): Double? = guarded { api.progress(itemId) }?.percent
+
+    /**
+     * Saves a position. [notBefore] is the `updated_at` of a newer position the user chose to
+     * overwrite: the write is dated at least that, so it wins.
+     */
+    suspend fun save(
+        itemId: Long,
+        position: BookPosition,
+        notBefore: Long = 0,
+    ): SaveOutcome =
+        try {
+            val request = PutProgressRequestDto(position.toJson(), position.percent, maxOf(clock(), notBefore))
+            when (val result = guarded { api.putProgress(itemId, request) }) {
+                is PutProgressResult.Saved -> SaveOutcome.Saved
+                is PutProgressResult.Stale -> SaveOutcome.Newer(result.current)
+            }
+        } catch (e: IOException) {
+            SaveOutcome.Failed(e)
+        } catch (e: ApiException) {
+            SaveOutcome.Failed(e)
+        }
+
+    /** The name of the device that wrote a position, if the server still lists it. */
+    suspend fun deviceName(deviceId: Long?): String? {
+        if (deviceId == null) return null
+        return try {
+            guarded { api.devices() }.firstOrNull { it.id == deviceId }?.name
+        } catch (_: IOException) {
+            null
+        } catch (_: ApiException) {
+            null
+        }
+    }
+
+    private suspend fun <T> guarded(block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: ApiException) {
+            if (e.isUnauthorized && e.code != "invalid_credentials") onUnauthorized()
+            throw e
+        }
+
+    private fun cacheFile(
+        itemId: Long,
+        file: FileDto,
+    ): File {
+        val extension = sourceNameOf(
+            file,
+        ).substringAfter('.', "bin").lowercase().filter { it.isLetterOrDigit() || it == '.' }.ifEmpty { "bin" }
+        return File(booksDir, "$itemId-${file.id}-${file.size}.$extension")
+    }
+
+    private fun sourceNameOf(file: FileDto): String = file.path.substringAfterLast('/')
+
+    private suspend fun cachedCopy(
+        itemId: Long,
+        format: BookFormat,
+    ): LocalBook? =
+        withContext(Dispatchers.IO) {
+            booksDir
+                .listFiles { f -> f.isFile && f.name.startsWith("$itemId-") && !f.name.endsWith(".etag") && !f.name.endsWith(".part") }
+                ?.maxByOrNull { it.lastModified() }
+                ?.let { LocalBook(it, format, "book." + it.name.substringAfter('.')) }
+        }
+
+    /** Keeps the [maxCachedBooks] most recently opened books (and never [keep]). */
+    private fun trim(keep: File) {
+        val books =
+            booksDir
+                .listFiles { f -> f.isFile && !f.name.endsWith(".etag") && !f.name.endsWith(".part") }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+        for (old in books.filter { it != keep }.drop(maxOf(0, maxCachedBooks - 1))) {
+            old.delete()
+            File(old.path + ".etag").delete()
+        }
+    }
+}

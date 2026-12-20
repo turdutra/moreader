@@ -80,6 +80,47 @@ class WorkDetailUiTest {
         rule.onNodeWithText("2 h 03 min · 14 files").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun `a book has a Read button that says where you left off, an audiobook has none`() {
+        val reading = WorkItem(10, 1, ItemKind.Epub, 1, false, 0, null, 612)
+        val finished = WorkItem(12, 1, ItemKind.Pdf, 1, false, 0, null, 40)
+        val fresh = WorkItem(13, 1, ItemKind.Mobi, 1, false, 0, null, null)
+        val missing = WorkItem(14, 1, ItemKind.Fb2, 1, true, 0, null, null)
+        val audio = WorkItem(11, 1, ItemKind.Audio, 14, false, 0, 7380.0, null)
+        val opened = mutableListOf<Long>()
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(
+                        detail(book, items = listOf(reading, finished, fresh, missing, audio)),
+                        false,
+                        progress = mapOf(10L to ItemProgress(42.4, null, null), 12L to ItemProgress(100.0, null, null)),
+                    ),
+                    {},
+                    onBack = {},
+                    onRead = { opened += it.id },
+                )
+            }
+        }
+        rule.onNodeWithTag(DetailTags.read(10)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.read_continue, 42)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.read_again)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.read(13)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.read_start)).assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.read(11)).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.read(14)).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.read(10)).performClick()
+        assertEquals(listOf(10L), opened)
+    }
+
+    @Test fun `without a reader there is no Read button`() {
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(WorkDetailState(detail(book, items = items), false), {}, onBack = {})
+            }
+        }
+        rule.onNodeWithTag(DetailTags.read(10)).assertDoesNotExist()
+    }
+
     @Test fun `the back button is shown on a phone and calls back`() {
         var backs = 0
         rule.setContent {
@@ -174,7 +215,7 @@ class WorkDetailUiTest {
     @Test fun `a comic offers Read`() {
         val read = mutableListOf<Long>()
         val state = WorkDetailState(detail(book, items = listOf(comicItem)), false)
-        rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}, onRead = { read += it }) } }
+        rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}, onRead = { read += it.id }) } }
         rule.onNodeWithTag(DetailTags.read(12)).performScrollTo().performClick()
         assertEquals(listOf(12L), read)
         rule.onNodeWithText(string(R.string.kind_comic)).performScrollTo().assertIsDisplayed()

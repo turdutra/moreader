@@ -1,0 +1,9 @@
+{
+  "href": "pdf",
+  "type": "application/pdf",
+  "locations": {
+    "position": 5,
+    "progression": 0.4,
+    "totalProgression": 0.5
+  }
+}

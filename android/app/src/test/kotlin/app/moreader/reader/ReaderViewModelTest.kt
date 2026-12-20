@@ -1,0 +1,225 @@
+package app.moreader.reader
+
+import app.moreader.data.model.ItemKind
+import app.moreader.data.net.AuthState
+import app.moreader.data.repo.BookRepository
+import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.prefs.ReaderPrefs
+import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.feature.reader.prefs.ReaderTheme
+import app.moreader.support.FakeServer
+import app.moreader.support.TestHttp
+import app.moreader.ui.reader.ReaderLoad
+import app.moreader.ui.reader.ReaderViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.MockResponse
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.util.concurrent.atomic.AtomicInteger
+
+private class MemoryPrefs : ReaderPrefsStore {
+    val state = MutableStateFlow(ReaderPrefs())
+    override val prefs get() = state
+
+    override suspend fun update(transform: (ReaderPrefs) -> ReaderPrefs) {
+        state.value = transform(state.value).normalized()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReaderViewModelTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val fake = FakeServer()
+    private val prefs = MemoryPrefs()
+    private val now = 1_800_000_000L
+
+    @Before fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
+
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+        fake.stop()
+    }
+
+    private val book = ByteArray(5_000) { it.toByte() }
+
+    private fun viewModel(
+        mine: String = """null""",
+        stale: List<String> = emptyList(),
+    ): ReaderViewModel {
+        fake.start()
+        val http = TestHttp(listOf(fake.baseUrl))
+        http.auth.credentials = AuthState.Credentials(fake.baseUrl, "tok")
+        fake.json(
+            "GET",
+            "/api/v1/items/5/files",
+            """[{"id":11,"path":"Dune.epub","size":${book.size},"missing":false,"content_type":"application/epub+zip","content_url":"/api/v1/files/11/content"}]""",
+        )
+        fake.on("GET", "/api/v1/files/11/content") {
+            MockResponse
+                .Builder()
+                .code(200)
+                .body(Buffer().write(book))
+                .build()
+        }
+        fake.json("GET", "/api/v1/items/5/progress", mine)
+        fake.json("GET", "/api/v1/auth/devices", """[{"id":3,"name":"Kobo Libra","created_at":1,"last_seen":2,"current":false}]""")
+        val answers = stale.iterator()
+        val puts = AtomicInteger()
+        fake.on("PUT", "/api/v1/items/5/progress") {
+            puts.incrementAndGet()
+            if (answers.hasNext()) {
+                MockResponse
+                    .Builder()
+                    .code(409)
+                    .addHeader("Content-Type", "application/json")
+                    .body(answers.next())
+                    .build()
+            } else {
+                FakeServer.jsonResponse("""{"item_id":5,"locator":{"href":"a"},"percent":1.0,"updated_at":$now,"changed_at":$now}""")
+            }
+        }
+        val repo = BookRepository(http.api(fake.baseUrl), folder.newFolder(), {}, clock = { now })
+        return ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveDelayMs = 0)
+    }
+
+    private fun puts() = fake.requests.filter { it.method == "PUT" }
+
+    private fun conflict(
+        href: String,
+        total: Double,
+        updatedAt: Long = now + 60,
+        device: Int = 3,
+    ) = """{"error":"stale_progress","message":"newer","current":{"item_id":5,""" +
+        """"locator":{"href":"$href","type":"application/xhtml+xml","locations":{"progression":0.5,"totalProgression":$total}},""" +
+        """"percent":${total * 100},"updated_at":$updatedAt,"changed_at":$updatedAt,"device_id":$device}}"""
+
+    private suspend fun ReaderViewModel.ready(): ReaderLoad.Ready = withTimeout(10_000) {
+        load.first { it is ReaderLoad.Ready } as ReaderLoad.Ready
+    }
+
+    @Test fun `opens the book at the position the server holds`() =
+        runBlocking {
+            val vm =
+                viewModel(
+                    mine =
+                        """{"item_id":5,"locator":{"href":"OEBPS/ch2.xhtml","locations":{"progression":0.25,"totalProgression":0.4}},""" +
+                            """"percent":40.0,"updated_at":1,"changed_at":1}""",
+                )
+            val ready = vm.ready()
+            assertEquals("OEBPS/ch2.xhtml", ready.start!!.href)
+            assertEquals(5_000, ready.book.file.length())
+        }
+
+    @Test fun `a position that cannot be read does not stop the book from opening`() =
+        runBlocking {
+            val vm = viewModel(mine = """{"error":"boom"}""")
+            fake.json("GET", "/api/v1/items/5/progress", """{"error":"boom","message":"x"}""", code = 500)
+            assertNull(vm.ready().start)
+        }
+
+    @Test fun `a failed download offers a retry`() =
+        runBlocking {
+            val vm = viewModel()
+            vm.ready()
+            fake.json("GET", "/api/v1/items/5/files", """{"error":"boom","message":"x"}""", code = 500)
+            vm.retry()
+            val failed = withTimeout(10_000) { vm.load.first { it is ReaderLoad.Failed } as ReaderLoad.Failed }
+            assertEquals(false, failed.noFile)
+        }
+
+    @Test fun `positions are saved, and the last one at the latest on flush`() =
+        runBlocking {
+            val vm = viewModel()
+            vm.ready()
+            vm.onPosition(BookPosition("OEBPS/ch1.xhtml", progression = 0.1, totalProgression = 0.05))
+            vm.onPosition(BookPosition("OEBPS/ch2.xhtml", progression = 0.2, totalProgression = 0.45))
+            vm.flush()
+            // the first goes at once (no delay in this test), the second waits for it and goes on flush
+            withTimeout(5_000) { while (puts().size < 2) kotlinx.coroutines.delay(10) }
+            val body = Json.parseToJsonElement(puts().last().body!!.utf8()).jsonObject
+            assertEquals("OEBPS/ch2.xhtml", body["locator"]!!.jsonObject["href"]!!.jsonPrimitive.content)
+            assertEquals("45.0", body["percent"]!!.jsonPrimitive.content)
+        }
+
+    @Test fun `a 409 offers the newer position with the device's name, and jumping adopts it`() =
+        runBlocking {
+            val vm = viewModel(stale = listOf(conflict("OEBPS/ch3.xhtml", 0.8)))
+            vm.ready()
+            vm.onPosition(BookPosition("OEBPS/ch1.xhtml", progression = 0.1, totalProgression = 0.1))
+            val offer = withTimeout(5_000) { vm.newer.first { it != null }!! }
+            assertEquals("Kobo Libra", offer.deviceName)
+            assertEquals("OEBPS/ch3.xhtml", offer.position.href)
+            assertEquals(80.0, offer.position.percent, 0.0)
+            assertEquals(1, puts().size)
+            vm.answerNewer(accept = true)
+            assertNull(vm.newer.value)
+            assertEquals("no second write: the reader jumps and its next positions are saved as usual", 1, puts().size)
+        }
+
+    @Test fun `staying where I am overwrites the newer position, dated after it`() =
+        runBlocking {
+            val vm = viewModel(stale = listOf(conflict("OEBPS/ch3.xhtml", 0.8, updatedAt = now + 60)))
+            vm.ready()
+            vm.onPosition(BookPosition("OEBPS/ch1.xhtml", progression = 0.1, totalProgression = 0.1))
+            withTimeout(5_000) { vm.newer.first { it != null } }
+            vm.answerNewer(accept = false)
+            withTimeout(5_000) { while (puts().size < 2) kotlinx.coroutines.delay(10) }
+            val second = Json.parseToJsonElement(puts()[1].body!!.utf8()).jsonObject
+            assertEquals("OEBPS/ch1.xhtml", second["locator"]!!.jsonObject["href"]!!.jsonPrimitive.content)
+            assertTrue((second["updated_at"]!!.jsonPrimitive.content.toLong()) >= now + 60)
+            assertNull(vm.newer.value)
+        }
+
+    @Test fun `a newer position at the same place is simply overwritten`() =
+        runBlocking {
+            val vm = viewModel(stale = listOf(conflict("OEBPS/ch1.xhtml", 0.1)))
+            vm.ready()
+            vm.onPosition(BookPosition("OEBPS/ch1.xhtml", progression = 0.5, totalProgression = 0.1))
+            withTimeout(5_000) { while (puts().size < 2) kotlinx.coroutines.delay(10) }
+            assertNull(vm.newer.value)
+        }
+
+    @Test fun `a failed save is tried again on the next flush`() =
+        runBlocking {
+            val vm = viewModel()
+            vm.ready()
+            fake.json("PUT", "/api/v1/items/5/progress", """{"error":"boom","message":"x"}""", code = 500)
+            vm.onPosition(BookPosition("OEBPS/ch1.xhtml", totalProgression = 0.3))
+            withTimeout(5_000) { while (puts().isEmpty()) kotlinx.coroutines.delay(10) }
+            fake.json(
+                "PUT",
+                "/api/v1/items/5/progress",
+                """{"item_id":5,"locator":{"href":"a"},"percent":30.0,"updated_at":$now,"changed_at":$now}""",
+            )
+            vm.flush()
+            withTimeout(5_000) { while (puts().size < 2) kotlinx.coroutines.delay(10) }
+            assertEquals(2, puts().size)
+        }
+
+    @Test fun `preferences are stored through the store`() =
+        runBlocking {
+            val vm = viewModel()
+            vm.updatePrefs { it.copy(theme = ReaderTheme.Sepia, fontPercent = 140) }
+            assertEquals(ReaderTheme.Sepia, prefs.state.value.theme)
+            assertEquals(140, vm.prefs.value.fontPercent)
+            assertNotNull(vm.title)
+        }
+}

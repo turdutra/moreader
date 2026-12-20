@@ -8,6 +8,7 @@ import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.toBookFormat
 import app.moreader.data.repo.toLoadError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,7 @@ data class WorkDetailState(
     val work: WorkDetail? = null,
     val refreshing: Boolean = true,
     val error: LoadError? = null,
-    /** The saved position of the audio and comic items, by item id (empty while offline or never opened). */
+    /** The saved position of the audio, comic and ebook items, by item id (empty while offline or never opened). */
     val progress: Map<Long, ItemProgress> = emptyMap(),
 )
 
@@ -64,7 +65,7 @@ class WorkDetailViewModel(
     /** The saved position of what can be listened to or read; a failure only means no "Continue at". */
     private suspend fun loadProgress(items: List<WorkItem>) {
         val loaded = mutableMapOf<Long, ItemProgress>()
-        for (item in items.filter { !it.missing && (it.kind == ItemKind.Audio || it.kind == ItemKind.Comic) }) {
+        for (item in items.filter { !it.missing && it.isOpenable() }) {
             try {
                 repository.progress(item.id)?.let { loaded[item.id] = it }
             } catch (e: CancellationException) {
@@ -76,3 +77,6 @@ class WorkDetailViewModel(
         progress.value = loaded
     }
 }
+
+/** Audio, comics and the ebooks the reader opens: what has a position worth showing. */
+private fun WorkItem.isOpenable() = kind == ItemKind.Audio || kind == ItemKind.Comic || kind.toBookFormat() != null

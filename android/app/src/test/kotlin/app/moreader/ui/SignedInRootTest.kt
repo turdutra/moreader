@@ -17,7 +17,9 @@ import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.support.FakePlayback
 import app.moreader.support.FakeServer
 import app.moreader.support.Json
@@ -89,6 +91,12 @@ class SignedInRootTest {
                     },
                 ),
                 pageImageLoader = ImageLoader.Builder(context).build(),
+                books = BookRepository(http.api(fake.baseUrl), File.createTempFile("books", "").also { it.delete() }, onUnauthorized = {}),
+                readerPrefs = DataStoreReaderPrefsStore(
+                    PreferenceDataStoreFactory.create(scope = scope) {
+                        File.createTempFile("reader", ".preferences_pb").also { it.delete() }
+                    },
+                ),
                 saveScope = scope,
                 onUnauthorized = {},
             )
@@ -250,7 +258,7 @@ class SignedInRootTest {
         show()
         rule.waitForText("Dune")
         rule.onNodeWithTag("work-1").performClick()
-        rule.waitForText(string(R.string.action_read))
+        rule.waitForText(string(R.string.read_start))
         rule.onNodeWithTag(DetailTags.read(12)).performClick()
         // the reader (module :feature:comic) takes the whole screen: no tabs, no mini player
         rule.await { fake.requests.any { it.url.encodedPath == "/api/v1/items/12/pages" } }

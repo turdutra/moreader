@@ -42,6 +42,7 @@ import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
+import app.moreader.data.repo.toBookFormat
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -77,7 +78,8 @@ fun WorkDetailScreen(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onListen: (itemId: Long) -> Unit = {},
-    onRead: (itemId: Long) -> Unit = {},
+    /** Opens a comic or an ebook in its reader; null hides the Read buttons. */
+    onRead: ((WorkItem) -> Unit)? = null,
     onOpenSeries: (seriesId: Long) -> Unit = {},
 ) {
     Scaffold(
@@ -134,7 +136,7 @@ private fun DetailBody(
     work: WorkDetail,
     progress: Map<Long, ItemProgress>,
     onListen: (Long) -> Unit,
-    onRead: (Long) -> Unit,
+    onRead: ((WorkItem) -> Unit)?,
     onOpenSeries: (Long) -> Unit,
 ) {
     val summary = work.summary
@@ -178,6 +180,15 @@ private fun DetailBody(
         }
     }
 }
+
+/** "Read", "Continue at 42%" or "Read again" (an item that was read to the end). */
+@Composable
+private fun readLabel(percent: Double?): String =
+    when {
+        percent == null || percent < 1.0 -> stringResource(R.string.read_start)
+        percent >= 99.5 -> stringResource(R.string.read_again)
+        else -> stringResource(R.string.read_continue, percent.toInt())
+    }
 
 @Composable
 private fun Facts(
@@ -264,7 +275,7 @@ private fun ItemRow(
     item: WorkItem,
     progress: ItemProgress?,
     onListen: (Long) -> Unit,
-    onRead: (Long) -> Unit,
+    onRead: ((WorkItem) -> Unit)?,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -297,14 +308,16 @@ private fun ItemRow(
                     )
                 }
             }
-            if (!item.missing && item.kind == ItemKind.Comic) {
-                Button(onClick = { onRead(item.id) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.read(item.id))) {
-                    Text(stringResource(R.string.action_read))
+            if (onRead != null && !item.missing && (item.kind == ItemKind.Comic || item.kind.toBookFormat() != null)) {
+                Button(onClick = { onRead(item) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.read(item.id))) {
+                    Text(readLabel(progress?.percent))
                 }
-                progress?.takeIf { it.percent > 0 }?.let {
-                    LinearProgressIndicator(progress = {
-                        (it.percent / 100).toFloat().coerceIn(0f, 1f)
-                    }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                if (item.kind == ItemKind.Comic) {
+                    progress?.takeIf { it.percent > 0 }?.let {
+                        LinearProgressIndicator(progress = {
+                            (it.percent / 100).toFloat().coerceIn(0f, 1f)
+                        }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
                 }
             }
         }

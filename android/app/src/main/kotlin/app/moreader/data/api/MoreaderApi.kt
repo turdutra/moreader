@@ -1,7 +1,9 @@
 package app.moreader.data.api
 
 import app.moreader.data.model.ItemKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
@@ -14,7 +16,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -24,7 +28,7 @@ class ApiException(
     val code: String?,
     message: String,
     val retryAfterSeconds: Long? = null,
-    /** The raw error body, for the few endpoints with a richer one (409 of the progress PUT). */
+    /** The start of the error body as text, for the few endpoints with a richer one (409 of the progress PUT). */
     val body: String = "",
 ) : Exception(message) {
     val isUnauthorized get() = status == 401
@@ -197,6 +201,65 @@ class MoreaderApi(
     /** Where the bytes of a file are (Range requests work). Server-relative `content_url`s are resolved too. */
     fun fileUrl(fileId: Long): HttpUrl = resolve(Endpoints.getFileContent.path.replace("{id}", fileId.toString()))
 
+    suspend fun devices(): List<DeviceInfoDto> = get(Endpoints.listDevices, ListSerializer(DeviceInfoDto.serializer()))
+
+    /**
+     * Downloads a file into [destination] (written to a sibling `.part` file first, then renamed, so a
+     * failed download never leaves a half book). With [ifNoneMatch] the server may answer
+     * `304`: [FileDownload.notModified], and [destination] is left alone. Runs on the app's own client
+     * (guard, token, user agent), only without the 90 s limit of a whole call, which a large book on
+     * a slow link would hit; `newBuilder()` shares the interceptors and the connection pool.
+     */
+    suspend fun downloadFile(
+        fileId: Long,
+        destination: File,
+        ifNoneMatch: String? = null,
+        onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): FileDownload {
+        val builder =
+            Request
+                .Builder()
+                .url(resolveOnBase(baseUrl, Endpoints.getFileContent.path.replace("{id}", fileId.toString())))
+                .header("Accept", "*/*")
+        if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
+        val longClient = client
+            .newBuilder()
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+        val response = execute(builder.get().build(), longClient, accept304 = ifNoneMatch != null)
+        return response.use {
+            if (it.code == 304) return@use FileDownload(notModified = true, etag = ifNoneMatch)
+            val total = it.body.contentLength()
+            val part = File(destination.path + ".part")
+            withContext(Dispatchers.IO) {
+                try {
+                    destination.parentFile?.mkdirs()
+                    var done = 0L
+                    it.body.byteStream().use { input ->
+                        part.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                                done += n
+                                onProgress(done, total)
+                            }
+                        }
+                    }
+                    if (total >= 0 && done != total) throw IOException("The download stopped early ($done of $total bytes).")
+                    if (!part.renameTo(destination)) {
+                        part.copyTo(destination, overwrite = true)
+                    }
+                } finally {
+                    part.delete()
+                }
+            }
+            FileDownload(notModified = false, etag = it.header("ETag"))
+        }
+    }
+
     private fun idArg(id: Long) = mapOf("id" to id.toString())
 
     /** Where a server-relative path such as a work's `cover_url` lives for this server. */
@@ -253,10 +316,14 @@ class MoreaderApi(
         }
 
     /** Runs the call without blocking a thread, cancelling it with the coroutine. */
-    private suspend fun execute(request: Request): Response {
+    private suspend fun execute(
+        request: Request,
+        callClient: OkHttpClient = client,
+        accept304: Boolean = false,
+    ): Response {
         val response =
             suspendCancellableCoroutine { cont ->
-                val call = client.newCall(request)
+                val call = callClient.newCall(request)
                 cont.invokeOnCancellation { call.cancel() }
                 call.enqueue(
                     object : Callback {
@@ -276,7 +343,7 @@ class MoreaderApi(
                     },
                 )
             }
-        if (response.isSuccessful) return response
+        if (response.isSuccessful || (accept304 && response.code == 304)) return response
         response.use { throw errorOf(it) }
     }
 
@@ -288,7 +355,7 @@ class MoreaderApi(
             code = parsed?.error,
             message = parsed?.message ?: "HTTP ${response.code}",
             retryAfterSeconds = response.header("Retry-After")?.toLongOrNull(),
-            body = body,
+            body = body.take(MAX_ERROR_BODY),
         )
     }
 
@@ -297,8 +364,15 @@ class MoreaderApi(
 
         /** The server resizes to 1..4096 pixels. */
         const val MAX_PAGE_WIDTH = 4096
+        const val MAX_ERROR_BODY = 64 * 1024
     }
 }
+
+/** [etag] is what to send as `If-None-Match` next time. */
+data class FileDownload(
+    val notModified: Boolean,
+    val etag: String?,
+)
 
 /** Appends a server path (`/api/v1/...`) to the server's base URL, keeping a path prefix. */
 fun resolveOnBase(

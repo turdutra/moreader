@@ -84,6 +84,7 @@
     <string name="kind_pdf">PDF</string>
     <string name="kind_audio">Audiobook</string>
     <string name="kind_comic">Comic</string>
+
     <string name="kind_mobi">MOBI</string>
     <string name="kind_fb2">FB2</string>
     <string name="kind_unknown">Other</string>
@@ -157,7 +158,6 @@
 
     <!-- Comic reader -->
     <string name="comic_open_failed">Could not open the comic</string>
-    <string name="action_read">Read</string>
     <string name="action_listen">Listen</string>
     <string name="action_listen_continue">Continue at %1$s</string>
 
@@ -189,4 +189,11 @@
     <string name="player_server_ahead">Another device is at %1$s.</string>
     <string name="player_jump">Jump there</string>
     <string name="player_stay">Stay here</string>
+
+    <string name="read_start">Read</string>
+    <string name="read_continue">Continue at %1$d%%</string>
+    <string name="read_again">Read again</string>
+    <string name="reader_preparing">Getting the book…</string>
+    <string name="reader_open_failed">The book did not open</string>
+    <string name="reader_no_file">The server has no file for this book right now.</string>
 </resources>

@@ -36,6 +36,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Readium (the EPUB and PDF reader) requires it; its AAR metadata fails the build without.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -88,8 +90,12 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
+    implementation(project(":feature:reader"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
+    // MainActivity is a FragmentActivity: Readium's navigators are fragments.
+    implementation(libs.androidx.fragment.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

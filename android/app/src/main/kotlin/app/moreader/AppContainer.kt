@@ -15,9 +15,12 @@ import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
+import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
+import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -29,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
+import java.io.File
 
 private const val PAGE_CACHE_BYTES = 256L * 1024 * 1024
 
@@ -117,6 +121,21 @@ class AppContainer(
             }
         }
     }
+
+    /** The reader's look, one set for every book on this device. */
+    val readerPrefs: ReaderPrefsStore by lazy {
+        DataStoreReaderPrefsStore(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("reader_prefs") },
+        )
+    }
+
+    /** Books are downloaded with [httpClient] into the cache, and the reader opens those local files (ADR 0013). */
+    fun bookRepository(session: ActiveSession) =
+        BookRepository(
+            api = MoreaderApi(session.baseUrl, httpClient),
+            booksDir = File(context.cacheDir, "books/${session.serverId}"),
+            onUnauthorized = sessions::onUnauthorized,
+        )
 
     fun libraryRepository(session: ActiveSession) =
         LibraryRepository(

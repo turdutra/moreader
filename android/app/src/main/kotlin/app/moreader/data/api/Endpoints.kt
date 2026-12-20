@@ -33,6 +33,7 @@ object Endpoints {
     val putProgress = Endpoint("put_progress", "PUT", "/api/v1/items/{id}/progress")
     val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q"))
     val getSeries = Endpoint("get_series", "GET", "/api/v1/series/{id}")
+    val listDevices = Endpoint("list_devices", "GET", "/api/v1/auth/devices")
 
     val all =
         listOf(
@@ -55,6 +56,7 @@ object Endpoints {
             putProgress,
             listSeries,
             getSeries,
+            listDevices,
         )
 }
 
@@ -88,5 +90,6 @@ object ApiSchemas {
             "SeriesPage" to SeriesPageDto.serializer().descriptor,
             "SeriesWork" to SeriesWorkDto.serializer().descriptor,
             "SeriesDetail" to SeriesDetailDto.serializer().descriptor,
+            "DeviceInfo" to DeviceInfoDto.serializer().descriptor,
         )
 }

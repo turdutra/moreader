@@ -209,6 +209,7 @@ data class PagesResponseDto(
 @Serializable
 data class ProgressInfoDto(
     @SerialName("item_id") val itemId: Long,
+    /** A Readium Locator for books (`BookPosition` in `:feature:reader` reads it); other shapes for audio and comics. */
     val locator: JsonObject,
     val percent: Double,
     @SerialName("updated_at") val updatedAt: Long,
@@ -225,7 +226,7 @@ data class PutProgressRequestDto(
     @SerialName("position_s") val positionS: Double? = null,
 )
 
-/** The 409 body of `PUT /items/{id}/progress`: the stored position is newer. */
+/** The `409 stale_progress` body: the position the server keeps is newer than the one sent. */
 @Serializable
 data class ProgressConflictDto(
     val error: String,
@@ -281,4 +282,13 @@ data class SeriesDetailDto(
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("cover_work_id") val coverWorkId: Long? = null,
     @SerialName("reading_direction") val readingDirection: ReadingDirection? = null,
+)
+
+@Serializable
+data class DeviceInfoDto(
+    val id: Long,
+    val name: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("last_seen") val lastSeen: Long,
+    val current: Boolean,
 )
