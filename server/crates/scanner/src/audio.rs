@@ -4,16 +4,16 @@
 //! tag model, so they are read from the native ID3v2 frames (MP3) and `mp4ameta` (M4B/M4A).
 
 use crate::isbn;
+use crate::limits::{AUDIO_TAG_ALLOCATION_LIMIT, MAX_COVER_BYTES};
 use crate::model::{Chapter, Cover, CoverSource, Metadata, Person, Series};
-use crate::util::{classify_identifier, push_unique_identifier};
-use lofty::config::ParseOptions;
-use lofty::file::{AudioFile, FileType, TaggedFileExt};
+use crate::util::{catch_panic, classify_identifier, push_unique_identifier};
+use lofty::config::{GlobalOptions, ParseOptions, apply_global_options};
+use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::Frame;
 use lofty::mpeg::MpegFile;
 use lofty::picture::PictureType;
+use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag};
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 use std::time::Duration;
 
@@ -35,9 +35,76 @@ pub struct AudioInfo {
     custom_series_part: Option<String>,
 }
 
-/// Reads one audio file. An error here means the file is unreadable as audio.
+/// Reads one audio file with its embedded cover. An error here means the file is unreadable as
+/// audio. Same as [`read_with`] with `with_cover = true`.
 pub fn read(path: &Path) -> Result<AudioInfo, String> {
-    let tagged = lofty::read_from_path(path).map_err(|e| format!("cannot read audio file: {e}"))?;
+    read_with(path, true)
+}
+
+/// Reads one audio file. With `with_cover = false` the picture data is skipped while parsing, so a
+/// long audiobook of many files does not keep one cover per file in memory; use [`read_cover`]
+/// for the one file that needs it.
+///
+/// The tags are parsed once (lofty). `mp4ameta` is used in addition only for MP4/M4B files, for
+/// the freeform atoms and chapters lofty does not offer, and never reads image data. A panic
+/// inside either parser is returned as an `Err`.
+pub fn read_with(path: &Path, with_cover: bool) -> Result<AudioInfo, String> {
+    catch_panic("audio parser", || read_inner(path, with_cover))
+}
+
+/// Reads only the embedded cover of an audio file (tags without properties). `Ok(None)` when the
+/// file has no picture, or only pictures larger than [`MAX_COVER_BYTES`].
+pub fn read_cover(path: &Path) -> Result<Option<Cover>, String> {
+    catch_panic("audio parser", || {
+        apply_limits();
+        let opts = ParseOptions::new()
+            .read_properties(false)
+            .read_cover_art(true);
+        let tagged = Probe::open(path)
+            .map_err(|e| format!("cannot read audio file: {e}"))?
+            .options(opts)
+            .read()
+            .map_err(|e| format!("cannot read audio file: {e}"))?;
+        Ok(tagged
+            .primary_tag()
+            .or_else(|| tagged.first_tag())
+            .and_then(pick_cover))
+    })
+}
+
+fn apply_limits() {
+    // Thread-local in lofty; the scan runs on one thread.
+    apply_global_options(GlobalOptions::new().allocation_limit(AUDIO_TAG_ALLOCATION_LIMIT));
+}
+
+fn read_inner(path: &Path, with_cover: bool) -> Result<AudioInfo, String> {
+    apply_limits();
+    let io_err = |e: &dyn std::fmt::Display| format!("cannot read audio file: {e}");
+    let opts = ParseOptions::new().read_cover_art(with_cover);
+    let probe = Probe::open(path)
+        .map_err(|e| io_err(&e))?
+        .options(opts)
+        .guess_file_type()
+        .map_err(|e| io_err(&e))?;
+
+    // MP3: the custom ID3v2 frames (ASIN, ISBN, narrator) come from the same parse as the
+    // common tags, so the file is read once.
+    let mut custom_frames: Vec<(String, String)> = Vec::new();
+    let tagged = if probe.file_type() == Some(FileType::Mpeg) {
+        let mut reader = probe.into_inner();
+        let mpeg = MpegFile::read_from(&mut reader, opts).map_err(|e| io_err(&e))?;
+        if let Some(tag) = mpeg.id3v2() {
+            for frame in tag {
+                if let Frame::UserText(f) = frame {
+                    custom_frames.push((f.description.to_string(), f.content.to_string()));
+                }
+            }
+        }
+        TaggedFile::from(mpeg)
+    } else {
+        probe.read().map_err(|e| io_err(&e))?
+    };
+
     let mut info = AudioInfo {
         duration: Some(tagged.properties().duration()).filter(|d| !d.is_zero()),
         ..AudioInfo::default()
@@ -46,11 +113,11 @@ pub fn read(path: &Path) -> Result<AudioInfo, String> {
     if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
         read_common_tag(tag, &mut info);
     }
-
-    match tagged.file_type() {
-        FileType::Mpeg => read_id3_custom(path, &mut info),
-        FileType::Mp4 => read_mp4_custom(path, &mut info),
-        _ => {}
+    for (name, value) in &custom_frames {
+        apply_custom(name, value, &mut info);
+    }
+    if tagged.file_type() == FileType::Mp4 {
+        read_mp4_custom(path, &mut info);
     }
 
     // Identifiers written in the comment or description (`ISBN 978-...`), checksum-validated.
@@ -127,38 +194,35 @@ fn read_common_tag(tag: &Tag, info: &mut AudioInfo) {
         });
     }
 
-    let pic = tag
-        .get_picture_type(PictureType::CoverFront)
-        .or_else(|| tag.pictures().first());
-    if let Some(p) = pic {
-        info.cover = Some(Cover {
-            mime: p
-                .mime_type()
-                .map_or_else(|| "image/jpeg".to_string(), |m| m.as_str().to_string()),
-            source: CoverSource::Bytes(p.data().to_vec()),
-        });
-    }
+    info.cover = pick_cover(tag);
 }
 
-/// `TXXX:ASIN`, `TXXX:ISBN`, `TXXX:NARRATOR` and friends.
-fn read_id3_custom(path: &Path, info: &mut AudioInfo) {
-    let Ok(file) = File::open(path) else { return };
-    let opts = ParseOptions::new()
-        .read_properties(false)
-        .read_cover_art(false);
-    let Ok(mpeg) = MpegFile::read_from(&mut BufReader::new(file), opts) else {
-        return;
-    };
-    let Some(tag) = mpeg.id3v2() else { return };
-    for frame in tag {
-        let Frame::UserText(f) = frame else { continue };
-        apply_custom(&f.description, &f.content, info);
-    }
+/// The front cover, else the first picture, ignoring any picture over [`MAX_COVER_BYTES`].
+fn pick_cover(tag: &Tag) -> Option<Cover> {
+    let fits = |p: &&lofty::picture::Picture| (p.data().len() as u64) <= MAX_COVER_BYTES;
+    let pic = tag
+        .pictures()
+        .iter()
+        .filter(fits)
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or_else(|| tag.pictures().iter().find(fits))?;
+    (!pic.data().is_empty()).then(|| Cover {
+        mime: pic
+            .mime_type()
+            .map_or_else(|| "image/jpeg".to_string(), |m| m.as_str().to_string()),
+        source: CoverSource::Bytes(pic.data().to_vec()),
+    })
 }
 
 fn read_mp4_custom(path: &Path, info: &mut AudioInfo) {
-    use mp4ameta::{Fourcc, FreeformIdent};
-    let Ok(tag) = mp4ameta::Tag::read_from_path(path) else {
+    use mp4ameta::{Fourcc, FreeformIdent, ReadConfig};
+    // Freeform atoms and chapters only: no picture data, no audio info.
+    let config = ReadConfig {
+        read_image_data: false,
+        read_audio_info: false,
+        ..ReadConfig::DEFAULT
+    };
+    let Ok(tag) = mp4ameta::Tag::read_with_path(path, &config) else {
         return;
     };
     for name in [

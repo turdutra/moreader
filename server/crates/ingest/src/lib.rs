@@ -17,8 +17,11 @@
 //!    joins that work (ADR 0006). Linking by title is phase 3.
 //!
 //! Files in the database that this scan did not see become missing; an item whose files are all
-//! missing is missing too. Nothing is deleted: [`purge_missing`] does that, 30 days later, when
-//! the caller schedules it.
+//! missing is missing too. What the scan did not *look at* is exempt: folders and files that could
+//! not be read, and everything in [`scanner::ScanReport::skipped`] (a file still being copied, a
+//! symlinked folder, a folder nested too deep) keep their rows exactly as they are, and are
+//! never taken for the origin of a moved file. Nothing is deleted: [`purge_missing`] does that,
+//! 30 days later, when the caller schedules it.
 //!
 //! Running it twice on the same report changes nothing the second time. It does one database
 //! transaction per item (a work with its item, or a batch of moves), never one for the whole scan,
@@ -30,19 +33,18 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use db::Db;
-use db::items::{FileMove, NewItem, NewItemFile};
+use db::items::{FileMove, LibraryFile, NewItem, NewItemFile};
 use db::libraries::Library;
 use scanner::{CoverSource, ScanReport};
 
 pub mod cover;
 mod plan;
-mod store;
 mod work;
 
-pub use cover::{CoverData, CoverError, CoverSink, FsCoverSink, StoredCover};
+pub use cover::{CoverData, CoverError, FsCoverSink};
+pub use scanner::ScanOptions;
 
 use plan::{Entry, Outcome};
-use store::FileRow;
 
 /// How long an item stays missing before it may be purged (ADR 0004).
 pub const PURGE_AFTER_SECS: i64 = 30 * 24 * 60 * 60;
@@ -95,6 +97,10 @@ pub struct IngestSummary {
     pub needs_review: usize,
     /// Scanned items left out: outside the library folder, or without files.
     pub skipped: usize,
+    /// Files and folders the scan deliberately did not look at (`ScanReport::skipped`: still
+    /// being written, symlinked folder, nested too deep). What the database has under them was
+    /// left as it was.
+    pub not_read: usize,
     pub errors: Vec<IngestError>,
 }
 
@@ -126,7 +132,7 @@ impl fmt::Display for IngestSummary {
             f,
             "{} new works ({} items joined a work, {} new items, {} new files), {} unchanged, \
              {} relocated, {} changed, {} missing ({} items), {} reappeared, {} need review, \
-             {} skipped, {} errors",
+             {} skipped, {} not read, {} errors",
             self.new_works,
             self.attached_items,
             self.new_items,
@@ -139,6 +145,7 @@ impl fmt::Display for IngestSummary {
             self.reappeared,
             self.needs_review,
             self.skipped,
+            self.not_read,
             self.errors.len()
         )
     }
@@ -150,17 +157,21 @@ fn unix_now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// Scan the library folder (on a blocking thread) and ingest what it found.
+/// Scan the library folder (on a blocking thread, with `options`) and ingest what it found.
 ///
 /// Fails with [`Error::RootUnavailable`], changing nothing, if the folder itself cannot be read.
+/// The server passes `ScanOptions::default()`; tests that copy files and scan at once pass a
+/// `min_file_age` of zero.
 pub async fn scan_library(
     db: &Db,
     library: &Library,
-    covers: &dyn CoverSink,
+    covers: &FsCoverSink,
+    options: &ScanOptions,
 ) -> Result<IngestSummary> {
     let root = PathBuf::from(&library.root);
-    let scan_root = root.clone();
-    let report = tokio::task::spawn_blocking(move || scanner::scan(&[scan_root])).await?;
+    let (scan_root, options) = (root.clone(), options.clone());
+    let report =
+        tokio::task::spawn_blocking(move || scanner::scan_with(&[scan_root], &options)).await?;
     if let Some((path, message)) = report.errors.iter().find(|(path, _)| *path == root) {
         return Err(Error::RootUnavailable {
             path: path.to_string_lossy().into_owned(),
@@ -188,19 +199,26 @@ pub async fn ingest(
     db: &Db,
     library: &Library,
     report: ScanReport,
-    covers: &dyn CoverSink,
+    covers: &FsCoverSink,
     now: i64,
 ) -> Result<IngestSummary> {
     let root = Path::new(&library.root);
     let mut s = IngestSummary::default();
 
-    // Paths relative to the library root; what the scan could not read.
+    // Paths relative to the library root of what the scan could not read or chose not to read.
+    // The database rows under them stay as they are: they may well still be there.
     let mut unreadable = Vec::new();
     for (path, message) in report.errors {
         if let Some((rel, _)) = plan::relative_path(root, &path) {
             unreadable.push(rel);
         }
         s.error(path.to_string_lossy(), message);
+    }
+    for path in &report.skipped {
+        s.not_read += 1;
+        if let Some((rel, _)) = plan::relative_path(root, path) {
+            unreadable.push(rel);
+        }
     }
     let mut entries: Vec<Entry> = Vec::new();
     let mut planned: Vec<Planned> = Vec::new();
@@ -250,7 +268,7 @@ pub async fn ingest(
         });
     }
 
-    let rows = store::library_files(db, library.id).await?;
+    let rows = db::items::library_files(db, library.id).await?;
     let classified = plan::classify(&entries, &rows, &unreadable);
 
     for outcome in &classified.outcomes {
@@ -299,10 +317,10 @@ pub async fn ingest(
         .map(|r| rows[r].item_id)
         .collect();
     for item_id in back {
-        store::clear_item_missing_mark(db, item_id, now).await?;
+        db::items::clear_item_missing_mark(db, item_id, now).await?;
     }
     for item_id in newly_missing_items {
-        if store::live_file_count(db, item_id).await? == 0
+        if db::items::live_file_count(db, item_id).await? == 0
             && db::items::mark_item_missing(db, item_id, now).await?
         {
             s.items_missing += 1;
@@ -329,7 +347,6 @@ pub async fn ingest(
         }
     }
 
-    tracing::info!(library = %library.name, "scan ingested: {s}");
     Ok(s)
 }
 
@@ -353,8 +370,8 @@ async fn apply_item(
     p: &Planned,
     entries: &[Entry],
     outcomes: &[Outcome],
-    rows: &[FileRow],
-    covers: &dyn CoverSink,
+    rows: &[LibraryFile],
+    covers: &FsCoverSink,
     now: i64,
     s: &mut IngestSummary,
 ) -> db::Result<()> {
@@ -384,14 +401,15 @@ async fn apply_item(
     for (i, (entry, outcome)) in entries.iter().zip(outcomes).enumerate() {
         match outcome {
             Outcome::Changed(r) => {
-                store::update_file_content(db, rows[*r].id, &new_file(p, entry, i), now).await?;
+                db::items::update_file_content(db, rows[*r].id, &new_file(p, entry, i), now)
+                    .await?;
             }
             Outcome::New => added.push(new_file(p, entry, i)),
             _ => {}
         }
     }
     if !added.is_empty() {
-        store::add_files(db, item_id, library.id, &added, now).await?;
+        db::items::add_files(db, item_id, library.id, &added, now).await?;
         s.new_files += added.len();
     }
     Ok(())
@@ -404,7 +422,7 @@ async fn create_item(
     library: &Library,
     p: &Planned,
     entries: &[Entry],
-    covers: &dyn CoverSink,
+    covers: &FsCoverSink,
     now: i64,
     s: &mut IngestSummary,
 ) -> db::Result<()> {
@@ -413,15 +431,14 @@ async fn create_item(
     let (isbn, asin) = (described.work.isbn.clone(), described.work.asin.clone());
 
     let existing = if isbn.is_some() || asin.is_some() {
-        store::find_work_by_identifiers(db, isbn.as_deref(), asin.as_deref()).await?
+        db::works::find_by_identifiers(db, isbn.as_deref(), asin.as_deref()).await?
     } else {
         None
     };
     let (work_id, created) = match existing {
         Some(found) => {
-            store::fill_work_identifiers(db, found.id, isbn.as_deref(), asin.as_deref(), now)
-                .await?;
-            (found.id, false)
+            db::works::fill_identifiers(db, found, isbn.as_deref(), asin.as_deref(), now).await?;
+            (found, false)
         }
         None => {
             let mut new_work = described.work;
@@ -470,10 +487,10 @@ async fn create_item(
         .iter()
         .map(|c| (c.title.clone(), c.start.as_secs_f64()))
         .collect();
-    store::insert_chapters(db, item_id, &chapters).await?;
+    db::items::insert_chapters(db, item_id, &chapters).await?;
 
     if let Some(cover) = &item.cover
-        && (created || !store::has_cover(db, work_id).await?)
+        && (created || db::covers::get(db, work_id).await?.is_none())
         && let Err(message) = save_cover(db, covers, work_id, cover).await
     {
         s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
@@ -483,7 +500,7 @@ async fn create_item(
 
 async fn save_cover(
     db: &Db,
-    covers: &dyn CoverSink,
+    covers: &FsCoverSink,
     work_id: i64,
     cover: &scanner::Cover,
 ) -> std::result::Result<(), String> {
@@ -496,33 +513,19 @@ async fn save_cover(
             "companion",
         ),
     };
-    let stored = covers
-        .store(
-            work_id,
-            CoverData {
-                mime: cover.mime.clone(),
-                bytes,
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    store::insert_cover(
-        db,
-        work_id,
-        &stored.path,
-        source,
-        stored.width,
-        stored.height,
-    )
-    .await
-    .map_err(|e| e.to_string())
+    let data = CoverData {
+        mime: cover.mime.clone(),
+        bytes,
+    };
+    covers
+        .store(db, work_id, data, source)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// What [`purge_missing`] deleted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PurgeSummary {
-    pub items: u64,
-    pub works: u64,
-}
+pub type PurgeSummary = db::items::Purged;
 
 /// The `older_than` to pass to [`purge_missing`] so that items missing for more than
 /// [`PURGE_AFTER_SECS`] (30 days) are purged.
@@ -533,11 +536,15 @@ pub fn purge_cutoff(now: i64) -> i64 {
 /// Delete the items that have been missing since before `older_than` (unix seconds; see
 /// [`purge_cutoff`]), with their files and chapters, and the works left without any item (with
 /// their credits and cover rows; the cover files stay on disk and are overwritten if the id is
-/// reused). Not scheduled by anything: the caller decides when.
+/// reused). Not scheduled by anything here: the caller decides when.
 pub async fn purge_missing(db: &Db, older_than: i64) -> Result<PurgeSummary> {
-    let (items, works) = store::purge_missing_items(db, older_than).await?;
-    if items > 0 {
-        tracing::info!(items, works, "purged items missing for a long time");
+    let purged = db::items::purge_missing(db, older_than).await?;
+    if purged.items > 0 {
+        tracing::info!(
+            items = purged.items,
+            works = purged.works,
+            "purged items missing for a long time"
+        );
     }
-    Ok(PurgeSummary { items, works })
+    Ok(purged)
 }

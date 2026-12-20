@@ -1697,6 +1697,8 @@ dependencies = [
  "api",
  "axum",
  "db",
+ "ingest",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",

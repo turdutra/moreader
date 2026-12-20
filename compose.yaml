@@ -21,6 +21,10 @@ services:
       # are the container paths of the volumes below. The server stops if one does not exist.
       # You can also manage libraries in the web UI / API (admin) instead.
       MOREADER_LIBRARIES: "Books=/books|ebooks,Audiobooks=/audiobooks|audiobooks"
+      # Every library is scanned at startup and then every this many minutes (default 360 = 6 h;
+      # 0 = only at startup and when an admin asks). Items that have been missing for more than
+      # 30 days (file moved away or deleted) are purged once a day. The books are never touched.
+      # MOREADER_RESCAN_MINUTES: "360"
       # Set to "1" if a reverse proxy (e.g. `tailscale serve`) is in front of the container, so the
       # login rate limit sees real client addresses.
       # MOREADER_TRUST_PROXY: "1"

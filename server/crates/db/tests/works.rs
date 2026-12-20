@@ -555,3 +555,85 @@ mod search {
         assert_eq!(works::series_name(&f.db, 999).await.unwrap(), None);
     }
 }
+
+#[tokio::test]
+async fn find_by_identifiers_matches_isbn_or_asin_and_prefers_the_oldest() {
+    let db = Db::open_in_memory().await.unwrap();
+    let with = |title: &str, isbn: Option<&str>, asin: Option<&str>| NewWork {
+        title: title.into(),
+        isbn: isbn.map(Into::into),
+        asin: asin.map(Into::into),
+        ..Default::default()
+    };
+    let first = works::insert(&db, &with("A", Some("9780552134644"), None))
+        .await
+        .unwrap();
+    let second = works::insert(&db, &with("B", None, Some("B000FC0PBC")))
+        .await
+        .unwrap();
+    works::insert(&db, &with("C", None, None)).await.unwrap();
+
+    let find = |isbn, asin| works::find_by_identifiers(&db, isbn, asin);
+    assert_eq!(
+        find(Some("9780552134644"), None).await.unwrap(),
+        Some(first)
+    );
+    assert_eq!(find(None, Some("B000FC0PBC")).await.unwrap(), Some(second));
+    assert_eq!(
+        find(Some("9780552134644"), Some("B000FC0PBC"))
+            .await
+            .unwrap(),
+        Some(first),
+        "either identifier matches; the oldest work wins"
+    );
+    assert_eq!(find(Some("9781111111111"), None).await.unwrap(), None);
+    assert_eq!(
+        find(None, None).await.unwrap(),
+        None,
+        "no identifier matches nothing"
+    );
+}
+
+#[tokio::test]
+async fn fill_identifiers_adds_what_is_missing_and_never_replaces() {
+    let db = Db::open_in_memory().await.unwrap();
+    let id = works::insert(
+        &db,
+        &NewWork {
+            title: "A".into(),
+            isbn: Some("9780552134644".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let stamp = |db: &Db| {
+        let db = db.clone();
+        async move { works::get(&db, id).await.unwrap().unwrap().work }
+    };
+
+    // Nothing new to add: no write, `updated_at` stays.
+    let before = stamp(&db).await;
+    works::fill_identifiers(&db, id, Some("9781111111111"), None, 5_000)
+        .await
+        .unwrap();
+    works::fill_identifiers(&db, id, None, None, 5_000)
+        .await
+        .unwrap();
+    assert_eq!(stamp(&db).await, before);
+
+    // The ASIN is new, the ISBN is not replaced.
+    works::fill_identifiers(&db, id, Some("9781111111111"), Some("B000FC0PBC"), 6_000)
+        .await
+        .unwrap();
+    let after = stamp(&db).await;
+    assert_eq!(after.isbn.as_deref(), Some("9780552134644"));
+    assert_eq!(after.asin.as_deref(), Some("B000FC0PBC"));
+    assert_eq!(after.updated_at, 6_000);
+
+    // Both are set now: nothing to do, whatever is offered.
+    works::fill_identifiers(&db, id, Some("9782222222222"), Some("B000000000"), 7_000)
+        .await
+        .unwrap();
+    assert_eq!(stamp(&db).await, after);
+}

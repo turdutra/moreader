@@ -3,10 +3,16 @@
 
 use crate::isbn;
 use crate::model::{Metadata, Person};
-use crate::util::{classify_identifier, push_unique_identifier};
+use crate::util::{catch_panic, classify_identifier, push_unique_identifier};
 use std::path::Path;
 
+/// Reads a PDF's Info dictionary and page count. A malformed file, or a panic inside lopdf, is
+/// an `Err`.
 pub fn read(path: &Path) -> Result<Metadata, String> {
+    catch_panic("PDF parser", || read_inner(path))
+}
+
+fn read_inner(path: &Path) -> Result<Metadata, String> {
     let info = lopdf::Document::load_metadata(path).map_err(|e| format!("cannot read PDF: {e}"))?;
     let mut m = Metadata {
         title: clean(info.title),
@@ -98,6 +104,23 @@ mod tests {
         );
         let m = read(&p).unwrap();
         assert_eq!(m.authors.len(), 2);
+    }
+
+    #[test]
+    fn truncated_pdfs_do_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.pdf");
+        make_pdf(&good, 3, Some("T"), Some("A"));
+        let bytes = std::fs::read(&good).unwrap();
+        for cut in (0..bytes.len()).step_by(7) {
+            let p = dir.path().join("cut.pdf");
+            std::fs::write(&p, &bytes[..cut]).unwrap();
+            let _ = read(&p); // Ok or Err, but it returns
+        }
+        // Whole-file garbage that starts like a PDF.
+        let p = dir.path().join("garbage.pdf");
+        std::fs::write(&p, b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 99999999 0 R >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF").unwrap();
+        let _ = read(&p);
     }
 
     #[test]

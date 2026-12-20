@@ -72,6 +72,59 @@ pub fn push_unique_identifier(list: &mut Vec<Identifier>, id: Identifier) {
     }
 }
 
+/// Runs a third-party parser and turns a panic inside it into an error message.
+///
+/// Parsers of untrusted files (EPUB, audio tags, PDF) may panic on malformed input. One bad file
+/// must not stop the whole scan, so every such call goes through here. `what` names the parser in
+/// the message.
+pub fn catch_panic<T>(what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(result) => result,
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_string());
+            Err(format!("{what} panicked on this file: {detail}"))
+        }
+    }
+}
+
+/// A `Write` that keeps what it is given in memory but fails once more than `cap` bytes would be
+/// stored. Used to read an archive entry whose real size cannot be trusted.
+#[derive(Debug)]
+pub struct CappedBuffer {
+    cap: u64,
+    pub data: Vec<u8>,
+}
+
+impl CappedBuffer {
+    pub fn new(cap: u64) -> Self {
+        Self {
+            cap,
+            data: Vec::new(),
+        }
+    }
+}
+
+impl std::io::Write for CappedBuffer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.data.len() as u64 + buf.len() as u64 > self.cap {
+            return Err(std::io::Error::other(format!(
+                "larger than the {} byte limit",
+                self.cap
+            )));
+        }
+        self.data.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Natural order for file names: `track2` sorts before `track10`, case-insensitively.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -129,6 +182,29 @@ mod tests {
         assert_eq!(natural_cmp("a", "a"), Ordering::Equal);
         assert_eq!(natural_cmp("a1", "a"), Ordering::Greater);
         assert_eq!(natural_cmp("Chapter 9", "Chapter 10"), Ordering::Less);
+    }
+
+    #[test]
+    fn a_panic_becomes_an_error_and_other_results_pass_through() {
+        let r: Result<u8, String> = catch_panic("test parser", || panic!("boom"));
+        let e = r.unwrap_err();
+        assert!(e.contains("test parser") && e.contains("boom"), "{e}");
+        let r: Result<u8, String> = catch_panic("p", || {
+            let v: Vec<u8> = Vec::new();
+            Ok(v[3])
+        });
+        assert!(r.unwrap_err().contains("panicked"));
+        assert_eq!(catch_panic("p", || Ok(7)), Ok(7));
+        assert_eq!(catch_panic::<u8>("p", || Err("x".into())), Err("x".into()));
+    }
+
+    #[test]
+    fn capped_buffer_refuses_to_grow_past_the_cap() {
+        use std::io::Write;
+        let mut b = CappedBuffer::new(4);
+        b.write_all(b"abcd").unwrap();
+        assert!(b.write_all(b"e").is_err());
+        assert_eq!(b.data, b"abcd");
     }
 
     #[test]

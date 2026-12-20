@@ -12,6 +12,11 @@ pub struct ScanReport {
     /// Files or folders that could not be read, with the reason. A scan never aborts because
     /// of one broken file.
     pub errors: Vec<(PathBuf, String)>,
+    /// Files and folders that exist but were deliberately not read this time: a file modified in
+    /// the last [`crate::limits::MIN_FILE_AGE`] (still being copied), a symlinked folder, a folder
+    /// nested deeper than [`crate::limits::MAX_DEPTH`]. Each also has an entry in `errors` saying
+    /// why. Do not treat what was under them as missing: it was not looked at.
+    pub skipped: Vec<PathBuf>,
 }
 
 /// One candidate library item: an EPUB, a PDF, or an audiobook (one or several audio files).
@@ -43,6 +48,9 @@ pub enum ReviewReason {
     AmbiguousAudio,
     /// The file could not be parsed; only file-name clues are available (see `errors`).
     UnreadableMetadata,
+    /// Audio files without an album tag were attached to a tagged audiobook because of their
+    /// track numbers. Probably right, but worth a look.
+    UntaggedFilesAttached,
 }
 
 #[derive(Debug, Clone)]

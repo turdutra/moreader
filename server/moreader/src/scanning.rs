@@ -1,0 +1,449 @@
+//! Scanning, as the server runs it: one worker task that scans a library at a time, the startup
+//! scan, the periodic rescan, and the daily purge of items that have been missing for long.
+//!
+//! The API only asks (`api::ScanTrigger`); [`api::ChannelScanTrigger`] queues the library id
+//! (merging duplicates, see `api::ScanBoard`) and the worker takes ids from the queue one by one,
+//! so two scans never run at once. A scan that fails, even one that panics, is recorded on the
+//! board and logged; the worker carries on with the next.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use api::{ChannelScanTrigger, ScanBoard, ScanCounts, ScanTrigger};
+use db::Db;
+use ingest::{FsCoverSink, IngestSummary, ScanOptions};
+use tokio::sync::{Mutex, mpsc};
+use tokio::task::JoinHandle;
+
+/// `MOREADER_RESCAN_MINUTES` when it is not set: every 6 hours.
+pub const DEFAULT_RESCAN_MINUTES: u64 = 360;
+/// How often missing items are purged.
+const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// The first purge waits this long, so the startup scans come first.
+const FIRST_PURGE_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// The rescan interval from `MOREADER_RESCAN_MINUTES`: unset or empty is the default (6 hours),
+/// `0` turns the periodic rescan off, anything else must be a whole number of minutes.
+pub fn parse_rescan_minutes(value: Option<&str>) -> Result<Option<Duration>, String> {
+    let minutes = match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => DEFAULT_RESCAN_MINUTES,
+        Some(text) => text
+            .parse::<u64>()
+            .map_err(|_| format!("{text:?} is not a number of minutes (0 turns rescans off)"))?,
+    };
+    Ok((minutes > 0).then(|| Duration::from_secs(minutes.saturating_mul(60))))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// The counts the API reports for a finished scan.
+fn counts(s: &IngestSummary) -> ScanCounts {
+    ScanCounts {
+        new_works: count(s.new_works),
+        attached_items: count(s.attached_items),
+        new_items: count(s.new_items),
+        new_files: count(s.new_files),
+        unchanged: count(s.unchanged),
+        relocated: count(s.relocated),
+        changed: count(s.changed),
+        missing: count(s.missing),
+        items_missing: count(s.items_missing),
+        reappeared: count(s.reappeared),
+        needs_review: count(s.needs_review),
+        skipped: count(s.skipped),
+        not_read: count(s.not_read),
+        errors: count(s.errors.len()),
+    }
+}
+
+/// Runs the scans that the queue asks for.
+pub struct ScanWorker {
+    pub db: Db,
+    pub covers: FsCoverSink,
+    pub board: Arc<ScanBoard>,
+    /// Used to ask for one more scan of a library that was requested again while it ran.
+    pub trigger: ChannelScanTrigger,
+    pub options: ScanOptions,
+    /// Held while a scan or a purge runs: they never overlap.
+    pub busy: Arc<Mutex<()>>,
+}
+
+impl ScanWorker {
+    /// Start the worker. It ends when every sender of `queue` is gone.
+    pub fn spawn(self, mut queue: mpsc::UnboundedReceiver<i64>) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            while let Some(library_id) = queue.recv().await {
+                let _busy = self.busy.lock().await;
+                self.scan(library_id).await;
+            }
+        })
+    }
+
+    /// Scan one library and record how it went. Never fails.
+    async fn scan(&self, library_id: i64) {
+        let library = match db::libraries::get(&self.db, library_id).await {
+            Ok(Some(library)) => library,
+            Ok(None) => {
+                tracing::info!(library_id, "scan skipped: the library was deleted");
+                self.board.forget(library_id);
+                return;
+            }
+            Err(e) => {
+                tracing::error!(library_id, error = %e, "scan failed: cannot read the library");
+                self.board.start(library_id, unix_now());
+                self.finish(library_id, Err(e.to_string()));
+                return;
+            }
+        };
+        self.board.start(library_id, unix_now());
+        tracing::info!(library = %library.name, root = %library.root, "scan started");
+        let started = Instant::now();
+
+        // In its own task: a panic is a failed scan, not the end of the scanner.
+        let job = {
+            let (db, covers, options, library) = (
+                self.db.clone(),
+                self.covers.clone(),
+                self.options.clone(),
+                library.clone(),
+            );
+            tokio::spawn(
+                async move { ingest::scan_library(&db, &library, &covers, &options).await },
+            )
+        };
+        let outcome = match job.await {
+            Ok(Ok(summary)) => {
+                tracing::info!(
+                    library = %library.name,
+                    seconds = started.elapsed().as_secs_f32(),
+                    "scan finished: {summary}"
+                );
+                for error in summary.errors.iter().take(20) {
+                    tracing::debug!(path = %error.path, "scan problem: {}", error.message);
+                }
+                Ok(counts(&summary))
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(library = %library.name, error = %e, "scan failed");
+                Err(e.to_string())
+            }
+            Err(e) => {
+                tracing::error!(library = %library.name, error = %e, "scan task failed");
+                Err(format!("the scan task failed: {e}"))
+            }
+        };
+        self.finish(library_id, outcome);
+    }
+
+    fn finish(&self, library_id: i64, outcome: Result<ScanCounts, String>) {
+        if self.board.finish(library_id, unix_now(), outcome) {
+            // Asked for again while it ran: once more, queued like any other request.
+            self.trigger.request_scan(library_id);
+        }
+    }
+}
+
+/// Ask for a scan of every library.
+pub async fn request_all(db: &Db, trigger: &dyn ScanTrigger) {
+    match db::libraries::list(db).await {
+        Ok(libraries) => {
+            for library in libraries {
+                trigger.request_scan(library.id);
+            }
+        }
+        Err(e) => tracing::error!(error = %e, "cannot list the libraries to scan"),
+    }
+}
+
+/// Scan every library now (the startup scan), then every `rescan` if it is set.
+pub fn spawn_schedule(
+    db: Db,
+    trigger: Arc<dyn ScanTrigger>,
+    rescan: Option<Duration>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        request_all(&db, &*trigger).await;
+        let Some(period) = rescan else { return };
+        let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            request_all(&db, &*trigger).await;
+        }
+    })
+}
+
+/// Purge the items missing for more than 30 days, waiting for a scan in progress to end. Logs and
+/// swallows a failure.
+pub async fn purge_once(db: &Db, busy: &Mutex<()>, now: i64) {
+    let _busy = busy.lock().await;
+    if let Err(e) = ingest::purge_missing(db, ingest::purge_cutoff(now)).await {
+        tracing::warn!(error = %e, "cannot purge the items that have been missing for long");
+    }
+}
+
+/// Purge once a day (the first time a few minutes after the start).
+pub fn spawn_purge(db: Db, busy: Arc<Mutex<()>>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        tokio::time::sleep(FIRST_PURGE_AFTER).await;
+        loop {
+            purge_once(&db, &busy, unix_now()).await;
+            tokio::time::sleep(PURGE_EVERY).await;
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use api::{ScanState, ScanStatus};
+
+    use super::*;
+
+    #[test]
+    fn the_rescan_interval_comes_from_the_environment() {
+        let minutes = |m: u64| Ok(Some(Duration::from_secs(m * 60)));
+        assert_eq!(parse_rescan_minutes(None), minutes(360));
+        assert_eq!(parse_rescan_minutes(Some("")), minutes(360));
+        assert_eq!(parse_rescan_minutes(Some(" 15 ")), minutes(15));
+        assert_eq!(parse_rescan_minutes(Some("0")), Ok(None));
+        assert!(parse_rescan_minutes(Some("often")).is_err());
+        assert!(parse_rescan_minutes(Some("-5")).is_err());
+        assert!(parse_rescan_minutes(Some("1.5")).is_err());
+    }
+
+    fn fixtures_library() -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/library");
+        assert!(
+            dir.is_dir(),
+            "fixtures/library/ is missing: run `just fixtures` first"
+        );
+        dir.canonicalize().unwrap()
+    }
+
+    struct Rig {
+        db: Db,
+        board: Arc<ScanBoard>,
+        trigger: ChannelScanTrigger,
+        config: tempfile::TempDir,
+        busy: Arc<Mutex<()>>,
+    }
+
+    impl Rig {
+        async fn new() -> (Self, ScanWorker, mpsc::UnboundedReceiver<i64>) {
+            let db = Db::open_in_memory().await.unwrap();
+            let board = Arc::new(ScanBoard::new());
+            let (trigger, queue) = ChannelScanTrigger::new(board.clone());
+            let config = tempfile::tempdir().unwrap();
+            let busy = Arc::new(Mutex::new(()));
+            let worker = ScanWorker {
+                db: db.clone(),
+                covers: FsCoverSink::new(config.path()),
+                board: board.clone(),
+                trigger: trigger.clone(),
+                // The fixtures may have just been downloaded.
+                options: ScanOptions {
+                    min_file_age: Duration::ZERO,
+                    ..ScanOptions::default()
+                },
+                busy: busy.clone(),
+            };
+            let rig = Self {
+                db,
+                board,
+                trigger,
+                config,
+                busy,
+            };
+            (rig, worker, queue)
+        }
+
+        /// Wait until the library is idle and has finished a scan.
+        async fn finished(&self, library_id: i64) -> ScanStatus {
+            for _ in 0..400 {
+                let status = self.board.status(library_id);
+                if status.state == ScanState::Idle && status.last_finished.is_some() {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!(
+                "the scan did not finish: {:?}",
+                self.board.status(library_id)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_requested_scan_runs_once_and_fills_the_database() {
+        let (rig, worker, queue) = Rig::new().await;
+        let root = fixtures_library();
+        let id = db::libraries::create(&rig.db, "Fixtures", root.to_str().unwrap(), None)
+            .await
+            .unwrap()
+            .id;
+
+        // Requests that arrive before the worker is looking are merged into one.
+        rig.trigger.request_scan(id);
+        rig.trigger.request_scan(id);
+        assert_eq!(rig.board.status(id).state, ScanState::Queued);
+        let handle = worker.spawn(queue);
+
+        let status = rig.finished(id).await;
+        assert_eq!(status.last_error, None);
+        let summary = status.last_summary.unwrap();
+        assert_eq!(
+            (summary.new_works, summary.new_items, summary.new_files),
+            (5, 5, 6)
+        );
+        assert_eq!(db::works::count(&rig.db).await.unwrap(), 5);
+        assert!(
+            rig.config.path().join("covers").is_dir(),
+            "covers were stored"
+        );
+
+        // The worker is still there, and the first request was the only scan: the next finds
+        // everything unchanged.
+        rig.trigger.request_scan(id);
+        let second = rig.finished(id).await;
+        let summary = second.last_summary.unwrap();
+        assert_eq!((summary.unchanged, summary.new_works), (6, 0));
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn a_failing_scan_is_recorded_and_the_worker_carries_on() {
+        let (rig, worker, queue) = Rig::new().await;
+        let gone = db::libraries::create(&rig.db, "Gone", "/definitely/not/mounted", None)
+            .await
+            .unwrap()
+            .id;
+        let good = db::libraries::create(
+            &rig.db,
+            "Fixtures",
+            fixtures_library().to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+        rig.trigger.request_scan(gone);
+        rig.trigger.request_scan(9999); // deleted in the meantime
+        rig.trigger.request_scan(good);
+        let handle = worker.spawn(queue);
+
+        let status = rig.finished(gone).await;
+        assert!(
+            status
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("cannot be scanned")),
+            "{status:?}"
+        );
+        assert_eq!(status.last_summary, None);
+        let ok = rig.finished(good).await;
+        assert_eq!(ok.last_summary.unwrap().new_works, 5);
+        assert_eq!(
+            rig.board.status(9999).state,
+            ScanState::Idle,
+            "nothing is left queued for a library that does not exist"
+        );
+        assert!(!handle.is_finished());
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn the_startup_scan_requests_every_library() {
+        let (rig, worker, queue) = Rig::new().await;
+        let mut ids = Vec::new();
+        for (name, root) in [("A", "/a"), ("B", "/b")] {
+            ids.push(
+                db::libraries::create(&rig.db, name, root, None)
+                    .await
+                    .unwrap()
+                    .id,
+            );
+        }
+        let handle = spawn_schedule(rig.db.clone(), Arc::new(rig.trigger.clone()), None);
+        handle.await.unwrap(); // with no interval it ends after the first round
+        for id in &ids {
+            assert_eq!(rig.board.status(*id).state, ScanState::Queued);
+        }
+        let worker = worker.spawn(queue);
+        for id in ids {
+            assert!(
+                rig.finished(id).await.last_error.is_some(),
+                "folders do not exist"
+            );
+        }
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn purge_removes_items_missing_for_more_than_thirty_days_and_waits_for_a_scan() {
+        let (rig, _worker, _queue) = Rig::new().await;
+        let library = db::libraries::create(&rig.db, "L", "/l", None)
+            .await
+            .unwrap();
+        let work = db::works::insert(
+            &rig.db,
+            &db::works::NewWork {
+                title: "Gone".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let item = db::items::insert(
+            &rig.db,
+            &db::items::NewItem {
+                library_id: library.id,
+                work_id: work,
+                kind: db::ItemKind::Epub,
+                root_path: "a.epub".into(),
+                duration_s: None,
+                pages: None,
+                files: vec![db::items::NewItemFile {
+                    path: "a.epub".into(),
+                    fingerprint: "fp".into(),
+                    size: 1,
+                    track_no: None,
+                    duration_s: None,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+        let now = 100 * 24 * 3600;
+        db::items::mark_item_missing(&rig.db, item, now - 29 * 24 * 3600)
+            .await
+            .unwrap();
+        purge_once(&rig.db, &rig.busy, now).await;
+        assert!(
+            db::items::get(&rig.db, item).await.unwrap().is_some(),
+            "29 days is not enough"
+        );
+
+        // A scan holds the lock: the purge waits for it.
+        let guard = rig.busy.lock().await;
+        let (db2, busy2) = (rig.db.clone(), rig.busy.clone());
+        let purge =
+            tokio::spawn(async move { purge_once(&db2, &busy2, now + 2 * 24 * 3600).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!purge.is_finished(), "waits while a scan runs");
+        drop(guard);
+        purge.await.unwrap();
+        assert!(db::items::get(&rig.db, item).await.unwrap().is_none());
+        assert!(db::works::get(&rig.db, work).await.unwrap().is_none());
+    }
+}

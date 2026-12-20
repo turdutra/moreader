@@ -144,8 +144,8 @@ async fn a_second_ingest_of_the_same_library_changes_nothing() {
     );
 
     // The same report twice, not only the same folder twice.
-    let report = scanner::scan(std::slice::from_ref(&env.root));
-    let again = scanner::scan(std::slice::from_ref(&env.root));
+    let report = scanner::scan_with(std::slice::from_ref(&env.root), &no_age());
+    let again = scanner::scan_with(std::slice::from_ref(&env.root), &no_age());
     ingest::ingest(&env.db, &env.library, report, &env.covers, 3_000)
         .await
         .unwrap();
@@ -159,12 +159,12 @@ async fn a_second_ingest_of_the_same_library_changes_nothing() {
 #[tokio::test]
 async fn scan_library_scans_and_ingests() {
     let env = Env::new(&fixtures_library()).await;
-    let s = ingest::scan_library(&env.db, &env.library, &env.covers)
+    let s = ingest::scan_library(&env.db, &env.library, &env.covers, &no_age())
         .await
         .unwrap();
     assert_eq!(s.new_items, 5, "{s}");
     assert!(
-        ingest::scan_library(&env.db, &env.library, &env.covers)
+        ingest::scan_library(&env.db, &env.library, &env.covers, &no_age())
             .await
             .unwrap()
             .is_noop()
@@ -687,7 +687,10 @@ async fn a_scanned_item_outside_the_library_folder_is_skipped_and_reported() {
     );
     write_epub(&lib.path().join("y.epub"), "Inside", "Somebody", "", false);
     let env = Env::new(lib.path()).await;
-    let report = scanner::scan(&[env.root.clone(), elsewhere.path().to_path_buf()]);
+    let report = scanner::scan_with(
+        &[env.root.clone(), elsewhere.path().to_path_buf()],
+        &no_age(),
+    );
     assert_eq!(report.items.len(), 2);
     let s = ingest::ingest(&env.db, &env.library, report, &env.covers, 1_000)
         .await
@@ -758,7 +761,7 @@ async fn an_unavailable_library_folder_changes_nothing() {
     // The mount point is gone.
     let gone = lib.path().join("not-mounted");
     env.library.root = gone.to_string_lossy().into_owned();
-    let err = ingest::scan_library(&env.db, &env.library, &env.covers)
+    let err = ingest::scan_library(&env.db, &env.library, &env.covers, &no_age())
         .await
         .unwrap_err();
     assert!(
@@ -768,24 +771,16 @@ async fn an_unavailable_library_folder_changes_nothing() {
     assert_eq!(env.dump().await, before);
 }
 
-struct FailingSink;
-impl ingest::CoverSink for FailingSink {
-    fn store(
-        &self,
-        _: i64,
-        _: ingest::CoverData,
-    ) -> Result<ingest::StoredCover, ingest::CoverError> {
-        Err(ingest::CoverError::Unsupported("test".into()))
-    }
-}
-
 #[tokio::test]
 async fn a_cover_that_cannot_be_stored_is_reported_and_the_item_is_kept() {
     let lib = tempfile::tempdir().unwrap();
     write_epub(&lib.path().join("a.epub"), "A Book", "An Author", "", true);
     let env = Env::new(lib.path()).await;
-    let report = scanner::scan(std::slice::from_ref(&env.root));
-    let s = ingest::ingest(&env.db, &env.library, report, &FailingSink, 1_000)
+    let report = scanner::scan_with(std::slice::from_ref(&env.root), &no_age());
+    // A config folder that is a file: the cover cannot be written.
+    let not_a_folder = lib.path().join("a.epub");
+    let sink = ingest::FsCoverSink::new(&not_a_folder);
+    let s = ingest::ingest(&env.db, &env.library, report, &sink, 1_000)
         .await
         .unwrap();
     assert_eq!((s.new_items, s.errors.len()), (1, 1), "{s}");
@@ -867,4 +862,222 @@ async fn purge_keeps_a_work_that_still_has_another_item() {
     let p = ingest::purge_missing(&env.db, 10_000).await.unwrap();
     assert_eq!((p.items, p.works), (1, 0));
     assert_eq!((env.count("items").await, env.count("works").await), (1, 1));
+}
+
+// --- What the scan did not look at is left alone ---
+
+#[tokio::test]
+async fn a_file_still_being_written_is_not_changed_missing_or_moved() {
+    let lib = tempfile::tempdir().unwrap();
+    for name in ["a.epub", "b.epub"] {
+        let path = lib.path().join(name);
+        write_epub(&path, name, "Somebody", "", false);
+        age(&path);
+    }
+    let env = Env::new(lib.path()).await;
+    env.rescan(1_000).await;
+    let before = env.dump().await;
+
+    // a.epub is being replaced by a copy in progress: modified just now, content different.
+    write_epub(
+        &lib.path().join("a.epub"),
+        "Half copied",
+        "Somebody",
+        "",
+        false,
+    );
+    let default = scanner::ScanOptions::default();
+    let s = ingest::scan_library(&env.db, &env.library, &env.covers, &default)
+        .await
+        .unwrap();
+    assert_eq!(s.not_read, 1, "{s}");
+    assert_eq!(
+        (s.changed, s.missing, s.relocated, s.new_items, s.unchanged),
+        (0, 0, 0, 0, 1),
+        "{s}"
+    );
+    assert!(s.is_noop(), "{s}");
+    assert_eq!(env.dump().await, before, "nothing was written");
+
+    // A while later it is read, and it is the edit of the same file.
+    age(&lib.path().join("a.epub"));
+    let s = ingest::scan_library(&env.db, &env.library, &env.covers, &default)
+        .await
+        .unwrap();
+    assert_eq!((s.changed, s.not_read, s.missing), (1, 0, 0), "{s}");
+    assert_eq!(env.count("items").await, 2);
+}
+
+#[tokio::test]
+async fn files_in_a_skipped_folder_are_not_missing_and_not_the_origin_of_a_move() {
+    let lib = tempfile::tempdir().unwrap();
+    write_epub(&lib.path().join("top.epub"), "Top", "T", "", false);
+    write_epub(
+        &lib.path().join("d1/d2/d3/deep.epub"),
+        "Deep",
+        "D",
+        "",
+        false,
+    );
+    let env = Env::new(lib.path()).await;
+    let s = env.rescan(1_000).await;
+    assert_eq!(s.new_items, 2, "{s}");
+    let deep_id = env
+        .files()
+        .await
+        .iter()
+        .find(|f| f.path == "d1/d2/d3/deep.epub")
+        .unwrap()
+        .id;
+
+    // The same content appears elsewhere while d3 is too deep to be entered.
+    fs::copy(
+        lib.path().join("d1/d2/d3/deep.epub"),
+        lib.path().join("copy.epub"),
+    )
+    .unwrap();
+    let shallow = scanner::ScanOptions {
+        max_depth: 2,
+        ..no_age()
+    };
+    let s = env.rescan_with(2_000, &shallow).await;
+    assert_eq!(s.not_read, 1, "{s}");
+    assert_eq!(
+        (s.missing, s.items_missing, s.relocated, s.new_items),
+        (0, 0, 0, 1),
+        "the copy is new, deep.epub did not move: {s}"
+    );
+    let files = env.files().await;
+    let deep = files.iter().find(|f| f.id == deep_id).unwrap();
+    assert_eq!(
+        (deep.path.as_str(), deep.missing_since),
+        ("d1/d2/d3/deep.epub", None)
+    );
+    assert!(files.iter().all(|f| f.missing_since.is_none()));
+    assert!(env.items().await.iter().all(|i| i.missing_since.is_none()));
+
+    // Looked at again, everything is where it was.
+    let s = env.rescan(3_000).await;
+    assert_eq!(
+        (s.unchanged, s.relocated, s.missing, s.not_read),
+        (3, 0, 0, 0),
+        "{s}"
+    );
+}
+
+// --- Review reasons ---
+
+#[tokio::test]
+async fn an_audiobook_with_untagged_files_attached_is_counted_for_review() {
+    let lib = tempfile::tempdir().unwrap();
+    let env = Env::new(lib.path()).await;
+    let file = |name: &str, track| scanner::ScannedFile {
+        path: env.root.join("Book").join(name),
+        size: 1_000,
+        fingerprint: format!("v2:mp3:1000-{name}"),
+        track: Some(track),
+        disc: None,
+        duration: Some(std::time::Duration::from_secs(60)),
+    };
+    let item = scanner::ScannedItem {
+        kind: domain::MediaKind::Audio,
+        root_path: env.root.clone(),
+        path: env.root.join("Book"),
+        files: vec![file("01.mp3", 1), file("02.mp3", 2)],
+        metadata: scanner::Metadata {
+            title: Some("Tagged Book".into()),
+            ..Default::default()
+        },
+        clues: Vec::new(),
+        cover: None,
+        companion: scanner::Companion::default(),
+        needs_review: true,
+        review_reasons: vec![scanner::ReviewReason::UntaggedFilesAttached],
+    };
+    let report = scanner::ScanReport {
+        items: vec![item],
+        ..Default::default()
+    };
+    let s = ingest::ingest(&env.db, &env.library, report, &env.covers, 1_000)
+        .await
+        .unwrap();
+    assert_eq!((s.new_items, s.new_files, s.needs_review), (1, 2, 1), "{s}");
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+}
+
+// --- The cover sink ---
+
+#[tokio::test]
+async fn the_cover_sink_replaces_other_formats_and_the_cached_thumbnail() {
+    let lib = tempfile::tempdir().unwrap();
+    let env = Env::new(lib.path()).await;
+    let work = db::works::insert(
+        &env.db,
+        &db::works::NewWork {
+            title: "W".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let dir = env.config.path().join("covers");
+    let data = |mime: &str, bytes: &[u8]| ingest::CoverData {
+        mime: mime.into(),
+        bytes: bytes.to_vec(),
+    };
+
+    let stored = env
+        .covers
+        .store(&env.db, work, data("image/png", PNG), "embedded")
+        .await
+        .unwrap();
+    assert_eq!(stored.path, format!("covers/{work}.png"));
+    assert_eq!((stored.width, stored.height), (Some(1), Some(1)));
+    assert_eq!(fs::read(dir.join(format!("{work}.png"))).unwrap(), PNG);
+    // The API caches a thumbnail next to the cover; a new cover makes it stale.
+    let thumb = db::covers::thumbnail_path(env.config.path(), work);
+    fs::write(&thumb, b"old thumbnail").unwrap();
+
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend([4, 0, 5, 0]);
+    let stored = env
+        .covers
+        .store(&env.db, work, data("image/gif", &gif), "companion")
+        .await
+        .unwrap();
+    assert_eq!(stored.path, format!("covers/{work}.gif"));
+    assert_eq!((stored.width, stored.height), (Some(4), Some(5)));
+    let names: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [format!("{work}.gif")],
+        "old type, thumbnail and temp files are gone"
+    );
+    let row = db::covers::get(&env.db, work).await.unwrap().unwrap();
+    assert_eq!(
+        (row.path, row.source),
+        (stored.path, "companion".to_string())
+    );
+
+    // The bytes win over a wrong mime type; garbage and a missing work are refused.
+    env.covers
+        .store(&env.db, work, data("image/jpeg", PNG), "embedded")
+        .await
+        .unwrap();
+    assert!(dir.join(format!("{work}.png")).is_file());
+    let err = env
+        .covers
+        .store(&env.db, work, data("text/plain", b"x"), "embedded")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ingest::CoverError::Unsupported(_)), "{err}");
+    let err = env
+        .covers
+        .store(&env.db, work + 100, data("image/png", PNG), "embedded")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ingest::CoverError::Store(_)), "{err}");
 }

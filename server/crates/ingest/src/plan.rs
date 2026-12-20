@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path};
 
-use crate::store::FileRow;
+use db::items::LibraryFile;
 
 /// A scanned file: its path relative to the library root and its fingerprint.
 #[derive(Debug, Clone)]
@@ -99,14 +99,18 @@ fn name(path: &str) -> &str {
 /// `unreadable` lists folders (or files) the scan could not read, relative to the root: rows
 /// under them are neither marked missing nor taken for a moved file, because they may well still
 /// be there.
-pub(crate) fn classify(entries: &[Entry], rows: &[FileRow], unreadable: &[String]) -> Classified {
+pub(crate) fn classify(
+    entries: &[Entry],
+    rows: &[LibraryFile],
+    unreadable: &[String],
+) -> Classified {
     let live_by_path: HashMap<&str, usize> = rows
         .iter()
         .enumerate()
         .filter(|(_, r)| r.missing_since.is_none())
         .map(|(i, r)| (r.path.as_str(), i))
         .collect();
-    let protected = |row: &FileRow| {
+    let protected = |row: &LibraryFile| {
         row.missing_since.is_none() && unreadable.iter().any(|dir| is_inside(&row.path, dir))
     };
     let mut taken = vec![false; rows.len()];
@@ -188,8 +192,8 @@ pub(crate) fn classify(entries: &[Entry], rows: &[FileRow], unreadable: &[String
 mod tests {
     use super::*;
 
-    fn row(id: i64, item_id: i64, path: &str, fp: &str, missing: Option<i64>) -> FileRow {
-        FileRow {
+    fn row(id: i64, item_id: i64, path: &str, fp: &str, missing: Option<i64>) -> LibraryFile {
+        LibraryFile {
             id,
             item_id,
             path: path.into(),

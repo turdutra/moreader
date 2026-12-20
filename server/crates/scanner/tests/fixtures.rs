@@ -2,7 +2,7 @@
 
 use domain::MediaKind;
 use lopdf::{Document, Object, Stream, dictionary};
-use scanner::{CoverSource, ScanReport, ScannedItem, scan};
+use scanner::{CoverSource, ScanOptions, ScanReport, ScannedItem, scan_with};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,8 +15,17 @@ fn library() -> PathBuf {
     dir
 }
 
+/// The real default skips files modified in the last minute, and CI scans the fixtures right
+/// after downloading them, so the tests read everything.
+fn options() -> ScanOptions {
+    ScanOptions {
+        min_file_age: Duration::ZERO,
+        ..ScanOptions::default()
+    }
+}
+
 fn scan_library() -> ScanReport {
-    scan(&[library()])
+    scan_with(&[library()], &options())
 }
 
 fn item<'a>(report: &'a ScanReport, path_part: &str) -> &'a ScannedItem {
@@ -220,7 +229,7 @@ fn a_generated_pdf_in_a_second_root_is_scanned_next_to_the_library() {
         "A Study in Scarlet",
         "Arthur Conan Doyle",
     );
-    let report = scan(&[library(), extra.path().to_path_buf()]);
+    let report = scan_with(&[library(), extra.path().to_path_buf()], &options());
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(report.items.len(), 6);
     let pdf = item(&report, "scan0001.pdf");

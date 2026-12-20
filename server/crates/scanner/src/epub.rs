@@ -1,7 +1,8 @@
 //! EPUB metadata and cover, via `rbook` (EPUB 2 and 3).
 
+use crate::limits::{MAX_COVER_BYTES, MAX_EPUB_OPF_BYTES};
 use crate::model::{Cover, CoverSource, Metadata, Person, Series};
-use crate::util::{classify_identifier, push_unique_identifier};
+use crate::util::{CappedBuffer, catch_panic, classify_identifier, push_unique_identifier};
 use rbook::Epub;
 use rbook::epub::metadata::EpubMetadata;
 use std::path::Path;
@@ -11,7 +12,41 @@ pub struct EpubInfo {
     pub cover: Option<Cover>,
 }
 
+/// Reads an EPUB. A malformed file, or a panic inside the parser, is an `Err`.
 pub fn read(path: &Path) -> Result<EpubInfo, String> {
+    catch_panic("EPUB parser", || read_inner(path))
+}
+
+/// Refuses an EPUB whose package document or `container.xml` is declared larger than
+/// [`MAX_EPUB_OPF_BYTES`] in the zip directory, before the EPUB parser loads it into memory.
+/// A file that is not a readable zip passes: the EPUB parser reports that error itself.
+fn check_package_sizes(path: &Path) -> Result<(), String> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(());
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return Ok(());
+    };
+    for i in 0..zip.len() {
+        let Ok(entry) = zip.by_index_raw(i) else {
+            continue;
+        };
+        let Ok(name) = entry.name() else { continue };
+        let lower = name.to_ascii_lowercase();
+        if (lower.ends_with(".opf") || lower == "meta-inf/container.xml")
+            && entry.size() > MAX_EPUB_OPF_BYTES
+        {
+            return Err(format!(
+                "cannot read EPUB: {name} is too large ({} bytes)",
+                entry.size()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_inner(path: &Path) -> Result<EpubInfo, String> {
+    check_package_sizes(path)?;
     let epub = Epub::options()
         .skip_toc(true)
         .skip_spine(true)
@@ -62,11 +97,14 @@ pub fn read(path: &Path) -> Result<EpubInfo, String> {
     }
     m.series = series(&md);
 
+    // The cover is copied through a capped buffer: the declared size of a zip entry can lie, so
+    // the cap is enforced on the bytes actually produced. An oversized cover is skipped.
     let cover = epub.manifest().cover_image().and_then(|img| {
-        let bytes = img.read_bytes().ok()?;
-        (!bytes.is_empty()).then(|| Cover {
+        let mut buffer = CappedBuffer::new(MAX_COVER_BYTES);
+        img.copy_bytes(&mut buffer).ok()?;
+        (!buffer.data.is_empty()).then(|| Cover {
             mime: img.media_type().to_string(),
-            source: CoverSource::Bytes(bytes),
+            source: CoverSource::Bytes(buffer.data),
         })
     });
 
@@ -229,6 +267,82 @@ mod tests {
             false,
         );
         assert_eq!(read(&p).unwrap().metadata.series, None);
+    }
+
+    #[test]
+    fn an_oversized_cover_is_skipped_but_the_book_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("big.epub");
+        crate::testutil::write_epub_with_cover_bytes(
+            &p,
+            r#"<dc:identifier id="uid">x</dc:identifier><dc:title>Big Cover</dc:title>"#,
+            &vec![0u8; MAX_COVER_BYTES as usize + 1],
+        );
+        let i = read(&p).unwrap();
+        assert_eq!(i.metadata.title.as_deref(), Some("Big Cover"));
+        assert!(i.cover.is_none());
+
+        let q = dir.path().join("ok.epub");
+        crate::testutil::write_epub_with_cover_bytes(
+            &q,
+            r#"<dc:identifier id="uid">x</dc:identifier><dc:title>Fine</dc:title>"#,
+            &vec![1u8; 4096],
+        );
+        let c = read(&q).unwrap().cover.unwrap();
+        assert_eq!(c.source, CoverSource::Bytes(vec![1u8; 4096]));
+    }
+
+    #[test]
+    fn an_oversized_opf_is_refused_before_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("huge-opf.epub");
+        let padding = " ".repeat(MAX_EPUB_OPF_BYTES as usize + 1);
+        crate::testutil::write_epub(
+            &p,
+            &format!(r#"<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>{padding}"#),
+            false,
+        );
+        let e = read(&p).err().expect("must be refused");
+        assert!(e.contains("too large"), "{e}");
+    }
+
+    #[test]
+    fn a_zip_with_a_bogus_opf_is_an_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, opf) in [
+            ("empty-opf", ""),
+            ("binary-opf", "\u{0}\u{1}\u{2}<<<>>>"),
+            ("unclosed", "<package><metadata><dc:title>x"),
+            ("wrong-root", "<html/>"),
+        ] {
+            let p = dir.path().join(format!("{name}.epub"));
+            crate::testutil::write_zip(
+                &p,
+                &[
+                    ("mimetype", b"application/epub+zip".as_slice()),
+                    (
+                        "META-INF/container.xml",
+                        br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+                    ),
+                    ("OEBPS/content.opf", opf.as_bytes()),
+                ],
+            );
+            // Either an error or an empty result is fine; what matters is that it returns.
+            let _ = read(&p);
+        }
+        // A container that points at a file that is not in the zip.
+        let p = dir.path().join("missing-opf.epub");
+        crate::testutil::write_zip(
+            &p,
+            &[
+                ("mimetype", b"application/epub+zip".as_slice()),
+                (
+                    "META-INF/container.xml",
+                    br#"<container><rootfiles><rootfile full-path="nope.opf"/></rootfiles></container>"#,
+                ),
+            ],
+        );
+        assert!(read(&p).is_err());
     }
 
     #[test]

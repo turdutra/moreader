@@ -1,6 +1,7 @@
 //! Builders for tiny valid test files: EPUB (zip), MP3 (silence + ID3v2 tags), PDF.
 
 use lofty::config::WriteOptions;
+use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{Accessor, Tag, TagExt, TagType};
 use lopdf::{Document, Object, Stream, dictionary};
 use std::fs;
@@ -19,6 +20,31 @@ pub const PNG: &[u8] = &[
 /// Writes a minimal EPUB 3 whose `<metadata>` body is `metadata_xml`. `with_cover` adds a
 /// manifest image with the `cover-image` property.
 pub fn write_epub(path: &Path, metadata_xml: &str, with_cover: bool) {
+    write_epub_inner(path, metadata_xml, with_cover.then_some(PNG));
+}
+
+/// Like [`write_epub`] with a cover image of the given bytes (declared as a PNG).
+pub fn write_epub_with_cover_bytes(path: &Path, metadata_xml: &str, cover: &[u8]) {
+    write_epub_inner(path, metadata_xml, Some(cover));
+}
+
+/// Writes a zip (stored, no compression) with the given entries.
+pub fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in entries {
+        zip.start_file(*name, opts).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+fn write_epub_inner(path: &Path, metadata_xml: &str, cover: Option<&[u8]>) {
+    let with_cover = cover.is_some();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
@@ -58,7 +84,7 @@ pub fn write_epub(path: &Path, metadata_xml: &str, with_cover: bool) {
     add("OEBPS/nav.xhtml", xhtml.as_bytes());
     add("OEBPS/c1.xhtml", xhtml.as_bytes());
     if with_cover {
-        add("OEBPS/cover.png", PNG);
+        add("OEBPS/cover.png", cover.unwrap());
     }
     zip.finish().unwrap();
 }
@@ -70,6 +96,18 @@ pub fn write_mp3(
     track: Option<u32>,
     title: Option<&str>,
     artist: Option<&str>,
+) {
+    write_mp3_with_picture(path, album, track, title, artist, None);
+}
+
+/// Like [`write_mp3`], with an embedded front-cover picture of the given bytes.
+pub fn write_mp3_with_picture(
+    path: &Path,
+    album: Option<&str>,
+    track: Option<u32>,
+    title: Option<&str>,
+    artist: Option<&str>,
+    picture: Option<&[u8]>,
 ) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
@@ -95,6 +133,14 @@ pub fn write_mp3(
     }
     if let Some(a) = artist {
         tag.set_artist(a.to_string());
+    }
+    if let Some(data) = picture {
+        tag.push_picture(
+            Picture::unchecked(data.to_vec())
+                .pic_type(PictureType::CoverFront)
+                .mime_type(MimeType::Png)
+                .build(),
+        );
     }
     if !tag.is_empty() {
         tag.save_to_path(path, WriteOptions::default()).unwrap();

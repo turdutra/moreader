@@ -17,6 +17,7 @@ pub mod epub;
 pub mod fingerprint;
 pub mod group;
 pub mod isbn;
+pub mod limits;
 pub mod model;
 pub mod pdf;
 mod scan;
@@ -25,7 +26,7 @@ pub mod util;
 pub use clues::{Clue, ClueSource};
 pub use fingerprint::fingerprint;
 pub use model::*;
-pub use scan::scan;
+pub use scan::{ScanOptions, scan, scan_with};
 
 #[cfg(test)]
 mod testutil;

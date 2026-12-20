@@ -206,12 +206,17 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		get?: never;
+		/**
+		 * Where the scan of a library stands: queued, running or idle, and what the last one found.
+		 * @description Kept in memory: after a restart it is empty until the startup scan has run.
+		 */
+		get: operations['get_scan_status'];
 		put?: never;
 		/**
 		 * Ask for a scan of the library.
-		 * @description The scan runs in the background; this only records the request
-		 *     (202). While no scanner is connected to the server, the request is only logged.
+		 * @description The scan runs in the background; this only records the request (202). Scans run one at a
+		 *     time. A library that is already queued is not queued again, and a request made while it is
+		 *     being scanned makes it scan once more afterwards. Follow it with `GET .../scan`.
 		 */
 		post: operations['scan_library'];
 		delete?: never;
@@ -531,6 +536,99 @@ export interface components {
 			library_id: number;
 			/** @description Always `requested`: the scan runs in the background and this call does not wait for it. */
 			status: string;
+		};
+		/** @description What a finished scan found. Counts of files unless it says items. */
+		ScanCounts: {
+			/**
+			 * Format: int64
+			 * @description New items that joined an existing work with the same ISBN or ASIN.
+			 */
+			attached_items: number;
+			/**
+			 * Format: int64
+			 * @description Files edited in place.
+			 */
+			changed: number;
+			/**
+			 * Format: int64
+			 * @description Problems with single files or folders; the scan carried on. Details are in the log.
+			 */
+			errors: number;
+			/**
+			 * Format: int64
+			 * @description Items whose files are all missing now.
+			 */
+			items_missing: number;
+			/**
+			 * Format: int64
+			 * @description Files that were not found and are now marked missing.
+			 */
+			missing: number;
+			/**
+			 * Format: int64
+			 * @description Items the scanner could not decide about (they will go to the Inbox).
+			 */
+			needs_review: number;
+			/** Format: int64 */
+			new_files: number;
+			/** Format: int64 */
+			new_items: number;
+			/**
+			 * Format: int64
+			 * @description Works created for new items.
+			 */
+			new_works: number;
+			/**
+			 * Format: int64
+			 * @description Files and folders deliberately not read this time (still being copied, symlinked folder,
+			 *     nested too deep). What was stored under them is left alone.
+			 */
+			not_read: number;
+			/**
+			 * Format: int64
+			 * @description Files that were missing and are back.
+			 */
+			reappeared: number;
+			/**
+			 * Format: int64
+			 * @description Files found under a new path (moved or renamed).
+			 */
+			relocated: number;
+			/**
+			 * Format: int64
+			 * @description Scanned items left out (outside the library folder, or without files).
+			 */
+			skipped: number;
+			/**
+			 * Format: int64
+			 * @description Files found where and as they were.
+			 */
+			unchanged: number;
+		};
+		/**
+		 * @description Where a library's scan stands.
+		 * @enum {string}
+		 */
+		ScanState: 'idle' | 'queued' | 'running';
+		/** @description The scan status of one library. */
+		ScanStatus: {
+			/**
+			 * @description Why the latest scan failed (for example the folder is not mounted). `null` when it
+			 *     succeeded, or when none has finished.
+			 */
+			last_error?: string | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds when the latest scan ended, successfully or not. `null` until one has.
+			 */
+			last_finished?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds when the latest scan started (it may still be running).
+			 */
+			last_started?: number | null;
+			last_summary?: components['schemas']['ScanCounts'] | null;
+			state: components['schemas']['ScanState'];
 		};
 		/** @description The series a work belongs to. */
 		SeriesRef: {
@@ -1285,6 +1383,55 @@ export interface operations {
 			};
 			/** @description The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_scan_status: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Library id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ScanStatus'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such library */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

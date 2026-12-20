@@ -26,11 +26,6 @@ impl AudioCandidate {
             .to_lowercase();
         (!key.is_empty()).then_some(key)
     }
-
-    /// Track number from the tags, else from the file name (`01 - Foreword.mp3`).
-    fn effective_track(&self) -> Option<u32> {
-        self.track.or_else(|| track_from_file_name(&self.path))
-    }
 }
 
 /// One audiobook found among the files of a folder.
@@ -40,6 +35,9 @@ pub struct Group {
     pub members: Vec<usize>,
     /// True for a loose audio file we could not place.
     pub needs_review: bool,
+    /// True when files without an album tag were attached to this (tagged) group because they
+    /// have track numbers. Probably right, but a human should confirm.
+    pub untagged_attached: bool,
 }
 
 static LEADING_NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,13 +47,111 @@ static LEADING_NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
 static EMBEDDED_NUMBER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[_\s-](\d{1,3})(?:[_\s-]|$)").unwrap());
 
-/// `01 - Foreword` gives 1; `ravenphilosophy_02_poe_64kb` gives 2; `Foreword` gives None.
-pub fn track_from_file_name(path: &std::path::Path) -> Option<u32> {
-    let stem = path.file_stem()?.to_str()?;
+fn stem_of(path: &std::path::Path) -> Option<String> {
+    Some(path.file_stem()?.to_string_lossy().into_owned())
+}
+
+fn leading_number(stem: &str) -> Option<u32> {
     LEADING_NUMBER_RE
         .captures(stem)
-        .or_else(|| EMBEDDED_NUMBER_RE.captures(stem))
         .and_then(|c| c[1].parse().ok())
+}
+
+/// A number in the middle of a name, with the (normalised) text before it.
+fn embedded_number(stem: &str) -> Option<(u32, String)> {
+    let c = EMBEDDED_NUMBER_RE.captures(stem)?;
+    let number = c[1].parse().ok()?;
+    let m = c.get(1)?;
+    let prefix: String = stem[..m.start()]
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect();
+    Some((number, prefix))
+}
+
+/// `01 - Foreword` gives 1; `ravenphilosophy_02_poe_64kb` gives 2; `Foreword` gives None.
+///
+/// This looks at one name alone, so a number in the middle of a name always counts. Inside
+/// [`group_audio`] a middle number only counts when other files in the folder have the same text
+/// before theirs (see [`name_tracks`]).
+pub fn track_from_file_name(path: &std::path::Path) -> Option<u32> {
+    let stem = stem_of(path)?;
+    leading_number(&stem).or_else(|| embedded_number(&stem).map(|(n, _)| n))
+}
+
+/// Track numbers read from the file names of one folder.
+///
+/// A number at the start of a name (`01 - Foreword`, `Track 07`) is a track number. A number in
+/// the middle (`ravenphilosophy_02_poe_64kb`) is only trusted when at least one other file has the
+/// same text before its number: `Harry Potter 2 - Chamber` and `Dune 3 - Children` are two books
+/// that happen to contain numbers, not tracks 2 and 3 of one book.
+pub fn name_tracks(files: &[AudioCandidate]) -> Vec<Option<u32>> {
+    let stems: Vec<String> = files
+        .iter()
+        .map(|f| stem_of(&f.path).unwrap_or_default())
+        .collect();
+    let embedded: Vec<Option<(u32, String)>> = stems
+        .iter()
+        .map(|s| {
+            if leading_number(s).is_some() {
+                None
+            } else {
+                embedded_number(s)
+            }
+        })
+        .collect();
+    (0..files.len())
+        .map(|i| {
+            leading_number(&stems[i]).or_else(|| {
+                let (number, prefix) = embedded[i].as_ref()?;
+                let shared = !prefix.is_empty()
+                    && embedded
+                        .iter()
+                        .enumerate()
+                        .any(|(j, e)| j != i && e.as_ref().is_some_and(|(_, p)| p == prefix));
+                shared.then_some(*number)
+            })
+        })
+        .collect()
+}
+
+/// Playing order of audio files that belong to one book: `extra_disc` (a disc number known from
+/// a folder name, if any), then the disc tag, then the track (tag, else file name), then the
+/// natural order of the file names. Returns indices into `files`. `extra_disc` must have one entry
+/// per file or be empty.
+pub fn playing_order(files: &[AudioCandidate], extra_disc: &[Option<u32>]) -> Vec<usize> {
+    let tracks = name_tracks(files);
+    let mut idx: Vec<usize> = (0..files.len()).collect();
+    sort_members(&mut idx, files, &tracks, extra_disc);
+    idx
+}
+
+fn sort_members(
+    members: &mut [usize],
+    files: &[AudioCandidate],
+    name_tracks: &[Option<u32>],
+    extra_disc: &[Option<u32>],
+) {
+    let key = |i: usize| {
+        (
+            extra_disc.get(i).copied().flatten().unwrap_or(0),
+            files[i].disc.unwrap_or(0),
+            files[i].track.or(name_tracks[i]).unwrap_or(u32::MAX),
+        )
+    };
+    let name = |i: usize| {
+        files[i]
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    members.sort_by(|&a, &b| {
+        key(a)
+            .cmp(&key(b))
+            .then_with(|| natural_cmp(&name(a), &name(b)))
+    });
 }
 
 /// Groups the audio files of one folder.
@@ -75,11 +171,15 @@ pub fn group_audio(files: &[AudioCandidate]) -> Vec<Group> {
         return vec![Group {
             members: vec![0],
             needs_review: false,
+            untagged_attached: false,
         }];
     }
+    let tracks = name_tracks(files);
+    let track_of = |i: usize| files[i].track.or(tracks[i]);
 
     let mut assigned = vec![false; n];
     let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut attached = false;
 
     // 1. Same album tag.
     let mut by_album: Vec<(String, Vec<usize>)> = Vec::new();
@@ -102,7 +202,7 @@ pub fn group_audio(files: &[AudioCandidate]) -> Vec<Group> {
 
     // 2. Numbered files that are still free.
     let numbered_free: Vec<usize> = (0..n)
-        .filter(|&i| !assigned[i] && files[i].effective_track().is_some())
+        .filter(|&i| !assigned[i] && track_of(i).is_some())
         .collect();
     if groups.is_empty() {
         if numbered_free.len() >= 2 {
@@ -117,19 +217,21 @@ pub fn group_audio(files: &[AudioCandidate]) -> Vec<Group> {
             if files[i].album_key().is_none() {
                 assigned[i] = true;
                 groups[0].push(i);
+                attached = true;
             }
         }
     }
 
     // Order inside each group, then groups by their first member's position in the folder.
     for g in &mut groups {
-        g.sort_by(|&a, &b| order(&files[a], &files[b]));
+        sort_members(g, files, &tracks, &[]);
     }
     let mut result: Vec<Group> = groups
         .into_iter()
         .map(|members| Group {
             members,
             needs_review: false,
+            untagged_attached: attached,
         })
         .collect();
 
@@ -139,25 +241,12 @@ pub fn group_audio(files: &[AudioCandidate]) -> Vec<Group> {
             result.push(Group {
                 members: vec![i],
                 needs_review: !files[i].is_m4b,
+                untagged_attached: false,
             });
         }
     }
     result.sort_by_key(|g| g.members.iter().copied().min().unwrap_or(0));
     result
-}
-
-fn order(a: &AudioCandidate, b: &AudioCandidate) -> std::cmp::Ordering {
-    let key = |f: &AudioCandidate| (f.disc.unwrap_or(0), f.effective_track().unwrap_or(u32::MAX));
-    key(a).cmp(&key(b)).then_with(|| {
-        let name = |f: &AudioCandidate| {
-            f.path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_string()
-        };
-        natural_cmp(&name(a), &name(b))
-    })
 }
 
 #[cfg(test)]
@@ -190,7 +279,8 @@ mod tests {
             g,
             vec![Group {
                 members: vec![0],
-                needs_review: false
+                needs_review: false,
+                untagged_attached: false
             }]
         );
     }
@@ -297,6 +387,57 @@ mod tests {
         let g = group_audio(&files);
         assert_eq!(members(&g), vec![vec![0, 1, 2], vec![3]]);
         assert!(g[1].needs_review);
+        // The numbered stray was attached without an album tag: a human should confirm.
+        assert!(g[0].untagged_attached && !g[0].needs_review);
+        assert!(!g[1].untagged_attached);
+    }
+
+    #[test]
+    fn groups_of_tagged_files_only_are_not_marked_as_attached() {
+        let files = [
+            f("a.mp3", Some("A"), Some(1)),
+            f("b.mp3", Some("A"), Some(2)),
+        ];
+        assert!(!group_audio(&files)[0].untagged_attached);
+        let files = [f("x.mp3", None, Some(2)), f("y.mp3", None, Some(1))];
+        assert!(!group_audio(&files)[0].untagged_attached);
+    }
+
+    #[test]
+    fn middle_numbers_need_a_shared_name_prefix() {
+        // Two different books whose names merely contain a number.
+        let files = [
+            f("Harry Potter 2 - Chamber.mp3", None, None),
+            f("Dune 3 - Children.mp3", None, None),
+        ];
+        let g = group_audio(&files);
+        assert_eq!(members(&g), vec![vec![0], vec![1]]);
+        assert!(g.iter().all(|g| g.needs_review));
+        assert_eq!(name_tracks(&files), vec![None, None]);
+
+        // The same prefix in front of the numbers: tracks of one book.
+        let files = [
+            f("Dune 3 - Children.mp3", None, None),
+            f("Dune 1 - Dune.mp3", None, None),
+        ];
+        assert_eq!(name_tracks(&files), vec![Some(3), Some(1)]);
+        assert_eq!(members(&group_audio(&files)), vec![vec![1, 0]]);
+
+        // Leading numbers never need a shared prefix.
+        let files = [f("02 - B.mp3", None, None), f("01 - A.mp3", None, None)];
+        assert_eq!(name_tracks(&files), vec![Some(2), Some(1)]);
+    }
+
+    #[test]
+    fn playing_order_puts_folder_discs_first() {
+        let files = [
+            f("02.mp3", None, None),
+            f("01.mp3", None, None),
+            f("02.mp3", None, None),
+            f("01.mp3", None, None),
+        ];
+        let discs = [Some(2), Some(2), Some(1), Some(1)];
+        assert_eq!(playing_order(&files, &discs), vec![3, 2, 1, 0]);
     }
 
     #[test]
@@ -330,5 +471,6 @@ mod tests {
         assert_eq!(t("ravenphilosophy_02_poe_64kb.mp3"), Some(2));
         assert_eq!(t("Foreword.mp3"), None);
         assert_eq!(t("Chapter 12.mp3"), Some(12));
+        assert_eq!(t("Harry Potter 2 - Chamber.mp3"), Some(2)); // alone: counts
     }
 }
