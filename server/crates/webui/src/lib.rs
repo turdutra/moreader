@@ -10,22 +10,43 @@
 //!   are cached for a year; everything else (including `index.html`) must be revalidated.
 //! - `/_app/...` that does not exist: plain `404` (a stale client must not receive HTML as JS).
 //! - any other path: `index.html`, so client-side routes like `/login` survive a reload.
+//!
+//! The request path is percent-decoded before the lookup; a decoded path with a `..` segment or a
+//! NUL byte is `400`. Dotfiles and `*.map` source maps are not embedded.
+//!
+//! [`with_security_headers`] adds the security headers to every response of the whole server
+//! (API and web); see ADR 0009.
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::State,
-    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
 };
+use percent_encoding::percent_decode_str;
 use rust_embed::RustEmbed;
 
-/// The embedded files. The folder is chosen by `build.rs`.
-#[derive(RustEmbed)]
-#[folder = "$MOREADER_WEB_DIR"]
-struct Embedded;
+/// Declares a struct that embeds `$folder`, without dotfiles and source maps: nothing in the app
+/// needs them and they would only leak build details. A macro, so the unit test can embed a
+/// fixture folder with exactly the same rules.
+macro_rules! embed_without_dotfiles_and_maps {
+    ($name:ident, $folder:tt) => {
+        #[derive(RustEmbed)]
+        #[folder = $folder]
+        #[exclude = ".*"]
+        #[exclude = "**/.*"]
+        #[exclude = "*.map"]
+        #[exclude = "**/*.map"]
+        struct $name;
+    };
+}
+
+// The folder is chosen by `build.rs`.
+embed_without_dotfiles_and_maps!(Embedded, "$MOREADER_WEB_DIR");
 
 /// Changes when the embedded files change. Reading it here makes cargo recompile this crate
 /// after a new web build (`build.rs` sets it through `rustc-env`).
@@ -84,7 +105,9 @@ async fn handle<A: Assets>(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let path = uri.path();
+    let Some(path) = decode_path(uri.path()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     if path == "/api" || path.starts_with("/api/") {
         return (
             StatusCode::NOT_FOUND,
@@ -105,6 +128,7 @@ async fn handle<A: Assets>(
         "" => "index.html",
         other => other,
     };
+
     if let Some(asset) = assets.get(wanted) {
         return respond(asset, cache_control(wanted), &headers);
     }
@@ -116,6 +140,16 @@ async fn handle<A: Assets>(
         Some(index) => respond(index, "no-cache", &headers),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Percent-decodes a request path. `None` for bytes that are not UTF-8 after decoding, and for
+/// paths with a `..` segment or a NUL byte (they never name an embedded file).
+fn decode_path(path: &str) -> Option<String> {
+    let decoded = percent_decode_str(path).decode_utf8().ok()?;
+    if decoded.contains('\0') || decoded.split('/').any(|segment| segment == "..") {
+        return None;
+    }
+    Some(decoded.into_owned())
 }
 
 fn cache_control(path: &str) -> &'static str {
@@ -130,10 +164,11 @@ fn cache_control(path: &str) -> &'static str {
 
 fn respond(asset: Asset, cache: &'static str, request_headers: &HeaderMap) -> Response {
     let etag = format!("\"{}\"", asset.etag);
+    let provides_csp = is_html(&asset.content_type) && has_meta_csp(&asset.data);
     let mut response = if request_headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag))
+        .is_some_and(|v| if_none_match_matches(v, &etag))
     {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
@@ -148,5 +183,146 @@ fn respond(asset: Asset, cache: &'static str, request_headers: &HeaderMap) -> Re
     if let Ok(v) = HeaderValue::from_str(&etag) {
         h.insert(header::ETAG, v);
     }
+    if provides_csp {
+        response.extensions_mut().insert(PageProvidesCsp);
+    }
     response
+}
+
+/// Does an `If-None-Match` value match `etag` (a quoted strong validator)? `*` matches any
+/// existing file, and the weak comparison of RFC 9110 applies: a `W/` prefix is ignored.
+/// The value is a comma-separated list.
+fn if_none_match_matches(value: &str, etag: &str) -> bool {
+    value.split(',').map(str::trim).any(|candidate| {
+        candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == etag
+    })
+}
+
+fn is_html(content_type: &str) -> bool {
+    content_type
+        .trim_start()
+        .get(..9)
+        .is_some_and(|p| p.eq_ignore_ascii_case("text/html"))
+}
+
+/// Does this HTML page carry its own `<meta http-equiv="content-security-policy">`? SvelteKit
+/// writes one (with the hash of its inline bootstrap script) when `kit.csp` is configured.
+fn has_meta_csp(html: &[u8]) -> bool {
+    String::from_utf8_lossy(html)
+        .to_ascii_lowercase()
+        .contains("http-equiv=\"content-security-policy\"")
+}
+
+/// Marks a response whose HTML page already has its own CSP in a `<meta>` tag.
+#[derive(Clone, Copy)]
+struct PageProvidesCsp;
+
+/// The CSP for HTML pages that do not bring their own. Keep in sync with `kit.csp` in
+/// `web/vite.config.ts` (ADR 0009).
+pub const DEFAULT_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; \
+     media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; \
+     object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+
+/// Sent with a page that has its own `<meta>` CSP: browsers ignore `frame-ancestors` in a
+/// `<meta>` tag, and several policies are enforced together.
+const FRAME_ANCESTORS_CSP: &str = "frame-ancestors 'self'";
+
+/// Adds the security headers to every response of `app` (API and web client):
+/// `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` and, on HTML pages, a
+/// `Content-Security-Policy`. A header a handler already set is left alone. Apply it once, around
+/// the merged router.
+pub fn with_security_headers(app: Router) -> Router {
+    app.layer(middleware::from_fn(security_headers))
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let provides_csp = response.extensions().get::<PageProvidesCsp>().is_some();
+    let html = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_html);
+    let h = response.headers_mut();
+    let mut set = |name: HeaderName, value: &'static str| {
+        if !h.contains_key(&name) {
+            h.insert(name, HeaderValue::from_static(value));
+        }
+    };
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    set(header::REFERRER_POLICY, "same-origin");
+    set(header::X_FRAME_OPTIONS, "SAMEORIGIN");
+    if html {
+        set(
+            header::CONTENT_SECURITY_POLICY,
+            if provides_csp {
+                FRAME_ANCESTORS_CSP
+            } else {
+                DEFAULT_CSP
+            },
+        );
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    embed_without_dotfiles_and_maps!(Fixture, "$CARGO_MANIFEST_DIR/tests/embed-fixture");
+
+    fn names<E: RustEmbed>() -> Vec<String> {
+        let mut names: Vec<String> = E::iter().map(|n| n.to_string()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn dotfiles_and_source_maps_are_not_embedded() {
+        assert_eq!(names::<Fixture>(), ["ok.js", "sub/ok.css"]);
+        assert!(Fixture::get(".hidden").is_none());
+        assert!(Fixture::get("sub/.secret").is_none());
+        assert!(Fixture::get("ok.js.map").is_none());
+        assert!(Fixture::get("sub/ok.css.map").is_none());
+    }
+
+    #[test]
+    fn the_real_embed_has_no_dotfiles_or_source_maps() {
+        for name in names::<Embedded>() {
+            assert!(
+                !name.split('/').any(|part| part.starts_with('.')) && !name.ends_with(".map"),
+                "{name} must not be embedded"
+            );
+        }
+    }
+
+    #[test]
+    fn if_none_match_handles_star_weak_validators_and_lists() {
+        let etag = "\"abc\"";
+        assert!(if_none_match_matches("\"abc\"", etag));
+        assert!(if_none_match_matches("*", etag));
+        assert!(if_none_match_matches("W/\"abc\"", etag));
+        assert!(if_none_match_matches("\"x\", W/\"abc\" , \"y\"", etag));
+        assert!(!if_none_match_matches("\"abd\"", etag));
+        assert!(!if_none_match_matches("W/\"abd\", \"x\"", etag));
+        assert!(!if_none_match_matches("", etag));
+    }
+
+    #[test]
+    fn decode_path_decodes_and_rejects_traversal() {
+        assert_eq!(decode_path("/a%20b/c").as_deref(), Some("/a b/c"));
+        assert_eq!(decode_path("/%61pi/x").as_deref(), Some("/api/x"));
+        assert_eq!(decode_path("/a..b").as_deref(), Some("/a..b"));
+        assert_eq!(decode_path("/a/../b"), None);
+        assert_eq!(decode_path("/a/%2e%2E/b"), None);
+        assert_eq!(decode_path("/a%00b"), None);
+        assert_eq!(decode_path("/%ff"), None);
+    }
+
+    #[test]
+    fn meta_csp_is_detected() {
+        let page = br#"<head><META http-equiv="Content-Security-Policy" content="x"></head>"#;
+        assert!(has_meta_csp(page));
+        assert!(!has_meta_csp(b"<html><head></head></html>"));
+    }
 }

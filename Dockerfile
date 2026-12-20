@@ -12,6 +12,8 @@ RUN npm run build
 FROM rust:1-slim-bookworm AS build
 # The layout matches the repository: server/crates/webui/build.rs looks for ../../../web/build.
 WORKDIR /src/server
+# Fail the build if web/build is missing, instead of shipping the placeholder page.
+ENV MOREADER_REQUIRE_WEB=1
 COPY server/ ./
 COPY --from=web /src/web/build /src/web/build
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

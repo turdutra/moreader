@@ -1,0 +1,45 @@
+# moreader web client
+
+TypeScript + SvelteKit, built as a static single-page app (ADR 0001) and embedded in the Rust
+server binary (`server/crates/webui`). There is no Node.js at runtime.
+
+Needs **Node 24 or later (npm 11)**. CI and the Dockerfile use Node 24: npm 10 (Node 22) rejects
+the peer dependency ranges of SvelteKit 3, so `npm ci` fails there.
+
+## Scripts
+
+Run them from this folder, or use the `just` recipes from the repository root.
+
+| Script                  | What                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| `npm run dev`           | Dev server on :5173, proxies `/api` and `/healthz` to the server from `just dev`  |
+| `npm run build`         | Static build into `build/` (`just web-build`); the server embeds it when compiled |
+| `npm run check`         | `svelte-kit sync` and `svelte-check` (type check)                                 |
+| `npm run lint`          | `prettier --check` and `eslint`                                                   |
+| `npm run format`        | `prettier --write`                                                                |
+| `npm test`              | `vitest run`                                                                      |
+| `npm run gen:api`       | Regenerate the API types (below)                                                  |
+| `npm run gen:api:check` | Fail if the generated API types are stale (part of `just lint`)                   |
+
+## API types
+
+`src/lib/api/schema.d.ts` is generated from `../openapi.json` (itself generated from the server
+code) by `scripts/gen-api.mjs`. Never edit it by hand: change the server, then run `just openapi`,
+which regenerates `openapi.json` and this file.
+
+## Why `"prepare": "svelte-kit sync || true"`
+
+`npm ci` / `npm install` run `prepare` automatically. `svelte-kit sync` writes `.svelte-kit/`
+(generated types and `tsconfig`), which the editor and `svelte-check` need, so it should run right
+after the install. The `|| true` is deliberate: `prepare` also runs in situations where the sync
+cannot work yet (for example a Docker layer that has `package.json` but not the sources, or a
+partial checkout), and a failing `prepare` would fail the whole install. A broken sync is not lost:
+`npm run check` and `npm run build` run it again and fail loudly. `package.json` cannot hold a
+comment, so the reason is here.
+
+## Content-Security-Policy
+
+`vite.config.ts` sets `kit.csp` (mode `hash`): the build writes the policy into `build/index.html`
+as a `<meta>` tag with the hash of SvelteKit's inline bootstrap script, so no `'unsafe-inline'` is
+needed for scripts. The server adds the other security headers. See ADR 0009. Do not add other
+inline scripts; load code from files.

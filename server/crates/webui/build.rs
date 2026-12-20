@@ -2,7 +2,9 @@
 //!
 //! - `web/build/index.html` exists (after `just web-build`): embed `web/build`.
 //! - Otherwise: write a one-page placeholder into `OUT_DIR` and embed that. The server still
-//!   compiles and tells you to run `just web-build`.
+//!   compiles and tells you to run `just web-build`; the build prints a `cargo:warning`.
+//! - Release builds (Docker, CI) set `MOREADER_REQUIRE_WEB=1`: a missing `web/build/index.html`
+//!   then fails the build instead of silently shipping the placeholder.
 //!
 //! The chosen folder goes to the crate as `MOREADER_WEB_DIR`. `MOREADER_WEB_STAMP` changes
 //! whenever the files change, so cargo recompiles the crate after a new web build.
@@ -32,11 +34,32 @@ fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let web_build = manifest.join("../../../web/build");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={}", web_build.display());
+    println!("cargo:rerun-if-env-changed=MOREADER_REQUIRE_WEB");
+    // Cargo reruns a build script on every build when a watched path is missing. So: watch
+    // `web/build` when it exists (cargo scans it recursively), and its parent `web/` when it does
+    // not, so a later `just web-build` is still noticed without rerunning on every build.
+    let watched = if web_build.is_dir() {
+        web_build.clone()
+    } else {
+        manifest.join("../../../web")
+    };
+    println!("cargo:rerun-if-changed={}", watched.display());
 
     let dir = if web_build.join("index.html").is_file() {
         web_build.canonicalize().unwrap()
     } else {
+        let required = std::env::var("MOREADER_REQUIRE_WEB").is_ok_and(|v| v == "1");
+        if required {
+            panic!(
+                "MOREADER_REQUIRE_WEB=1 but {} does not exist: run `just web-build` first \
+                 (the server would otherwise ship the placeholder page instead of the web UI)",
+                web_build.join("index.html").display()
+            );
+        }
+        println!(
+            "cargo:warning=web/build/index.html not found: embedding the placeholder page. \
+             Run `just web-build` and rebuild to embed the web UI."
+        );
         let dir = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("web-placeholder");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("index.html"), PLACEHOLDER).unwrap();

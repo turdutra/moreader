@@ -32,11 +32,18 @@ async fn fake_app() -> Router {
         ("index.html", ("text/html", "<html>app</html>")),
         ("favicon.svg", ("image/svg+xml", "<svg/>")),
         (
+            "with-meta-csp.html",
+            (
+                "text/html",
+                "<meta http-equiv=\"content-security-policy\" content=\"default-src 'self'\">",
+            ),
+        ),
+        (
             "_app/immutable/entry/app.abc123.js",
             ("text/javascript", "console.log(1)"),
         ),
     ]);
-    api_router().await.merge(webui::router_with(Fake(files)))
+    webui::with_security_headers(api_router().await.merge(webui::router_with(Fake(files))))
 }
 
 async fn send(app: Router, method: Method, uri: &str) -> (Response<Body>, Vec<u8>) {
@@ -156,7 +163,7 @@ async fn posting_to_a_page_is_405() {
 /// unknown route gives the same page.
 #[tokio::test]
 async fn embedded_build_serves_html_at_root_and_for_spa_routes() {
-    let router = api_router().await.merge(webui::router());
+    let router = webui::with_security_headers(api_router().await.merge(webui::router()));
     let app = || router.clone();
     let (root, root_body) = send(app(), Method::GET, "/").await;
     assert_eq!(root.status(), StatusCode::OK);
@@ -167,4 +174,182 @@ async fn embedded_build_serves_html_at_root_and_for_spa_routes() {
     let (spa, spa_body) = send(app(), Method::GET, "/some/spa/path").await;
     assert_eq!(spa.status(), StatusCode::OK);
     assert_eq!(spa_body, root_body);
+}
+
+async fn get_with(uri: &str, name: header::HeaderName, value: &str) -> StatusCode {
+    let request = Request::get(uri)
+        .header(name, value)
+        .body(Body::empty())
+        .unwrap();
+    fake_app().await.oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn if_none_match_star_weak_and_lists_give_304() {
+    let etag = header_of(&get("/favicon.svg").await.0, header::ETAG).to_string();
+    for value in [
+        "*".to_string(),
+        format!("W/{etag}"),
+        format!("\"other\", {etag}"),
+        format!("\"other\" , W/{etag}, \"more\""),
+    ] {
+        assert_eq!(
+            get_with("/favicon.svg", header::IF_NONE_MATCH, &value).await,
+            StatusCode::NOT_MODIFIED,
+            "{value}"
+        );
+    }
+    for value in ["\"other\"", "W/\"other\", \"x\""] {
+        assert_eq!(
+            get_with("/favicon.svg", header::IF_NONE_MATCH, value).await,
+            StatusCode::OK,
+            "{value}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn percent_encoded_paths_are_decoded_before_the_lookup() {
+    let (response, body) = get("/%66avicon.svg").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body, b"<svg/>");
+
+    let (response, _) = get("/_app%2Fimmutable%2Fentry%2Fapp.abc123.js").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        header_of(&response, header::CACHE_CONTROL),
+        "public, max-age=31536000, immutable"
+    );
+
+    // An encoded /api is still the API: JSON 404, never the SPA page.
+    let (response, body) = get("/%61pi/v1/nope").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"],
+        "not_found"
+    );
+
+    // Unknown decoded paths still reach the SPA.
+    let (response, body) = get("/my%20books/caf%C3%A9").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body, b"<html>app</html>");
+}
+
+#[tokio::test]
+async fn traversal_nul_and_invalid_utf8_paths_are_rejected() {
+    for uri in [
+        "/%2e%2e/etc/passwd",
+        "/a/%2E%2e/b",
+        "/_app/immutable/..%2f..%2fsecret",
+        "/a%00b",
+        "/%ff",
+    ] {
+        let (response, _) = get(uri).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        assert!(response.headers().contains_key("x-content-type-options"));
+    }
+}
+
+fn assert_base_security_headers(response: &Response<Body>, what: &str) {
+    assert_eq!(
+        header_of(response, header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff",
+        "{what}"
+    );
+    assert_eq!(
+        header_of(response, header::REFERRER_POLICY),
+        "same-origin",
+        "{what}"
+    );
+    assert_eq!(
+        header_of(response, header::X_FRAME_OPTIONS),
+        "SAMEORIGIN",
+        "{what}"
+    );
+}
+
+#[tokio::test]
+async fn every_response_has_the_security_headers() {
+    for (uri, status) in [
+        ("/", StatusCode::OK),
+        ("/login", StatusCode::OK),
+        ("/favicon.svg", StatusCode::OK),
+        ("/_app/immutable/entry/app.abc123.js", StatusCode::OK),
+        ("/_app/immutable/entry/gone.js", StatusCode::NOT_FOUND),
+        ("/api/v1/info", StatusCode::OK),
+        ("/api/v1/nope", StatusCode::NOT_FOUND),
+        ("/healthz", StatusCode::OK),
+    ] {
+        let (response, _) = get(uri).await;
+        assert_eq!(response.status(), status, "{uri}");
+        assert_base_security_headers(&response, uri);
+    }
+    let (response, _) = send(fake_app().await, Method::POST, "/login").await;
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_base_security_headers(&response, "405");
+}
+
+#[tokio::test]
+async fn html_gets_a_csp_and_other_responses_do_not() {
+    for uri in ["/", "/login"] {
+        let (response, _) = get(uri).await;
+        let csp = header_of(&response, header::CONTENT_SECURITY_POLICY);
+        assert_eq!(csp, webui::DEFAULT_CSP, "{uri}");
+        for directive in [
+            "default-src 'self'",
+            "img-src 'self' data: blob:",
+            "media-src 'self' blob:",
+            "style-src 'self' 'unsafe-inline'",
+            "script-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "frame-ancestors 'self'",
+        ] {
+            assert!(csp.contains(directive), "{directive} missing in {csp}");
+        }
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+    }
+    for uri in ["/favicon.svg", "/api/v1/info", "/api/v1/nope"] {
+        let (response, _) = get(uri).await;
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::CONTENT_SECURITY_POLICY),
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_page_with_its_own_meta_csp_is_not_overridden() {
+    let (response, _) = get("/with-meta-csp.html").await;
+    // Only what a <meta> tag cannot express: several policies apply together, so the page's
+    // script hashes stay in force.
+    assert_eq!(
+        header_of(&response, header::CONTENT_SECURITY_POLICY),
+        "frame-ancestors 'self'"
+    );
+}
+
+/// The real embedded build (`just web-build`, or the placeholder without Node): if the page has
+/// an inline script (SvelteKit's bootstrap), it must bring its own CSP, otherwise the default
+/// CSP would block it and the UI would stay blank.
+#[tokio::test]
+async fn embedded_page_csp_allows_its_own_inline_script() {
+    let app = webui::with_security_headers(api_router().await.merge(webui::router()));
+    let (response, body) = send(app, Method::GET, "/").await;
+    let html = String::from_utf8_lossy(&body).to_lowercase();
+    let csp = header_of(&response, header::CONTENT_SECURITY_POLICY);
+    assert_base_security_headers(&response, "embedded /");
+    if html.contains("<script>") {
+        assert!(
+            html.contains("http-equiv=\"content-security-policy\""),
+            "inline script without a <meta> CSP: set kit.csp in web/vite.config.ts"
+        );
+        assert!(html.contains("script-src 'self' 'sha256-"), "{html}");
+        assert!(!html.contains("script-src 'self' 'unsafe-inline'"));
+        assert_eq!(csp, "frame-ancestors 'self'");
+    } else {
+        assert_eq!(csp, webui::DEFAULT_CSP);
+    }
 }

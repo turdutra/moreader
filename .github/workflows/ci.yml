@@ -8,6 +8,10 @@ on:
 jobs:
   server:
     runs-on: ubuntu-latest
+    env:
+      # `just web-build` runs first; if web/build is missing the server build must fail, not embed
+      # the placeholder page.
+      MOREADER_REQUIRE_WEB: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
