@@ -87,21 +87,37 @@ async fn works_by_title_recency_search_author_and_series() {
     f.work("Emma", "Jane Austen", None, 200).await;
 
     assert_eq!(
-        titles(&catalog::all(&f.db, 10, 0).await.unwrap()),
+        titles(
+            &catalog::all(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+                .await
+                .unwrap()
+        ),
         ["Dune", "Dune Messiah", "Emma"]
     );
     assert_eq!(
-        titles(&catalog::recent(&f.db, 10, 0).await.unwrap()),
+        titles(
+            &catalog::recent(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+                .await
+                .unwrap()
+        ),
         ["Dune Messiah", "Emma", "Dune"]
     );
-    let page = catalog::recent(&f.db, 1, 1).await.unwrap();
+    let page = catalog::recent(&f.db, &db::access::Access::unrestricted(0), 1, 1)
+        .await
+        .unwrap();
     assert_eq!((page.total, titles(&page)), (3, vec!["Emma"]));
     assert_eq!(
-        titles(&catalog::search(&f.db, "austen", 10, 0).await.unwrap()),
+        titles(
+            &catalog::search(&f.db, &db::access::Access::unrestricted(0), "austen", 10, 0)
+                .await
+                .unwrap()
+        ),
         ["Emma"]
     );
 
-    let authors = catalog::authors(&f.db, 10, 0).await.unwrap();
+    let authors = catalog::authors(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+        .await
+        .unwrap();
     assert_eq!(authors.total, 2);
     assert_eq!(
         authors
@@ -121,15 +137,25 @@ async fn works_by_title_recency_search_author_and_series() {
     );
     assert_eq!(catalog::author_name(&f.db, 999).await.unwrap(), None);
     assert_eq!(
-        titles(&catalog::by_author(&f.db, herbert, 10, 0).await.unwrap()),
+        titles(
+            &catalog::by_author(&f.db, &db::access::Access::unrestricted(0), herbert, 10, 0)
+                .await
+                .unwrap()
+        ),
         ["Dune", "Dune Messiah"]
     );
     assert_eq!(
-        catalog::authors(&f.db, 1, 1).await.unwrap().rows[0].name,
+        catalog::authors(&f.db, &db::access::Access::unrestricted(0), 1, 1)
+            .await
+            .unwrap()
+            .rows[0]
+            .name,
         "Jane Austen"
     );
 
-    let series = catalog::series(&f.db, 10, 0).await.unwrap();
+    let series = catalog::series(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+        .await
+        .unwrap();
     assert_eq!(
         (
             series.total,
@@ -138,9 +164,15 @@ async fn works_by_title_recency_search_author_and_series() {
         ),
         (1, "Dune", 2)
     );
-    let in_series = catalog::by_series(&f.db, series.rows[0].id, 10, 0)
-        .await
-        .unwrap();
+    let in_series = catalog::by_series(
+        &f.db,
+        &db::access::Access::unrestricted(0),
+        series.rows[0].id,
+        10,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(titles(&in_series), ["Dune", "Dune Messiah"]);
     assert_eq!(in_series.works[0].work.id, dune);
 }
@@ -157,19 +189,46 @@ async fn missing_works_are_left_out_and_files_come_in_play_order() {
         .item_id;
     items::mark_item_missing(&f.db, item, 9).await.unwrap();
 
-    assert_eq!(titles(&catalog::all(&f.db, 10, 0).await.unwrap()), ["Here"]);
-    assert_eq!(catalog::all(&f.db, 10, 0).await.unwrap().total, 1);
-    assert_eq!(catalog::authors(&f.db, 10, 0).await.unwrap().total, 1);
-    assert_eq!(catalog::series(&f.db, 10, 0).await.unwrap().total, 0);
+    assert_eq!(
+        titles(
+            &catalog::all(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+                .await
+                .unwrap()
+        ),
+        ["Here"]
+    );
+    assert_eq!(
+        catalog::all(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+            .await
+            .unwrap()
+            .total,
+        1
+    );
+    assert_eq!(
+        catalog::authors(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+            .await
+            .unwrap()
+            .total,
+        1
+    );
+    assert_eq!(
+        catalog::series(&f.db, &db::access::Access::unrestricted(0), 10, 0)
+            .await
+            .unwrap()
+            .total,
+        0
+    );
 
-    let files = catalog::files_of_works(&f.db, &[gone, here]).await.unwrap();
+    let files = catalog::files_of_works(&f.db, &db::access::Access::unrestricted(0), &[gone, here])
+        .await
+        .unwrap();
     assert_eq!(files.len(), 1, "files of missing items are not offered");
     assert_eq!(
         (files[0].work_id, files[0].file_id, files[0].kind.as_str()),
         (here, here_file, "epub")
     );
     assert!(
-        catalog::files_of_works(&f.db, &[])
+        catalog::files_of_works(&f.db, &db::access::Access::unrestricted(0), &[])
             .await
             .unwrap()
             .is_empty()

@@ -256,7 +256,7 @@ pub(crate) async fn edit_work(
     if !edit::apply(&state.db, id, &patch, &lock, &unlock, unix_now()).await? {
         return Err(ApiError::not_found("No such work."));
     }
-    Ok(Json(load_detail(&state.db, id, admin.id).await?))
+    Ok(Json(load_detail(&state.db, &admin.access, id).await?))
 }
 
 fn image_mime(format: ImageFormat) -> Option<&'static str> {
@@ -395,7 +395,7 @@ pub(crate) async fn upload_cover(
     )
     .await
     .map_err(ApiError::internal)?;
-    Ok(Json(load_detail(&state.db, id, admin.id).await?))
+    Ok(Json(load_detail(&state.db, &admin.access, id).await?))
 }
 
 /// The `DefaultBodyLimit` layer of the cover upload (the image plus the multipart framing).
@@ -508,7 +508,7 @@ pub(crate) async fn merge(
     for id in &outcome.deleted {
         remove_cover_files(&state, *id).await;
     }
-    Ok(Json(load_detail(db, req.into, admin.id).await?))
+    Ok(Json(load_detail(db, &admin.access, req.into).await?))
 }
 
 /// The answer of `POST /api/v1/items/{id}/split`.

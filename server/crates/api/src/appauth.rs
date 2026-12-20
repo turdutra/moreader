@@ -177,6 +177,8 @@ pub(crate) enum Proof<'a> {
 pub(crate) struct AppUser {
     pub id: i64,
     pub username: String,
+    /// What the user may see (ADR 0014): OPDS and KOReader honour it like the REST API.
+    pub access: db::access::Access,
 }
 
 /// Check `username` and `proof` against the user's app passwords that allow `wanted`, through
@@ -213,9 +215,11 @@ pub(crate) async fn authenticate(
             {
                 app_passwords::touch(&state.db, password.id, now).await?;
             }
+            let access = db::access::for_user(&state.db, &user).await?;
             Ok(AppUser {
                 id: user.id,
                 username: user.username,
+                access,
             })
         }
     }
@@ -264,7 +268,6 @@ async fn find_match(
 /// Basic` challenge, so apps ask for them.
 #[derive(Debug, Clone)]
 pub(crate) struct OpdsUser {
-    #[allow(dead_code)] // handlers only need the sign-in check
     pub user: AppUser,
 }
 

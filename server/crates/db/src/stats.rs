@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 
 use sqlx::SqliteConnection;
 
+use crate::access::Access;
 use crate::{Db, Result, dates};
 
 /// How many authors [`Stats::top_authors`] lists.
@@ -89,12 +90,14 @@ pub struct Stats {
 /// Seconds the user listened between `from` (inclusive) and `to` (exclusive), unix seconds,
 /// summed from `listening_sessions` (migration 0003). Callers pass `i64::MIN..i64::MAX` for all
 /// time.
-pub async fn listening_seconds(db: &Db, user_id: i64, from: i64, to: i64) -> Result<f64> {
-    let (seconds,): (i64,) = sqlx::query_as(
-        "SELECT COALESCE(SUM(seconds), 0) FROM listening_sessions
-         WHERE user_id = ? AND started_at >= ? AND started_at < ?",
-    )
-    .bind(user_id)
+pub async fn listening_seconds(db: &Db, access: &Access, from: i64, to: i64) -> Result<f64> {
+    let (seconds,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COALESCE(SUM(ls.seconds), 0) FROM listening_sessions ls
+         JOIN items i ON i.id = ls.item_id
+         WHERE ls.user_id = ? AND ls.started_at >= ? AND ls.started_at < ? AND {}",
+        access.item_cond("i")
+    )))
+    .bind(access.user_id)
     .bind(from)
     .bind(to)
     .fetch_one(db.pool())
@@ -102,25 +105,34 @@ pub async fn listening_seconds(db: &Db, user_id: i64, from: i64, to: i64) -> Res
     Ok(seconds as f64)
 }
 
-/// The format of a read, as SQL over `reads r`: its hint, else what the work has.
-const FORMAT_SQL: &str = "COALESCE(r.format_hint,
-    CASE WHEN EXISTS (SELECT 1 FROM items i WHERE i.work_id = r.work_id AND i.kind = 'audio')
+/// The format of a read, as SQL over `reads r`: its hint, else what the work has (only the items
+/// the viewer may see count).
+fn format_sql(access: &Access) -> String {
+    let item = access.item_cond("i");
+    format!(
+        "COALESCE(r.format_hint,
+    CASE WHEN EXISTS (SELECT 1 FROM items i WHERE i.work_id = r.work_id AND i.kind = 'audio' AND {item})
               AND NOT EXISTS (SELECT 1 FROM items i WHERE i.work_id = r.work_id
-                              AND i.kind IN ('epub', 'pdf')) THEN 'audiobook'
+                              AND i.kind IN ('epub', 'pdf') AND {item}) THEN 'audiobook'
          WHEN EXISTS (SELECT 1 FROM items i WHERE i.work_id = r.work_id
-                      AND i.kind IN ('epub', 'pdf'))
+                      AND i.kind IN ('epub', 'pdf') AND {item})
               AND NOT EXISTS (SELECT 1 FROM items i WHERE i.work_id = r.work_id
-                              AND i.kind = 'audio') THEN 'ebook'
-    END)";
+                              AND i.kind = 'audio' AND {item}) THEN 'ebook'
+    END)"
+    )
+}
 
-/// The user's finished reads with their format, as a CTE named `finished` (`?1` is the user).
-fn finished_cte() -> String {
+/// The user's finished reads of works they may see, with their format, as a CTE named `finished`
+/// (`?1` is the user).
+fn finished_cte(access: &Access) -> String {
     format!(
         "WITH finished AS (
-            SELECT r.work_id, r.finished_on, {FORMAT_SQL} AS format
-            FROM reads r
+            SELECT r.work_id, r.finished_on, {} AS format
+            FROM reads r JOIN works w ON w.id = r.work_id
             WHERE r.user_id = ?1 AND r.status = 'finished' AND r.deleted_at IS NULL
-              AND r.finished_on IS NOT NULL)"
+              AND r.finished_on IS NOT NULL AND {})",
+        format_sql(access),
+        access.work_cond("w")
     )
 }
 
@@ -129,8 +141,8 @@ pub const TZ_OFFSET_RANGE_MINUTES: std::ops::RangeInclusive<i32> = -840..=840;
 
 /// All statistics of `user_id` for `year` (and all time), with the year taken as a UTC year.
 /// See [`compute_with_offset`].
-pub async fn compute(db: &Db, user_id: i64, year: i32) -> Result<Stats> {
-    compute_with_offset(db, user_id, year, 0).await
+pub async fn compute(db: &Db, access: &Access, year: i32) -> Result<Stats> {
+    compute_with_offset(db, access, year, 0).await
 }
 
 /// Like [`compute`] for a reader whose clock is `tz_offset_minutes` east of UTC (UTC+2 is 120,
@@ -140,10 +152,11 @@ pub async fn compute(db: &Db, user_id: i64, year: i32) -> Result<Stats> {
 /// a zone with daylight saving time the end of the year can be an hour off.
 pub async fn compute_with_offset(
     db: &Db,
-    user_id: i64,
+    access: &Access,
     year: i32,
     tz_offset_minutes: i32,
 ) -> Result<Stats> {
+    let user_id = access.user_id;
     // One read transaction: every number comes from the same snapshot.
     let mut tx = db.pool().begin().await?;
     let (from, to) = dates::year_bounds(year);
@@ -151,7 +164,7 @@ pub async fn compute_with_offset(
     let month_rows: Vec<(i64, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{} SELECT CAST(substr(finished_on, 6, 2) AS INTEGER), format, COUNT(*) FROM finished
          WHERE finished_on >= ?2 AND finished_on < ?3 GROUP BY 1, 2",
-        finished_cte()
+        finished_cte(access)
     )))
     .bind(user_id)
     .bind(&from)
@@ -171,7 +184,7 @@ pub async fn compute_with_offset(
     let year_rows: Vec<(i64, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{} SELECT CAST(substr(finished_on, 1, 4) AS INTEGER), format, COUNT(*) FROM finished
          GROUP BY 1, 2",
-        finished_cte()
+        finished_cte(access)
     )))
     .bind(user_id)
     .fetch_all(&mut *tx)
@@ -190,8 +203,8 @@ pub async fn compute_with_offset(
         _ => Vec::new(),
     };
 
-    let mut selected = scope(&mut tx, user_id, Some((&from, &to))).await?;
-    let mut all_time = scope(&mut tx, user_id, None).await?;
+    let mut selected = scope(&mut tx, access, Some((&from, &to))).await?;
+    let mut all_time = scope(&mut tx, access, None).await?;
     tx.commit().await?;
 
     // After the commit: the in-memory test database has one connection, which the transaction
@@ -199,13 +212,13 @@ pub async fn compute_with_offset(
     let shift = i64::from(tz_offset_minutes) * 60;
     selected.hours_listened = listening_seconds(
         db,
-        user_id,
+        access,
         unix_of_date(&from) - shift,
         unix_of_date(&to) - shift,
     )
     .await?
         / 3600.0;
-    all_time.hours_listened = listening_seconds(db, user_id, i64::MIN, i64::MAX).await? / 3600.0;
+    all_time.hours_listened = listening_seconds(db, access, i64::MIN, i64::MAX).await? / 3600.0;
 
     Ok(Stats {
         year,
@@ -220,9 +233,10 @@ pub async fn compute_with_offset(
 /// The numbers of one scope: finished reads with `finished_on` in `[from, to)`, or all of them.
 async fn scope(
     tx: &mut SqliteConnection,
-    user_id: i64,
+    access: &Access,
     range: Option<(&str, &str)>,
 ) -> Result<ScopeStats> {
+    let user_id = access.user_id;
     // `?2 IS NULL` means no range. Dates compare as text.
     let (from, to) = range.unzip();
     let in_range = "(?2 IS NULL OR (finished_on >= ?2 AND finished_on < ?3))";
@@ -230,7 +244,7 @@ async fn scope(
     let (books_finished, distinct_works): (i64, i64) =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{} SELECT COUNT(*), COUNT(DISTINCT work_id) FROM finished WHERE {in_range}",
-            finished_cte()
+            finished_cte(access)
         )))
         .bind(user_id)
         .bind(from)
@@ -241,9 +255,10 @@ async fn scope(
     let (pages_read,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{} SELECT COALESCE(SUM((SELECT MAX(i.pages) FROM items i
                                  WHERE i.work_id = finished.work_id
-                                   AND i.kind IN ('epub', 'pdf'))), 0)
+                                   AND i.kind IN ('epub', 'pdf') AND {})), 0)
          FROM finished WHERE format = 'ebook' AND {in_range}",
-        finished_cte()
+        finished_cte(access),
+        access.item_cond("i")
     )))
     .bind(user_id)
     .bind(from)
@@ -254,10 +269,12 @@ async fn scope(
     // Ratings: of the works finished in range, or (all time) every rating given.
     let rated: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{} SELECT rv.rating_half_stars, COUNT(*) FROM reviews rv
-         WHERE rv.user_id = ?1 AND rv.deleted_at IS NULL AND rv.rating_half_stars IS NOT NULL
+         JOIN works rw ON rw.id = rv.work_id
+         WHERE {} AND rv.user_id = ?1 AND rv.deleted_at IS NULL AND rv.rating_half_stars IS NOT NULL
            AND (?2 IS NULL OR rv.work_id IN (SELECT work_id FROM finished WHERE {in_range}))
          GROUP BY 1",
-        finished_cte()
+        finished_cte(access),
+        access.work_cond("rw")
     )))
     .bind(user_id)
     .bind(from)
@@ -288,7 +305,7 @@ async fn scope(
          JOIN authors a ON a.id = wa.author_id
          WHERE (?2 IS NULL OR (f.finished_on >= ?2 AND f.finished_on < ?3))
          GROUP BY a.id ORDER BY books DESC, a.name COLLATE NOCASE, a.id LIMIT ?4",
-        finished_cte()
+        finished_cte(access)
     )))
     .bind(user_id)
     .bind(from)
@@ -317,7 +334,7 @@ async fn scope(
 }
 
 /// Unix seconds of 00:00 UTC on a valid `YYYY-MM-DD` date (0 for anything else).
-fn unix_of_date(date: &str) -> i64 {
+pub(crate) fn unix_of_date(date: &str) -> i64 {
     let Some((y, m, d)) = dates::parse(date) else {
         return 0;
     };

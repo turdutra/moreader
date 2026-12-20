@@ -114,7 +114,7 @@ async fn seeded() -> Seed {
     };
     reads::insert(&db, alice, w4, &dropped, T0).await.unwrap();
     finish(&db, alice, w2, "2024-09-09", None).await;
-    let last = reads::changed_since(&db, alice, 0)
+    let last = reads::changed_since(&db, &db::access::Access::unrestricted(alice), 0)
         .await
         .unwrap()
         .pop()
@@ -132,7 +132,9 @@ async fn seeded() -> Seed {
 #[tokio::test]
 async fn a_year_of_numbers() {
     let s = seeded().await;
-    let st = stats::compute(&s.db, s.alice, 2024).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(s.alice), 2024)
+        .await
+        .unwrap();
     assert_eq!(st.year, 2024);
     assert_eq!(st.available_years, [2023, 2024, 2025]);
 
@@ -172,7 +174,9 @@ async fn a_year_of_numbers() {
 #[tokio::test]
 async fn all_time_numbers_and_the_yearly_series() {
     let s = seeded().await;
-    let st = stats::compute(&s.db, s.alice, 2024).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(s.alice), 2024)
+        .await
+        .unwrap();
     assert_eq!(
         st.years,
         [
@@ -198,21 +202,27 @@ async fn all_time_numbers_and_the_yearly_series() {
 #[tokio::test]
 async fn the_boundary_years() {
     let s = seeded().await;
-    let st = stats::compute(&s.db, s.alice, 2023).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(s.alice), 2023)
+        .await
+        .unwrap();
     let mut expected = vec![FormatCounts::default(); 12];
     expected[11] = counts(1, 0, 0);
     assert_eq!(st.months, expected, "2023-12-31 is December of 2023");
     assert_eq!(st.selected.books_finished, 1);
     assert_eq!(st.selected.pages_read, 300);
 
-    let st = stats::compute(&s.db, s.alice, 2025).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(s.alice), 2025)
+        .await
+        .unwrap();
     let mut expected = vec![FormatCounts::default(); 12];
     expected[0] = counts(1, 0, 0);
     assert_eq!(st.months, expected, "2025-01-01 is January of 2025");
     assert_eq!(st.selected.pages_read, 100, "a PDF counts as an ebook");
 
     // A year without anything.
-    let st = stats::compute(&s.db, s.alice, 2022).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(s.alice), 2022)
+        .await
+        .unwrap();
     assert_eq!(st.months, vec![FormatCounts::default(); 12]);
     assert_eq!((st.selected.books_finished, st.selected.pages_read), (0, 0));
     assert_eq!(
@@ -229,7 +239,9 @@ async fn the_boundary_years() {
 #[tokio::test]
 async fn users_do_not_see_each_other() {
     let s = seeded().await;
-    let st = stats::compute(&s.db, s.bob, 2024).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(s.bob), 2024)
+        .await
+        .unwrap();
     assert_eq!(st.available_years, [2024]);
     assert_eq!(st.all_time.books_finished, 1);
     assert_eq!(
@@ -240,7 +252,9 @@ async fn users_do_not_see_each_other() {
     let nobody = users::create(&s.db, "carol", "h", UserRole::User)
         .await
         .unwrap();
-    let st = stats::compute(&s.db, nobody.id, 2024).await.unwrap();
+    let st = stats::compute(&s.db, &db::access::Access::unrestricted(nobody.id), 2024)
+        .await
+        .unwrap();
     assert!(st.available_years.is_empty() && st.years.is_empty());
     assert_eq!(st.all_time.books_finished, 0);
 }
@@ -255,7 +269,9 @@ async fn years_without_reads_between_the_first_and_the_last_are_listed() {
     let w = work(&db, "W", "A", &[]).await;
     finish(&db, u, w, "2021-05-05", None).await;
     finish(&db, u, w, "2024-05-05", None).await;
-    let st = stats::compute(&db, u, 2024).await.unwrap();
+    let st = stats::compute(&db, &db::access::Access::unrestricted(u), 2024)
+        .await
+        .unwrap();
     let years: Vec<_> = st.years.iter().map(|(y, c)| (*y, c.total())).collect();
     assert_eq!(years, [(2021, 1), (2022, 0), (2023, 0), (2024, 1)]);
     assert_eq!(st.available_years, [2021, 2024]);
@@ -297,21 +313,36 @@ async fn hours_listened_sum_the_users_listening_sessions_in_the_range() {
     }
     let year_2024 = (1_704_067_200, 1_735_689_600);
     assert_eq!(
-        stats::listening_seconds(&db, u, year_2024.0, year_2024.1)
-            .await
-            .unwrap(),
+        stats::listening_seconds(
+            &db,
+            &db::access::Access::unrestricted(u),
+            year_2024.0,
+            year_2024.1
+        )
+        .await
+        .unwrap(),
         3600.0
     );
     assert_eq!(
-        stats::listening_seconds(&db, u, i64::MIN, i64::MAX)
-            .await
-            .unwrap(),
+        stats::listening_seconds(
+            &db,
+            &db::access::Access::unrestricted(u),
+            i64::MIN,
+            i64::MAX
+        )
+        .await
+        .unwrap(),
         4200.0
     );
     assert_eq!(
-        stats::listening_seconds(&db, other, i64::MIN, i64::MAX)
-            .await
-            .unwrap(),
+        stats::listening_seconds(
+            &db,
+            &db::access::Access::unrestricted(other),
+            i64::MIN,
+            i64::MAX
+        )
+        .await
+        .unwrap(),
         3600.0
     );
 }

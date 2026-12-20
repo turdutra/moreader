@@ -8,6 +8,7 @@
 
 use sqlx::FromRow;
 
+use crate::access::Access;
 use crate::reads::SORT_DATE;
 use crate::works::{Contributor, Work};
 use crate::{Db, ItemKind, Result};
@@ -19,6 +20,18 @@ pub struct SeriesFilter {
     pub q: Option<String>,
     /// Only series with a work that has an item in this library.
     pub library_id: Option<i64>,
+    /// Count the works the viewer hid too (ADR 0014). Off by default.
+    pub include_hidden: bool,
+}
+
+/// The condition for a work `w` of a series to count for this viewer: visible to them and, unless
+/// they asked for hidden works, not hidden by them.
+fn counts(access: &Access, include_hidden: bool, w: &str) -> String {
+    if include_hidden {
+        access.work_cond(w)
+    } else {
+        format!("{} AND {}", access.work_cond(w), access.not_hidden_cond(w))
+    }
 }
 
 /// A series with what a grid card needs.
@@ -59,13 +72,19 @@ fn like_contains(text: &str) -> String {
     pattern
 }
 
-fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &SeriesFilter) {
-    qb.push(" WHERE 1 = 1");
+fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filter: &SeriesFilter) {
+    // A series exists for the viewer only through works they may see.
+    qb.push(format!(
+        " WHERE EXISTS (SELECT 1 FROM works vw WHERE vw.series_id = s.id AND {})",
+        counts(access, filter.include_hidden, "vw")
+    ));
     if let Some(library_id) = filter.library_id {
-        qb.push(
+        qb.push(format!(
             " AND EXISTS (SELECT 1 FROM works lw JOIN items li ON li.work_id = lw.id \
-             WHERE lw.series_id = s.id AND li.library_id = ",
-        )
+             WHERE lw.series_id = s.id AND {} AND {} AND li.library_id = ",
+            access.work_cond("lw"),
+            access.item_cond("li")
+        ))
         .push_bind(library_id)
         .push(")");
     }
@@ -76,71 +95,71 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &SeriesFilter
     }
 }
 
-/// The columns of [`SeriesRow`] for the series `s`, for `user_id`.
-fn select_series(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, user_id: i64) {
-    qb.push(
+/// The columns of [`SeriesRow`] for the series `s`, for the viewer.
+fn select_series(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, include_hidden: bool) {
+    let vis = counts(access, include_hidden, "w");
+    qb.push(format!(
         "SELECT s.id, s.name,
-                (SELECT COUNT(*) FROM works w WHERE w.series_id = s.id) AS work_count,
+                (SELECT COUNT(*) FROM works w WHERE w.series_id = s.id AND {vis}) AS work_count,
                 (SELECT w.id FROM works w JOIN covers c ON c.work_id = w.id
-                 WHERE w.series_id = s.id ORDER BY ",
-    )
-    .push(READING_ORDER)
-    .push(
-        " LIMIT 1) AS cover_work_id,
-                (SELECT COUNT(*) FROM works w WHERE w.series_id = s.id AND EXISTS (
+                 WHERE w.series_id = s.id AND {vis} ORDER BY {READING_ORDER} LIMIT 1) AS cover_work_id,
+                (SELECT COUNT(*) FROM works w WHERE w.series_id = s.id AND {vis} AND EXISTS (
                     SELECT 1 FROM reads r
-                    WHERE r.user_id = ",
-    )
-    .push_bind(user_id)
-    .push(
-        " AND r.work_id = w.id AND r.deleted_at IS NULL AND r.status = 'finished'
+                    WHERE r.user_id = {user_id}
+                      AND r.work_id = w.id AND r.deleted_at IS NULL AND r.status = 'finished'
                       AND r.id = (SELECT id FROM reads
                                   WHERE user_id = r.user_id AND work_id = r.work_id
                                     AND deleted_at IS NULL
-                                  ORDER BY ",
-    )
-    .push(SORT_DATE)
-    .push(
-        " DESC, id DESC LIMIT 1))) AS finished_count
+                                  ORDER BY {SORT_DATE} DESC, id DESC LIMIT 1))) AS finished_count
          FROM series s",
-    );
+        user_id = access.user_id
+    ));
 }
 
 /// One page of the series that match `filter`, by name (ignoring case), with how many match in
 /// all. Series without any work are left out. `finished_count` counts for `user_id`.
 pub async fn list(
     db: &Db,
-    user_id: i64,
+    access: &Access,
     filter: &SeriesFilter,
     limit: i64,
     offset: i64,
 ) -> Result<SeriesPage> {
     let mut tx = db.pool().begin().await?;
     let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM series s");
-    push_filters(&mut count, filter);
-    count.push(" AND EXISTS (SELECT 1 FROM works w WHERE w.series_id = s.id)");
+    push_filters(&mut count, access, filter);
     let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
 
     let mut page = sqlx::QueryBuilder::new("");
-    select_series(&mut page, user_id);
-    push_filters(&mut page, filter);
-    page.push(
-        " AND EXISTS (SELECT 1 FROM works w WHERE w.series_id = s.id)
-          ORDER BY s.name COLLATE NOCASE, s.id LIMIT ",
-    )
-    .push_bind(limit)
-    .push(" OFFSET ")
-    .push_bind(offset);
+    select_series(&mut page, access, filter.include_hidden);
+    push_filters(&mut page, access, filter);
+    page.push(" ORDER BY s.name COLLATE NOCASE, s.id LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let rows: Vec<SeriesRow> = page.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(SeriesPage { total, rows })
 }
 
-/// One series, or `None` if there is no such series.
-pub async fn get(db: &Db, user_id: i64, id: i64) -> Result<Option<SeriesRow>> {
+/// One series, or `None` if there is no such series or the viewer may see none of its works.
+pub async fn get(
+    db: &Db,
+    access: &Access,
+    id: i64,
+    include_hidden: bool,
+) -> Result<Option<SeriesRow>> {
     let mut qb = sqlx::QueryBuilder::new("");
-    select_series(&mut qb, user_id);
-    qb.push(" WHERE s.id = ").push_bind(id);
+    select_series(&mut qb, access, include_hidden);
+    push_filters(
+        &mut qb,
+        access,
+        &SeriesFilter {
+            include_hidden,
+            ..SeriesFilter::default()
+        },
+    );
+    qb.push(" AND s.id = ").push_bind(id);
     Ok(qb.build_query_as().fetch_optional(db.pool()).await?)
 }
 
@@ -157,6 +176,8 @@ pub struct SeriesWork {
     pub item_id: Option<i64>,
     /// The furthest the user got in any item of the work, 0 to 100; `None` if never opened.
     pub progress_percent: Option<f64>,
+    /// The viewer hid it.
+    pub hidden: bool,
 }
 
 #[derive(FromRow)]
@@ -168,25 +189,37 @@ struct WorkRow {
     missing: bool,
     item_id: Option<i64>,
     progress_percent: Option<f64>,
+    hidden: bool,
 }
 
-/// The works of a series in reading order (see the module docs), with the progress of `user_id`.
-pub async fn works(db: &Db, user_id: i64, series_id: i64) -> Result<Vec<SeriesWork>> {
-    let mut qb = sqlx::QueryBuilder::new(
+/// The works of a series in reading order (see the module docs) that the viewer may see, with
+/// their progress. Hidden works are left out unless `include_hidden`.
+pub async fn works(
+    db: &Db,
+    access: &Access,
+    series_id: i64,
+    include_hidden: bool,
+) -> Result<Vec<SeriesWork>> {
+    let mut qb = sqlx::QueryBuilder::new(format!(
         "SELECT w.*,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
                 NOT EXISTS (SELECT 1 FROM items i
-                            WHERE i.work_id = w.id AND i.missing_since IS NULL) AS missing,
+                            WHERE i.work_id = w.id AND i.missing_since IS NULL AND {item}) AS missing,
                 (SELECT group_concat(kind) FROM
-                    (SELECT DISTINCT kind FROM items WHERE work_id = w.id ORDER BY kind)) AS kinds,
-                (SELECT i.id FROM items i WHERE i.work_id = w.id
+                    (SELECT DISTINCT kind FROM items i WHERE work_id = w.id AND {item}
+                     ORDER BY kind)) AS kinds,
+                (SELECT i.id FROM items i WHERE i.work_id = w.id AND {item}
                  ORDER BY i.missing_since IS NOT NULL, i.kind <> 'comic', i.id LIMIT 1) AS item_id,
                 (SELECT MAX(p.percent) FROM progress p JOIN items i ON i.id = p.item_id
-                 WHERE p.user_id = ",
-    );
-    qb.push_bind(user_id)
-        .push(" AND i.work_id = w.id) AS progress_percent FROM works w WHERE w.series_id = ")
-        .push_bind(series_id)
+                 WHERE p.user_id = {user_id} AND i.work_id = w.id AND {item}) AS progress_percent,
+                EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
+                        AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden
+         FROM works w WHERE w.series_id = ",
+        item = access.item_cond("i"),
+        user_id = access.user_id,
+    ));
+    qb.push_bind(series_id)
+        .push(format!(" AND {}", counts(access, include_hidden, "w")))
         .push(" ORDER BY ")
         .push(READING_ORDER);
     let rows: Vec<WorkRow> = qb.build_query_as().fetch_all(db.pool()).await?;
@@ -204,6 +237,7 @@ pub async fn works(db: &Db, user_id: i64, series_id: i64) -> Result<Vec<SeriesWo
             missing: row.missing,
             item_id: row.item_id,
             progress_percent: row.progress_percent,
+            hidden: row.hidden,
             work: row.work,
         })
         .collect())
@@ -211,17 +245,23 @@ pub async fn works(db: &Db, user_id: i64, series_id: i64) -> Result<Vec<SeriesWo
 
 /// The people credited as authors of the works of a series (each once, in the order of the
 /// works), at most `limit`.
-pub async fn authors(db: &Db, series_id: i64, limit: i64) -> Result<Vec<Contributor>> {
-    let rows = sqlx::query_as::<_, Contributor>(
+pub async fn authors(
+    db: &Db,
+    access: &Access,
+    series_id: i64,
+    limit: i64,
+) -> Result<Vec<Contributor>> {
+    let rows = sqlx::query_as::<_, Contributor>(sqlx::AssertSqlSafe(format!(
         "SELECT a.id AS author_id, a.name, wa.role, MIN(wa.position) AS position
          FROM works w
          JOIN work_authors wa ON wa.work_id = w.id AND wa.role = 'author'
          JOIN authors a ON a.id = wa.author_id
-         WHERE w.series_id = ?
+         WHERE w.series_id = ? AND {}
          GROUP BY a.id
          ORDER BY MIN(wa.position), a.name COLLATE NOCASE, a.id
          LIMIT ?",
-    )
+        access.work_cond("w")
+    )))
     .bind(series_id)
     .bind(limit)
     .fetch_all(db.pool())

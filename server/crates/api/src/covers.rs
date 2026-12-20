@@ -216,22 +216,34 @@ async fn ensure_thumbnail(state: &AppState, cover: &Cover, original: tokio::fs::
 )]
 pub(crate) async fn get(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(work_id): ApiPath<i64>,
     ApiQuery(query): ApiQuery<CoverQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    serve_cover(&state, work_id, query.size.unwrap_or_default(), &headers).await
+    serve_cover(
+        &state,
+        &user.access,
+        work_id,
+        query.size.unwrap_or_default(),
+        &headers,
+    )
+    .await
 }
 
 /// The cover of a work (full or thumbnail). Shared by the REST route and the OPDS cover route.
 pub(crate) async fn serve_cover(
     state: &AppState,
+    access: &db::access::Access,
     work_id: i64,
     size: CoverSize,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let no_cover = || ApiError::new(StatusCode::NOT_FOUND, "no_cover", "This work has no cover.");
+    // A work the user may not see answers exactly like a work without a cover (or none at all).
+    if !access.can_access_work(&state.db, work_id).await? {
+        return Err(no_cover());
+    }
     let cover = covers::get(&state.db, work_id)
         .await?
         .ok_or_else(no_cover)?;

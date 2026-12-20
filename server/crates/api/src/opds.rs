@@ -384,12 +384,13 @@ fn checked_page(page: Option<i64>) -> Result<i64, ApiError> {
 /// A feed of works: fills entries and paging from a catalogue page.
 async fn works_feed(
     state: &AppState,
+    access: &db::access::Access,
     mut feed: Feed<'_>,
     page: i64,
     result: db::works::WorkPage,
 ) -> Result<Response, ApiError> {
     let ids: Vec<i64> = result.works.iter().map(|w| w.work.id).collect();
-    let files = catalog::files_of_works(&state.db, &ids).await?;
+    let files = catalog::files_of_works(&state.db, access, &ids).await?;
     for work in &result.works {
         let mine: Vec<&WorkFile> = files.iter().filter(|f| f.work_id == work.work.id).collect();
         feed.entries.push_str(&work_entry(feed.base, work, &mine));
@@ -438,39 +439,39 @@ pub(crate) async fn root(_user: OpdsUser, headers: HeaderMap) -> Response {
 
 pub(crate) async fn new(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
     let page = q.page()?;
-    let result = catalog::recent(&state.db, PAGE_SIZE, offset(page)).await?;
+    let result = catalog::recent(&state.db, &user.user.access, PAGE_SIZE, offset(page)).await?;
     let feed = Feed::new(&base, "new", "Recently added", "/opds/new", ACQ);
-    works_feed(&state, feed, page, result).await
+    works_feed(&state, &user.user.access, feed, page, result).await
 }
 
 pub(crate) async fn all(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
     let page = q.page()?;
-    let result = catalog::all(&state.db, PAGE_SIZE, offset(page)).await?;
+    let result = catalog::all(&state.db, &user.user.access, PAGE_SIZE, offset(page)).await?;
     let feed = Feed::new(&base, "all", "All books", "/opds/all", ACQ);
-    works_feed(&state, feed, page, result).await
+    works_feed(&state, &user.user.access, feed, page, result).await
 }
 
 pub(crate) async fn authors(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
     let page = q.page()?;
-    let result = catalog::authors(&state.db, PAGE_SIZE, offset(page)).await?;
+    let result = catalog::authors(&state.db, &user.user.access, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(&base, "authors", "Authors", "/opds/authors", NAV);
     for a in &result.rows {
         feed.entries.push_str(&nav_entry(
@@ -488,17 +489,21 @@ pub(crate) async fn authors(
 
 pub(crate) async fn author(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiPath(id): ApiPath<i64>,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
+    if !user.user.access.can_access_author(&state.db, id).await? {
+        return Err(ApiError::not_found("No such author."));
+    }
     let name = catalog::author_name(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such author."))?;
     let page = q.page()?;
-    let result = catalog::by_author(&state.db, id, PAGE_SIZE, offset(page)).await?;
+    let result =
+        catalog::by_author(&state.db, &user.user.access, id, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(
         &base,
         &format!("author:{id}"),
@@ -507,18 +512,18 @@ pub(crate) async fn author(
         ACQ,
     );
     feed.up = Some("/opds/authors");
-    works_feed(&state, feed, page, result).await
+    works_feed(&state, &user.user.access, feed, page, result).await
 }
 
 pub(crate) async fn series_list(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
     let page = q.page()?;
-    let result = catalog::series(&state.db, PAGE_SIZE, offset(page)).await?;
+    let result = catalog::series(&state.db, &user.user.access, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(&base, "series", "Series", "/opds/series", NAV);
     for s in &result.rows {
         feed.entries.push_str(&nav_entry(
@@ -536,17 +541,19 @@ pub(crate) async fn series_list(
 
 pub(crate) async fn series(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiPath(id): ApiPath<i64>,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
+    crate::access::require_series(&state, &user.user.access, id).await?;
     let name = db::works::series_name(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such series."))?;
     let page = q.page()?;
-    let result = catalog::by_series(&state.db, id, PAGE_SIZE, offset(page)).await?;
+    let result =
+        catalog::by_series(&state.db, &user.user.access, id, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(
         &base,
         &format!("series:{id}"),
@@ -555,7 +562,7 @@ pub(crate) async fn series(
         ACQ,
     );
     feed.up = Some("/opds/series");
-    works_feed(&state, feed, page, result).await
+    works_feed(&state, &user.user.access, feed, page, result).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -566,7 +573,7 @@ pub(crate) struct SearchQuery {
 
 pub(crate) async fn search(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     headers: HeaderMap,
     ApiQuery(query): ApiQuery<SearchQuery>,
 ) -> Result<Response, ApiError> {
@@ -585,7 +592,7 @@ pub(crate) async fn search(
             works: Vec::new(),
         }
     } else {
-        catalog::search(&state.db, &q, PAGE_SIZE, offset(page)).await?
+        catalog::search(&state.db, &user.user.access, &q, PAGE_SIZE, offset(page)).await?
     };
     let mut feed = Feed::new(
         &base,
@@ -595,7 +602,7 @@ pub(crate) async fn search(
         ACQ,
     );
     feed.extra_query = format!("q={}", utf8_percent_encode(&q, NON_ALPHANUMERIC));
-    works_feed(&state, feed, page, result).await
+    works_feed(&state, &user.user.access, feed, page, result).await
 }
 
 pub(crate) async fn opensearch(_user: OpdsUser, headers: HeaderMap) -> Response {
@@ -614,32 +621,39 @@ pub(crate) async fn opensearch(_user: OpdsUser, headers: HeaderMap) -> Response 
 
 pub(crate) async fn cover(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     ApiPath(work_id): ApiPath<i64>,
     ApiQuery(query): ApiQuery<CoverQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    serve_cover(&state, work_id, query.size.unwrap_or_default(), &headers).await
+    serve_cover(
+        &state,
+        &user.user.access,
+        work_id,
+        query.size.unwrap_or_default(),
+        &headers,
+    )
+    .await
 }
 
 /// One page of a comic, for OPDS-PSE: `{pageNumber}` counts from 0, `maxWidth` scales it.
 pub(crate) async fn page(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     ApiPath((file_id, page)): ApiPath<(i64, u32)>,
     ApiQuery(query): ApiQuery<crate::pages::PageQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    crate::pages::serve_file_page(&state, file_id, page, &query, &headers).await
+    crate::pages::serve_file_page(&state, &user.user.access, file_id, page, &query, &headers).await
 }
 
 pub(crate) async fn content(
     State(state): State<AppState>,
-    _user: OpdsUser,
+    user: OpdsUser,
     ApiPath(file_id): ApiPath<i64>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    serve_item_file(&state, file_id, true, &headers).await
+    serve_item_file(&state, &user.user.access, file_id, true, &headers).await
 }
 
 #[cfg(test)]

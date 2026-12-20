@@ -9,6 +9,8 @@ use std::collections::HashMap;
 
 use sqlx::FromRow;
 
+use crate::access::Access;
+use crate::filter::Filter;
 use crate::{ContributorRole, Db, ItemKind, Result};
 
 #[derive(Debug, Clone, Default, PartialEq, FromRow)]
@@ -387,6 +389,78 @@ pub struct WorkFilter {
     /// Only works that have an item of this kind. Together with `library_id`, the same item must
     /// match both.
     pub kind: Option<ItemKind>,
+    /// A checked filter of the filter language ([`crate::filter`]), evaluated for the viewer.
+    pub expr: Option<Filter>,
+    /// Show the works the viewer hid too (ADR 0014). Off by default.
+    pub include_hidden: bool,
+    /// Only the works the viewer hid (implies `include_hidden`).
+    pub hidden_only: bool,
+    /// The order. `None`: by title.
+    pub sort: Option<Sort>,
+}
+
+/// What to order a list of works by (ADR 0014).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    /// By title, ignoring ASCII case. Ascending by default.
+    Title,
+    /// By the day it was added. Newest first by default.
+    Added,
+    /// By series name, then the reading order inside the series; works without a series last.
+    Series,
+    /// By the viewer's rating. Best first by default; unrated works last.
+    Rating,
+    /// By when the viewer last read or listened to it. Most recent first by default; works they
+    /// never opened last.
+    LastRead,
+    /// By position in a series, then title (the OPDS series feed).
+    SeriesIndex,
+    /// The order of a reading list (`Extra::collection_id`), then title. Not parseable: the
+    /// folder code asks for it.
+    Collection,
+}
+
+/// A [`SortKey`] and its direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sort {
+    pub key: SortKey,
+    /// The opposite of the key's default direction.
+    pub reverse: bool,
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Self {
+            key: SortKey::Title,
+            reverse: false,
+        }
+    }
+}
+
+impl Sort {
+    /// `title`, `added`, `series`, `rating` or `last_read`, with a `-` in front for the opposite
+    /// direction (`-title` is Z to A, `-added` oldest first). Anything else is an error that says
+    /// what is accepted.
+    pub fn parse(text: &str) -> std::result::Result<Self, String> {
+        let (reverse, name) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let key = match name {
+            "title" => SortKey::Title,
+            "added" => SortKey::Added,
+            "series" => SortKey::Series,
+            "rating" => SortKey::Rating,
+            "last_read" => SortKey::LastRead,
+            _ => {
+                return Err(format!(
+                    "{text:?} is not a sort. Use title, added, series, rating or last_read, \
+                     optionally with a - in front to reverse it."
+                ));
+            }
+        };
+        Ok(Self { key, reverse })
+    }
 }
 
 /// A work as the list shows it.
@@ -401,6 +475,8 @@ pub struct WorkSummary {
     pub has_cover: bool,
     /// True if no item of the work is present: it has none, or all are missing.
     pub missing: bool,
+    /// The viewer hid it (only listed when they ask for hidden works too).
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -418,6 +494,7 @@ struct SummaryRow {
     kinds: Option<String>,
     has_cover: bool,
     missing: bool,
+    hidden: bool,
 }
 
 /// `%text%` for a `LIKE ... ESCAPE '\'`, with the wildcards in `text` made literal.
@@ -442,48 +519,13 @@ pub(crate) struct Extra {
     pub series_id: Option<i64>,
     /// Only works with at least one item that is present on disk.
     pub only_present: bool,
-    pub order: Order,
+    /// Only works in this folder (a normal one; the caller checked the viewer may read it).
+    pub collection_id: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Order {
-    /// By title, ignoring ASCII case.
-    #[default]
-    Title,
-    /// Most recently added first.
-    Recent,
-    /// By position in the series, then title.
-    SeriesIndex,
-}
-
-fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &WorkFilter, extra: &Extra) {
-    qb.push(" WHERE 1 = 1");
-    if let Some(author_id) = extra.author_id {
-        qb.push(
-            " AND EXISTS (SELECT 1 FROM work_authors x WHERE x.work_id = w.id AND x.author_id = ",
-        )
-        .push_bind(author_id)
-        .push(")");
-    }
-    if let Some(series_id) = extra.series_id {
-        qb.push(" AND w.series_id = ").push_bind(series_id);
-    }
-    if extra.only_present {
-        qb.push(
-            " AND EXISTS (SELECT 1 FROM items p WHERE p.work_id = w.id AND p.missing_since IS NULL)",
-        );
-    }
-    if filter.library_id.is_some() || filter.kind.is_some() {
-        qb.push(" AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id");
-        if let Some(library_id) = filter.library_id {
-            qb.push(" AND i.library_id = ").push_bind(library_id);
-        }
-        if let Some(kind) = filter.kind {
-            qb.push(" AND i.kind = ").push_bind(kind.as_str());
-        }
-        qb.push(")");
-    }
-    for term in filter.q.as_deref().unwrap_or("").split_whitespace() {
+/// ` AND (title/subtitle/credit contains each word of text)` for the words of `text`.
+pub(crate) fn push_text_terms(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, text: &str) {
+    for term in text.split_whitespace() {
         qb.push(" AND (w.title LIKE ")
             .push_bind(like_contains(term))
             .push(" ESCAPE '\\' OR w.subtitle LIKE ")
@@ -498,15 +540,149 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &WorkFilter, 
     }
 }
 
+fn push_filters(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    access: &Access,
+    filter: &WorkFilter,
+    extra: &Extra,
+) {
+    // The access condition comes first and is never optional (ADR 0014).
+    qb.push(" WHERE ").push(access.work_cond("w"));
+    if filter.hidden_only {
+        qb.push(" AND NOT ").push(access.not_hidden_cond("w"));
+    } else if !filter.include_hidden {
+        qb.push(" AND ").push(access.not_hidden_cond("w"));
+    }
+    if let Some(author_id) = extra.author_id {
+        qb.push(
+            " AND EXISTS (SELECT 1 FROM work_authors x WHERE x.work_id = w.id AND x.author_id = ",
+        )
+        .push_bind(author_id)
+        .push(")");
+    }
+    if let Some(series_id) = extra.series_id {
+        qb.push(" AND w.series_id = ").push_bind(series_id);
+    }
+    if let Some(collection_id) = extra.collection_id {
+        qb.push(" AND EXISTS (SELECT 1 FROM collection_works xcw WHERE xcw.collection_id = ")
+            .push_bind(collection_id)
+            .push(" AND xcw.work_id = w.id AND xcw.deleted_at IS NULL)");
+    }
+    if extra.only_present {
+        qb.push(format!(
+            " AND EXISTS (SELECT 1 FROM items p WHERE p.work_id = w.id \
+             AND p.missing_since IS NULL AND {})",
+            access.item_cond("p")
+        ));
+    }
+    if filter.library_id.is_some() || filter.kind.is_some() {
+        qb.push(format!(
+            " AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND {}",
+            access.item_cond("i")
+        ));
+        if let Some(library_id) = filter.library_id {
+            qb.push(" AND i.library_id = ").push_bind(library_id);
+        }
+        if let Some(kind) = filter.kind {
+            qb.push(" AND i.kind = ").push_bind(kind.as_str());
+        }
+        qb.push(")");
+    }
+    if let Some(q) = filter.q.as_deref() {
+        push_text_terms(qb, q);
+    }
+    if let Some(expr) = &filter.expr {
+        qb.push(" AND ");
+        expr.push_sql(qb, access);
+    }
+}
+
+/// ` ORDER BY ... LIMIT ? OFFSET ?` for the page query (`s` is the joined series).
+fn push_order(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    access: &Access,
+    extra: &Extra,
+    sort: Sort,
+) {
+    let dir = |default_desc: bool| {
+        if default_desc != sort.reverse {
+            " DESC"
+        } else {
+            ""
+        }
+    };
+    qb.push(" ORDER BY ");
+    match sort.key {
+        SortKey::Title => {
+            qb.push(format!(
+                "w.title COLLATE NOCASE{}, w.id{}",
+                dir(false),
+                dir(false)
+            ));
+        }
+        SortKey::Added => {
+            qb.push(format!("w.created_at{}, w.id{}", dir(true), dir(true)));
+        }
+        SortKey::Series => {
+            let d = dir(false);
+            qb.push(format!(
+                "w.series_id IS NULL, s.name COLLATE NOCASE{d}, \
+                 (w.volume_number IS NULL AND w.chapter_number IS NULL), \
+                 w.volume_number IS NULL, w.volume_number{d}, \
+                 w.chapter_number IS NULL, w.chapter_number{d}, \
+                 w.series_index IS NULL, w.series_index{d}, w.title COLLATE NOCASE, w.id"
+            ));
+        }
+        SortKey::Rating => {
+            let rating = format!(
+                "(SELECT rv.rating_half_stars FROM reviews rv WHERE rv.user_id = {} \
+                 AND rv.work_id = w.id AND rv.deleted_at IS NULL)",
+                access.user_id
+            );
+            qb.push(format!(
+                "{rating} IS NULL, {rating}{}, w.title COLLATE NOCASE, w.id",
+                dir(true)
+            ));
+        }
+        SortKey::LastRead => {
+            let last = format!(
+                "(SELECT MAX(lp.updated_at) FROM progress lp JOIN items li ON li.id = lp.item_id \
+                 WHERE lp.user_id = {} AND li.work_id = w.id)",
+                access.user_id
+            );
+            qb.push(format!(
+                "{last} IS NULL, {last}{}, w.title COLLATE NOCASE, w.id",
+                dir(true)
+            ));
+        }
+        SortKey::Collection => {
+            qb.push("(SELECT ocw.position FROM collection_works ocw WHERE ocw.collection_id = ")
+                .push_bind(extra.collection_id.unwrap_or(0))
+                .push(" AND ocw.work_id = w.id), w.title COLLATE NOCASE, w.id");
+        }
+        SortKey::SeriesIndex => {
+            qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE NOCASE, w.id");
+        }
+    }
+    qb.push(" LIMIT ");
+}
+
 /// One page of the works that match `filter`, ordered by title (ignoring ASCII case), then id,
 /// with the total number of matches. The page and the total come from one snapshot.
-pub async fn search(db: &Db, filter: &WorkFilter, limit: i64, offset: i64) -> Result<WorkPage> {
-    search_ext(db, filter, &Extra::default(), limit, offset).await
+pub async fn search(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+    limit: i64,
+    offset: i64,
+) -> Result<WorkPage> {
+    search_ext(db, access, filter, &Extra::default(), limit, offset).await
 }
 
 /// [`search`] with the extra conditions and orders of [`Extra`].
 pub(crate) async fn search_ext(
     db: &Db,
+    access: &Access,
     filter: &WorkFilter,
     extra: &Extra,
     limit: i64,
@@ -515,29 +691,26 @@ pub(crate) async fn search_ext(
     let mut tx = db.pool().begin().await?;
 
     let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM works w");
-    push_filters(&mut count, filter, extra);
+    push_filters(&mut count, access, filter, extra);
     let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
 
-    let mut page = sqlx::QueryBuilder::new(
+    let mut page = sqlx::QueryBuilder::new(format!(
         "SELECT w.*, s.name AS series_name,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
                 NOT EXISTS (SELECT 1 FROM items i
-                            WHERE i.work_id = w.id AND i.missing_since IS NULL) AS missing,
+                            WHERE i.work_id = w.id AND i.missing_since IS NULL AND {item_cond}) AS missing,
                 (SELECT group_concat(kind) FROM
-                    (SELECT DISTINCT kind FROM items WHERE work_id = w.id ORDER BY kind)) AS kinds
+                    (SELECT DISTINCT kind FROM items i WHERE work_id = w.id AND {item_cond}
+                     ORDER BY kind)) AS kinds,
+                EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
+                        AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
-    );
-    push_filters(&mut page, filter, extra);
-    page.push(match extra.order {
-        Order::Title => " ORDER BY w.title COLLATE NOCASE, w.id LIMIT ",
-        Order::Recent => " ORDER BY w.created_at DESC, w.id DESC LIMIT ",
-        Order::SeriesIndex => {
-            " ORDER BY w.series_index IS NULL, w.series_index, w.title COLLATE NOCASE, w.id LIMIT "
-        }
-    })
-    .push_bind(limit)
-    .push(" OFFSET ")
-    .push_bind(offset);
+        item_cond = access.item_cond("i"),
+        user_id = access.user_id,
+    ));
+    push_filters(&mut page, access, filter, extra);
+    push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
+    page.push_bind(limit).push(" OFFSET ").push_bind(offset);
     let rows: Vec<SummaryRow> = page.build_query_as().fetch_all(&mut *tx).await?;
 
     let ids = format!(
@@ -585,6 +758,7 @@ pub(crate) async fn search_ext(
             series_name: row.series_name,
             has_cover: row.has_cover,
             missing: row.missing,
+            hidden: row.hidden,
             work: row.work,
         })
         .collect();

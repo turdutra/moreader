@@ -127,6 +127,22 @@ pub async fn for_work(db: &Db, work_id: i64) -> Result<Vec<Item>> {
     Ok(items)
 }
 
+/// The items of a work the viewer may see (`Access::item_cond`), oldest first.
+pub async fn for_work_visible(
+    db: &Db,
+    access: &crate::access::Access,
+    work_id: i64,
+) -> Result<Vec<Item>> {
+    let items = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.* FROM items i WHERE i.work_id = ? AND {} ORDER BY i.id",
+        access.item_cond("i")
+    )))
+    .bind(work_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(items)
+}
+
 /// The files of an item in play order (track number, then path).
 pub async fn files(db: &Db, item_id: i64) -> Result<Vec<ItemFile>> {
     let files = sqlx::query_as(

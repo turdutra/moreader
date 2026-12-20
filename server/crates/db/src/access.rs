@@ -1,0 +1,485 @@
+//! Who may see what (ADR 0014, "Access control"): the **one** place that decides it.
+//!
+//! An admin sets, per user, which libraries they may use (`users.library_access` and
+//! `user_libraries`) and an age-rating limit (`users.max_age_rating`, `users.allow_unrated`).
+//! Every query that returns works, items, files, covers, pages, progress, reviews, stats, feeds
+//! or folder contents is built with the fragments of [`Access`], never with its own idea of
+//! visibility, and every route that takes an id of a work, item, file or series asks
+//! [`Access::can_access_work`] (and friends) first and answers 404 when it is `false`: an id the
+//! user may not see looks exactly like an id that does not exist.
+//!
+//! # The rules
+//! - **Admins** see everything.
+//! - **Libraries**: with `library_access = 'some'` a user sees an *item* only if it is in one of
+//!   their libraries, and a *work* only if at least one of its items is. A work with items in
+//!   several libraries shows only the items of the libraries the user may use. A work without
+//!   items is invisible to such a user.
+//! - **Age rating**: `works.age_rating` is free text (ComicInfo `AgeRating`). With a limit set, a
+//!   work is visible if its rating is on [`AGE_SCALE`] at or below the limit, or if it is unrated
+//!   (empty, `Unknown`, `Rating Pending`, or any text not on the scale) and `allow_unrated` is on.
+//!   An item inherits the rating of its work.
+//!
+//! # The SQL fragments
+//! [`Access::work_cond`], [`Access::item_cond`] and [`Access::not_hidden_cond`] return a boolean
+//! SQL expression over a table alias the caller gives (`w` for a `works` row, `i` for an `items`
+//! row). They never contain anything a user typed: the library ids are integers read from the
+//! database and the rating names are constants of this file, so they are written into the SQL
+//! text (which is what lets the same fragment serve queries built with `QueryBuilder` and with
+//! `format!`). Unrestricted users get `1`, so the query planner pays nothing. A fragment is meant
+//! to be `AND`ed into a `WHERE`; it is never negated.
+
+use crate::users::User;
+use crate::{Db, Result};
+
+/// The age ratings an admin can choose from, most permissive first, each with its rank. Equal ranks
+/// are equivalent names (`Everyone` and `G`). This is ComicInfo's `AgeRating` vocabulary, ordered.
+///
+/// ADR 0014 lists "Everyone, G, Early Childhood, ..."; `Early Childhood` is placed first here
+/// because a limit of `Everyone` must not hide the books written for the youngest readers.
+pub const AGE_SCALE: &[(&str, u8)] = &[
+    ("Early Childhood", 0),
+    ("Everyone", 1),
+    ("G", 1),
+    ("Kids to Adults", 2),
+    ("Everyone 10+", 3),
+    ("PG", 3),
+    ("Teen", 4),
+    ("MA15+", 5),
+    ("Mature 17+", 6),
+    ("M", 6),
+    ("R18+", 7),
+    ("Adults Only 18+", 8),
+    ("X18+", 9),
+];
+
+/// Other spellings seen in the wild, lower case, with the rank they stand for.
+const AGE_ALIASES: &[(&str, u8)] = &[
+    ("everyone10+", 3),
+    ("everyone 10", 3),
+    ("ma 15+", 5),
+    ("ma15", 5),
+    ("mature17+", 6),
+    ("mature 17", 6),
+    ("r18", 7),
+    ("r 18+", 7),
+    ("adults only", 8),
+    ("adults only 18", 8),
+    ("adults only18+", 8),
+    ("x18", 9),
+    ("x 18+", 9),
+    ("early-childhood", 0),
+    ("kids-to-adults", 2),
+    ("all ages", 1),
+];
+
+/// The rank of an age rating text (case, outer spaces and a few spellings are ignored), or `None`
+/// if it is not on the scale (unrated, `Unknown`, `Rating Pending`, ...).
+pub fn age_rank(text: &str) -> Option<u8> {
+    let key = text.trim().to_lowercase();
+    AGE_SCALE
+        .iter()
+        .map(|(name, rank)| (name.to_lowercase(), *rank))
+        .chain(AGE_ALIASES.iter().map(|(a, r)| ((*a).to_owned(), *r)))
+        .find(|(name, _)| *name == key)
+        .map(|(_, rank)| rank)
+}
+
+/// The name on [`AGE_SCALE`] for a user-supplied limit (`mature 17+` gives `Mature 17+`), or
+/// `None` if it is not a rating we know.
+pub fn canonical_age_rating(text: &str) -> Option<&'static str> {
+    let rank = age_rank(text)?;
+    let key = text.trim().to_lowercase();
+    // An exact (case-insensitive) name wins over the first name of the same rank.
+    AGE_SCALE
+        .iter()
+        .find(|(name, _)| name.to_lowercase() == key)
+        .or_else(|| AGE_SCALE.iter().find(|(_, r)| *r == rank))
+        .map(|(name, _)| *name)
+}
+
+/// Every lower-case spelling (names and aliases) whose rank is `max_rank` or below.
+pub fn allowed_spellings(max_rank: u8) -> Vec<String> {
+    AGE_SCALE
+        .iter()
+        .map(|(n, r)| (n.to_lowercase(), *r))
+        .chain(AGE_ALIASES.iter().map(|(a, r)| ((*a).to_owned(), *r)))
+        .filter(|(_, r)| *r <= max_rank)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+/// Every lower-case spelling of exactly this rank.
+pub fn spellings_of_rank(rank: u8) -> Vec<String> {
+    AGE_SCALE
+        .iter()
+        .map(|(n, r)| (n.to_lowercase(), *r))
+        .chain(AGE_ALIASES.iter().map(|(a, r)| ((*a).to_owned(), *r)))
+        .filter(|(_, r)| *r == rank)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+/// Every lower-case spelling the scale knows (what is *not* "unrated").
+pub fn known_spellings() -> Vec<String> {
+    allowed_spellings(u8::MAX)
+}
+
+/// `'a','b','c'` for a SQL `IN (...)`. The spellings are constants of this file (no quote in
+/// them; the test `spellings_are_safe_in_sql` checks it).
+fn sql_list(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// What one user may see. Load it with [`for_user`] (or [`load`]) once per request and pass it to
+/// every query and check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access {
+    /// Whose access this is (hidden works and "mine" in filters use it too).
+    pub user_id: i64,
+    /// Admins see everything.
+    pub admin: bool,
+    /// `None`: every library. `Some(ids)`: only these (possibly none).
+    pub libraries: Option<Vec<i64>>,
+    /// The rank of the age limit, `None` for no limit.
+    pub max_age_rank: Option<u8>,
+    /// Are works with no usable age rating visible while a limit is set?
+    pub allow_unrated: bool,
+}
+
+impl Access {
+    /// No restriction at all (an ordinary user without limits, or tests).
+    pub fn unrestricted(user_id: i64) -> Self {
+        Self {
+            user_id,
+            admin: false,
+            libraries: None,
+            max_age_rank: None,
+            allow_unrated: true,
+        }
+    }
+
+    /// An admin.
+    pub fn admin(user_id: i64) -> Self {
+        Self {
+            admin: true,
+            ..Self::unrestricted(user_id)
+        }
+    }
+
+    /// Does the user see everything (no condition is needed)?
+    pub fn is_unrestricted(&self) -> bool {
+        self.admin || (self.libraries.is_none() && self.max_age_rank.is_none())
+    }
+
+    fn library_list(&self) -> Option<String> {
+        if self.admin {
+            return None;
+        }
+        self.libraries
+            .as_ref()
+            .map(|ids| ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
+    }
+
+    /// May the user use this library at all?
+    pub fn can_use_library(&self, library_id: i64) -> bool {
+        self.admin
+            || self
+                .libraries
+                .as_ref()
+                .is_none_or(|ids| ids.contains(&library_id))
+    }
+
+    /// The age part of the condition, over the text column `col` (e.g. `w.age_rating`), or `None`
+    /// without a limit.
+    fn age_cond(&self, col: &str) -> Option<String> {
+        if self.admin {
+            return None;
+        }
+        let max = self.max_age_rank?;
+        let allowed = sql_list(&allowed_spellings(max));
+        let mut cond = format!("lower(trim({col})) IN ({allowed})");
+        if self.allow_unrated {
+            let known = sql_list(&known_spellings());
+            cond.push_str(&format!(
+                " OR {col} IS NULL OR lower(trim({col})) NOT IN ({known})"
+            ));
+        }
+        Some(format!("({cond})"))
+    }
+
+    /// A boolean SQL expression: is the `works` row aliased `w` visible to this user? `1` when the
+    /// user sees everything.
+    pub fn work_cond(&self, w: &str) -> String {
+        let mut parts = Vec::new();
+        if let Some(list) = self.library_list() {
+            parts.push(if list.is_empty() {
+                "0".to_owned()
+            } else {
+                format!(
+                    "EXISTS (SELECT 1 FROM items ai WHERE ai.work_id = {w}.id \
+                     AND ai.library_id IN ({list}))"
+                )
+            });
+        }
+        if let Some(age) = self.age_cond(&format!("{w}.age_rating")) {
+            parts.push(age);
+        }
+        if parts.is_empty() {
+            "1".to_owned()
+        } else {
+            format!("({})", parts.join(" AND "))
+        }
+    }
+
+    /// A boolean SQL expression: is the `items` row aliased `i` visible (its library is allowed
+    /// and its work's age rating passes)?
+    pub fn item_cond(&self, i: &str) -> String {
+        let mut parts = Vec::new();
+        if let Some(list) = self.library_list() {
+            parts.push(if list.is_empty() {
+                "0".to_owned()
+            } else {
+                format!("{i}.library_id IN ({list})")
+            });
+        }
+        if let Some(age) = self.age_cond("aw.age_rating") {
+            parts.push(format!(
+                "EXISTS (SELECT 1 FROM works aw WHERE aw.id = {i}.work_id AND {age})"
+            ));
+        }
+        if parts.is_empty() {
+            "1".to_owned()
+        } else {
+            format!("({})", parts.join(" AND "))
+        }
+    }
+
+    /// A boolean SQL expression: the work aliased `w` is not hidden by this user (ADR 0014:
+    /// hiding is a convenience, not a security boundary).
+    pub fn not_hidden_cond(&self, w: &str) -> String {
+        format!(
+            "NOT EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {} \
+             AND hw.work_id = {w}.id AND hw.deleted_at IS NULL)",
+            self.user_id
+        )
+    }
+
+    /// Does the work exist and may the user see it?
+    pub async fn can_access_work(&self, db: &Db, work_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM works w WHERE w.id = ? AND {})",
+            self.work_cond("w")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(work_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
+    /// Does the item exist and may the user see it?
+    pub async fn can_access_item(&self, db: &Db, item_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM items i WHERE i.id = ? AND {})",
+            self.item_cond("i")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(item_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
+    /// Does the file exist and may the user see its item?
+    pub async fn can_access_file(&self, db: &Db, file_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id = f.item_id
+                            WHERE f.id = ? AND {})",
+            self.item_cond("i")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(file_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
+    /// Does the series exist and does it have at least one work the user may see? (Hidden works
+    /// count: hiding is not a security boundary.)
+    pub async fn can_access_series(&self, db: &Db, series_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM works w WHERE w.series_id = ? AND {})",
+            self.work_cond("w")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(series_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
+    /// Does the author have at least one visible work?
+    pub async fn can_access_author(&self, db: &Db, author_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM work_authors wa JOIN works w ON w.id = wa.work_id
+                            WHERE wa.author_id = ? AND {})",
+            self.work_cond("w")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(author_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
+    /// Of these work ids, the ones that exist and are visible (in the order given, without
+    /// repeats).
+    pub async fn visible_work_ids(&self, db: &Db, ids: &[i64]) -> Result<Vec<i64>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+        let sql = format!(
+            "SELECT w.id FROM works w WHERE w.id IN (SELECT value FROM json_each(?)) AND {}",
+            self.work_cond("w")
+        );
+        let visible: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(json)
+            .fetch_all(db.pool())
+            .await?;
+        let visible: std::collections::HashSet<i64> = visible.into_iter().collect();
+        let mut seen = std::collections::HashSet::new();
+        Ok(ids
+            .iter()
+            .copied()
+            .filter(|id| visible.contains(id) && seen.insert(*id))
+            .collect())
+    }
+}
+
+/// The libraries an `all`-less user may use.
+pub async fn user_library_ids(db: &Db, user_id: i64) -> Result<Vec<i64>> {
+    let ids =
+        sqlx::query_scalar("SELECT library_id FROM user_libraries WHERE user_id = ? ORDER BY 1")
+            .bind(user_id)
+            .fetch_all(db.pool())
+            .await?;
+    Ok(ids)
+}
+
+/// Every user's allowed libraries, by user id (for the admin screen).
+pub async fn all_user_library_ids(db: &Db) -> Result<std::collections::HashMap<i64, Vec<i64>>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT user_id, library_id FROM user_libraries ORDER BY user_id, library_id",
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let mut map: std::collections::HashMap<i64, Vec<i64>> = std::collections::HashMap::new();
+    for (user_id, library_id) in rows {
+        map.entry(user_id).or_default().push(library_id);
+    }
+    Ok(map)
+}
+
+/// The access of an already loaded user (one more query when they are limited to some libraries).
+pub async fn for_user(db: &Db, user: &User) -> Result<Access> {
+    let admin = user.role == crate::UserRole::Admin;
+    let libraries = if user.library_access == "some" && !admin {
+        Some(user_library_ids(db, user.id).await?)
+    } else {
+        None
+    };
+    Ok(Access {
+        user_id: user.id,
+        admin,
+        libraries,
+        max_age_rank: user.max_age_rating.as_deref().and_then(age_rank),
+        allow_unrated: user.allow_unrated,
+    })
+}
+
+/// The access of the user with this id, or `None` if there is no such user.
+pub async fn load(db: &Db, user_id: i64) -> Result<Option<Access>> {
+    match crate::users::find_by_id(db, user_id).await? {
+        Some(user) => Ok(Some(for_user(db, &user).await?)),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scale_is_ordered_and_names_resolve() {
+        let ranks: Vec<u8> = AGE_SCALE.iter().map(|(_, r)| *r).collect();
+        assert!(ranks.windows(2).all(|w| w[0] <= w[1]), "{ranks:?}");
+        assert_eq!(age_rank("teen"), Some(4));
+        assert_eq!(age_rank("  MATURE 17+ "), Some(6));
+        assert_eq!(age_rank("Everyone 10+"), Some(3));
+        assert_eq!(age_rank("Everyone10+"), Some(3));
+        assert_eq!(age_rank("Unknown"), None);
+        assert_eq!(age_rank("Rating Pending"), None);
+        assert_eq!(age_rank(""), None);
+        assert_eq!(canonical_age_rating("mature 17+"), Some("Mature 17+"));
+        assert_eq!(canonical_age_rating("ma 15+"), Some("MA15+"));
+        assert_eq!(canonical_age_rating("g"), Some("G"));
+        assert_eq!(canonical_age_rating("nonsense"), None);
+    }
+
+    #[test]
+    fn spellings_are_safe_in_sql() {
+        for s in known_spellings() {
+            assert!(
+                !s.contains('\'') && !s.contains('"') && !s.contains('\\'),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn unrestricted_users_get_no_condition() {
+        assert_eq!(Access::unrestricted(1).work_cond("w"), "1");
+        assert_eq!(Access::unrestricted(1).item_cond("i"), "1");
+        assert_eq!(Access::admin(1).work_cond("w"), "1");
+        let mut limited_admin = Access::admin(1);
+        limited_admin.libraries = Some(vec![]);
+        limited_admin.max_age_rank = Some(0);
+        assert_eq!(limited_admin.work_cond("w"), "1", "admins see everything");
+    }
+
+    #[test]
+    fn conditions_name_the_given_alias() {
+        let a = Access {
+            libraries: Some(vec![3, 5]),
+            max_age_rank: Some(4),
+            allow_unrated: false,
+            ..Access::unrestricted(7)
+        };
+        let w = a.work_cond("x");
+        assert!(
+            w.contains("ai.work_id = x.id") && w.contains("IN (3,5)"),
+            "{w}"
+        );
+        assert!(w.contains("lower(trim(x.age_rating)) IN ('"), "{w}");
+        assert!(!w.contains("IS NULL"), "no unrated when not allowed: {w}");
+        let i = a.item_cond("it");
+        assert!(
+            i.contains("it.library_id IN (3,5)") && i.contains("it.work_id"),
+            "{i}"
+        );
+        assert!(
+            Access {
+                libraries: Some(vec![]),
+                ..Access::unrestricted(1)
+            }
+            .work_cond("w")
+                == "(0)"
+        );
+        assert!(a.not_hidden_cond("x").contains("hw.user_id = 7"));
+    }
+}

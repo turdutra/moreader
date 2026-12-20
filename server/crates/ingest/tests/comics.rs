@@ -36,15 +36,23 @@ fn write_cbz(path: &Path, pages: u32, info: Option<&str>) {
 
 fn user_series_works(env: &Env, name: &str) -> Vec<db::series::SeriesWork> {
     futures_block(async {
-        let page = series::list(&env.db, 0, &SeriesFilter::default(), 100, 0)
-            .await
-            .unwrap();
+        let page = series::list(
+            &env.db,
+            &db::access::Access::unrestricted(0),
+            &SeriesFilter::default(),
+            100,
+            0,
+        )
+        .await
+        .unwrap();
         let row = page
             .rows
             .iter()
             .find(|r| r.name == name)
             .unwrap_or_else(|| panic!("no series {name}: {:?}", page.rows));
-        series::works(&env.db, 0, row.id).await.unwrap()
+        series::works(&env.db, &db::access::Access::unrestricted(0), row.id, false)
+            .await
+            .unwrap()
     })
 }
 

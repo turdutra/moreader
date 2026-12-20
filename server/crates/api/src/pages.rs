@@ -244,7 +244,12 @@ fn not_a_comic(why: &str) -> ApiError {
 }
 
 /// The file of a comic item that is on disk (a comic has one: the archive, or the folder).
-async fn comic_file(state: &AppState, item_id: i64) -> Result<ItemFile, ApiError> {
+async fn comic_file(
+    state: &AppState,
+    access: &db::access::Access,
+    item_id: i64,
+) -> Result<ItemFile, ApiError> {
+    crate::access::require_item(state, access, item_id).await?;
     let item = items::get(&state.db, item_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such item."))?;
@@ -325,10 +330,10 @@ async fn open_archive(root: &Path, relative: &str) -> Result<std::fs::File, ApiE
 )]
 pub(crate) async fn list(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(item_id): ApiPath<i64>,
 ) -> Result<Json<PagesResponse>, ApiError> {
-    let file = comic_file(&state, item_id).await?;
+    let file = comic_file(&state, &user.access, item_id).await?;
     Ok(Json(list_pages(&state, &file).await?))
 }
 
@@ -395,13 +400,13 @@ async fn list_pages(state: &AppState, file: &ItemFile) -> Result<PagesResponse, 
 )]
 pub(crate) async fn page(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath((item_id, index)): ApiPath<(i64, u32)>,
     ApiQuery(query): ApiQuery<PageQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let width = query.width()?;
-    let file = comic_file(&state, item_id).await?;
+    let file = comic_file(&state, &user.access, item_id).await?;
     serve_page(&state, &file, index, width, &headers).await
 }
 
@@ -696,12 +701,14 @@ fn resize(bytes: &[u8], width: u32) -> Result<Option<Vec<u8>>, String> {
 /// The OPDS-PSE entry point: the pages by *file* id (what the catalogue links to).
 pub(crate) async fn serve_file_page(
     state: &AppState,
+    access: &db::access::Access,
     file_id: i64,
     index: u32,
     query: &PageQuery,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let width = query.width()?;
+    crate::access::require_file(state, access, file_id).await?;
     let file = items::get_file(&state.db, file_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such file."))?;

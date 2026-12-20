@@ -141,6 +141,24 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/bookmarks/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete a bookmark. */
+		delete: operations['delete_bookmark'];
+		options?: never;
+		head?: never;
+		/** Change the note or the colour of a bookmark. */
+		patch: operations['update_bookmark'];
+		trace?: never;
+	};
 	'/api/v1/candidates/cover': {
 		parameters: {
 			query?: never;
@@ -156,6 +174,127 @@ export interface paths {
 		put?: never;
 		post?: never;
 		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/collections': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Your folders and the ones other users shared. Yours come first (tree order: by parent, then
+		 *     position, then name), then the others by owner.
+		 */
+		get: operations['list_collections'];
+		put?: never;
+		/** Make a folder. */
+		post: operations['create_collection'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/collections/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One folder you can read. */
+		get: operations['get_collection'];
+		put?: never;
+		post?: never;
+		/** Delete one of your folders and everything inside it. The works stay in the library. */
+		delete: operations['delete_collection'];
+		options?: never;
+		head?: never;
+		/** Change one of your folders (not its place in the tree: see `POST .../move`). */
+		patch: operations['update_collection'];
+		trace?: never;
+	};
+	'/api/v1/collections/{id}/move': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Move one of your folders (with everything inside it) under another, or to the top. It becomes
+		 *     the last of its new siblings.
+		 */
+		post: operations['move_collection'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/collections/{id}/order': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		/**
+		 * Set the order of a reading list. The listed works come first, in this order; works of the
+		 *     folder that are not listed follow in their old order. Only for a folder with `ordered`.
+		 */
+		put: operations['set_collection_order'];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/collections/{id}/works': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The works in a folder you can read: only the ones you may access. A smart folder is evaluated
+		 *     now, for you.
+		 */
+		get: operations['list_collection_works'];
+		put?: never;
+		/**
+		 * Put works in one of your (normal) folders, at the end. Every id must be a work you can see,
+		 *     or nothing is added (404).
+		 */
+		post: operations['add_collection_works'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/collections/{id}/works/{work_id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Take a work out of one of your folders. */
+		delete: operations['remove_collection_work'];
 		options?: never;
 		head?: never;
 		patch?: never;
@@ -194,6 +333,49 @@ export interface paths {
 		get: operations['get_file_content'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/files/{id}/send': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Mail a file to one of your e-readers (EPUB, PDF, MOBI or AZW3 only). */
+		post: operations['send_file_to_ereader'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/filters/validate': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Check a filter without saving it, and count what it matches for you.
+		 * @description Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,
+		 *     `series` (a name or an id), `genre`, `tag`, `language`, `age_rating` (`"Teen"`,
+		 *     `{"max": "Teen"}` or `"unrated"`), `read_status` (`unread want reading finished abandoned`),
+		 *     `rating` (`{"min": 1..10, "max": 1..10}` in half stars, or `"none"`), `finished_on` and
+		 *     `added_at` (`{"from": "2026-01-01", "to": "2026-12-31"}`), `has_progress`, `in_collection`
+		 *     (a folder id) and `text`. Combine them with `{"all": [...]}` and `{"any": [...]}`. A bad
+		 *     filter is answered with `valid: false`, not an HTTP error.
+		 */
+		post: operations['validate_filter'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -247,6 +429,27 @@ export interface paths {
 		get: operations['get_item'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/bookmarks': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The bookmarks you made in an item, by page. */
+		get: operations['list_item_bookmarks'];
+		put?: never;
+		/**
+		 * Bookmark a page of a comic. One bookmark per page: bookmarking a page again returns the
+		 *     existing one (with the new note or colour) and status 200.
+		 */
+		post: operations['create_item_bookmark'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -507,6 +710,76 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/ereaders': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your saved e-readers, oldest first. */
+		get: operations['list_ereaders'];
+		put?: never;
+		/** Save an e-reader address (at most 10; the same address twice is refused). */
+		post: operations['create_ereader'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/ereaders/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Forget an e-reader. */
+		delete: operations['delete_ereader'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/hidden': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The works you hid, by title (with `hidden: true`). */
+		get: operations['list_hidden_works'];
+		put?: never;
+		/** Hide works for you. Every id must be a work you can see, or nothing is hidden (404). */
+		post: operations['hide_works'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/hidden/{work_id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Show a work again. */
+		delete: operations['unhide_work'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/reads': {
 		parameters: {
 			query?: never;
@@ -659,7 +932,11 @@ export interface paths {
 		delete: operations['delete'];
 		options?: never;
 		head?: never;
-		patch?: never;
+		/**
+		 * Change a user's role and what they may see: libraries and age rating (ADR 0014). It applies
+		 *     from the user's next request. The last admin cannot be demoted.
+		 */
+		patch: operations['update_user'];
 		trace?: never;
 	};
 	'/api/v1/works': {
@@ -916,6 +1193,19 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/** @description The answer of `POST /api/v1/collections/{id}/works`. */
+		AddedWorks: {
+			/**
+			 * Format: int64
+			 * @description How many were newly added (works that were already in it do not count).
+			 */
+			added: number;
+		};
+		/** @description An annotation (a bookmark now, highlights later) in the changes feed. */
+		AnnotationChange: components['schemas']['BookmarkInfo'] & {
+			/** @description True: it was deleted. The other fields are then still the last known values. */
+			deleted: boolean;
+		};
 		/** @description An app password as listed (the secret itself is never shown again). */
 		AppPasswordInfo: {
 			/**
@@ -949,6 +1239,34 @@ export interface components {
 		 * @description Placeholder schema for responses that are raw bytes.
 		 */
 		Binary: string;
+		/** @description A bookmark. */
+		BookmarkInfo: {
+			color?: string | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** @description A UUID (chosen by the client when it creates it offline). */
+			id: string;
+			/** Format: int64 */
+			item_id: number;
+			/** @description `bookmark` (`highlight` and `note` are for EPUBs, later). */
+			kind: string;
+			/** @description `{"type":"comic","page":n,"pages":count}`; `page` is 1-based. */
+			locator: Record<string, never>;
+			note?: string | null;
+			/**
+			 * Format: int64
+			 * @description The page of a comic bookmark (the same as `locator.page`).
+			 */
+			page?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+		};
 		/** @description A possible identity for a book, from one provider. */
 		CandidateInfo: {
 			asin?: string | null;
@@ -989,8 +1307,12 @@ export interface components {
 			/** @description At least 8 characters. */
 			new: string;
 		};
-		/** @description Your reviews and reads that changed, for syncing a device. */
+		/** @description Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device. */
 		ChangesInfo: {
+			annotations: components['schemas']['AnnotationChange'][];
+			collection_works: components['schemas']['CollectionWorkChange'][];
+			collections: components['schemas']['CollectionChange'][];
+			hidden_works: components['schemas']['HiddenChange'][];
 			reads: components['schemas']['ReadChange'][];
 			reviews: components['schemas']['ReviewChange'][];
 			/**
@@ -1013,6 +1335,109 @@ export interface components {
 			start_s?: number | null;
 			title: string;
 		};
+		/** @description A folder in the changes feed (yours only; folders you follow are read through the API). */
+		CollectionChange: {
+			/** Format: int64 */
+			cover_work_id?: number | null;
+			/** Format: int64 */
+			created_at: number;
+			/** @description True: it was deleted (with everything under it). */
+			deleted: boolean;
+			description?: string | null;
+			/** @description The saved filter of a smart folder, as JSON. */
+			filter?: Record<string, never> | null;
+			/** Format: int64 */
+			id: number;
+			/** @description `folder` or `smart`. */
+			kind: string;
+			name: string;
+			ordered: boolean;
+			/** Format: int64 */
+			parent_id?: number | null;
+			/** Format: int64 */
+			position: number;
+			/** Format: int64 */
+			updated_at: number;
+			/** @description `private` or `shared`. */
+			visibility: string;
+		};
+		/** @description A folder. */
+		CollectionInfo: {
+			cover_url?: string | null;
+			/**
+			 * Format: int64
+			 * @description The work whose cover stands for the folder, if one was chosen (and you can see it).
+			 */
+			cover_work_id?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			description?: string | null;
+			/** @description A smart folder's filter (see `POST /api/v1/filters/validate`); null for a normal folder. */
+			filter?: Record<string, never> | null;
+			/** Format: int64 */
+			id: number;
+			kind: components['schemas']['CollectionKind'];
+			/** @description It is yours (you can change it). */
+			mine: boolean;
+			name: string;
+			/** @description A reading list: its works keep the order they were put in (`PUT .../order`). */
+			ordered: boolean;
+			/** @description Who made it. */
+			owner: string;
+			/**
+			 * Format: int64
+			 * @description The folder it is in; null at the top. Always null for a folder that is not yours.
+			 */
+			parent_id?: number | null;
+			/**
+			 * Format: int64
+			 * @description Its place among the folders next to it.
+			 */
+			position: number;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+			visibility: components['schemas']['Visibility'];
+			/**
+			 * Format: int64
+			 * @description How many works of a normal folder you can see in it; null for a smart folder (open it).
+			 */
+			work_count?: number | null;
+		};
+		/**
+		 * @description What a folder holds.
+		 * @enum {string}
+		 */
+		CollectionKind: 'folder' | 'smart';
+		/** @description A folder of yours, as a work lists the ones it is in. */
+		CollectionRef: {
+			/** Format: int64 */
+			id: number;
+			name: string;
+		};
+		/** @description A work added to or removed from one of your folders. */
+		CollectionWorkChange: {
+			/** Format: int64 */
+			added_at: number;
+			/** Format: int64 */
+			collection_id: number;
+			/** @description True: it was removed from the folder. */
+			deleted: boolean;
+			/**
+			 * Format: int64
+			 * @description Its place in a reading list.
+			 */
+			position: number;
+			/** Format: int64 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id: number;
+		};
 		/** @description One entry of the Continue row. */
 		ContinueEntry: {
 			authors: components['schemas']['ContributorInfo'][];
@@ -1023,6 +1448,11 @@ export interface components {
 			 * @description Audio: total length in seconds.
 			 */
 			duration_s?: number | null;
+			/**
+			 * @description You hid the work (only listed with `include_hidden=true`). Always sent (not required in
+			 *     the schema, see `WorkSummary`).
+			 */
+			hidden?: boolean;
 			/** Format: int64 */
 			item_id: number;
 			kind: components['schemas']['ItemKind'];
@@ -1072,6 +1502,54 @@ export interface components {
 			/** @description 1 to 100 characters, e.g. "Kobo" or "Moon+ Reader". */
 			name: string;
 			purpose: components['schemas']['AppPurpose'];
+		};
+		/** @description What `POST /api/v1/items/{id}/bookmarks` takes: the page, as `page` or as a comic `locator`. */
+		CreateBookmarkRequest: {
+			/** @description Up to 32 characters, e.g. `yellow`. */
+			color?: string | null;
+			/**
+			 * @description A UUID (8 to 64 letters, digits and dashes). Without one the server makes it. Sending the
+			 *     same id again is harmless (a retry).
+			 */
+			id?: string | null;
+			/**
+			 * @description `{"type":"comic","page":n,"pages":count}`. The server stores its own `pages` (the real
+			 *     count of the comic) and refuses a `page` past the end.
+			 */
+			locator?: Record<string, never> | null;
+			/** @description Up to 2000 characters. */
+			note?: string | null;
+			/**
+			 * Format: int64
+			 * @description The page, 1 to the number of pages. Give this or `locator`.
+			 */
+			page?: number | null;
+		};
+		/** @description What `POST /api/v1/collections` takes. */
+		CreateCollectionRequest: {
+			/** @description Up to 5000 characters. */
+			description?: string | null;
+			/** @description A smart folder's filter (required for `smart`, refused for `folder`). */
+			filter?: Record<string, never> | null;
+			kind?: components['schemas']['CollectionKind'] | null;
+			/** @description 1 to 200 characters. */
+			name: string;
+			/** @description Make it a reading list. Not for a smart folder. */
+			ordered?: boolean | null;
+			/**
+			 * Format: int64
+			 * @description The folder to put it in (one of yours, not a smart folder); absent or null for the top.
+			 *     Folders nest at most 8 levels deep.
+			 */
+			parent_id?: number | null;
+			visibility?: components['schemas']['Visibility'] | null;
+		};
+		/** @description What `POST /api/v1/me/ereaders` takes. */
+		CreateEreaderRequest: {
+			/** @description A mail address (at most 254 characters). */
+			email: string;
+			/** @description 1 to 100 characters. */
+			name: string;
 		};
 		CreateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
@@ -1124,12 +1602,31 @@ export interface components {
 			last_seen: number;
 			name: string;
 		};
+		/** @description A saved e-reader. */
+		EreaderInfo: {
+			/** Format: int64 */
+			created_at: number;
+			/** @description Its address, e.g. `someone_abc123@kindle.com`. */
+			email: string;
+			/** Format: int64 */
+			id: number;
+			/** @description What the user calls it, e.g. "Kindle Paperwhite". */
+			name: string;
+		};
 		/** @description The body of every error response. */
 		ErrorBody: {
 			/** @description Stable machine-readable code, e.g. `invalid_credentials`. */
 			error: string;
 			/** @description Human-readable explanation. */
 			message: string;
+		};
+		/** @description Optional features, switched on by the server's configuration. */
+		Features: {
+			/**
+			 * @description Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set
+			 *     the SMTP environment variables.
+			 */
+			send_to_ereader: boolean;
 		};
 		/** @description One file of an item. */
 		FileInfo: {
@@ -1162,6 +1659,30 @@ export interface components {
 		/** @description Liveness check, used by Docker/TrueNAS. */
 		Health: {
 			status: string;
+		};
+		/** @description A work you hid or unhid. */
+		HiddenChange: {
+			/** Format: int64 */
+			created_at: number;
+			/** @description True: you unhid it. */
+			deleted: boolean;
+			/** Format: int64 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id: number;
+		};
+		/** @description What `POST /api/v1/me/hidden` takes. */
+		HideRequest: {
+			/** @description The works to hide, at most 500. */
+			work_ids: number[];
+		};
+		/** @description The answer of `POST /api/v1/me/hidden`. */
+		HideResponse: {
+			/**
+			 * Format: int64
+			 * @description How many were newly hidden (works you had already hidden do not count).
+			 */
+			hidden: number;
 		};
 		/** @description A work that waits for a person. */
 		InboxEntry: {
@@ -1299,6 +1820,11 @@ export interface components {
 			/** Format: int64 */
 			work_id?: number | null;
 		};
+		/**
+		 * @description Which libraries a user may use.
+		 * @enum {string}
+		 */
+		LibraryAccess: 'all' | 'some';
 		/** @description A library folder. */
 		LibraryInfo: {
 			/**
@@ -1427,6 +1953,15 @@ export interface components {
 			month: number;
 			/** Format: int64 */
 			unknown: number;
+		};
+		/** @description What `POST /api/v1/collections/{id}/move` takes. */
+		MoveRequest: {
+			/**
+			 * Format: int64
+			 * @description The folder to move it into (one of yours, a normal folder, not itself or inside itself);
+			 *     null for the top level.
+			 */
+			parent_id?: number | null;
 		};
 		/** @description One page of a comic. */
 		PageInfo: {
@@ -1805,6 +2340,20 @@ export interface components {
 			/** @description Up to 10 authors, most finished reads first. */
 			top_authors: components['schemas']['TopAuthor'][];
 		};
+		/** @description What `POST /api/v1/files/{id}/send` takes. */
+		SendRequest: {
+			/**
+			 * Format: int64
+			 * @description One of your saved e-readers (`GET /api/v1/me/ereaders`). There is no other way to name a
+			 *     recipient.
+			 */
+			ereader_id: number;
+		};
+		/** @description The answer of `POST /api/v1/files/{id}/send`. */
+		SendResponse: {
+			/** @description The name of the e-reader the mail went to. */
+			sent_to: string;
+		};
 		/** @description A series with its works in reading order. */
 		SeriesDetail: {
 			/** @description The first age rating a work has. */
@@ -1890,6 +2439,11 @@ export interface components {
 			chapter_number?: number | null;
 			cover_url?: string | null;
 			/**
+			 * @description You hid it (only listed with `include_hidden=true`). Always sent (not required in the
+			 *     schema, see `WorkSummary`).
+			 */
+			hidden?: boolean;
+			/**
 			 * Format: int64
 			 * @description The work id.
 			 */
@@ -1920,6 +2474,13 @@ export interface components {
 		};
 		/** @description Basic facts about the running server. */
 		ServerInfo: {
+			/**
+			 * @description The age ratings an admin can limit a user to (`PATCH /api/v1/users/{id}`), most
+			 *     permissive first. Ratings with the same rank are equivalent.
+			 */
+			age_ratings: string[];
+			/** @description What this server can do beyond the basics. */
+			features: components['schemas']['Features'];
 			name: string;
 			/**
 			 * @description True while there are no users: clients should offer the first-run setup
@@ -1976,6 +2537,34 @@ export interface components {
 			id: number;
 			name: string;
 		};
+		/** @description What `PATCH /api/v1/bookmarks/{id}` takes. A field that is absent stays; `null` clears it. */
+		UpdateBookmarkRequest: {
+			color?: string | null;
+			note?: string | null;
+		};
+		/**
+		 * @description What `PATCH /api/v1/collections/{id}` takes. A field that is absent stays; `null` clears the
+		 *     ones that can be empty.
+		 */
+		UpdateCollectionRequest: {
+			/**
+			 * Format: int64
+			 * @description The cover: a work you can see; `null` removes it.
+			 */
+			cover_work_id?: number | null;
+			description?: string | null;
+			/** @description Replace a smart folder's filter. */
+			filter?: Record<string, never> | null;
+			name?: string | null;
+			/** @description Turn the reading order on or off (positions are kept). */
+			ordered?: boolean | null;
+			/**
+			 * Format: int64
+			 * @description Its place among the folders next to it.
+			 */
+			position?: number | null;
+			visibility?: components['schemas']['Visibility'] | null;
+		};
 		/** @description Fields that are left out stay as they are. */
 		UpdateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
@@ -1997,8 +2586,23 @@ export interface components {
 			started_on?: string | null;
 			status?: components['schemas']['ReadStatus'] | null;
 		};
+		/** @description What `PATCH /api/v1/users/{id}` takes: every field is optional and absent ones stay. */
+		UpdateUserRequest: {
+			allow_unrated?: boolean | null;
+			library_access?: components['schemas']['LibraryAccess'] | null;
+			/** @description Replaces the user's list of libraries (ids of existing libraries). */
+			library_ids?: number[] | null;
+			/**
+			 * @description The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`
+			 *     (`age_ratings`), case does not matter.
+			 */
+			max_age_rating?: string | null;
+			role?: components['schemas']['Role'] | null;
+		};
 		/** @description A user as admins see them. */
 		UserDetail: {
+			/** @description Works with no (or an unknown) age rating stay visible while a limit is set. */
+			allow_unrated: boolean;
 			/**
 			 * Format: int64
 			 * @description Unix seconds.
@@ -2006,6 +2610,15 @@ export interface components {
 			created_at: number;
 			/** Format: int64 */
 			id: number;
+			/** @description `all`: every library. `some`: only `library_ids`. Admins always see everything. */
+			library_access: components['schemas']['LibraryAccess'];
+			/** @description The libraries a `some` user may use (kept when switching back to `all`). */
+			library_ids: number[];
+			/**
+			 * @description The highest age rating the user may see (`Everyone`, `Teen`, `Mature 17+`, ... see
+			 *     `GET /api/v1/info`), or null for no limit.
+			 */
+			max_age_rating?: string | null;
 			role: components['schemas']['Role'];
 			username: string;
 		};
@@ -2016,6 +2629,30 @@ export interface components {
 			role: components['schemas']['Role'];
 			username: string;
 		};
+		/** @description What `POST /api/v1/filters/validate` takes: a filter as a JSON value (not text). */
+		ValidateFilterRequest: {
+			/** @description The filter, e.g. `{"all": [{"kind": "epub"}, {"author": "Le Guin"}]}`. */
+			filter: Record<string, never>;
+		};
+		/** @description The answer of `POST /api/v1/filters/validate`. */
+		ValidateFilterResponse: {
+			/**
+			 * Format: int64
+			 * @description How many works match it right now, for you (only when valid).
+			 */
+			matches?: number | null;
+			/** @description What is wrong, for a person. Null when valid. */
+			message?: string | null;
+			/** @description Where the first problem is, e.g. `all[2].kind` (empty for the top level or when valid). */
+			path?: string | null;
+			/** @description Is the filter good (and its references, such as folders, usable)? */
+			valid: boolean;
+		};
+		/**
+		 * @description Who can see a folder.
+		 * @enum {string}
+		 */
+		Visibility: 'private' | 'shared';
 		/** @description A work with everything the detail page needs. */
 		WorkDetail: {
 			/** @description Free text from ComicInfo, e.g. `Teen`. */
@@ -2027,6 +2664,8 @@ export interface components {
 			 * @description Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
 			 */
 			chapter_number?: number | null;
+			/** @description Your folders that contain it (`GET /api/v1/collections/{id}`), by name. Always sent. */
+			collections?: components['schemas']['CollectionRef'][];
 			cover_url?: string | null;
 			/**
 			 * Format: int64
@@ -2035,6 +2674,8 @@ export interface components {
 			created_at: number;
 			description?: string | null;
 			genres: string[];
+			/** @description You hid it (ADR 0014). Always sent (not required in the schema, see `WorkSummary`). */
+			hidden?: boolean;
 			/** Format: int64 */
 			id: number;
 			isbn?: string | null;
@@ -2106,6 +2747,11 @@ export interface components {
 			 */
 			unlock?: string[] | null;
 		};
+		/** @description A list of work ids (`POST .../works` and `PUT .../order`). */
+		WorkIds: {
+			/** @description At most 500. */
+			work_ids: number[];
+		};
 		/** @description One page of the list of works. */
 		WorkPage: {
 			items: components['schemas']['WorkSummary'][];
@@ -2130,6 +2776,12 @@ export interface components {
 			chapter_number?: number | null;
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
+			/**
+			 * @description You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. Always
+			 *     sent (marked not required in the schema only so that clients written before ADR 0014 keep
+			 *     compiling).
+			 */
+			hidden?: boolean;
 			/** Format: int64 */
 			id: number;
 			/** @description The formats this work is available in, without repeats. */
@@ -2566,6 +3218,116 @@ export interface operations {
 			};
 		};
 	};
+	delete_bookmark: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Bookmark id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such bookmark of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_bookmark: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Bookmark id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateBookmarkRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['BookmarkInfo'];
+				};
+			};
+			/** @description Text too long (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such bookmark of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_candidate_cover: {
 		parameters: {
 			query: {
@@ -2626,11 +3388,560 @@ export interface operations {
 			};
 		};
 	};
+	list_collections: {
+		parameters: {
+			query?: {
+				/**
+				 * @description Only the folders inside this folder; `0` for the top level. Without it, every level (a
+				 *     flat list you can turn into a tree with `parent_id`).
+				 */
+				parent_id?: number;
+				/**
+				 * @description `true`: only the folders other users shared with you. `false`: only yours. Without it:
+				 *     yours, then the shared ones.
+				 */
+				shared?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CollectionInfo'][];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_collection: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateCollectionRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CollectionInfo'];
+				};
+			};
+			/** @description Bad name, parent, depth or filter (`invalid_request`, `invalid_filter`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_collection: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CollectionInfo'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder (or it is someone else's and not shared) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_collection: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_collection: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateCollectionRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CollectionInfo'];
+				};
+			};
+			/** @description Bad value (`invalid_request`, `invalid_filter`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	move_collection: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['MoveRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CollectionInfo'];
+				};
+			};
+			/** @description Into itself, into a smart folder, or more than 8 levels deep (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	set_collection_order: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['WorkIds'];
+			};
+		};
+		responses: {
+			/** @description Done */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not a reading list, or a work that is not in the folder (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_collection_works: {
+		parameters: {
+			query?: {
+				/** @description Page size, 1 to 200 (default 50). */
+				limit?: number;
+				/** @description How many works to skip (default 0). */
+				offset?: number;
+				/**
+				 * @description `title`, `added`, `series`, `rating`, `last_read`, with `-` to reverse (see
+				 *     `GET /api/v1/works`). A reading list is in its own order unless you give one.
+				 */
+				sort?: string;
+				/**
+				 * @description Smart folders only: also list the works you hid. (A normal folder always lists them,
+				 *     marked `hidden`.)
+				 */
+				include_hidden?: boolean;
+			};
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`, `invalid_sort`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	add_collection_works: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['WorkIds'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AddedWorks'];
+				};
+			};
+			/** @description Too many works, or the folder is a smart folder (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder or work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	remove_collection_work: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Folder id */
+				id: number;
+				/** @description Work id */
+				work_id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is shared with you read-only (`read_only`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such folder, or the work is not in it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_continue: {
 		parameters: {
 			query?: {
 				/** @description How many entries, 1 to 50 (default 12). */
 				limit?: number;
+				/** @description Also list the works you hid (marked `hidden`). Default false. */
+				include_hidden?: boolean;
 			};
 			header?: never;
 			path?: never;
@@ -2738,6 +4049,127 @@ export interface operations {
 			};
 			/** @description The range does not fit the file (`range_not_satisfiable`); `Content-Range: bytes *\/size` */
 			416: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	send_file_to_ereader: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description File id (from `GET /api/v1/items/{id}/files`) */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['SendRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SendResponse'];
+				};
+			};
+			/** @description Not an EPUB, PDF, MOBI or AZW3 (`unsupported_format`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such file or e-reader of yours, the file is not on disk (`file_missing`), or the server cannot send mail (`send_disabled`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The file is bigger than `MOREADER_SEND_MAX_MB` (`too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You sent too many today (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The mail server refused it (`send_failed`) */
+			502: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	validate_filter: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ValidateFilterRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ValidateFilterResponse'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -2855,6 +4287,127 @@ export interface operations {
 			};
 			/** @description No such item */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_item_bookmarks: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['BookmarkInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_item_bookmark: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateBookmarkRequest'];
+			};
+		};
+		responses: {
+			/** @description You already had one on that page (or this id) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['BookmarkInfo'];
+				};
+			};
+			/** @description Created */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['BookmarkInfo'];
+				};
+			};
+			/** @description The item is not a comic (`unsupported_item`), the page is outside 1..pages, the id or text is bad (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The id belongs to something else (`conflict`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -3712,6 +5265,290 @@ export interface operations {
 			};
 		};
 	};
+	list_ereaders: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['EreaderInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_ereader: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateEreaderRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['EreaderInfo'];
+				};
+			};
+			/** @description Bad name or address, or you have 10 already (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You saved this address already (`conflict`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_ereader: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description E-reader id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such e-reader of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_hidden_works: {
+		parameters: {
+			query?: {
+				/** @description Page size, 1 to 200 (default 50). */
+				limit?: number;
+				/** @description How many works to skip (default 0). */
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	hide_works: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['HideRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['HideResponse'];
+				};
+			};
+			/** @description Too many works (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A work does not exist or you cannot see it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	unhide_work: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				work_id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description It is shown again */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You had not hidden it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_my_reads: {
 		parameters: {
 			query?: {
@@ -3978,6 +5815,8 @@ export interface operations {
 				q?: string;
 				/** @description Only series with a work that has an item in this library. */
 				library_id?: number;
+				/** @description Count the works you hid too (a series whose works are all hidden is listed only then). */
+				include_hidden?: boolean;
 			};
 			header?: never;
 			path?: never;
@@ -4015,7 +5854,10 @@ export interface operations {
 	};
 	get_series: {
 		parameters: {
-			query?: never;
+			query?: {
+				/** @description Also list the works you hid (marked `hidden`). Default false. */
+				include_hidden?: boolean;
+			};
 			header?: never;
 			path: {
 				/** @description Series id */
@@ -4268,6 +6110,77 @@ export interface operations {
 			};
 		};
 	};
+	update_user: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description User id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateUserRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['UserDetail'];
+				};
+			};
+			/** @description Unknown age rating, a library that does not exist or too many ids (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such user */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It would leave no admin (`last_admin`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_works: {
 		parameters: {
 			query?: {
@@ -4284,6 +6197,19 @@ export interface operations {
 				library_id?: number;
 				/** @description Only works that have an item in this format. */
 				kind?: components['schemas']['ItemKind'];
+				/**
+				 * @description A filter, as JSON text (URL-encoded): `{"all": [{"kind": "epub"}, {"author": "Le Guin"}]}`.
+				 *     See `POST /api/v1/filters/validate` for the fields; a bad filter is a 400
+				 *     (`invalid_filter`) that says where it is wrong.
+				 */
+				filter?: string;
+				/**
+				 * @description `title` (default), `added` (newest first), `series`, `rating` (yours, best first) or
+				 *     `last_read` (yours, latest first); a `-` in front reverses it (`-title`).
+				 */
+				sort?: string;
+				/** @description Also list the works you hid (marked `hidden`). Default false. */
+				include_hidden?: boolean;
 			};
 			header?: never;
 			path?: never;

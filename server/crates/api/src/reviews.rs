@@ -204,11 +204,28 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-async fn require_work(state: &AppState, id: i64) -> Result<(), ApiError> {
-    if reads::work_exists(&state.db, id).await? {
+/// The work must exist and be visible to the user (ADR 0014); otherwise 404.
+async fn require_work(
+    state: &AppState,
+    access: &db::access::Access,
+    id: i64,
+) -> Result<(), ApiError> {
+    crate::access::require_work(state, access, id).await
+}
+
+/// One of the user's reads, whose work must still be visible to them.
+async fn require_read(
+    state: &AppState,
+    access: &db::access::Access,
+    id: i64,
+) -> Result<(), ApiError> {
+    let read = reads::get(&state.db, access.user_id, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such read."))?;
+    if access.can_access_work(&state.db, read.work_id).await? {
         Ok(())
     } else {
-        Err(ApiError::not_found("No such work."))
+        Err(ApiError::not_found("No such read."))
     }
 }
 
@@ -229,13 +246,12 @@ pub(crate) async fn get_review(
     user: AuthUser,
     ApiPath(work_id): ApiPath<i64>,
 ) -> Result<Json<Option<ReviewInfo>>, ApiError> {
-    match reviews::get(&state.db, user.id, work_id).await? {
-        Some(review) => Ok(Json(Some(review.into()))),
-        None => {
-            require_work(&state, work_id).await?;
-            Ok(Json(None))
-        }
-    }
+    require_work(&state, &user.access, work_id).await?;
+    Ok(Json(
+        reviews::get(&state.db, user.id, work_id)
+            .await?
+            .map(Into::into),
+    ))
 }
 
 /// Write your review of a work (creates it or replaces it).
@@ -264,7 +280,7 @@ pub(crate) async fn put_review(
         private: req.private,
     };
     reviews::normalize(&new)?; // a bad review is a 400 even for a work that does not exist
-    require_work(&state, work_id).await?;
+    require_work(&state, &user.access, work_id).await?;
     let review = reviews::upsert(&state.db, user.id, work_id, &new, unix_now()).await?;
     Ok(Json(review.into()))
 }
@@ -286,6 +302,7 @@ pub(crate) async fn delete_review(
     user: AuthUser,
     ApiPath(work_id): ApiPath<i64>,
 ) -> Result<StatusCode, ApiError> {
+    require_work(&state, &user.access, work_id).await?;
     if reviews::delete(&state.db, user.id, work_id, unix_now()).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -314,7 +331,7 @@ pub(crate) async fn list_reviews(
     user: AuthUser,
     ApiPath(work_id): ApiPath<i64>,
 ) -> Result<Json<Vec<PublicReviewInfo>>, ApiError> {
-    require_work(&state, work_id).await?;
+    require_work(&state, &user.access, work_id).await?;
     let list = reviews::list_public(&state.db, work_id, user.id).await?;
     Ok(Json(
         list.into_iter()
@@ -345,7 +362,7 @@ pub(crate) async fn list_reads(
     user: AuthUser,
     ApiPath(work_id): ApiPath<i64>,
 ) -> Result<Json<Vec<ReadInfo>>, ApiError> {
-    require_work(&state, work_id).await?;
+    require_work(&state, &user.access, work_id).await?;
     let list = reads::for_work(&state.db, user.id, work_id).await?;
     Ok(Json(list.into_iter().map(Into::into).collect()))
 }
@@ -378,7 +395,7 @@ pub(crate) async fn create_read(
         finished_on: req.finished_on,
         format_hint: req.format_hint.map(Into::into),
     };
-    require_work(&state, work_id).await?;
+    require_work(&state, &user.access, work_id).await?;
     let read = reads::insert(&state.db, user.id, work_id, &new, unix_now())
         .await
         .map_err(open_read_conflict)?;
@@ -416,6 +433,7 @@ pub(crate) async fn update_read(
     ApiPath(id): ApiPath<i64>,
     ApiJson(req): ApiJson<UpdateReadRequest>,
 ) -> Result<Json<ReadInfo>, ApiError> {
+    require_read(&state, &user.access, id).await?;
     let patch = ReadPatch {
         status: req.status.map(Into::into),
         started_on: req.started_on,
@@ -446,6 +464,7 @@ pub(crate) async fn delete_read(
     user: AuthUser,
     ApiPath(id): ApiPath<i64>,
 ) -> Result<StatusCode, ApiError> {
+    require_read(&state, &user.access, id).await?;
     if reads::delete(&state.db, user.id, id, unix_now()).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {

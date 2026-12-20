@@ -49,6 +49,9 @@ Reach it from phones over Tailscale (ADR 0005).
 | `MOREADER_HARDCOVER_TOKEN` | unset | Hardcover API token. Hardcover is off without it. |
 | `MOREADER_GOOGLE_BOOKS_KEY` | unset | Google Books API key. Without one Google Books is usually rate limited. Open Library and Audnexus need no key. |
 | `MOREADER_RESCAN_MINUTES` | `360` | Every library is scanned at startup and then every this many minutes. `0` turns the periodic rescan off (a scan can still be requested by an admin). See [Scanning](#scanning). |
+| `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`, `MOREADER_SMTP_FROM` | unset | The mail server for [Send to e-reader](#send-to-e-reader). Off without `MOREADER_SMTP_HOST`. `MOREADER_SMTP_FROM` (the sender, `books@example.org` or `Name <books@example.org>`) is required; user and password go together or not at all; the port defaults to 587. |
+| `MOREADER_SMTP_SECURITY` | `starttls` (`tls` on port 465) | `starttls`, `tls` (from the first byte) or `none` (a relay on your own network only). |
+| `MOREADER_SEND_MAX_MB` | `50` | The biggest file that may be mailed to an e-reader (1 to 1024). |
 | `RUST_LOG` | `info` | Log level |
 
 ## Accounts and first start
@@ -158,6 +161,65 @@ keep that from happening on its own.
   long each time, at most a day) and goes to the Inbox after 6 failures. What is left to do is in
   the database, so a restart resumes where it stopped.
 
+## Folders, hiding and your own organisation
+
+All of this is **per user** and never touches the library folders (they stay read-only).
+
+- **Hide a work** (`POST /api/v1/me/hidden`, `{"work_ids": [...]}`): it disappears from your grid,
+  series pages, Continue row, search, smart folders and OPDS feeds. Other users are not affected.
+  Ask for `?include_hidden=true` (works, series, continue) to see them again, marked `hidden`;
+  `DELETE /api/v1/me/hidden/{work_id}` shows one again. Hiding is a convenience, not a lock: you can
+  always unhide, and a hidden work can still be opened and downloaded.
+- **Folders** (`/api/v1/collections`) are a tree of up to 8 levels. A work can be in any number of
+  folders. A folder can be a **reading list** (`ordered`: you set the order with
+  `PUT /collections/{id}/order`, for example a cross-series reading order), or a **smart folder**
+  whose contents are a saved filter, evaluated for whoever opens it. A folder can be `shared`: every
+  user can follow it read-only and sees only the works they themselves may access. A normal folder
+  also lists the works you hid (marked), a smart folder follows the hiding rules above. Deleting a
+  folder never deletes books; `GET /api/v1/works/{id}` lists your folders that contain it.
+- **Filters** (`GET /api/v1/works?filter=<url-encoded JSON>&sort=`, smart folders,
+  `POST /api/v1/filters/validate`): `{"all": [...]}` / `{"any": [...]}` of conditions on `kind`,
+  `library_id`, `author`, `narrator`, `series`, `genre`, `tag`, `language`, `age_rating`,
+  `read_status` (yours), `rating` (yours, half stars), `finished_on`, `added_at`, `has_progress`,
+  `in_collection` and `text`. A bad filter is a `400 invalid_filter` that names the place
+  (`all[2].kind: ...`). Values are never put into SQL text, only passed as parameters. `sort`:
+  `title`, `added`, `series`, `rating`, `last_read` (`-` in front reverses).
+- **Comic bookmarks** (`/api/v1/items/{id}/bookmarks`, `/api/v1/bookmarks/{id}`): one per page,
+  private, with an optional note and colour; the page is checked against the comic's real page count.
+- Folders, hidden works and bookmarks are in the `GET /api/v1/me/changes` feed (with tombstones for
+  deletions) for the Android app's sync.
+
+## Who may see what (admins)
+
+An admin can limit each user (`PATCH /api/v1/users/{id}`, the *Users* screen):
+
+- **Libraries**: `library_access: "some"` plus `library_ids` lets a user use only those libraries.
+  A book in several libraries shows only its files in the user's libraries.
+- **Age rating**: `max_age_rating` is the highest ComicInfo `AgeRating` the user may see, on the
+  scale `Early Childhood, Everyone = G, Kids to Adults, Everyone 10+ = PG, Teen, MA15+,
+  Mature 17+ = M, R18+, Adults Only 18+, X18+` (`GET /api/v1/info` lists it). `allow_unrated` says
+  whether books with no rating (or one that is not on the scale) stay visible. Books and comics get
+  their rating from ComicInfo; an EPUB with no rating counts as unrated.
+- Admins always see everything. The change applies from the user's next request.
+
+This is a **security boundary**: it is checked for every route that returns or takes a book, file,
+cover, page, position, review, statistic or feed entry (REST, OPDS and KOReader alike), and an
+id the user may not see answers `404`, exactly like one that does not exist. The test
+`server/crates/api/tests/access.rs` has an entry for every route and fails when a route is added
+without one.
+
+## Send to e-reader
+
+Set `MOREADER_SMTP_HOST` and `MOREADER_SMTP_FROM` (see [Configuration](#configuration)) and each user
+can save up to 10 e-reader addresses (`/api/v1/me/ereaders`, for example a Kindle address ending in
+`@kindle.com`, which must also list the sender as an approved sender in Amazon's settings), then mail
+an EPUB, PDF, MOBI or AZW3 with `POST /api/v1/files/{id}/send` `{"ereader_id": 3}`. The recipient can
+only be one of the user's own saved addresses, the file must be one the user may access, it may not
+exceed `MOREADER_SEND_MAX_MB`, and each user may send 20 files an hour. Without the SMTP settings the
+route answers `404 send_disabled` and `GET /api/v1/info` has `features.send_to_ereader: false`. The
+mail goes out with `lettre` and rustls (no OpenSSL); STARTTLS is required unless you choose
+`MOREADER_SMTP_SECURITY=none`.
+
 ## Reading apps: OPDS and KOReader
 
 Apps that cannot do the token login (KOReader, Moon+ Reader, Librera, ...) use **app passwords**:
@@ -197,6 +259,9 @@ method that is its partial MD5, which moreader computes for EPUB and PDF files (
 Linking it to the web reader's own progress is not done yet. The *Filename* matching method
 works for syncing between KOReader devices but cannot be linked to a book.
 
+OPDS and KOReader follow the same rules as the web: books you hid are not listed, and books you may
+not access are neither listed nor downloadable (the feeds have no folder view).
+
 The OPDS and KOReader routes are protocols of their own and not part of `openapi.json`; the app
 password routes (`/api/v1/auth/app-passwords`) and `GET /api/v1/koreader/progress` are.
 
@@ -223,6 +288,11 @@ cookie) and answers errors as `{"error", "message"}`.
 | `POST /api/v1/works/merge` | Admin. `{into, from: [...]}`: move the items of the other books into one and delete the others. |
 | `POST /api/v1/items/{id}/split` | Admin. Move an item into a new book that copies the metadata. |
 | `GET /api/v1/candidates/cover` | Admin. A candidate's cover, fetched by the server (the browser never contacts a provider). |
+| `GET /api/v1/works?filter&sort&include_hidden` | The list also takes a [filter](#folders-hiding-and-your-own-organisation), a sort and `include_hidden`. |
+| `/api/v1/collections…`, `/api/v1/me/hidden…`, `/api/v1/filters/validate` | Folders, reading lists, smart folders and hiding (see above). |
+| `/api/v1/items/{id}/bookmarks`, `/api/v1/bookmarks/{id}` | Comic page bookmarks. |
+| `/api/v1/me/ereaders…`, `POST /api/v1/files/{id}/send` | Your e-reader addresses and sending a book to one. |
+| `PATCH /api/v1/users/{id}` | Admin. Role, library access and age limit of a user. |
 | `/api/v1/auth/app-passwords` | List, create (`POST`, the secret is in the answer only) and revoke (`DELETE /{id}`) your app passwords. |
 | `GET /api/v1/koreader/progress` | Your KOReader sync positions, each linked to its file, item and work when known. |
 

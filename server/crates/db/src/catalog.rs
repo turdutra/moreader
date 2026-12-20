@@ -3,60 +3,105 @@
 
 use sqlx::FromRow;
 
-use crate::works::{self, Extra, Order, WorkFilter, WorkPage};
+use crate::access::Access;
+use crate::works::{self, Extra, Sort, SortKey, WorkFilter, WorkPage};
 use crate::{Db, Result};
 
-/// All works, by title.
-pub async fn all(db: &Db, limit: i64, offset: i64) -> Result<WorkPage> {
-    let extra = Extra {
+/// A filter with no conditions that orders by `key`.
+fn ordered(key: SortKey) -> WorkFilter {
+    WorkFilter {
+        sort: Some(Sort {
+            key,
+            reverse: false,
+        }),
+        ..WorkFilter::default()
+    }
+}
+
+fn present() -> Extra {
+    Extra {
         only_present: true,
         ..Extra::default()
-    };
-    works::search_ext(db, &WorkFilter::default(), &extra, limit, offset).await
+    }
+}
+
+/// All works the viewer may see (and has not hidden), by title.
+pub async fn all(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<WorkPage> {
+    works::search_ext(
+        db,
+        access,
+        &WorkFilter::default(),
+        &present(),
+        limit,
+        offset,
+    )
+    .await
 }
 
 /// The most recently added works first.
-pub async fn recent(db: &Db, limit: i64, offset: i64) -> Result<WorkPage> {
-    let extra = Extra {
-        only_present: true,
-        order: Order::Recent,
-        ..Extra::default()
-    };
-    works::search_ext(db, &WorkFilter::default(), &extra, limit, offset).await
+pub async fn recent(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<WorkPage> {
+    works::search_ext(
+        db,
+        access,
+        &ordered(SortKey::Added),
+        &present(),
+        limit,
+        offset,
+    )
+    .await
 }
 
 /// Works matching the words of `q` (see [`WorkFilter::q`]), by title.
-pub async fn search(db: &Db, q: &str, limit: i64, offset: i64) -> Result<WorkPage> {
+pub async fn search(
+    db: &Db,
+    access: &Access,
+    q: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<WorkPage> {
     let filter = WorkFilter {
         q: Some(q.to_owned()),
         ..WorkFilter::default()
     };
-    let extra = Extra {
-        only_present: true,
-        ..Extra::default()
-    };
-    works::search_ext(db, &filter, &extra, limit, offset).await
+    works::search_ext(db, access, &filter, &present(), limit, offset).await
 }
 
 /// Works credited to the author `author_id`, by title.
-pub async fn by_author(db: &Db, author_id: i64, limit: i64, offset: i64) -> Result<WorkPage> {
+pub async fn by_author(
+    db: &Db,
+    access: &Access,
+    author_id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<WorkPage> {
     let extra = Extra {
         author_id: Some(author_id),
-        only_present: true,
-        ..Extra::default()
+        ..present()
     };
-    works::search_ext(db, &WorkFilter::default(), &extra, limit, offset).await
+    works::search_ext(db, access, &WorkFilter::default(), &extra, limit, offset).await
 }
 
 /// The works of a series in reading order.
-pub async fn by_series(db: &Db, series_id: i64, limit: i64, offset: i64) -> Result<WorkPage> {
+pub async fn by_series(
+    db: &Db,
+    access: &Access,
+    series_id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<WorkPage> {
     let extra = Extra {
         series_id: Some(series_id),
-        only_present: true,
-        order: Order::SeriesIndex,
-        ..Extra::default()
+        ..present()
     };
-    works::search_ext(db, &WorkFilter::default(), &extra, limit, offset).await
+    works::search_ext(
+        db,
+        access,
+        &ordered(SortKey::SeriesIndex),
+        &extra,
+        limit,
+        offset,
+    )
+    .await
 }
 
 /// An author or series with the number of works it has.
@@ -76,25 +121,29 @@ pub struct CountedPage {
 
 /// The people credited as authors (not narrators or translators) of at least one present work,
 /// by name, with their number of works.
-pub async fn authors(db: &Db, limit: i64, offset: i64) -> Result<CountedPage> {
-    macro_rules! from {
-        () => {
-            "FROM authors a
+pub async fn authors(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<CountedPage> {
+    let from = format!(
+        "FROM authors a
          JOIN work_authors wa ON wa.author_id = a.id AND wa.role = 'author'
-         WHERE EXISTS (SELECT 1 FROM items i WHERE i.work_id = wa.work_id AND i.missing_since IS NULL)
-         GROUP BY a.id"
-        };
-    }
+         JOIN works w ON w.id = wa.work_id
+         WHERE EXISTS (SELECT 1 FROM items i WHERE i.work_id = wa.work_id
+                       AND i.missing_since IS NULL AND {item})
+           AND {work} AND {shown}
+         GROUP BY a.id",
+        item = access.item_cond("i"),
+        work = access.work_cond("w"),
+        shown = access.not_hidden_cond("w"),
+    );
     let mut tx = db.pool().begin().await?;
-    let (total,): (i64,) =
-        sqlx::query_as(concat!("SELECT COUNT(*) FROM (SELECT a.id ", from!(), ")"))
-            .fetch_one(&mut *tx)
-            .await?;
-    let rows = sqlx::query_as(concat!(
-        "SELECT a.id, a.name, COUNT(DISTINCT wa.work_id) AS works ",
-        from!(),
-        " ORDER BY a.name_key, a.id LIMIT ? OFFSET ?"
-    ))
+    let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM (SELECT a.id {from})"
+    )))
+    .fetch_one(&mut *tx)
+    .await?;
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.id, a.name, COUNT(DISTINCT wa.work_id) AS works {from}
+         ORDER BY a.name_key, a.id LIMIT ? OFFSET ?"
+    )))
     .bind(limit)
     .bind(offset)
     .fetch_all(&mut *tx)
@@ -104,24 +153,27 @@ pub async fn authors(db: &Db, limit: i64, offset: i64) -> Result<CountedPage> {
 }
 
 /// The series that have at least one present work, by name, with their number of works.
-pub async fn series(db: &Db, limit: i64, offset: i64) -> Result<CountedPage> {
-    macro_rules! from {
-        () => {
-            "FROM series s JOIN works w ON w.series_id = s.id
-         WHERE EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.missing_since IS NULL)
-         GROUP BY s.id"
-        };
-    }
+pub async fn series(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<CountedPage> {
+    let from = format!(
+        "FROM series s JOIN works w ON w.series_id = s.id
+         WHERE EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id
+                       AND i.missing_since IS NULL AND {item})
+           AND {work} AND {shown}
+         GROUP BY s.id",
+        item = access.item_cond("i"),
+        work = access.work_cond("w"),
+        shown = access.not_hidden_cond("w"),
+    );
     let mut tx = db.pool().begin().await?;
-    let (total,): (i64,) =
-        sqlx::query_as(concat!("SELECT COUNT(*) FROM (SELECT s.id ", from!(), ")"))
-            .fetch_one(&mut *tx)
-            .await?;
-    let rows = sqlx::query_as(concat!(
-        "SELECT s.id, s.name, COUNT(w.id) AS works ",
-        from!(),
-        " ORDER BY s.name_key, s.id LIMIT ? OFFSET ?"
-    ))
+    let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM (SELECT s.id {from})"
+    )))
+    .fetch_one(&mut *tx)
+    .await?;
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT s.id, s.name, COUNT(w.id) AS works {from}
+         ORDER BY s.name_key, s.id LIMIT ? OFFSET ?"
+    )))
     .bind(limit)
     .bind(offset)
     .fetch_all(&mut *tx)
@@ -154,7 +206,7 @@ pub struct WorkFile {
 }
 
 /// The present files of the given works (all formats), ordered by work, item and track.
-pub async fn files_of_works(db: &Db, work_ids: &[i64]) -> Result<Vec<WorkFile>> {
+pub async fn files_of_works(db: &Db, access: &Access, work_ids: &[i64]) -> Result<Vec<WorkFile>> {
     let ids = format!(
         "[{}]",
         work_ids
@@ -163,13 +215,14 @@ pub async fn files_of_works(db: &Db, work_ids: &[i64]) -> Result<Vec<WorkFile>> 
             .collect::<Vec<_>>()
             .join(",")
     );
-    let rows = sqlx::query_as(
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT i.work_id, f.id AS file_id, f.path, f.size, i.kind, f.track_no, i.pages
          FROM items i JOIN item_files f ON f.item_id = i.id
          WHERE i.work_id IN (SELECT value FROM json_each(?))
-           AND i.missing_since IS NULL AND f.missing_since IS NULL
+           AND i.missing_since IS NULL AND f.missing_since IS NULL AND {}
          ORDER BY i.work_id, i.kind, i.id, f.track_no, f.path",
-    )
+        access.item_cond("i")
+    )))
     .bind(ids)
     .fetch_all(db.pool())
     .await?;

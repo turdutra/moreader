@@ -13,6 +13,7 @@ use sqlx::sqlite::SqliteRow;
 
 pub use domain::{ReadFormat, ReadStatus};
 
+use crate::access::Access;
 use crate::works::Contributor;
 use crate::{Db, Error, Result, dates};
 
@@ -22,7 +23,7 @@ pub(crate) const SORT_DATE: &str =
     "COALESCE(finished_on, started_on, date(created_at, 'unixepoch'))";
 
 /// [`SORT_DATE`] for the columns of the table (or alias) `table`, e.g. `r`.
-fn sort_date_of(table: &str) -> String {
+pub(crate) fn sort_date_of(table: &str) -> String {
     format!(
         "COALESCE({t}.finished_on, {t}.started_on, date({t}.created_at, 'unixepoch'))",
         t = table
@@ -285,11 +286,14 @@ pub async fn for_work(db: &Db, user_id: i64, work_id: i64) -> Result<Vec<Read>> 
 
 /// Every read of the user that changed at or after `since` (unix seconds), tombstones included
 /// (`deleted_at` set), oldest change first. For the sync feed.
-pub async fn changed_since(db: &Db, user_id: i64, since: i64) -> Result<Vec<Read>> {
-    let reads = sqlx::query_as(
-        "SELECT * FROM reads WHERE user_id = ? AND updated_at >= ? ORDER BY updated_at, id",
-    )
-    .bind(user_id)
+pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<Read>> {
+    let reads = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT r.* FROM reads r JOIN works w ON w.id = r.work_id
+         WHERE r.user_id = ? AND r.updated_at >= ? AND {}
+         ORDER BY r.updated_at, r.id",
+        access.work_cond("w")
+    )))
+    .bind(access.user_id)
     .bind(since)
     .fetch_all(db.pool())
     .await?;
@@ -332,11 +336,12 @@ struct ReadRow {
 /// One page of the user's reads, newest first ([`SORT_DATE`], then id), with their works.
 pub async fn list(
     db: &Db,
-    user_id: i64,
+    access: &Access,
     filter: &ReadFilter,
     limit: i64,
     offset: i64,
 ) -> Result<ReadPage> {
+    let user_id = access.user_id;
     let status = filter.status.map(ReadStatus::as_str);
     let year = filter.year.map(|y| format!("{y:04}"));
     let mut tx = db.pool().begin().await?;
@@ -344,10 +349,12 @@ pub async fn list(
     let where_clause = format!(
         "r.user_id = ?1 AND r.deleted_at IS NULL
          AND (?2 IS NULL OR r.status = ?2)
-         AND (?3 IS NULL OR substr({sort_date}, 1, 4) = ?3)"
+         AND (?3 IS NULL OR substr({sort_date}, 1, 4) = ?3)
+         AND {}",
+        access.work_cond("w")
     );
     let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM reads r WHERE {where_clause}"
+        "SELECT COUNT(*) FROM reads r JOIN works w ON w.id = r.work_id WHERE {where_clause}"
     )))
     .bind(user_id)
     .bind(status)

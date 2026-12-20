@@ -129,7 +129,13 @@ impl IntoResponse for PutError {
     }
 }
 
-async fn item_kind(state: &AppState, item_id: i64) -> Result<db::ItemKind, ApiError> {
+/// The kind of an item the user may see (404 for any other id).
+async fn item_kind(
+    state: &AppState,
+    access: &db::access::Access,
+    item_id: i64,
+) -> Result<db::ItemKind, ApiError> {
+    crate::access::require_item(state, access, item_id).await?;
     items::get(&state.db, item_id)
         .await?
         .map(|i| i.kind)
@@ -152,7 +158,7 @@ pub(crate) async fn get(
     user: AuthUser,
     ApiPath(item_id): ApiPath<i64>,
 ) -> Result<Json<Option<ProgressInfo>>, ApiError> {
-    item_kind(&state, item_id).await?;
+    item_kind(&state, &user.access, item_id).await?;
     let row = progress::get(&state.db, user.id, item_id).await?;
     Ok(Json(row.map(Into::into)))
 }
@@ -177,7 +183,7 @@ pub(crate) async fn put(
     ApiPath(item_id): ApiPath<i64>,
     ApiJson(body): ApiJson<PutProgressRequest>,
 ) -> Result<Json<ProgressInfo>, PutError> {
-    let kind = item_kind(&state, item_id).await?;
+    let kind = item_kind(&state, &user.access, item_id).await?;
     let invalid = |message: &str| PutError::Api(ApiError::bad_request("invalid_request", message));
 
     if !body.percent.is_finite() || !(0.0..=100.0).contains(&body.percent) {
@@ -299,7 +305,7 @@ pub(crate) async fn list(
         ));
     }
     let server_time = sync_time();
-    let rows = progress::changed_since(&state.db, user.id, since).await?;
+    let rows = progress::changed_since(&state.db, &user.access, since).await?;
     Ok(Json(ProgressSync {
         server_time,
         progress: rows.into_iter().map(Into::into).collect(),
@@ -347,7 +353,7 @@ pub(crate) async fn add_listening(
     ApiPath(item_id): ApiPath<i64>,
     ApiJson(body): ApiJson<ListeningRequest>,
 ) -> Result<(StatusCode, Json<ListeningInfo>), ApiError> {
-    item_kind(&state, item_id).await?;
+    item_kind(&state, &user.access, item_id).await?;
     if !(1..=MAX_LISTENING_SECONDS).contains(&body.seconds) {
         return Err(ApiError::bad_request(
             "invalid_request",
@@ -412,6 +418,10 @@ pub struct ContinueEntry {
     pub duration_s: Option<f64>,
     /// When the position was last updated (unix seconds).
     pub updated_at: i64,
+    /// You hid the work (only listed with `include_hidden=true`). Always sent (not required in
+    /// the schema, see `WorkSummary`).
+    #[schema(required = false)]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -419,6 +429,8 @@ pub struct ContinueEntry {
 pub struct ContinueQuery {
     /// How many entries, 1 to 50 (default 12).
     limit: Option<i64>,
+    /// Also list the works you hid (marked `hidden`). Default false.
+    include_hidden: Option<bool>,
 }
 
 /// Items the signed-in user has started and not finished, most recently read first.
@@ -444,7 +456,13 @@ pub(crate) async fn continue_list(
             "limit must be at least 1.",
         ));
     }
-    let rows = progress::continue_list(&state.db, user.id, limit.min(MAX_CONTINUE)).await?;
+    let rows = progress::continue_list(
+        &state.db,
+        &user.access,
+        query.include_hidden.unwrap_or(false),
+        limit.min(MAX_CONTINUE),
+    )
+    .await?;
     Ok(Json(
         rows.into_iter()
             .map(|e| ContinueEntry {
@@ -461,6 +479,7 @@ pub(crate) async fn continue_list(
                 position_s: e.progress.position_s,
                 duration_s: e.item_duration_s,
                 updated_at: e.progress.updated_at,
+                hidden: e.hidden,
             })
             .collect(),
     ))
@@ -490,10 +509,10 @@ pub struct ChapterInfo {
 )]
 pub(crate) async fn chapters(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(item_id): ApiPath<i64>,
 ) -> Result<Json<Vec<ChapterInfo>>, ApiError> {
-    item_kind(&state, item_id).await?;
+    item_kind(&state, &user.access, item_id).await?;
     let rows = items::chapters(&state.db, item_id).await?;
     Ok(Json(
         rows.into_iter()

@@ -102,6 +102,20 @@ pub async fn item_count(db: &Db, id: i64) -> Result<i64> {
     Ok(n)
 }
 
+/// How many different works the viewer may see that have an item in the library.
+pub async fn work_count_visible(db: &Db, access: &crate::access::Access, id: i64) -> Result<i64> {
+    let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(DISTINCT i.work_id) FROM items i JOIN works w ON w.id = i.work_id
+         WHERE i.library_id = ? AND {} AND {}",
+        access.item_cond("i"),
+        access.work_cond("w")
+    )))
+    .bind(id)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(n)
+}
+
 /// How many different works have an item in the library (what `works::search` with this
 /// `library_id` finds in total).
 pub async fn work_count(db: &Db, id: i64) -> Result<i64> {

@@ -35,6 +35,10 @@
 //!   recently used are deleted. It is only a cache: deleting it loses nothing.
 //! - `MOREADER_HARDCOVER_TOKEN`, `MOREADER_GOOGLE_BOOKS_KEY`: keys of the metadata providers
 //!   (Hardcover is off without its token). Open Library and Audnexus need no key.
+//! - `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`,
+//!   `MOREADER_SMTP_FROM`, `MOREADER_SMTP_SECURITY` (`starttls`, `tls` or `none`): the mail server
+//!   for "send to e-reader" (ADR 0014). Off without `MOREADER_SMTP_HOST`.
+//!   `MOREADER_SEND_MAX_MB` (default `50`): the biggest file that may be mailed.
 //! - `RUST_LOG` (default `info`).
 
 mod scanning;
@@ -147,7 +151,14 @@ async fn main() -> anyhow::Result<()> {
         None => tracing::info!("periodic rescans are off (MOREADER_RESCAN_MINUTES=0)"),
     }
 
-    let state = api::AppState::with_config(
+    let mail = api::mail::MailSettings::from_env(non_empty_env)
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .map(|settings| {
+            tracing::info!(host = %settings.host, port = settings.port, "send to e-reader is on");
+            api::mail::Mail::smtp(&settings).map_err(|e| anyhow::anyhow!("{e}"))
+        })
+        .transpose()?;
+    let mut state = api::AppState::with_config(
         db.clone(),
         api::AuthConfig {
             trust_proxy: env_flag("MOREADER_TRUST_PROXY"),
@@ -162,6 +173,9 @@ async fn main() -> anyhow::Result<()> {
     .with_match_trigger(match_trigger)
     .with_scan_board(board)
     .with_scan_trigger(Arc::new(trigger));
+    if let Some(mail) = mail {
+        state = state.with_mail(mail);
+    }
 
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)
