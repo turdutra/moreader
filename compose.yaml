@@ -1,0 +1,17 @@
+# moreader on TrueNAS SCALE: Apps → Discover Apps → ⋮ → Install via YAML, and paste this file.
+# Change the three host paths on the left to your datasets.
+services:
+  moreader:
+    image: ghcr.io/OWNER/moreader:latest   # OWNER = your GitHub user (lowercase)
+    container_name: moreader
+    restart: unless-stopped
+    # TrueNAS "apps" user. It needs read access to the book datasets and write access to /config.
+    user: "568:568"
+    ports:
+      - "8080:8080"
+    environment:
+      RUST_LOG: info
+    volumes:
+      - /mnt/POOL_main/media/books:/books:ro
+      - /mnt/POOL_main/media/audiobooks:/audiobooks:ro
+      - /mnt/POOL_main/apps/moreader:/config

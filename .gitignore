@@ -1,0 +1,14 @@
+# build output
+/server/target/
+/web/node_modules/
+/web/build/
+/web/.svelte-kit/
+
+# local logs and scratch
+/logs/
+*.log
+
+# secrets
+.env
+*.env.local
+/fixtures/library/
