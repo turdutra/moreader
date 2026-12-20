@@ -9,6 +9,7 @@
 	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
 	import { inbox, refreshInboxCount } from '../lib/inbox.svelte';
+	import { organisationOn, resetFolders } from '../lib/organise/folders.svelte';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
 	import { initTheme } from '../lib/theme.svelte';
 
@@ -20,6 +21,8 @@
 	onMount(startSession);
 
 	const isAdmin = $derived(session.user?.role === 'admin');
+	/** Folders exist on this server (ADR 0014). */
+	const folders = $derived(organisationOn());
 
 	// Where this visitor must go instead of the current page (null: stay).
 	const redirect = $derived(
@@ -51,6 +54,11 @@
 		if (session.phase === 'ready' && session.user === null && player.itemId !== null) {
 			void closePlayer();
 		}
+	});
+
+	// The next person to sign in must not see the folder list of the last one.
+	$effect(() => {
+		if (session.phase === 'ready' && session.user === null) resetFolders();
 	});
 
 	// The badge of the Inbox: asked again whenever an admin goes to another page.
@@ -90,6 +98,14 @@
 				>
 					Series
 				</a>
+				{#if folders}
+					<a
+						href={resolve('/folders')}
+						aria-current={page.url.pathname.startsWith('/folders') ? 'page' : undefined}
+					>
+						Folders
+					</a>
+				{/if}
 				<a
 					href={resolve('/history')}
 					aria-current={page.url.pathname === '/history' ? 'page' : undefined}

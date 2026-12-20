@@ -148,3 +148,44 @@ export async function getJson<T>(
 	}
 	return (await response.json()) as T;
 }
+
+/** What `requestJson` needs besides the request itself (tests pass a fake `fetch`). */
+export interface HttpOptions {
+	fetch?: typeof fetch;
+	onUnauthorized?: () => void;
+}
+
+/**
+ * Send a JSON request to an endpoint that is not in the generated client (yet), with the same
+ * headers, error mapping and 401 handling as `api`. An empty answer (204) gives `undefined`.
+ */
+export async function requestJson<T>(
+	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+	path: string,
+	body?: unknown,
+	options: HttpOptions = {}
+): Promise<T> {
+	const fetchFn = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+	const onUnauthorized = options.onUnauthorized ?? (() => unauthorizedHandler?.());
+	const headers: Record<string, string> = { ...CSRF_HEADERS, Accept: 'application/json' };
+	if (body !== undefined) headers['Content-Type'] = 'application/json';
+	let response: Response;
+	try {
+		response = await fetchFn(path, {
+			method,
+			credentials: 'include',
+			headers,
+			body: body === undefined ? undefined : JSON.stringify(body)
+		});
+	} catch {
+		throw new ApiError(0, 'network', 'Cannot reach the server.');
+	}
+	if (response.status === 401) onUnauthorized();
+	if (!response.ok) {
+		const parsed: unknown = await response.json().catch(() => undefined);
+		throw toApiError(response, parsed);
+	}
+	if (response.status === 204) return undefined as T;
+	const text = await response.text();
+	return (text === '' ? undefined : JSON.parse(text)) as T;
+}

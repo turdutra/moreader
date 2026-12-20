@@ -19,24 +19,57 @@ export interface LibraryFilter {
 	kind: ItemKind | null;
 	/** Id of one library (`?library=3`), or null for all of them. */
 	library: number | null;
+	/** A custom filter (ADR 0014) as JSON text: `?filter={"all":[...]}`. */
+	filter?: string | null;
+	/** `title`, `added`, `series`, `rating` or `last_read`, `-` in front to reverse (`?sort=`). */
+	sort?: string | null;
+	/** Show the works I hid, marked (`?hidden=1`). */
+	hidden?: boolean;
 }
 
 const KINDS: readonly string[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
 
-/** Read the search text, the kind and the library filter from the library page URL. */
+/** The sort keys of the works list (ADR 0014), each also with a `-` in front. */
+export const SORT_PATTERN = /^-?(title|added|series|rating|last_read)$/;
+
+const MAX_FILTER_PARAM = 8000;
+
+/** A `?filter=` value that is a JSON object (the server checks what is in it), or null. */
+function filterText(value: string | null): string | null {
+	if (value === null || value.length === 0 || value.length > MAX_FILTER_PARAM) return null;
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Read the search text, the kind, the library and the ADR 0014 parameters from the library page URL. */
 export function parseLibraryFilter(search: { get(name: string): string | null }): LibraryFilter {
 	const kind = search.get('kind');
 	const library = search.get('library');
+	const sort = search.get('sort');
 	return {
 		q: (search.get('q') ?? '').trim(),
 		kind: kind !== null && KINDS.includes(kind) ? (kind as ItemKind) : null,
-		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null
+		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null,
+		filter: filterText(search.get('filter')),
+		sort: sort !== null && SORT_PATTERN.test(sort) ? sort : null,
+		hidden: search.get('hidden') === '1'
 	};
 }
 
 /** The library page URL for a filter (no `?` when the filter is empty). */
 export function libraryHref(filter: LibraryFilter): string {
-	return `/${buildQuery({ q: filter.q.trim(), kind: filter.kind, library: filter.library })}`;
+	return `/${buildQuery({
+		q: filter.q.trim(),
+		kind: filter.kind,
+		library: filter.library,
+		filter: filter.filter ?? undefined,
+		sort: filter.sort ?? undefined,
+		hidden: filter.hidden ? '1' : undefined
+	})}`;
 }
 
 /**

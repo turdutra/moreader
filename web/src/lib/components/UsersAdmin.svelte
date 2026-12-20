@@ -1,6 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { createUser, deleteUser, listUsers, type Role, type UserDetail } from '../api/admin';
+	import {
+		createUser,
+		deleteUser,
+		listLibraries,
+		listUsers,
+		type LibraryInfo,
+		type Role,
+		type UserDetail
+	} from '../api/admin';
+	import { ageRatings, organisationSupported, userAccessOf } from '../api/organise';
+	import { accessSummary } from '../organise/access';
+	import UserAccess from './UserAccess.svelte';
 	import { errorMessage, formatTimestamp } from '../format';
 	import { session } from '../session.svelte';
 
@@ -13,6 +24,10 @@
 	let role = $state<Role>('user');
 	let creating = $state(false);
 	let createError = $state<string | null>(null);
+
+	let libraries = $state<LibraryInfo[]>([]);
+	let accessOpen = $state<number | null>(null); // the user whose access panel is open
+	const organise = $derived(organisationSupported(session.info));
 
 	let confirming = $state<number | null>(null); // the user whose deletion waits for a click
 	let deleting = $state(false);
@@ -28,7 +43,25 @@
 		}
 	}
 
-	onMount(load);
+	onMount(() => {
+		void load();
+		// Only a server with access limits needs the library list (an older one has no such fields).
+		if (organisationSupported(session.info)) {
+			listLibraries().then(
+				(list) => (libraries = list),
+				() => {}
+			);
+		}
+	});
+
+	/** The access fields of a non-admin user, when the server has them. */
+	function accessOf(user: UserDetail) {
+		return organise && user.role !== 'admin' ? userAccessOf(user) : null;
+	}
+
+	function replaced(updated: UserDetail) {
+		users = users.map((u) => (u.id === updated.id ? { ...u, ...updated } : u));
+	}
 
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
@@ -76,7 +109,23 @@
 						<span class="role {user.role}">{user.role}</span>
 						{#if user.id === session.user?.id}<span class="muted">(you)</span>{/if}
 						<div class="muted small">Created {formatTimestamp(user.created_at)}</div>
+						{#if accessOf(user)}
+							<div class="muted small" data-testid="access-summary">
+								{accessSummary(accessOf(user)!, libraries.length)}
+							</div>
+						{/if}
 					</div>
+					{#if accessOf(user)}
+						<button
+							class="btn secondary small"
+							type="button"
+							aria-expanded={accessOpen === user.id}
+							aria-controls="access-panel-{user.id}"
+							onclick={() => (accessOpen = accessOpen === user.id ? null : user.id)}
+						>
+							Access<span class="visually-hidden"> of {user.username}</span>
+						</button>
+					{/if}
 					{#if confirming === user.id}
 						<div class="row" role="group" aria-label="Confirm deleting {user.username}">
 							<span>Delete {user.username} and their sessions?</span>
@@ -96,6 +145,17 @@
 						>
 							Delete<span class="visually-hidden"> {user.username}</span>
 						</button>
+					{/if}
+					{#if accessOf(user) && accessOpen === user.id}
+						<div class="access" id="access-panel-{user.id}">
+							<UserAccess
+								{user}
+								access={accessOf(user)!}
+								{libraries}
+								ageRatings={ageRatings(session.info)}
+								onsaved={replaced}
+							/>
+						</div>
 					{/if}
 				</li>
 			{/each}
@@ -159,6 +219,10 @@
 
 	.small {
 		font-size: 0.85rem;
+	}
+
+	.access {
+		flex-basis: 100%;
 	}
 
 	.role {

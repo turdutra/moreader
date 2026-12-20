@@ -3,39 +3,60 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { onMount, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
-	import { listWorks, type ItemKind, type WorkSummary } from '../lib/api/works';
+	import { ageRatings, hideWorks, listLibraryWorks, type OrganisedWork } from '../lib/api/organise';
+	import type { ItemKind } from '../lib/api/works';
+	import AddToFolderDialog from '../lib/components/AddToFolderDialog.svelte';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
-	import Cover from '../lib/components/Cover.svelte';
+	import FilterBuilder, { type BuilderState } from '../lib/components/FilterBuilder.svelte';
+	import FolderDialog from '../lib/components/FolderDialog.svelte';
 	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
-	import Stars from '../lib/components/Stars.svelte';
-	import KindBadge from '../lib/components/KindBadge.svelte';
-	import type { ComicWorkSummary } from '../lib/api/comics';
-	import { errorMessage, groupCredits, joinNames } from '../lib/format';
-	import { seriesCardLabel } from '../lib/series';
+	import WorkGrid from '../lib/components/WorkGrid.svelte';
+	import { errorMessage } from '../lib/format';
+	import { describeCondition, parseFilterText } from '../lib/organise/filter';
+	import { loadFolders, organisationOn } from '../lib/organise/folders.svelte';
+	import { afterHiddenChange } from '../lib/organise/hidden';
 	import { session } from '../lib/session.svelte';
-	import { libraryHref, parseLibraryFilter } from '../lib/url';
+	import { libraryHref, parseLibraryFilter, type LibraryFilter } from '../lib/url';
 
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
 
-	// The filter lives in the URL (?q=&kind=&library=) so it survives reloads and can be shared.
+	const SORTS: readonly { value: string; label: string }[] = [
+		{ value: '', label: 'Title A to Z' },
+		{ value: '-title', label: 'Title Z to A' },
+		{ value: 'added', label: 'Newest first' },
+		{ value: '-added', label: 'Oldest first' },
+		{ value: 'series', label: 'Series order' },
+		{ value: 'rating', label: 'My rating' },
+		{ value: 'last_read', label: 'Last read' }
+	];
+
+	// The filter lives in the URL (?q=&kind=&library=&filter=&sort=&hidden=) so it survives reloads
+	// and can be shared.
 	const filter = $derived(parseLibraryFilter(page.url.searchParams));
+	/** Folders, hiding and custom filters exist on this server (an older one has none of it). */
+	const organise = $derived(organisationOn());
 
 	let searchText = $state(untrack(() => filter.q));
 	let searchInput: HTMLInputElement | undefined = $state();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
 
-	let works = $state<WorkSummary[]>([]);
+	let works = $state<OrganisedWork[]>([]);
 	let total = $state(0);
 	let loading = $state(true);
 	let loadingMore = $state(false);
 	let error = $state<string | null>(null);
+	let note = $state<string | null>(null);
+	let actionError = $state<string | null>(null);
 	let generation = 0; // answers of an older filter are dropped
 
 	const hasMore = $derived(works.length < total);
 	const isAdmin = $derived(session.user?.role === 'admin');
-	const filtered = $derived(filter.q !== '' || filter.kind !== null || filter.library !== null);
+	const filtered = $derived(
+		filter.q !== '' || filter.kind !== null || filter.library !== null || filter.filter !== null
+	);
 
 	// The library filter only makes sense with several libraries. A failure just hides it.
 	let libraries = $state<LibrarySummary[]>([]);
@@ -46,13 +67,48 @@
 		);
 	});
 
-	async function load(q: string, kind: ItemKind | null, library: number | null, offset: number) {
+	// The filter panel, selecting and the dialogs.
+	let panelOpen = $state(false);
+	let builder = $state<BuilderState>({ json: null, valid: true, matches: null });
+	let selectMode = $state(false);
+	const selected = new SvelteSet<number>();
+	let addingSelected = $state(false);
+	let savingSmart = $state(false);
+
+	const appliedFilter = $derived.by(() => {
+		if (!filter.filter) return null;
+		const parsed = parseFilterText(filter.filter);
+		return {
+			text: filter.filter,
+			parts: parsed.model
+				? parsed.model.conditions.map((c) =>
+						describeCondition(c, {
+							library: (id) => libraries.find((l) => l.id === id)?.name ?? `#${id}`
+						})
+					)
+				: [],
+			match: parsed.model ? parsed.model.match : 'all'
+		};
+	});
+	const appliedJson = $derived.by((): unknown | null => {
+		if (!filter.filter) return null;
+		try {
+			return JSON.parse(filter.filter);
+		} catch {
+			return null;
+		}
+	});
+
+	async function load(f: LibraryFilter, enabled: boolean, offset: number) {
 		const mine = generation;
 		try {
-			const result = await listWorks({
-				q,
-				kind: kind ?? undefined,
-				libraryId: library ?? undefined,
+			const result = await listLibraryWorks({
+				q: f.q,
+				kind: f.kind ?? undefined,
+				libraryId: f.library ?? undefined,
+				filter: enabled ? (f.filter ?? undefined) : undefined,
+				sort: enabled ? (f.sort ?? undefined) : undefined,
+				includeHidden: enabled && f.hidden === true,
 				limit: PAGE_SIZE,
 				offset
 			});
@@ -77,57 +133,69 @@
 		total = 0;
 		loading = true;
 		loadingMore = false;
-		void load(filter.q, filter.kind, filter.library, 0);
+		void load(filter, organise, 0);
 	}
 
 	// A new filter starts a new list.
 	$effect(() => {
-		const { q, kind, library } = filter; // all are dependencies of this effect
+		const { q, kind, library, filter: custom, sort, hidden } = filter; // all are dependencies
+		const enabled = organise;
 		untrack(() => {
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
 			if (searchInput !== document.activeElement && searchText.trim() !== q) searchText = q;
-			void kind;
-			void library;
+			void [kind, library, custom, sort, hidden, enabled];
+			selected.clear();
+			note = null;
+			actionError = null;
 			reload();
 		});
+	});
+
+	// Folders are needed by the "Add to folder" dialogs: ask once the server is known to have them.
+	$effect(() => {
+		if (organise) void loadFolders();
 	});
 
 	function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
 		loadingMore = true;
-		void load(filter.q, filter.kind, filter.library, works.length);
+		void load(filter, organise, works.length);
 	}
 
-	function navigate(next: { q: string; kind: ItemKind | null; library: number | null }) {
+	function navigate(patch: Partial<LibraryFilter>) {
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
-		void goto(libraryHref(next), { replace: true, reset: false });
+		void goto(libraryHref({ ...filter, ...patch }), { replace: true, reset: false });
 	}
 
 	function onSearchInput() {
 		clearTimeout(debounce);
-		debounce = setTimeout(
-			() => navigate({ q: searchText, kind: filter.kind, library: filter.library }),
-			SEARCH_DELAY_MS
-		);
+		debounce = setTimeout(() => navigate({ q: searchText }), SEARCH_DELAY_MS);
 	}
 
 	function onKindChange(event: Event) {
 		const value = (event.currentTarget as HTMLSelectElement).value;
-		navigate({
-			q: filter.q,
-			kind: value === '' ? null : (value as ItemKind),
-			library: filter.library
-		});
+		navigate({ kind: value === '' ? null : (value as ItemKind) });
 	}
 
 	function onLibraryChange(event: Event) {
 		const value = (event.currentTarget as HTMLSelectElement).value;
-		navigate({ q: filter.q, kind: filter.kind, library: value === '' ? null : Number(value) });
+		navigate({ library: value === '' ? null : Number(value) });
+	}
+
+	function onSortChange(event: Event) {
+		const value = (event.currentTarget as HTMLSelectElement).value;
+		navigate({ sort: value === '' ? null : value });
 	}
 
 	function clearFilter() {
 		searchText = '';
-		navigate({ q: '', kind: null, library: null });
+		navigate({ q: '', kind: null, library: null, filter: null });
+	}
+
+	function applyBuilder() {
+		const json = builder.json;
+		navigate({ filter: json === null ? null : JSON.stringify(json) });
+		panelOpen = false;
 	}
 
 	// Infinite scroll: load the next page when the sentinel comes into view.
@@ -144,9 +212,29 @@
 		return () => observer.disconnect();
 	});
 
-	function creditLine(work: WorkSummary): string {
-		const groups = groupCredits(work.authors);
-		return joinNames(groups.authors.length > 0 ? groups.authors : work.authors);
+	// --- selecting ---
+
+	function pick(work: OrganisedWork, on: boolean) {
+		if (on) selected.add(work.id);
+		else selected.delete(work.id);
+	}
+
+	function stopSelecting() {
+		selectMode = false;
+		selected.clear();
+	}
+
+	async function hideSelected() {
+		const ids = [...selected];
+		if (ids.length === 0) return;
+		try {
+			await hideWorks(ids);
+			({ works, total } = afterHiddenChange({ works, total }, ids, true, filter.hidden === true));
+			note = `${ids.length} ${ids.length === 1 ? 'book is' : 'books are'} hidden from your library.`;
+			selected.clear();
+		} catch (e) {
+			actionError = errorMessage(e);
+		}
 	}
 </script>
 
@@ -190,6 +278,39 @@
 		<option value="mobi">MOBI / AZW3</option>
 		<option value="fb2">FB2</option>
 	</select>
+	{#if organise}
+		<label class="visually-hidden" for="sort">Sort</label>
+		<select id="sort" value={filter.sort ?? ''} onchange={onSortChange}>
+			{#each SORTS as s (s.value)}
+				<option value={s.value}>{s.label}</option>
+			{/each}
+		</select>
+		<label class="check">
+			<input
+				type="checkbox"
+				checked={filter.hidden === true}
+				onchange={(e) => navigate({ hidden: e.currentTarget.checked })}
+			/>
+			Show hidden
+		</label>
+		<button
+			class="btn secondary small"
+			type="button"
+			aria-expanded={panelOpen}
+			aria-controls="filter-panel"
+			onclick={() => (panelOpen = !panelOpen)}
+		>
+			Filters{appliedFilter ? ` (${appliedFilter.parts.length || 1})` : ''}
+		</button>
+		<button
+			class="btn secondary small"
+			type="button"
+			aria-pressed={selectMode}
+			onclick={() => (selectMode ? stopSelecting() : (selectMode = true))}
+		>
+			{selectMode ? 'Done selecting' : 'Select'}
+		</button>
+	{/if}
 	{#if !loading && !error}
 		<span class="count muted" role="status">
 			{total}
@@ -198,69 +319,153 @@
 	{/if}
 </form>
 
+{#if organise && panelOpen}
+	<section class="card panel" id="filter-panel" aria-label="Filters">
+		<FilterBuilder
+			initial={appliedJson}
+			{libraries}
+			ageRatings={ageRatings(session.info)}
+			onstate={(s) => (builder = s)}
+		/>
+		<div class="row">
+			<button class="btn" type="button" disabled={!builder.valid} onclick={applyBuilder}>
+				Apply
+			</button>
+			<button
+				class="btn secondary"
+				type="button"
+				disabled={!builder.valid || builder.json === null}
+				onclick={() => (savingSmart = true)}
+			>
+				Save as smart folder…
+			</button>
+			<button class="btn secondary" type="button" onclick={() => (panelOpen = false)}>
+				Close
+			</button>
+		</div>
+	</section>
+{:else if organise && appliedFilter}
+	<p class="applied" data-testid="applied-filter">
+		<span class="muted">
+			Showing books matching {appliedFilter.match === 'any' ? 'any' : 'all'} of:
+		</span>
+		{#each appliedFilter.parts as part, i (i)}<span class="chip">{part}</span>{/each}
+		{#if appliedFilter.parts.length === 0}<span class="chip">a custom filter</span>{/if}
+		<button class="btn secondary small" type="button" onclick={() => (panelOpen = true)}>
+			Edit
+		</button>
+		<button class="btn secondary small" type="button" onclick={() => (savingSmart = true)}>
+			Save as smart folder…
+		</button>
+		<button class="btn secondary small" type="button" onclick={() => navigate({ filter: null })}>
+			Clear filter
+		</button>
+	</p>
+{/if}
+
 {#if error}
 	<p class="alert" role="alert">{error}</p>
 	<p><button class="btn secondary" onclick={reload}>Try again</button></p>
-{:else if loading}
-	<p class="muted" role="status">Loading…</p>
-{:else if works.length === 0}
-	<div class="card empty" data-testid="empty">
-		{#if filtered}
-			<h2>No matches</h2>
-			<p class="muted">No book fits this search.</p>
-			<button class="btn secondary" onclick={clearFilter}>Clear search</button>
-		{:else if isAdmin}
-			<h2>Your library is empty</h2>
-			<p class="muted">Add a library folder, then scan it to find your books.</p>
-			<a class="btn" href={resolve('/admin')}>Add a library</a>
-		{:else}
-			<h2>No books yet</h2>
-			<p class="muted">Ask an administrator to add a library.</p>
-		{/if}
-	</div>
 {:else}
-	<ul class="grid">
-		{#each works as work (work.id)}
-			<li>
-				<a class="book" href={resolve('/works/[id]', { id: String(work.id) })}>
-					<span class="coverwrap">
-						<Cover
-							workId={work.id}
-							title={work.title}
-							by={creditLine(work)}
-							hasCover={work.cover_url !== null && work.cover_url !== undefined}
-						/>
-						{#if work.my_read_status === 'finished'}
-							<span class="finished" data-testid="finished" title="Finished">
-								<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-									<path d="M3.5 8.5l3 3 6-7" />
-								</svg>
-								<span class="visually-hidden">Finished</span>
-							</span>
-						{/if}
-					</span>
-					<span class="title">{work.title}</span>
-					{#if creditLine(work)}<span class="by muted">{creditLine(work)}</span>{/if}
-					{#if seriesCardLabel(work as ComicWorkSummary)}
-						<span class="by muted" data-testid="series-label">
-							{seriesCardLabel(work as ComicWorkSummary)}
-						</span>
-					{/if}
-					{#if work.my_rating_half_stars}
-						<Stars halfStars={work.my_rating_half_stars} size="0.9rem" />
-					{/if}
-					<KindBadge kinds={work.kinds} missing={work.missing} />
-				</a>
-			</li>
-		{/each}
-	</ul>
-	<div bind:this={sentinel} class="sentinel">
-		{#if loadingMore}
-			<p class="muted" role="status">Loading more…</p>
-		{:else if hasMore}
-			<button class="btn secondary" onclick={loadMore}>Load more</button>
-		{/if}
+	{#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
+	{#if note}<p class="alert ok" role="status">{note}</p>{/if}
+	{#if loading}
+		<p class="muted" role="status">Loading…</p>
+	{:else if works.length === 0}
+		<div class="card empty" data-testid="empty">
+			{#if filtered}
+				<h2>No matches</h2>
+				<p class="muted">No book fits this search.</p>
+				<button class="btn secondary" onclick={clearFilter}>Clear search</button>
+			{:else if isAdmin}
+				<h2>Your library is empty</h2>
+				<p class="muted">Add a library folder, then scan it to find your books.</p>
+				<a class="btn" href={resolve('/admin')}>Add a library</a>
+			{:else}
+				<h2>No books yet</h2>
+				<p class="muted">Ask an administrator to add a library.</p>
+			{/if}
+		</div>
+	{:else}
+		<WorkGrid
+			{works}
+			{total}
+			showHidden={filter.hidden === true}
+			menu={organise}
+			{selectMode}
+			{selected}
+			onselect={pick}
+			onchange={(list) => {
+				works = list.works;
+				total = list.total;
+			}}
+			onnote={(text) => {
+				note = text;
+				actionError = null;
+			}}
+			onerror={(text) => (actionError = text)}
+		/>
+		<div bind:this={sentinel} class="sentinel">
+			{#if loadingMore}
+				<p class="muted" role="status">Loading more…</p>
+			{:else if hasMore}
+				<button class="btn secondary" onclick={loadMore}>Load more</button>
+			{/if}
+		</div>
+	{/if}
+{/if}
+
+{#if selectMode}
+	<div class="bulk" role="region" aria-label="Selected books">
+		<span role="status">{selected.size} selected</span>
+		<button
+			class="btn small"
+			type="button"
+			disabled={selected.size === 0}
+			onclick={() => (addingSelected = true)}
+		>
+			Add to folder…
+		</button>
+		<button
+			class="btn secondary small"
+			type="button"
+			disabled={selected.size === 0}
+			onclick={hideSelected}
+		>
+			Hide
+		</button>
+		<button
+			class="btn secondary small"
+			type="button"
+			onclick={() => works.forEach((w) => selected.add(w.id))}
+		>
+			Select all shown
+		</button>
+		<button class="btn secondary small" type="button" onclick={stopSelecting}>Done</button>
 	</div>
+{/if}
+
+{#if addingSelected}
+	<AddToFolderDialog
+		workIds={[...selected]}
+		what={selected.size === 1 ? '1 book' : `${selected.size} books`}
+		onclose={() => (addingSelected = false)}
+		ondone={(message) => {
+			note = message;
+			stopSelecting();
+		}}
+	/>
+{/if}
+
+{#if savingSmart}
+	<FolderDialog
+		presetKind="smart"
+		presetFilter={panelOpen ? builder.json : appliedJson}
+		{libraries}
+		ageRatings={ageRatings(session.info)}
+		onclose={() => (savingSmart = false)}
+		onsaved={(saved) => (note = `Saved the smart folder “${saved.name}”.`)}
+	/>
 {/if}
 
 <style>
@@ -272,8 +477,14 @@
 		margin-bottom: 1.25rem;
 	}
 
-	.toolbar input {
+	.toolbar input[type='search'] {
 		flex: 1 1 14rem;
+	}
+
+	.check {
+		display: inline-flex;
+		gap: 0.4rem;
+		align-items: center;
 	}
 
 	.count {
@@ -281,80 +492,41 @@
 		font-size: 0.9rem;
 	}
 
-	.grid {
+	.panel {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-		gap: 1.25rem 1rem;
-		list-style: none;
-		margin: 0;
-		padding: 0;
+		gap: 1rem;
 	}
 
-	.book {
+	.applied {
 		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 0.25rem;
-		color: inherit;
-		text-decoration: none;
-		border-radius: 8px;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		align-items: center;
+		margin: 0 0 1rem;
 	}
 
-	.coverwrap {
-		position: relative;
-		display: block;
-		width: 100%;
-	}
-
-	.finished {
-		position: absolute;
-		top: 0.35rem;
-		right: 0.35rem;
-		width: 1.4rem;
-		height: 1.4rem;
-		display: grid;
-		place-items: center;
-		border-radius: 50%;
-		background: var(--ok);
-		color: var(--bg);
-		box-shadow: var(--shadow-sm);
-	}
-
-	.finished svg {
-		width: 1rem;
-		height: 1rem;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2.2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-
-	.book:hover .title {
-		color: var(--accent);
-	}
-
-	.title {
-		font-weight: 600;
-		line-height: 1.25;
-		margin-top: 0.35rem;
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-		overflow-wrap: anywhere;
-	}
-
-	.by {
+	.chip {
+		padding: 0.1rem 0.6rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-pill);
+		background: var(--surface);
 		font-size: 0.85rem;
-		line-height: 1.25;
-		display: -webkit-box;
-		-webkit-line-clamp: 1;
-		line-clamp: 1;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-		overflow-wrap: anywhere;
+	}
+
+	.bulk {
+		position: sticky;
+		bottom: 0.75rem;
+		z-index: 6;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 0.75rem;
+		align-items: center;
+		margin-top: 1rem;
+		padding: 0.6rem 0.9rem;
+		background: var(--surface-raised);
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius);
+		box-shadow: var(--shadow-lg);
 	}
 
 	.sentinel {

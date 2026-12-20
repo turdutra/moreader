@@ -44,7 +44,8 @@ Content-Security-Policy violations. It is **not** part of `just test`; CI runs i
 
 - `src/routes/`: `/` library (with the Continue row, a Books | Series tab), `/series` and
   `/series/[id]` (series grid and detail, ADR 0012), `/works/[id]`, `/read/[itemId]` (EPUB, MOBI,
-  AZW3, FB2, PDF and comic readers), `/settings`, `/admin`, `/login`, `/setup`.
+  AZW3, FB2, PDF and comic readers), `/folders` and `/folders/[id]` (the tree of my folders, a
+  folder's books, reading lists, smart folders; ADR 0014), `/settings`, `/admin`, `/login`, `/setup`.
 - `src/lib/api/`: the API layer. `client.ts` builds the one typed client (openapi-fetch with the
   generated schema): it always sends the session cookie and `X-Requested-With: moreader`, turns
   errors into `ApiError` (`status`, `code`, `message`, `retryAfter`) and calls the unauthorized
@@ -67,6 +68,17 @@ Content-Security-Policy violations. It is **not** part of `just test`; CI runs i
 - `src/lib/api/comics.ts`: the API of ADR 0012 (pages, series, the new work fields) as hand-written
   types, each marked `TODO(openapi)`: switch it to the generated types once `openapi.json` has them.
   Nothing else in the client talks to those endpoints directly.
+- `src/lib/api/organise.ts`: the API of ADR 0014 (hiding, folders, the filter language, comic
+  bookmarks, e-reader addresses and sending, per-user access) as hand-written types, each marked
+  `TODO(openapi)`: switch it to the generated types once `openapi.json` has them. All use goes through
+  it, and `organisationSupported(info)` (the `features` and `age_ratings` that `/info` gained) says
+  whether the server has these endpoints at all: on an older server no page calls them, so no 404
+  reaches the console (the smoke test fails on console errors).
+- `src/lib/organise/`: the pure, tested parts of it: `filter.ts` (the filter builder's model, the JSON
+  the server takes, reading it back, checks before a request, `?filter=` in the library URL),
+  `tree.ts` (folder tree, move checks, the tree widget's keys), `reorder.ts`, `hidden.ts`,
+  `bookmarks.ts`, `access.ts`, `send.ts`; `folders.svelte.ts` holds the folder list the tree, the
+  "Add to folder" dialog and the filter builder share.
 - `src/lib/reader/`: reading. `locator.ts` (Readium Locators), `saveQueue.ts` + `progressSaver.ts`
   (debounced, retried, flushed on `pagehide`), `settings.ts`, `pageActions.ts`, `pdfMath.ts` are
   pure and tested; `comic.ts` (spreads, RTL, swipes, zoom, image widths, preloading, webtoon scroll
