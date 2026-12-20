@@ -12,6 +12,11 @@
 		type WorkDetail
 	} from '../../../lib/api/works';
 	import { splitItem } from '../../../lib/api/metadata';
+	import type { ComicWorkDetail } from '../../../lib/api/comics';
+	import Chips from '../../../lib/components/Chips.svelte';
+	import ReadingDirection from '../../../lib/components/ReadingDirection.svelte';
+	import { kindLabel } from '../../../lib/reader/route';
+	import { formatNumber } from '../../../lib/series';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import ReviewPanel from '../../../lib/components/ReviewPanel.svelte';
 	import WorkAdmin from '../../../lib/components/WorkAdmin.svelte';
@@ -23,8 +28,7 @@
 		formatClock,
 		formatDuration,
 		groupCredits,
-		joinNames,
-		seriesLabel
+		joinNames
 	} from '../../../lib/format';
 	import { openAudio, player, togglePlay } from '../../../lib/player/player.svelte';
 
@@ -41,8 +45,6 @@
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
-
-	const KIND_LABELS = { epub: 'EPUB', pdf: 'PDF', audio: 'Audiobook' } as const;
 
 	async function loadFiles(item: ItemInfo): Promise<LoadedItem> {
 		const progress = await getProgress(item.id).catch(() => null);
@@ -131,6 +133,9 @@
 		}
 	}
 
+	// The fields ADR 0012 adds (volume, chapter, direction, genres, tags, age rating).
+	const comic = $derived(work as ComicWorkDetail | null);
+	const isComic = $derived((work?.items ?? []).some((i) => (i.kind as string) === 'comic'));
 	const groups = $derived(work ? groupCredits(work.authors) : null);
 	const byline = $derived(
 		groups ? joinNames(groups.authors.length > 0 ? groups.authors : work!.authors) : ''
@@ -185,7 +190,31 @@
 				{/if}
 				{#if work.series}
 					<dt>Series</dt>
-					<dd>{seriesLabel(work.series)}</dd>
+					<dd>
+						<a href={resolve('/series/[id]', { id: String(work.series.id) })}>{work.series.name}</a>
+						{#if work.series.index !== null && work.series.index !== undefined}
+							#{work.series.index}
+						{/if}
+					</dd>
+				{/if}
+				{#if comic?.volume_number !== null && comic?.volume_number !== undefined}
+					<dt>Volume</dt>
+					<dd>{formatNumber(comic.volume_number)}</dd>
+				{/if}
+				{#if comic?.chapter_number !== null && comic?.chapter_number !== undefined}
+					<dt>Chapter</dt>
+					<dd>{formatNumber(comic.chapter_number)}</dd>
+				{/if}
+				{#if isComic}
+					<dt>Reading direction</dt>
+					<dd>
+						<ReadingDirection
+							workId={work.id}
+							value={comic?.reading_direction}
+							canEdit={isAdmin}
+							onchanged={reload}
+						/>
+					</dd>
 				{/if}
 				{#if work.language}
 					<dt>Language</dt>
@@ -204,6 +233,10 @@
 					<dd>{work.asin}</dd>
 				{/if}
 			</dl>
+
+			<Chips items={comic?.age_rating ? [comic.age_rating] : []} label="Age rating" tone="accent" />
+			<Chips items={comic?.genres ?? []} label="Genres" />
+			<Chips items={comic?.tags ?? []} label="Tags" />
 
 			{#if work.description}
 				<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
@@ -226,9 +259,9 @@
 		</p>
 	{/if}
 	{#each items as { item, files, error: filesError, progress } (item.id)}
-		<section class="card item" aria-label={KIND_LABELS[item.kind]}>
+		<section class="card item" aria-label={kindLabel(item.kind)}>
 			<div class="item-head">
-				<h3>{KIND_LABELS[item.kind]}</h3>
+				<h3>{kindLabel(item.kind)}</h3>
 				{#if item.kind === 'audio' && item.duration_s}
 					<span class="muted">{formatDuration(item.duration_s)} h</span>
 				{:else if item.pages}

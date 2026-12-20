@@ -6,6 +6,7 @@
 		createEpubEngine,
 		type BookInfo,
 		type EpubEngine,
+		type FileHint,
 		type Relocation,
 		type TocItem
 	} from '../reader/epub';
@@ -34,9 +35,11 @@
 		/** Link back to the book's page. */
 		backHref: string;
 		initial: ProgressInfo | null;
+		/** Name and MIME type for foliate-js: MOBI, AZW3 and FB2 open here too (ADR 0012). */
+		fileHint?: FileHint;
 	}
 
-	let { itemId, fileUrl, title, backHref, initial }: Props = $props();
+	let { itemId, fileUrl, title, backHref, initial, fileHint }: Props = $props();
 
 	let host: HTMLElement | undefined = $state();
 	let engine: EpubEngine | null = null;
@@ -147,7 +150,7 @@
 		void (async () => {
 			try {
 				if (!host) return;
-				book = await instance.open(fileUrl, host);
+				book = await instance.open(fileUrl, host, fileHint);
 				instance.apply($state.snapshot(settings), systemDark);
 				phase = 'ready';
 				const target = initial ? restoreTarget(parseLocator(initial.locator)) : null;

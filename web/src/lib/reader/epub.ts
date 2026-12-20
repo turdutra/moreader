@@ -48,9 +48,18 @@ export interface Relocation {
 	tocHref: string | null;
 }
 
+/** The name and MIME type the downloaded bytes are given (see `bookFileHint`). */
+export interface FileHint {
+	name: string;
+	type: string;
+}
+
 export interface EpubEngine {
-	/** Download the book and show it in `host`. Rejects with a readable `Error`. */
-	open(url: string, host: HTMLElement): Promise<BookInfo>;
+	/**
+	 * Download the book and show it in `host`. Rejects with a readable `Error`. `hint` is the name
+	 * and MIME type foliate-js sees (EPUB by default; MOBI, AZW3 and FB2 need theirs, ADR 0012).
+	 */
+	open(url: string, host: HTMLElement, hint?: FileHint): Promise<BookInfo>;
 	/** Show the saved position (or the first page when there is none). */
 	restore(target: RestoreTarget | null): Promise<void>;
 	next(): Promise<void>;
@@ -128,7 +137,8 @@ export function createEpubEngine(): EpubEngine {
 		const index = loc.section.current;
 		return {
 			fraction: loc.fraction,
-			href: v.book.sections[index]?.id ?? '',
+			// MOBI and FB2 sections are numbered (their `id` is a number): the locator wants text.
+			href: String(v.book.sections[index]?.id ?? ''),
 			sectionIndex: index,
 			sectionCount: loc.section.total,
 			progression:
@@ -142,7 +152,7 @@ export function createEpubEngine(): EpubEngine {
 	}
 
 	return {
-		async open(url, element) {
+		async open(url, element, hint = { name: 'book.epub', type: 'application/epub+zip' }) {
 			host = element;
 			let response: Response;
 			try {
@@ -153,7 +163,7 @@ export function createEpubEngine(): EpubEngine {
 			if (response.status === 404) throw new Error('This book is not on disk right now.');
 			if (!response.ok) throw new Error(`The server answered ${response.status}.`);
 			const blob = await response.blob();
-			const file = new File([blob], 'book.epub', { type: 'application/epub+zip' });
+			const file = new File([blob], hint.name, { type: hint.type });
 
 			const v = document.createElement('foliate-view') as View;
 			v.style.display = 'block';
@@ -168,8 +178,8 @@ export function createEpubEngine(): EpubEngine {
 				view = null;
 				throw new Error(
 					e instanceof Error && e.message
-						? `Cannot open this EPUB: ${e.message}`
-						: 'Cannot open this EPUB.',
+						? `Cannot open this book: ${e.message}`
+						: 'Cannot open this book.',
 					{ cause: e }
 				);
 			}
@@ -226,7 +236,9 @@ export function createEpubEngine(): EpubEngine {
 				if (target?.kind === 'cfi') {
 					await v.init({ lastLocation: target.cfi });
 				} else if (target?.kind === 'href') {
-					const resolved = v.book.resolveHref(target.href);
+					// A saved `href` is a section id; MOBI/FB2 sections are numbered and cannot resolve one.
+					const byId = v.book.sections.findIndex((s) => String(s.id) === target.href);
+					const resolved = byId >= 0 ? { index: byId } : v.book.resolveHref(target.href);
 					if (resolved) {
 						await v.renderer.goTo({ index: resolved.index, anchor: target.progression });
 					} else await v.init({});

@@ -8,15 +8,22 @@
 		type ItemDetail,
 		type ProgressInfo
 	} from '../../../lib/api/progress';
-	import { fileContentUrl, listItemFiles, type FileInfo } from '../../../lib/api/works';
+	import { fileContentUrl, getWork, listItemFiles, type FileInfo } from '../../../lib/api/works';
+	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
+	import ComicReader from '../../../lib/components/ComicReader.svelte';
 	import EpubReader from '../../../lib/components/EpubReader.svelte';
 	import PdfReader from '../../../lib/components/PdfReader.svelte';
 	import { errorMessage } from '../../../lib/format';
 	import { openAudio } from '../../../lib/player/player.svelte';
+	import { bookFileHint, readerFor } from '../../../lib/reader/route';
+	import { entryLabel, nextWork } from '../../../lib/series';
 
 	let item = $state<ItemDetail | null>(null);
 	let file = $state<FileInfo | null>(null);
 	let initial = $state<ProgressInfo | null>(null);
+	/** For a comic: its work (reading direction) and series (the next volume). Best effort. */
+	let comicWork = $state<ComicWorkDetail | null>(null);
+	let series = $state<SeriesDetail | null>(null);
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
@@ -27,6 +34,8 @@
 		item = null;
 		file = null;
 		initial = null;
+		comicWork = null;
+		series = null;
 		error = null;
 		notFound = false;
 		loading = true;
@@ -43,9 +52,19 @@
 					getProgress(id).catch(() => null)
 				]);
 				if (!current) return;
+				let loadedWork: ComicWorkDetail | null = null;
+				let loadedSeries: SeriesDetail | null = null;
+				if (readerFor(detail.kind) === 'comic') {
+					loadedWork = await getWork(detail.work_id).catch(() => null);
+					if (loadedWork?.series)
+						loadedSeries = await getSeries(loadedWork.series.id).catch(() => null);
+					if (!current) return;
+				}
 				item = detail;
 				file = files.find((f) => !f.missing) ?? null;
 				initial = progress;
+				comicWork = loadedWork;
+				series = loadedSeries;
 			} catch (e) {
 				if (!current) return;
 				if (e instanceof ApiError && e.status === 404) notFound = true;
@@ -58,6 +77,17 @@
 			current = false;
 		};
 	});
+
+	const reader = $derived(item ? readerFor(item.kind) : null);
+	const upcoming = $derived.by(() => {
+		const following = item && series ? nextWork(series.works, item.work_id) : null;
+		if (!following || typeof following.item_id !== 'number') return null;
+		return {
+			href: resolve('/read/[itemId]', { itemId: String(following.item_id) }),
+			label: entryLabel(following) || following.title
+		};
+	});
+	const seriesHref = $derived(series ? resolve('/series/[id]', { id: String(series.id) }) : null);
 
 	const backHref = $derived(
 		item ? resolve('/works/[id]', { id: String(item.work_id) }) : resolve('/')
@@ -85,17 +115,33 @@
 		<a class="btn" href={backHref}>Back to the book</a>
 	</div>
 {:else if item && file}
-	{#if item.kind === 'epub'}
+	{#if reader === 'ebook'}
+		<!-- EPUB, and MOBI/AZW3/FB2 (ADR 0012): foliate-js opens them all -->
 		{#key item.id}
 			<EpubReader
 				itemId={item.id}
 				fileUrl={fileContentUrl(file.id)}
+				fileHint={bookFileHint(item.kind, file.path)}
 				title={item.work_title}
 				{backHref}
 				{initial}
 			/>
 		{/key}
-	{:else if item.kind === 'pdf'}
+	{:else if reader === 'comic'}
+		{#key item.id}
+			<ComicReader
+				itemId={item.id}
+				title={item.work_title}
+				{backHref}
+				{initial}
+				workId={item.work_id}
+				seriesId={series?.id ?? comicWork?.series?.id ?? null}
+				direction={comicWork?.reading_direction ?? series?.reading_direction ?? null}
+				next={upcoming}
+				{seriesHref}
+			/>
+		{/key}
+	{:else if reader === 'pdf'}
 		{#key item.id}
 			<PdfReader
 				itemId={item.id}
@@ -105,6 +151,12 @@
 				{initial}
 			/>
 		{/key}
+	{:else if reader === 'unsupported'}
+		<div class="card">
+			<h1>{item.work_title}</h1>
+			<p class="muted">This version of moreader cannot open this kind of file yet.</p>
+			<a class="btn secondary" href={backHref}>Back to the book</a>
+		</div>
 	{:else}
 		<div class="card">
 			<h1>{item.work_title}</h1>

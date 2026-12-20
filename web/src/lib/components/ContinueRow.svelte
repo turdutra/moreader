@@ -39,7 +39,7 @@
 						/>
 						<span class="title">{entry.title}</span>
 						<span class="muted by">
-							{KIND[entry.kind]} · {Math.round(entry.percent)}%
+							{KIND[entry.kind] ?? 'Reading'} · {Math.round(entry.percent)}%
 							{#if entry.kind === 'audio' && entry.position_s}· {formatClock(entry.position_s)}{/if}
 						</span>
 						<span

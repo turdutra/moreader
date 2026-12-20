@@ -42,8 +42,9 @@ Content-Security-Policy violations. It is **not** part of `just test`; CI runs i
 
 ## Structure
 
-- `src/routes/`: `/` library (with the Continue row), `/works/[id]`, `/read/[itemId]` (EPUB and PDF
-  reader), `/settings`, `/admin`, `/login`, `/setup`.
+- `src/routes/`: `/` library (with the Continue row, a Books | Series tab), `/series` and
+  `/series/[id]` (series grid and detail, ADR 0012), `/works/[id]`, `/read/[itemId]` (EPUB, MOBI,
+  AZW3, FB2, PDF and comic readers), `/settings`, `/admin`, `/login`, `/setup`.
 - `src/lib/api/`: the API layer. `client.ts` builds the one typed client (openapi-fetch with the
   generated schema): it always sends the session cookie and `X-Requested-With: moreader`, turns
   errors into `ApiError` (`status`, `code`, `message`, `retryAfter`) and calls the unauthorized
@@ -54,10 +55,17 @@ Content-Security-Policy violations. It is **not** part of `just test`; CI runs i
   the visitor to `/login`.
 - `src/lib/components/`: small shared components. `src/lib/format.ts`, `src/lib/url.ts`: pure helpers.
   `MiniPlayer.svelte` is mounted once in the root layout (see below); `EpubReader.svelte` and
-  `PdfReader.svelte` fill the screen on `/read/[itemId]`.
+  `PdfReader.svelte` fill the screen on `/read/[itemId]`; so does `ComicReader.svelte` (with
+  `ComicWebtoon.svelte` and `ComicThumbs.svelte`). `EpubReader` also opens MOBI/AZW3/FB2: foliate-js
+  reads them, `epub.ts` only passes the right file name and type (`bookFileHint`).
+- `src/lib/api/comics.ts`: the API of ADR 0012 (pages, series, the new work fields) as hand-written
+  types, each marked `TODO(openapi)`: switch it to the generated types once `openapi.json` has them.
+  Nothing else in the client talks to those endpoints directly.
 - `src/lib/reader/`: reading. `locator.ts` (Readium Locators), `saveQueue.ts` + `progressSaver.ts`
   (debounced, retried, flushed on `pagehide`), `settings.ts`, `pageActions.ts`, `pdfMath.ts` are
-  pure and tested. `epub.ts` (the only importer of foliate-js) and `pdf.ts` (the only importer of
+  pure and tested; `comic.ts` (spreads, RTL, swipes, zoom, image widths, preloading, webtoon scroll
+  maths, per-series settings, the `{type: "comic", page, pages}` locator) and `route.ts` (which
+  reader opens which item kind) too. `epub.ts` (the only importer of foliate-js) and `pdf.ts` (the only importer of
   pdfjs-dist) are thin engines behind small interfaces.
 - `src/lib/player/`: the audio player. `timeline.ts`, `sleepTimer.ts`, `listening.ts` are pure and
   tested; `player.svelte.ts` owns the one `<audio>` element, the Media Session and the saving.

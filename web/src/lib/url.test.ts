@@ -21,8 +21,12 @@ describe('library filter', () => {
 			library: null
 		});
 	});
+	it('knows the formats of ADR 0012', () => {
+		for (const kind of ['comic', 'mobi', 'fb2'])
+			expect(parseLibraryFilter(new URLSearchParams(`kind=${kind}`)).kind).toBe(kind);
+	});
 	it('ignores an unknown kind', () => {
-		expect(parseLibraryFilter(new URLSearchParams('kind=mobi'))).toEqual({
+		expect(parseLibraryFilter(new URLSearchParams('kind=docx'))).toEqual({
 			q: '',
 			kind: null,
 			library: null

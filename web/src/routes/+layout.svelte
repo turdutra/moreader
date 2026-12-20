@@ -78,6 +78,12 @@
 					Library
 				</a>
 				<a
+					href={resolve('/series')}
+					aria-current={page.url.pathname.startsWith('/series') ? 'page' : undefined}
+				>
+					Series
+				</a>
+				<a
 					href={resolve('/history')}
 					aria-current={page.url.pathname === '/history' ? 'page' : undefined}
 				>

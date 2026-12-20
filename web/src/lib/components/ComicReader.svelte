@@ -1,0 +1,981 @@
+<script lang="ts">
+	// The comic and manga reader (ADR 0012): single page, double page spread and webtoon modes,
+	// left-to-right or right-to-left, with fit, zoom, a page slider and thumbnails. Pages are
+	// images served one at a time by the server. The logic is in lib/reader/comic.ts (tested).
+	import { onMount, tick, untrack } from 'svelte';
+	import { getPages, pageUrl, type ComicPage, type ReadingDirection } from '../api/comics';
+	import type { ProgressInfo } from '../api/progress';
+	import { errorMessage } from '../format';
+	import {
+		aspectRatioOf,
+		buildSpreads,
+		clampZoom,
+		comicKeyAction,
+		comicLocator,
+		comicPercent,
+		comicStartIndex,
+		effectiveDirection,
+		effectiveMode,
+		isLandscape,
+		loadComicSettings,
+		normalizeComicSettings,
+		pinchZoom,
+		PreloadCache,
+		preloadPages,
+		requestWidth,
+		saveComicSettings,
+		screenOrder,
+		settingsScope,
+		spreadIndexOf,
+		stepSpread,
+		stepZoom,
+		swipeAction,
+		wheelZoom,
+		type ComicAction,
+		type ComicSettings
+	} from '../reader/comic';
+	import { actionForTap } from '../reader/pageActions';
+	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
+	import ComicThumbs from './ComicThumbs.svelte';
+	import ComicWebtoon from './ComicWebtoon.svelte';
+
+	interface Props {
+		itemId: number;
+		title: string;
+		/** Link back to the book's page. */
+		backHref: string;
+		initial: ProgressInfo | null;
+		workId: number;
+		seriesId?: number | null;
+		/** What the work says (`reading_direction`); the reader can override it. */
+		direction?: ReadingDirection | null;
+		/** The next volume or chapter of the series, if there is one (link already resolved). */
+		next?: { href: string; label: string } | null;
+		/** The series page, if the work belongs to a series. */
+		seriesHref?: string | null;
+	}
+
+	let {
+		itemId,
+		title,
+		backHref,
+		initial,
+		workId,
+		seriesId = null,
+		direction: workDirection = null,
+		next = null,
+		seriesHref = null
+	}: Props = $props();
+
+	function storage(): Storage | null {
+		try {
+			return typeof localStorage === 'undefined' ? null : localStorage;
+		} catch {
+			return null;
+		}
+	}
+
+	const scope = untrack(() => settingsScope(workId, seriesId));
+
+	let phase = $state<'loading' | 'ready' | 'error'>('loading');
+	let failure = $state<string | null>(null);
+	let pages = $state<ComicPage[]>([]);
+	let settings = $state<ComicSettings>(untrack(() => loadComicSettings(storage(), scope)));
+	/** The page (0-based) the reader is at; in a spread, its first page. */
+	let pos = $state(0);
+	let zoom = $state(1);
+	let chrome = $state(true);
+	let panel = $state<'none' | 'pages' | 'settings'>('none');
+	let ended = $state(false);
+	let conflict = $state<ProgressInfo | null>(null);
+	let reducedMotion = $state(false);
+	let stageW = $state(0);
+	let stageH = $state(0);
+	let failedPages = $state<Record<number, true>>({});
+	let retryTick = $state(0);
+	let natural = $state<Record<number, number>>({});
+
+	let pager: HTMLElement | undefined = $state();
+	let panelEl: HTMLElement | undefined = $state();
+	let endEl: HTMLElement | undefined = $state();
+	let webtoon: ComicWebtoon | undefined = $state();
+	let saver: ProgressSaver | null = null;
+	let panelTrigger: HTMLElement | null = null;
+	// Positions are not saved until the reader acts: opening must not overwrite the saved one.
+	let tracking = false;
+	let suppressClick = false;
+
+	const count = $derived(pages.length);
+	const mode = $derived(effectiveMode(settings.mode, workDirection, stageW, stageH));
+	const dir = $derived(effectiveDirection(settings.direction, workDirection));
+	const rtl = $derived(dir === 'rtl');
+	const spreads = $derived(
+		buildSpreads(count, {
+			double: mode === 'double',
+			coverAlone: settings.coverAlone,
+			isWide: (i) => isLandscape(pages[i])
+		})
+	);
+	const cur = $derived(spreadIndexOf(spreads, pos));
+	const shown = $derived(mode === 'webtoon' ? [pos] : (spreads[cur] ?? []));
+	const shownOrdered = $derived(screenOrder(shown, dir));
+	/** The page number (1-based) saved and shown: the last page on screen. */
+	const shownPage = $derived((shown[shown.length - 1] ?? pos) + 1);
+	const dpr = $derived(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
+	const imgWidth = $derived(
+		requestWidth({
+			fit: settings.fit,
+			viewportWidth: stageW,
+			viewportHeight: stageH,
+			dpr,
+			across: mode === 'double' ? 2 : 1,
+			zoom: Math.ceil(zoom * 2) / 2,
+			aspect: pageAspect(pages[shown[0] ?? 0])
+		})
+	);
+
+	function pageAspect(page: ComicPage | undefined): number | undefined {
+		return page?.width && page?.height ? page.width / page.height : undefined;
+	}
+
+	function update(patch: Partial<ComicSettings>) {
+		settings = normalizeComicSettings({ ...settings, ...patch });
+		saveComicSettings(storage(), scope, $state.snapshot(settings));
+	}
+
+	// Save the position when it changes, once the reader has acted.
+	$effect(() => {
+		const page = shownPage;
+		const total = count;
+		if (!tracking || phase !== 'ready' || total === 0) return;
+		untrack(() =>
+			saver?.save({
+				locator: comicLocator(page, total),
+				percent: comicPercent(page, total),
+				updated_at: nowSeconds()
+			})
+		);
+	});
+
+	// A new page starts at the top, unzoomed.
+	$effect(() => {
+		void cur;
+		void mode;
+		untrack(() => {
+			zoom = 1;
+			pager?.scrollTo({ top: 0, left: 0 });
+		});
+	});
+
+	// Fetch the next pages while this one is read (same width, so the cache is hit).
+	const preloaded = new PreloadCache<HTMLImageElement>(16, (url) => {
+		const image = new Image();
+		image.decoding = 'async';
+		image.src = url;
+		return image;
+	});
+	$effect(() => {
+		if (phase !== 'ready' || mode === 'webtoon' || stageW === 0) return;
+		const width = imgWidth;
+		for (const p of preloadPages(spreads, cur)) {
+			const page = pages[p];
+			if (page) preloaded.add(pageUrl(itemId, page.index, width));
+		}
+	});
+
+	function goTo(index: number) {
+		tracking = true;
+		ended = false;
+		pos = Math.min(Math.max(0, index), Math.max(0, count - 1));
+		if (mode === 'webtoon') webtoon?.scrollToPage(pos, true);
+	}
+
+	function act(action: ComicAction) {
+		if (action === 'toggle-chrome') {
+			chrome = !chrome;
+			if (!chrome) panel = 'none';
+			return;
+		}
+		tracking = true;
+		if (mode === 'webtoon') {
+			if (action === 'first') goTo(0);
+			else if (action === 'last') goTo(count - 1);
+			else webtoon?.scrollScreen(action === 'next' ? 1 : -1);
+			return;
+		}
+		if (action === 'first') return goTo(0);
+		if (action === 'last') return goTo(count - 1);
+		if (ended) {
+			// Back from the end card to the last page; forward stays on it.
+			if (action === 'prev') ended = false;
+			return;
+		}
+		const step = stepSpread(cur, spreads.length, action);
+		if (step.edge === 'end') ended = true;
+		else if (step.edge === null) pos = spreads[step.index][0];
+	}
+
+	function onKeydown(event: KeyboardEvent) {
+		const target = event.target as HTMLElement | null;
+		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+		// Space on a focused button presses it; it must not also turn the page.
+		if (event.key === ' ' && target?.closest('button, a')) return;
+		if (event.key === 'Escape') {
+			closePanel();
+			return;
+		}
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if (mode !== 'webtoon' && phase === 'ready') {
+			if (event.key === '+' || event.key === '=') return void (zoom = stepZoom(zoom, 1));
+			if (event.key === '-') return void (zoom = stepZoom(zoom, -1));
+			if (event.key === '0') return void (zoom = 1);
+		}
+		const action = comicKeyAction(event.key, {
+			rtl,
+			webtoon: mode === 'webtoon',
+			shift: event.shiftKey
+		});
+		if (action && phase === 'ready') {
+			event.preventDefault();
+			act(action);
+		}
+	}
+
+	// --- gestures on the page area ---
+	let touchStart: { x: number; y: number } | null = null;
+	let pinch: { distance: number; zoom: number } | null = null;
+
+	function distance(touches: TouchList): number {
+		return Math.hypot(
+			touches[0].clientX - touches[1].clientX,
+			touches[0].clientY - touches[1].clientY
+		);
+	}
+
+	function onTouchStart(event: TouchEvent) {
+		tracking = true;
+		if (event.touches.length === 2) {
+			pinch = { distance: distance(event.touches), zoom };
+			touchStart = null;
+		} else if (event.touches.length === 1) {
+			touchStart = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+		}
+	}
+
+	function onTouchMove(event: TouchEvent) {
+		if (pinch && event.touches.length === 2) {
+			zoom = pinchZoom(pinch.zoom, pinch.distance, distance(event.touches));
+			suppressClicks();
+		}
+	}
+
+	function onTouchEnd(event: TouchEvent) {
+		if (pinch) {
+			if (event.touches.length < 2) pinch = null;
+			touchStart = null;
+			return;
+		}
+		const start = touchStart;
+		touchStart = null;
+		if (!start || event.changedTouches.length !== 1 || zoom > 1.05) return;
+		const t = event.changedTouches[0];
+		const action = swipeAction(t.clientX - start.x, t.clientY - start.y, rtl);
+		if (action) {
+			suppressClicks();
+			act(action);
+		}
+	}
+
+	function suppressClicks() {
+		suppressClick = true;
+		setTimeout(() => (suppressClick = false), 400);
+	}
+
+	function onPagerClick(event: MouseEvent) {
+		if (suppressClick || !pager) return;
+		if ((event.target as HTMLElement).closest('a, button')) return;
+		const rect = pager.getBoundingClientRect();
+		act(actionForTap(event.clientX - rect.left, rect.width, rtl));
+	}
+
+	// Ctrl + wheel (and a trackpad pinch, which browsers send the same way) zooms the page.
+	$effect(() => {
+		const el = pager;
+		if (!el) return;
+		const onWheel = (event: WheelEvent) => {
+			if (!event.ctrlKey) return;
+			event.preventDefault();
+			zoom = wheelZoom(zoom, event.deltaY);
+		};
+		el.addEventListener('wheel', onWheel, { passive: false });
+		return () => el.removeEventListener('wheel', onWheel);
+	});
+
+	// --- panels and focus ---
+	function togglePanel(name: 'pages' | 'settings', event: Event) {
+		if (panel === name) return closePanel();
+		panelTrigger = event.currentTarget as HTMLElement;
+		panel = name;
+		void tick().then(() => panelEl?.querySelector<HTMLElement>('button, input')?.focus());
+	}
+
+	function closePanel() {
+		if (panel === 'none') return;
+		panel = 'none';
+		panelTrigger?.focus();
+		panelTrigger = null;
+	}
+
+	$effect(() => {
+		if (ended) void tick().then(() => endEl?.querySelector<HTMLElement>('a, button')?.focus());
+	});
+
+	function jumpToConflict() {
+		const current = conflict;
+		conflict = null;
+		if (!current) return;
+		const index = comicStartIndex(current.locator, count);
+		if (index === null) return;
+		tracking = false;
+		goTo(index);
+		tracking = false;
+		setTimeout(() => (tracking = true), 400);
+	}
+
+	onMount(() => {
+		const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+		reducedMotion = motion.matches;
+		const onMotion = (e: MediaQueryListEvent) => (reducedMotion = e.matches);
+		motion.addEventListener('change', onMotion);
+
+		saver = createProgressSaver(itemId, { onStale: (current) => (conflict = current) });
+		let current = true;
+		void (async () => {
+			try {
+				const list = await getPages(itemId);
+				if (!current) return;
+				if (list.length === 0) throw new Error('This comic has no pages the server can read.');
+				pages = list;
+				const start = comicStartIndex(initial?.locator, list.length) ?? 0;
+				pos = start;
+				phase = 'ready';
+				await tick();
+				pager?.focus();
+			} catch (e) {
+				if (!current) return;
+				failure = errorMessage(e);
+				phase = 'error';
+			}
+		})();
+
+		return () => {
+			current = false;
+			motion.removeEventListener('change', onMotion);
+			saver?.dispose();
+			preloaded.clear();
+		};
+	});
+
+	/** In a webtoon, `pos` follows the scroll; the first report after opening is not a read. */
+	function onWebtoonPage(index: number) {
+		pos = index;
+	}
+
+	function naturalWidth(page: ComicPage, index: number): string | null {
+		const w = page.width ?? natural[index];
+		return w ? `${Math.round(w * zoom)}px` : null;
+	}
+
+	const where = $derived(count > 0 ? `Page ${shownPage} of ${count}` : '');
+	const percentText = $derived(count > 0 ? `${shownPage} / ${count}` : '');
+	/** Pages on screen now (0-based), for the thumbnail strip. */
+	const onScreen = $derived(shown);
+	const workDirectionText = $derived(
+		workDirection === 'rtl'
+			? 'right to left'
+			: workDirection === 'webtoon'
+				? 'webtoon'
+				: 'left to right'
+	);
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<div class="reader" data-testid="comic-reader" data-mode={mode} data-direction={dir}>
+	<header class="bar top" hidden={!chrome}>
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
+		<a class="back" href={backHref} aria-label="Back to the book">←</a>
+		<h1 class="title">{title}</h1>
+		<button
+			class="btn"
+			aria-expanded={panel === 'pages'}
+			aria-controls="comic-panel"
+			disabled={phase !== 'ready'}
+			onclick={(e) => togglePanel('pages', e)}
+		>
+			Pages
+		</button>
+		<button
+			class="btn"
+			aria-expanded={panel === 'settings'}
+			aria-controls="comic-panel"
+			onclick={(e) => togglePanel('settings', e)}
+		>
+			Settings
+		</button>
+	</header>
+
+	<div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+		{#if phase === 'ready' && mode === 'webtoon'}
+			<ComicWebtoon
+				bind:this={webtoon}
+				{itemId}
+				{pages}
+				startIndex={pos}
+				onpage={onWebtoonPage}
+				onuser={() => (tracking = true)}
+				ontoggle={() => act('toggle-chrome')}
+				{reducedMotion}
+			>
+				{#snippet end()}
+					{@render endCard()}
+				{/snippet}
+			</ComicWebtoon>
+		{:else if phase === 'ready'}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<div
+				class="pager"
+				bind:this={pager}
+				ontouchstart={onTouchStart}
+				ontouchmove={onTouchMove}
+				ontouchend={onTouchEnd}
+				onclick={onPagerClick}
+				role="region"
+				aria-label="Comic page"
+				tabindex="-1"
+			>
+				{#key `${cur}:${retryTick}`}
+					<div
+						class={[
+							'spread',
+							`fit-${settings.fit}`,
+							{ double: mode === 'double', fade: !reducedMotion }
+						]}
+						style:--zoom={zoom}
+						style:--across={mode === 'double' ? 2 : 1}
+					>
+						{#each shownOrdered as i (i)}
+							{#if failedPages[i]}
+								<p class="fail" role="alert">
+									Page {i + 1} did not load.
+									<button
+										class="btn small"
+										onclick={() => {
+											delete failedPages[i];
+											retryTick += 1;
+										}}
+									>
+										Try again
+									</button>
+								</p>
+							{:else}
+								<img
+									src={pageUrl(itemId, pages[i].index, imgWidth)}
+									alt="Page {i + 1}"
+									draggable="false"
+									decoding="async"
+									style:aspect-ratio={aspectRatioOf(pages[i])}
+									style:width={settings.fit === 'original' ? naturalWidth(pages[i], i) : null}
+									onload={(e) => (natural[i] = (e.currentTarget as HTMLImageElement).naturalWidth)}
+									onerror={() => (failedPages[i] = true)}
+								/>
+							{/if}
+						{/each}
+					</div>
+				{/key}
+			</div>
+			{#if ended}
+				<div class="overlay">{@render endCard()}</div>
+			{/if}
+		{/if}
+
+		{#if phase === 'loading'}
+			<p class="center" role="status">Opening the comic…</p>
+		{:else if phase === 'error'}
+			<div class="center" role="alert">
+				<p>{failure}</p>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
+				<a class="btn" href={backHref}>Back to the book</a>
+			</div>
+		{/if}
+
+		{#if conflict}
+			<div class="banner" role="status">
+				Another device is further along ({Math.round(conflict.percent)}%).
+				<button class="btn small" onclick={jumpToConflict}>Jump there</button>
+				<button class="btn small secondary" onclick={() => (conflict = null)}>Stay here</button>
+			</div>
+		{/if}
+
+		{#if panel === 'settings'}
+			<aside
+				class="panel settings"
+				id="comic-panel"
+				aria-label="Reading settings"
+				bind:this={panelEl}
+			>
+				<div class="group">
+					<span class="label" id="lbl-mode">Layout</span>
+					<div class="seg" role="group" aria-labelledby="lbl-mode">
+						{#each [['auto', 'Auto'], ['single', 'Single'], ['double', 'Double'], ['webtoon', 'Webtoon']] as const as [value, text] (value)}
+							<button
+								aria-pressed={settings.mode === value}
+								onclick={() => update({ mode: value })}
+							>
+								{text}
+							</button>
+						{/each}
+					</div>
+				</div>
+				<div class="group">
+					<span class="label" id="lbl-dir">Reading direction</span>
+					<div class="seg" role="group" aria-labelledby="lbl-dir">
+						<button
+							aria-pressed={settings.direction === 'auto'}
+							onclick={() => update({ direction: 'auto' })}
+						>
+							Auto
+						</button>
+						<button
+							aria-pressed={settings.direction === 'ltr'}
+							onclick={() => update({ direction: 'ltr' })}
+						>
+							Left to right
+						</button>
+						<button
+							aria-pressed={settings.direction === 'rtl'}
+							onclick={() => update({ direction: 'rtl' })}
+						>
+							Right to left
+						</button>
+					</div>
+					{#if settings.direction === 'auto'}
+						<span class="label">This book reads {workDirectionText}.</span>
+					{/if}
+				</div>
+				<div class="group">
+					<span class="label" id="lbl-fit">Fit</span>
+					<div class="seg" role="group" aria-labelledby="lbl-fit">
+						{#each [['width', 'Width'], ['height', 'Height'], ['original', 'Original']] as const as [value, text] (value)}
+							<button
+								aria-pressed={settings.fit === value}
+								disabled={mode === 'webtoon'}
+								onclick={() => update({ fit: value })}
+							>
+								{text}
+							</button>
+						{/each}
+					</div>
+				</div>
+				{#if mode === 'double'}
+					<label class="check">
+						<input
+							type="checkbox"
+							checked={settings.coverAlone}
+							onchange={(e) => update({ coverAlone: e.currentTarget.checked })}
+						/>
+						First page alone (cover)
+					</label>
+				{/if}
+				{#if mode !== 'webtoon'}
+					<div class="group">
+						<span class="label" id="lbl-zoom">Zoom {Math.round(zoom * 100)}%</span>
+						<div class="seg" role="group" aria-labelledby="lbl-zoom">
+							<button
+								aria-label="Zoom out"
+								disabled={zoom <= 1}
+								onclick={() => (zoom = stepZoom(zoom, -1))}
+							>
+								−
+							</button>
+							<button
+								aria-label="Reset zoom"
+								disabled={zoom === 1}
+								onclick={() => (zoom = clampZoom(1))}
+							>
+								1:1
+							</button>
+							<button aria-label="Zoom in" onclick={() => (zoom = stepZoom(zoom, 1))}>+</button>
+						</div>
+					</div>
+				{/if}
+				<p class="muted small">
+					Arrows, Space and Page keys turn pages; Home and End jump; + and − zoom. Swipe or tap the
+					sides on a touch screen.
+				</p>
+			</aside>
+		{/if}
+	</div>
+
+	{#if panel === 'pages' && phase === 'ready'}
+		<div id="comic-panel" bind:this={panelEl}>
+			<ComicThumbs
+				{itemId}
+				{pages}
+				current={onScreen}
+				{rtl}
+				{reducedMotion}
+				onselect={(i) => goTo(i)}
+			/>
+		</div>
+	{/if}
+
+	<footer class="bar bottom" hidden={!chrome}>
+		{#snippet stepButton(action: 'prev' | 'next')}
+			<button
+				class="btn step"
+				aria-label={action === 'next' ? 'Next page' : 'Previous page'}
+				disabled={phase !== 'ready'}
+				onclick={() => act(action)}
+			>
+				{(action === 'next') !== rtl ? '›' : '‹'}
+			</button>
+		{/snippet}
+		{@render stepButton(rtl ? 'next' : 'prev')}
+		<input
+			type="range"
+			aria-label="Page"
+			aria-valuetext={where}
+			min="1"
+			max={Math.max(1, count)}
+			step="1"
+			value={shownPage}
+			disabled={phase !== 'ready'}
+			dir={rtl ? 'rtl' : 'ltr'}
+			onchange={(e) => goTo(Number(e.currentTarget.value) - 1)}
+		/>
+		{@render stepButton(rtl ? 'prev' : 'next')}
+		<span class="pct" aria-hidden="true">{percentText}</span>
+	</footer>
+
+	<span class="visually-hidden" role="status" aria-live="polite">{where}</span>
+</div>
+
+{#snippet endCard()}
+	<div class="end" bind:this={endEl} role="region" aria-label="End of {title}">
+		<p>You reached the end of {title}.</p>
+		<div class="actions">
+			{#if next}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
+				<a class="btn" href={next.href}>Next: {next.label}</a>
+			{/if}
+			{#if seriesHref}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
+				<a class="btn secondary" href={seriesHref}>Back to the series</a>
+			{/if}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
+			<a class="btn secondary" href={backHref}>Back to the book</a>
+		</div>
+	</div>
+{/snippet}
+
+<style>
+	.reader {
+		--reader-bg: #121214;
+		--reader-fg: #e8e9ed;
+		--reader-link: #8fa5ff;
+		position: fixed;
+		inset: 0 0 var(--miniplayer-h, 0px) 0;
+		z-index: 20;
+		display: flex;
+		flex-direction: column;
+		background: var(--reader-bg);
+		color: var(--reader-fg);
+	}
+
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.4rem clamp(0.6rem, 3vw, 1.25rem);
+		background: color-mix(in srgb, var(--reader-bg) 92%, var(--reader-fg));
+		flex: 0 0 auto;
+	}
+
+	.bar.top {
+		padding-top: calc(0.4rem + env(safe-area-inset-top, 0px));
+		border-bottom: 1px solid color-mix(in srgb, var(--reader-fg) 15%, transparent);
+	}
+
+	.bar.bottom {
+		padding-bottom: calc(0.4rem + env(safe-area-inset-bottom, 0px));
+		border-top: 1px solid color-mix(in srgb, var(--reader-fg) 15%, transparent);
+	}
+
+	.bar[hidden] {
+		display: none;
+	}
+
+	.back {
+		color: var(--reader-link);
+		text-decoration: none;
+		font-size: 1.4rem;
+		line-height: 1;
+		padding: 0.2rem 0.5rem;
+	}
+
+	.title {
+		flex: 1;
+		margin: 0;
+		font-size: 1rem;
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.stage {
+		position: relative;
+		flex: 1 1 auto;
+		min-height: 0;
+	}
+
+	/* The page area scrolls (zoomed pages, tall pages); `margin: auto` on the spread centres it
+	   when it is smaller. Two fingers are ours (pinch), one finger scrolls. */
+	.pager {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		overflow: auto;
+		overscroll-behavior: contain;
+		touch-action: pan-x pan-y;
+		outline: none;
+		user-select: none;
+		-webkit-user-select: none;
+	}
+
+	.spread {
+		margin: auto;
+		flex: none;
+		display: flex;
+		align-items: flex-start;
+	}
+
+	.spread.double {
+		justify-content: center;
+	}
+
+	.spread.fade {
+		animation: fade-in 0.12s ease-out;
+	}
+
+	@keyframes fade-in {
+		from {
+			opacity: 0.4;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+
+	.spread img {
+		display: block;
+		flex: none;
+	}
+
+	.fit-width {
+		width: calc(100% * var(--zoom));
+	}
+
+	.fit-width img {
+		width: calc(100% / var(--across));
+		height: auto;
+	}
+
+	.fit-height {
+		width: calc(100% * var(--zoom));
+		height: calc(100% * var(--zoom));
+		justify-content: center;
+		align-items: stretch;
+	}
+
+	.fit-height img {
+		flex: 0 1 auto;
+		height: 100%;
+		width: auto;
+		max-width: calc(100% / var(--across));
+		object-fit: contain;
+	}
+
+	.fit-original {
+		width: max-content;
+	}
+
+	.fit-original img {
+		height: auto;
+		max-width: none;
+	}
+
+	.fail {
+		margin: 2rem;
+		text-align: center;
+	}
+
+	.overlay {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		padding: 1rem;
+		background: color-mix(in srgb, var(--reader-bg) 80%, transparent);
+		z-index: 1;
+	}
+
+	.end {
+		display: grid;
+		justify-items: center;
+		gap: 0.75rem;
+		padding: 2rem 1rem;
+		text-align: center;
+	}
+
+	.end p {
+		margin: 0;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		justify-content: center;
+	}
+
+	.center {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 0.75rem;
+		text-align: center;
+		padding: 1rem;
+		margin: 0;
+	}
+
+	.banner {
+		position: absolute;
+		left: 50%;
+		bottom: 1rem;
+		transform: translateX(-50%);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		justify-content: center;
+		max-width: calc(100% - 2rem);
+		padding: 0.5rem 0.9rem;
+		border-radius: 10px;
+		background: var(--surface);
+		color: var(--text);
+		border: 1px solid var(--border);
+		box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+		z-index: 3;
+	}
+
+	.panel {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: min(22rem, 100%);
+		overflow-y: auto;
+		padding: 0.75rem 1rem;
+		background: var(--surface);
+		color: var(--text);
+		border-left: 1px solid var(--border);
+		box-shadow: -4px 0 16px rgb(0 0 0 / 0.15);
+		z-index: 2;
+	}
+
+	.settings {
+		display: grid;
+		gap: 1rem;
+		align-content: start;
+	}
+
+	.group {
+		display: grid;
+		gap: 0.35rem;
+	}
+
+	.label {
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+
+	.small {
+		font-size: 0.85rem;
+		margin: 0;
+	}
+
+	.check {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+	}
+
+	.seg {
+		display: flex;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+
+	.seg button {
+		flex: 1;
+		padding: 0.45rem 0.5rem;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		cursor: pointer;
+	}
+
+	.seg button + button {
+		border-left: 1px solid var(--border);
+	}
+
+	.seg button[aria-pressed='true'] {
+		background: var(--accent);
+		color: var(--accent-text);
+	}
+
+	.seg button:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+
+	.bottom input[type='range'] {
+		flex: 1;
+		min-width: 0;
+		accent-color: var(--reader-link);
+	}
+
+	.step {
+		padding: 0.2rem 0.7rem;
+		font-size: 1.2rem;
+		line-height: 1.2;
+	}
+
+	.pct {
+		min-width: 4.5rem;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+		font-size: 0.85rem;
+	}
+
+	@media (max-width: 30rem) {
+		.pct {
+			min-width: 3.5rem;
+		}
+	}
+</style>
