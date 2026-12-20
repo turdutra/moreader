@@ -8,7 +8,7 @@ Runs as one Docker container on TrueNAS SCALE.
 
 ## Develop
 
-Needs Rust (stable, via rustup), Node.js 22 or later with npm, [`just`](https://github.com/casey/just)
+Needs Rust (stable, via rustup), Node.js 24 or later with npm 11, [`just`](https://github.com/casey/just)
 and Python 3. Node is only needed to build the web client; the server binary has no Node at runtime.
 
 ```sh
@@ -26,7 +26,8 @@ just fixtures     # download the public domain test library (about 10 MB)
 
 The server embeds `web/build` when it is compiled (`server/crates/webui`). Without a web build it
 still compiles and serves a page that says to run `just web-build`; run it, then rebuild the
-server (`just dev` does that).
+server (`just dev` does that). Release builds (Docker, CI) set `MOREADER_REQUIRE_WEB=1`, which makes
+a missing `web/build` a build error instead of embedding the placeholder.
 
 ## Run on TrueNAS
 

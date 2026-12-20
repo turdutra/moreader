@@ -7,10 +7,12 @@ description = "Serves the web client (web/build) that is embedded in the moreade
 
 [dependencies]
 axum = "0.8.9"
+percent-encoding = "2.3.2"
+serde_json = "1.0.157"
 # `debug-embed`: embed the files in debug builds too, so `cargo test` and `cargo run` behave
 # like the release binary. `interpolate-folder-path`: the folder comes from build.rs.
-serde_json = "1.0.157"
-rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-path", "mime-guess"] }
+# `include-exclude`: dotfiles and source maps are not embedded.
+rust-embed = { version = "8", features = ["debug-embed", "include-exclude", "interpolate-folder-path", "mime-guess"] }
 
 [lints]
 workspace = true
