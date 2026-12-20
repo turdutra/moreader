@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use crate::{Db, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+#[derive(Clone, PartialEq, Eq, FromRow)]
 pub struct Device {
     pub id: i64,
     pub user_id: i64,
@@ -12,6 +12,20 @@ pub struct Device {
     pub token_hash: String,
     pub created_at: i64,
     pub last_seen: i64,
+}
+
+// Not derived: the token hash must not end up in logs or panic messages.
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("name", &self.name)
+            .field("token_hash", &"<redacted>")
+            .field("created_at", &self.created_at)
+            .field("last_seen", &self.last_seen)
+            .finish()
+    }
 }
 
 /// Register a device. `token_hash` must be unique (otherwise [`crate::Error::Conflict`]).

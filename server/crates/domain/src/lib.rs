@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use unicode_normalization::UnicodeNormalization;
+
 /// Error for a string that does not name a variant of one of the enums below.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseEnumError {
@@ -108,6 +110,34 @@ string_enum! {
     }
 }
 
+string_enum! {
+    /// What a library folder mostly holds (`libraries.kind_hint`). Only a hint for the scanner;
+    /// what a file is comes from its content (ADR 0004).
+    LibraryKind {
+        Ebooks => "ebooks",
+        Audiobooks => "audiobooks",
+        Mixed => "mixed",
+    }
+}
+
+/// The key under which names of people and series are compared (`authors.name_key`,
+/// `series.name_key`): Unicode-lowercased, NFC-normalised, whitespace collapsed and trimmed.
+///
+/// So `"Ursula  K. Le Guin"`, `"URSULA K. LE GUIN"` and a decomposed `"Zoe\u{301}"` / precomposed
+/// `"Zoé"` pair each give one key. It does not fold accents (`"Zoe"` and `"Zoé"` stay different)
+/// and it does not reorder (`"Le Guin, Ursula"` stays different): that is author
+/// disambiguation, which comes later (phase 3).
+pub fn normalize_name(name: &str) -> String {
+    // Lowercasing can change the composition of a string, so normalise again afterwards.
+    let lowered: String = name.nfc().collect::<String>().to_lowercase();
+    lowered
+        .nfc()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +185,48 @@ mod tests {
             "EPUB".parse::<MediaKind>().is_err(),
             "stored form is lowercase only"
         );
+    }
+
+    #[test]
+    fn library_kinds_round_trip() {
+        for kind in [
+            LibraryKind::Ebooks,
+            LibraryKind::Audiobooks,
+            LibraryKind::Mixed,
+        ] {
+            assert_eq!(kind.as_str().parse(), Ok(kind));
+        }
+    }
+
+    #[test]
+    fn names_are_compared_ignoring_case_unicode_form_and_spacing() {
+        assert_eq!(normalize_name("Ursula K. Le Guin"), "ursula k. le guin");
+        assert_eq!(
+            normalize_name("  URSULA \t K.\u{a0}Le   Guin\n"),
+            "ursula k. le guin",
+            "any Unicode whitespace is collapsed to one space"
+        );
+        // Non-ASCII case: SQLite's NOCASE would not fold these.
+        assert_eq!(normalize_name("ÉLAN"), normalize_name("élan"));
+        assert_eq!(normalize_name("Ünal"), normalize_name("ünal"));
+        assert_eq!(normalize_name("Ωmega"), "ωmega");
+        // NFC: precomposed and decomposed forms of the same text agree.
+        assert_eq!(normalize_name("Zo\u{e9}"), normalize_name("Zoe\u{301}"));
+        assert_eq!(normalize_name("Zoe\u{301}"), "zo\u{e9}");
+    }
+
+    #[test]
+    fn names_that_differ_in_more_than_form_stay_different() {
+        assert_ne!(
+            normalize_name("Zoe"),
+            normalize_name("Zoé"),
+            "no accent folding"
+        );
+        assert_ne!(
+            normalize_name("Le Guin, Ursula"),
+            normalize_name("Ursula Le Guin")
+        );
+        assert_eq!(normalize_name(""), "");
+        assert_eq!(normalize_name("  \t "), "");
     }
 }

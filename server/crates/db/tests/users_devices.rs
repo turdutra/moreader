@@ -90,3 +90,37 @@ async fn token_hashes_are_unique_and_devices_need_an_existing_user() {
         .unwrap_err();
     assert!(matches!(err, Error::Sqlx(_)), "{err:?}");
 }
+
+#[tokio::test]
+async fn debug_output_never_contains_secrets() {
+    let db = Db::open_in_memory().await.unwrap();
+    let user = users::create(
+        &db,
+        "alice",
+        "$argon2id$secret-password-hash",
+        UserRole::Admin,
+    )
+    .await
+    .unwrap();
+    let device = devices::create(&db, user.id, "Pixel", "secret-token-hash")
+        .await
+        .unwrap();
+
+    for text in [
+        format!("{user:?}"),
+        format!("{user:#?}"),
+        format!("{:?}", Some(&user)),
+    ] {
+        assert!(!text.contains("secret-password-hash"), "{text}");
+        assert!(text.contains("<redacted>"), "{text}");
+        assert!(text.contains("alice"), "other fields stay visible: {text}");
+    }
+    for text in [format!("{device:?}"), format!("{device:#?}")] {
+        assert!(!text.contains("secret-token-hash"), "{text}");
+        assert!(text.contains("<redacted>"), "{text}");
+        assert!(text.contains("Pixel"), "other fields stay visible: {text}");
+    }
+    // The value itself is still there for the code that needs it.
+    assert_eq!(user.password_hash, "$argon2id$secret-password-hash");
+    assert_eq!(device.token_hash, "secret-token-hash");
+}

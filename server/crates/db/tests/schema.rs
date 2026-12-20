@@ -44,6 +44,7 @@ async fn migrations_apply_on_a_fresh_database() {
             "devices",
             "item_files",
             "items",
+            "libraries",
             "series",
             "users",
             "work_authors",
@@ -55,7 +56,7 @@ async fn migrations_apply_on_a_fresh_database() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 1);
+    assert_eq!(applied, 2);
 }
 
 #[tokio::test]
@@ -99,12 +100,21 @@ async fn check_constraints_reject_unknown_values() {
     .unwrap_err();
     assert!(is_check_violation(&err), "user role: {err}");
 
+    exec(
+        &db,
+        "INSERT INTO libraries (id, name, root) VALUES (1, 'L', '/l')",
+    )
+    .await
+    .unwrap();
     exec(&db, "INSERT INTO works (id, title) VALUES (1, 'W')")
         .await
         .unwrap();
-    exec(&db, "INSERT INTO authors (id, name) VALUES (1, 'A')")
-        .await
-        .unwrap();
+    exec(
+        &db,
+        "INSERT INTO authors (id, name, name_key) VALUES (1, 'A', 'a')",
+    )
+    .await
+    .unwrap();
     let err = exec(
         &db,
         "INSERT INTO work_authors (work_id, author_id, role) VALUES (1, 1, 'editor')",
@@ -115,7 +125,7 @@ async fn check_constraints_reject_unknown_values() {
 
     let err = exec(
         &db,
-        "INSERT INTO items (work_id, kind, root_path) VALUES (1, 'mobi', '/b')",
+        "INSERT INTO items (library_id, work_id, kind, root_path) VALUES (1, 1, 'mobi', 'b')",
     )
     .await
     .unwrap_err();
@@ -123,7 +133,7 @@ async fn check_constraints_reject_unknown_values() {
 
     exec(
         &db,
-        "INSERT INTO items (id, work_id, kind, root_path) VALUES (1, 1, 'epub', '/b')",
+        "INSERT INTO items (id, library_id, work_id, kind, root_path) VALUES (1, 1, 1, 'epub', 'b')",
     )
     .await
     .unwrap();
@@ -177,53 +187,70 @@ async fn unique_columns_are_unique() {
         "token_hash"
     );
 
-    exec(&db, "INSERT INTO authors (name) VALUES ('Ann')")
+    // Authors are not unique: two people can share a name.
+    for _ in 0..2 {
+        exec(
+            &db,
+            "INSERT INTO authors (name, name_key) VALUES ('Ann', 'ann')",
+        )
         .await
         .unwrap();
-    assert!(
-        exec(&db, "INSERT INTO authors (name) VALUES ('ANN')")
-            .await
-            .is_err(),
-        "authors"
-    );
-    exec(&db, "INSERT INTO series (name) VALUES ('Dune')")
-        .await
-        .unwrap();
-    assert!(
-        exec(&db, "INSERT INTO series (name) VALUES ('dune')")
-            .await
-            .is_err(),
-        "series"
-    );
+    }
+    assert_eq!(count(&db, "authors").await, 2);
 
+    exec(
+        &db,
+        "INSERT INTO libraries (id, name, root) VALUES (1, 'L', '/l')",
+    )
+    .await
+    .unwrap();
+    assert!(
+        exec(&db, "INSERT INTO libraries (name, root) VALUES ('M', '/l')")
+            .await
+            .is_err(),
+        "libraries.root"
+    );
     exec(&db, "INSERT INTO works (id, title) VALUES (1, 'W')")
         .await
         .unwrap();
     exec(
         &db,
-        "INSERT INTO items (id, work_id, kind, root_path) VALUES (1, 1, 'audio', '/a')",
+        "INSERT INTO items (id, library_id, work_id, kind, root_path) VALUES (1, 1, 1, 'audio', 'a')",
     )
     .await
     .unwrap();
     exec(
         &db,
-        "INSERT INTO item_files (item_id, path, fingerprint, size) VALUES (1, '/a/1.mp3', 'f', 1)",
+        "INSERT INTO item_files (item_id, library_id, path, fingerprint, size) VALUES (1, 1, 'a/1.mp3', 'f', 1)",
     )
     .await
     .unwrap();
     // The same fingerprint at another path is allowed (duplicates), the same path is not.
     exec(
         &db,
-        "INSERT INTO item_files (item_id, path, fingerprint, size) VALUES (1, '/a/2.mp3', 'f', 1)",
+        "INSERT INTO item_files (item_id, library_id, path, fingerprint, size) VALUES (1, 1, 'a/2.mp3', 'f', 1)",
     )
     .await
     .unwrap();
     assert!(
-        exec(&db, "INSERT INTO item_files (item_id, path, fingerprint, size) VALUES (1, '/a/1.mp3', 'g', 1)")
+        exec(&db, "INSERT INTO item_files (item_id, library_id, path, fingerprint, size) VALUES (1, 1, 'a/1.mp3', 'g', 1)")
             .await
             .is_err(),
-        "item_files.path"
+        "item_files path"
     );
+    // ...unless the file that has the path is missing.
+    exec(
+        &db,
+        "UPDATE item_files SET missing_since = 5 WHERE path = 'a/1.mp3'",
+    )
+    .await
+    .unwrap();
+    exec(
+        &db,
+        "INSERT INTO item_files (item_id, library_id, path, fingerprint, size) VALUES (1, 1, 'a/1.mp3', 'g', 1)",
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -246,21 +273,43 @@ async fn deleting_a_user_deletes_their_devices() {
 }
 
 #[tokio::test]
-async fn deleting_a_work_cascades_to_items_files_chapters_covers_and_credits() {
+async fn a_work_with_items_cannot_be_deleted_but_credits_and_cover_go_with_it() {
     let db = Db::open_in_memory().await.unwrap();
     for sql in [
+        "INSERT INTO libraries (id, name, root) VALUES (1, 'L', '/l')",
         "INSERT INTO works (id, title) VALUES (1, 'W')",
-        "INSERT INTO authors (id, name) VALUES (1, 'A')",
+        "INSERT INTO authors (id, name, name_key) VALUES (1, 'A', 'a')",
         "INSERT INTO work_authors (work_id, author_id, role) VALUES (1, 1, 'author')",
-        "INSERT INTO items (id, work_id, kind, root_path) VALUES (1, 1, 'audio', '/a')",
-        "INSERT INTO item_files (item_id, path, fingerprint, size) VALUES (1, '/a/1.mp3', 'f', 1)",
-        "INSERT INTO chapters (item_id, position, title, start_s) VALUES (1, 0, 'c', 0)",
         "INSERT INTO covers (work_id, path, source) VALUES (1, '/c.jpg', 'embedded')",
+        "INSERT INTO items (id, library_id, work_id, kind, root_path) VALUES (1, 1, 1, 'audio', 'a')",
+        "INSERT INTO item_files (item_id, library_id, path, fingerprint, size) VALUES (1, 1, 'a/1.mp3', 'f', 1)",
+        "INSERT INTO chapters (item_id, position, title, start_s) VALUES (1, 0, 'c', 0)",
     ] {
         exec(&db, sql).await.unwrap();
     }
+    let err = exec(&db, "DELETE FROM works WHERE id = 1")
+        .await
+        .unwrap_err();
+    // RESTRICT is reported as a trigger-class constraint error, not FOREIGN KEY (787).
+    assert!(err.to_string().contains("FOREIGN KEY"), "{err}");
+    for table in [
+        "works",
+        "items",
+        "item_files",
+        "chapters",
+        "covers",
+        "work_authors",
+    ] {
+        assert_eq!(count(&db, table).await, 1, "{table}: nothing was deleted");
+    }
+
+    // Without items the work goes, and takes its credits and cover with it.
+    exec(&db, "DELETE FROM items WHERE id = 1").await.unwrap();
+    for table in ["item_files", "chapters"] {
+        assert_eq!(count(&db, table).await, 0, "{table} follow their item");
+    }
     exec(&db, "DELETE FROM works WHERE id = 1").await.unwrap();
-    for table in ["work_authors", "items", "item_files", "chapters", "covers"] {
+    for table in ["works", "work_authors", "covers"] {
         assert_eq!(count(&db, table).await, 0, "{table}");
     }
     assert_eq!(
@@ -274,9 +323,9 @@ async fn deleting_a_work_cascades_to_items_files_chapters_covers_and_credits() {
 async fn deleting_a_series_keeps_its_works_and_authors_in_use_cannot_be_deleted() {
     let db = Db::open_in_memory().await.unwrap();
     for sql in [
-        "INSERT INTO series (id, name) VALUES (1, 'S')",
+        "INSERT INTO series (id, name, name_key) VALUES (1, 'S', 's')",
         "INSERT INTO works (id, title, series_id, series_index) VALUES (1, 'W', 1, 2.5)",
-        "INSERT INTO authors (id, name) VALUES (1, 'A')",
+        "INSERT INTO authors (id, name, name_key) VALUES (1, 'A', 'a')",
         "INSERT INTO work_authors (work_id, author_id, role) VALUES (1, 1, 'author')",
     ] {
         exec(&db, sql).await.unwrap();

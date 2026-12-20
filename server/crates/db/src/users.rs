@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use crate::{Db, Result, UserRole};
 
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+#[derive(Clone, PartialEq, Eq, FromRow)]
 pub struct User {
     pub id: i64,
     pub username: String,
@@ -12,6 +12,19 @@ pub struct User {
     #[sqlx(try_from = "String")]
     pub role: UserRole,
     pub created_at: i64,
+}
+
+// Not derived: the password hash must not end up in logs or panic messages.
+impl std::fmt::Debug for User {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("User")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("password_hash", &"<redacted>")
+            .field("role", &self.role)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 /// Create a user and return it. Usernames are unique ignoring case: a second `Alice` after
