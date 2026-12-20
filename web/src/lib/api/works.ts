@@ -1,0 +1,47 @@
+// Works (books), their items and files, and the URLs of covers and file contents.
+import { api, call, type Api } from './client';
+import type { components } from './schema';
+import { buildQuery } from '../url';
+
+export type WorkSummary = components['schemas']['WorkSummary'];
+export type WorkDetail = components['schemas']['WorkDetail'];
+export type WorkPage = components['schemas']['WorkPage'];
+export type ItemInfo = components['schemas']['ItemInfo'];
+export type ItemKind = components['schemas']['ItemKind'];
+export type FileInfo = components['schemas']['FileInfo'];
+export type ContributorInfo = components['schemas']['ContributorInfo'];
+
+export interface WorkQuery {
+	q?: string;
+	kind?: ItemKind;
+	limit?: number;
+	offset?: number;
+}
+
+export function listWorks(query: WorkQuery = {}, client: Api = api): Promise<WorkPage> {
+	const params = {
+		limit: query.limit,
+		offset: query.offset,
+		q: query.q || undefined,
+		kind: query.kind
+	};
+	return call(client.GET('/api/v1/works', { params: { query: params } }));
+}
+
+export function getWork(id: number, client: Api = api): Promise<WorkDetail> {
+	return call(client.GET('/api/v1/works/{id}', { params: { path: { id } } }));
+}
+
+export function listItemFiles(itemId: number, client: Api = api): Promise<FileInfo[]> {
+	return call(client.GET('/api/v1/items/{id}/files', { params: { path: { id: itemId } } }));
+}
+
+/** `<img src>` of a cover. */
+export function coverUrl(workId: number, size: 'thumb' | 'full' = 'thumb'): string {
+	return `/api/v1/works/${workId}/cover${buildQuery({ size })}`;
+}
+
+/** URL of the bytes of a file; `download` asks for `Content-Disposition: attachment`. */
+export function fileContentUrl(fileId: number, download = false): string {
+	return `/api/v1/files/${fileId}/content${download ? buildQuery({ download: 1 }) : ''}`;
+}
