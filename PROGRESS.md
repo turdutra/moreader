@@ -66,7 +66,15 @@
 ## Next
 - In progress: cross-phase integration (merge moves reviews/reads, KOReader <-> web progress,
   Playwright test over reader/player/stats/inbox/OPDS pages); Opus reviews of phases 2+4 and 3+5.
-- Then: Android app (phases 6-7). Needs a JDK and the Android SDK in the dev container.
+- In progress: ADR 0012 formats on par with Kavita (comics/manga archives CBZ/CBR/CB7/CBT and image
+  folders, MOBI/AZW3, FB2, series/volume/chapter grouping, comic reader with RTL/double/webtoon,
+  OPDS-PSE); server agent (migration 0007) and web agent (against the ADR contract) in parallel.
+- In progress: review fixes (matcher lock race, SSRF guard for cover downloads, reader sanitizer,
+  CSP regression test, sync since-margin, stats timezone).
+- Then: Android app (phases 6-7). Toolchain ready: `. ~/projects/.toolchains/android/env.sh`
+  (JDK 21 conda-forge, SDK platform 36, build-tools 36.1.0, GRADLE_USER_HOME on the dataset).
+- CI e2e is red until the integration merge: the smoke test still expects the old per-page audio
+  player (phase 2 replaced it with the mini player).
 - Deploy test on TrueNAS deferred to the end (Arthur's choice): needs real dataset paths in
   `compose.yaml` and ghcr.io access (registry login or public package).
 - Not browser-tested by a human yet: reader, PDF, audio player on a phone lock screen.
