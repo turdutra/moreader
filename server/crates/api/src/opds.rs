@@ -208,7 +208,7 @@ impl<'a> Feed<'a> {
                 "<opensearch:totalResults>{total}</opensearch:totalResults>\n\
                  <opensearch:itemsPerPage>{PAGE_SIZE}</opensearch:itemsPerPage>\n\
                  <opensearch:startIndex>{}</opensearch:startIndex>\n",
-                (page - 1) * PAGE_SIZE + 1
+                (page - 1).saturating_mul(PAGE_SIZE).saturating_add(1)
             ));
             x.push_str(&link("first", self.kind, &self.url(&self.page_path(1))));
             if page > 1 {
@@ -343,9 +343,25 @@ pub(crate) struct PageQuery {
 }
 
 impl PageQuery {
-    fn page(&self) -> i64 {
-        self.page.unwrap_or(1).max(1)
+    fn page(&self) -> Result<i64, ApiError> {
+        checked_page(self.page)
     }
+}
+
+/// The highest `?page=` accepted: 50 million entries at 50 per page, far past any library.
+const MAX_PAGE: i64 = 1_000_000;
+
+/// `?page=` as a number from 1 to [`MAX_PAGE`] (missing or below 1 is page 1); anything bigger is
+/// a 400 instead of arithmetic on a huge number.
+fn checked_page(page: Option<i64>) -> Result<i64, ApiError> {
+    let page = page.unwrap_or(1).max(1);
+    if page > MAX_PAGE {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("page can be at most {MAX_PAGE}."),
+        ));
+    }
+    Ok(page)
 }
 
 /// A feed of works: fills entries and paging from a catalogue page.
@@ -410,7 +426,7 @@ pub(crate) async fn new(
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
-    let page = q.page();
+    let page = q.page()?;
     let result = catalog::recent(&state.db, PAGE_SIZE, offset(page)).await?;
     let feed = Feed::new(&base, "new", "Recently added", "/opds/new", ACQ);
     works_feed(&state, feed, page, result).await
@@ -423,7 +439,7 @@ pub(crate) async fn all(
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
-    let page = q.page();
+    let page = q.page()?;
     let result = catalog::all(&state.db, PAGE_SIZE, offset(page)).await?;
     let feed = Feed::new(&base, "all", "All books", "/opds/all", ACQ);
     works_feed(&state, feed, page, result).await
@@ -436,7 +452,7 @@ pub(crate) async fn authors(
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
-    let page = q.page();
+    let page = q.page()?;
     let result = catalog::authors(&state.db, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(&base, "authors", "Authors", "/opds/authors", NAV);
     for a in &result.rows {
@@ -464,7 +480,7 @@ pub(crate) async fn author(
     let name = catalog::author_name(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such author."))?;
-    let page = q.page();
+    let page = q.page()?;
     let result = catalog::by_author(&state.db, id, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(
         &base,
@@ -484,7 +500,7 @@ pub(crate) async fn series_list(
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let base = base_url(&headers);
-    let page = q.page();
+    let page = q.page()?;
     let result = catalog::series(&state.db, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(&base, "series", "Series", "/opds/series", NAV);
     for s in &result.rows {
@@ -512,7 +528,7 @@ pub(crate) async fn series(
     let name = db::works::series_name(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such series."))?;
-    let page = q.page();
+    let page = q.page()?;
     let result = catalog::by_series(&state.db, id, PAGE_SIZE, offset(page)).await?;
     let mut feed = Feed::new(
         &base,
@@ -545,7 +561,7 @@ pub(crate) async fn search(
             format!("q can have at most {MAX_QUERY_CHARS} characters."),
         ));
     }
-    let page = query.page.unwrap_or(1).max(1);
+    let page = checked_page(query.page)?;
     let result = if q.trim().is_empty() {
         db::works::WorkPage {
             total: 0,

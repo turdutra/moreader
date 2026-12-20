@@ -3,15 +3,48 @@
 // before a chapter is shown. The parts that need a DOM take it as an argument, so the rules
 // themselves are tested without one.
 
-/** Elements that run code or embed other documents. */
+/**
+ * Elements that run code, embed other documents or submit data: always removed, whatever their
+ * attributes. Lower case; names are compared in lower case (`foreignObject` in SVG, `svg:script`
+ * with a prefix, `SCRIPT` in HTML are all caught).
+ */
 export const FORBIDDEN_ELEMENTS = [
 	'script',
 	'iframe',
+	'frame',
+	'frameset',
 	'embed',
 	'object',
 	'applet',
-	'base'
+	'base',
+	'foreignobject',
+	'form'
 ] as const;
+
+/** `<link rel>` values that make the browser fetch or run another document. */
+const FORBIDDEN_LINK_RELS = [
+	'import',
+	'preload',
+	'prefetch',
+	'prerender',
+	'modulepreload',
+	'dns-prefetch',
+	'preconnect'
+];
+
+/** The few parts of a DOM element the rules need, so they can be tested without a DOM. */
+export interface ElementLike {
+	localName: string;
+	attributes: ArrayLike<{ name: string; value: string }>;
+	getAttribute(name: string): string | null;
+	removeAttribute(name: string): void;
+	remove(): void;
+}
+
+/** A parsed document, or anything that lists its elements. */
+export interface ElementTree {
+	querySelectorAll(selectors: string): ArrayLike<ElementLike>;
+}
 
 /** Markup types of a chapter (the only resources that need cleaning). */
 export function isMarkupType(type: string | undefined): boolean {
@@ -40,29 +73,100 @@ export function isScriptUrl(value: string | null | undefined): boolean {
 /** The attributes that hold a URL. */
 const URL_ATTRIBUTES = ['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster'];
 
-/** Remove everything from a parsed chapter that could run code or load another document. */
-export function stripActiveContent(doc: Document): void {
-	for (const tag of FORBIDDEN_ELEMENTS) {
-		for (const el of Array.from(doc.getElementsByTagName(tag))) el.remove();
+/** Attributes that are never kept: they submit data elsewhere or hold a whole document. */
+const FORBIDDEN_ATTRIBUTES = ['formaction', 'srcdoc'];
+
+function attr(el: ElementLike, name: string): string {
+	return (el.getAttribute(name) ?? '').trim();
+}
+
+/** The target URL of an SVG element: `href` or the older `xlink:href`. */
+function hrefOf(el: ElementLike): string | null {
+	return el.getAttribute('href') ?? el.getAttribute('xlink:href');
+}
+
+/**
+ * Must this element go, with everything inside it? The always-forbidden elements, and the ones
+ * that are harmless or dangerous depending on an attribute:
+ * - `<meta http-equiv="refresh">` navigates away;
+ * - `<link rel="import|preload|prefetch|...">` loads another document;
+ * - SVG `<use>` pointing anywhere but at an id in the same document (`#a`): an external file or
+ *   a `data:` document is a way to pull in other markup;
+ * - SVG `<animate>`/`<set>` that change an `href` (to `javascript:`) or an `on*` event handler
+ *   after the sanitizer has looked at the markup.
+ */
+export function isForbiddenElement(el: ElementLike): boolean {
+	const name = el.localName.toLowerCase();
+	if ((FORBIDDEN_ELEMENTS as readonly string[]).includes(name)) return true;
+	switch (name) {
+		case 'meta':
+			return attr(el, 'http-equiv').toLowerCase() === 'refresh';
+		case 'link':
+			return attr(el, 'rel')
+				.toLowerCase()
+				.split(/\s+/)
+				.some((rel) => FORBIDDEN_LINK_RELS.includes(rel));
+		case 'use': {
+			const href = hrefOf(el);
+			return href !== null && !href.trim().startsWith('#');
+		}
+		case 'animate':
+		case 'set':
+		case 'animatetransform':
+		case 'animatemotion': {
+			const target = attr(el, 'attributeName').toLowerCase();
+			const bare = target.slice(target.lastIndexOf(':') + 1);
+			return bare === 'href' || bare.startsWith('on');
+		}
+		default:
+			return false;
 	}
-	for (const el of Array.from(doc.querySelectorAll('meta[http-equiv]'))) {
-		if (el.getAttribute('http-equiv')?.toLowerCase() === 'refresh') el.remove();
-	}
-	for (const el of Array.from(doc.querySelectorAll('*'))) {
-		for (const attr of Array.from(el.attributes)) {
-			if (isEventHandlerAttribute(attr.name)) el.removeAttribute(attr.name);
-			else if (URL_ATTRIBUTES.includes(attr.name.toLowerCase()) && isScriptUrl(attr.value)) {
-				el.removeAttribute(attr.name);
-			}
+}
+
+/** Drop the attributes of `el` that run script or submit data. */
+export function stripActiveAttributes(el: ElementLike): void {
+	for (const attribute of Array.from(el.attributes)) {
+		const name = attribute.name.toLowerCase();
+		if (isEventHandlerAttribute(name) || FORBIDDEN_ATTRIBUTES.includes(name)) {
+			el.removeAttribute(attribute.name);
+		} else if (URL_ATTRIBUTES.includes(name) && isScriptUrl(attribute.value)) {
+			el.removeAttribute(attribute.name);
 		}
 	}
 }
 
-/** Parse, clean and serialise a chapter. Returns the input unchanged if it cannot be parsed. */
+/** Remove everything from a parsed chapter that could run code or load another document. */
+export function stripActiveContent(doc: ElementTree): void {
+	// A static list: removing an element also detaches its children, which is harmless.
+	for (const el of Array.from(doc.querySelectorAll('*'))) {
+		if (isForbiddenElement(el)) el.remove();
+		else stripActiveAttributes(el);
+	}
+}
+
+/** What a chapter that cannot be cleaned is replaced with, in its own markup type. */
+export function placeholderFor(type: string): string {
+	const note = 'This section could not be displayed safely.';
+	if (type === 'image/svg+xml') {
+		return '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+	}
+	if (type === 'text/html') return `<!DOCTYPE html><html><body><p>${note}</p></body></html>`;
+	return `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Unsafe section</title></head><body><p>${note}</p></body></html>`;
+}
+
+/**
+ * Parse, clean and serialise a chapter. Fails closed: markup that does not parse (or cannot be
+ * parsed here, no DOM) is replaced by [`placeholderFor`], never passed on as it is, because the
+ * browser that shows it may be more forgiving than this parser.
+ */
 export function sanitizeMarkup(source: string, type: string): string {
-	if (typeof DOMParser === 'undefined') return source;
-	const doc = new DOMParser().parseFromString(source, type as DOMParserSupportedType);
-	if (doc.querySelector('parsererror')) return source;
-	stripActiveContent(doc);
-	return new XMLSerializer().serializeToString(doc);
+	if (typeof DOMParser === 'undefined') return placeholderFor(type);
+	try {
+		const doc = new DOMParser().parseFromString(source, type as DOMParserSupportedType);
+		if (doc.querySelector('parsererror')) return placeholderFor(type);
+		stripActiveContent(doc);
+		return new XMLSerializer().serializeToString(doc);
+	} catch {
+		return placeholderFor(type);
+	}
 }

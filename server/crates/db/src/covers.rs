@@ -134,6 +134,77 @@ pub async fn store_cover(
         return Err(crate::Error::Sqlx(sqlx::Error::RowNotFound).into());
     }
 
+    let relative = write_cover_files(config_dir, work_id, ext, bytes).await?;
+    let cover = set(
+        db,
+        &Cover {
+            work_id,
+            path: relative,
+            source: source.to_owned(),
+            width: dimensions.map(|d| i64::from(d.0)),
+            height: dimensions.map(|d| i64::from(d.1)),
+        },
+    )
+    .await?;
+    Ok(cover)
+}
+
+/// [`store_cover`] for a cover that came from a metadata provider: stores it only if the work
+/// exists and its `cover` field is not locked, deciding under the database write lock (so a
+/// person who uploads and locks a cover while the download was running is not overwritten).
+/// Returns `None`, and writes nothing, when the work is gone or the cover is locked.
+pub async fn store_cover_unless_locked(
+    db: &Db,
+    config_dir: &Path,
+    work_id: i64,
+    bytes: &[u8],
+    mime: &str,
+    source: &str,
+) -> std::result::Result<Option<Cover>, StoreError> {
+    let ext = extension_for_mime(mime).ok_or_else(|| StoreError::UnsupportedMime(mime.into()))?;
+    let mut tx = db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(crate::Error::from)?;
+    let locked: Option<String> = sqlx::query_scalar("SELECT locked_fields FROM works WHERE id = ?")
+        .bind(work_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
+    let Some(locked) = locked else {
+        return Ok(None);
+    };
+    if crate::edit::parse_locked(&locked)
+        .iter()
+        .any(|f| f == "cover")
+    {
+        return Ok(None);
+    }
+    let relative = write_cover_files(config_dir, work_id, ext, bytes).await?;
+    let cover = set_conn(
+        &mut tx,
+        &Cover {
+            work_id,
+            path: relative,
+            source: source.to_owned(),
+            width: None,
+            height: None,
+        },
+    )
+    .await?;
+    tx.commit().await.map_err(crate::Error::from)?;
+    Ok(Some(cover))
+}
+
+/// Write the image file of a cover (atomically), remove the stale ones (other formats, the
+/// thumbnail) and return the path relative to the config folder.
+async fn write_cover_files(
+    config_dir: &Path,
+    work_id: i64,
+    ext: &'static str,
+    bytes: &[u8],
+) -> std::io::Result<String> {
     let relative = format!("{COVERS_DIR}/{work_id}.{ext}");
     let dest = config_dir.join(&relative);
     let config_dir = config_dir.to_owned();
@@ -154,24 +225,17 @@ pub async fn store_cover(
     })
     .await
     .map_err(|e| std::io::Error::other(e.to_string()))??;
-
-    let cover = set(
-        db,
-        &Cover {
-            work_id,
-            path: relative,
-            source: source.to_owned(),
-            width: dimensions.map(|d| i64::from(d.0)),
-            height: dimensions.map(|d| i64::from(d.1)),
-        },
-    )
-    .await?;
-    Ok(cover)
+    Ok(relative)
 }
 
 /// Insert or replace the `covers` row of a work (no file is touched). [`store_cover`] is what
 /// callers normally want.
 pub async fn set(db: &Db, cover: &Cover) -> Result<Cover> {
+    let mut conn = db.pool().acquire().await?;
+    set_conn(&mut conn, cover).await
+}
+
+async fn set_conn(conn: &mut sqlx::SqliteConnection, cover: &Cover) -> Result<Cover> {
     let cover = sqlx::query_as(
         "INSERT INTO covers (work_id, path, source, width, height) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (work_id) DO UPDATE
@@ -184,7 +248,7 @@ pub async fn set(db: &Db, cover: &Cover) -> Result<Cover> {
     .bind(&cover.source)
     .bind(cover.width)
     .bind(cover.height)
-    .fetch_one(db.pool())
+    .fetch_one(conn)
     .await?;
     Ok(cover)
 }

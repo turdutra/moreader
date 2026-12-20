@@ -165,3 +165,19 @@ pub(crate) fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
+
+/// How far behind the clock the `server_time` of a sync answer is, in seconds.
+///
+/// A write takes its `changed_at` from the clock *before* it may wait for SQLite's write lock
+/// (up to the 5 s busy timeout), so it can commit after a sync answered with a `server_time`
+/// that is already later than its `changed_at`; a device that then syncs from that `server_time`
+/// would never see the row. Answering with `now - SYNC_MARGIN_SECS` makes sure every write that
+/// is still waiting, or has just committed, has `changed_at >= server_time`. Clients that sync
+/// from it get some rows twice, which is harmless (they merge by `updated_at`).
+pub const SYNC_MARGIN_SECS: i64 = 5;
+
+/// The `server_time` to hand out in a sync answer: [`SYNC_MARGIN_SECS`] behind the clock, never
+/// below 0.
+pub(crate) fn sync_time() -> i64 {
+    (unix_now() - SYNC_MARGIN_SECS).max(0)
+}

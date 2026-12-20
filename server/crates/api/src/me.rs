@@ -11,7 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::error::{ApiError, ApiQuery, ErrorBody};
 use crate::reviews::{ReadInfo, ReadStatus, ReviewInfo};
 use crate::session::AuthUser;
-use crate::state::{AppState, unix_now};
+use crate::state::{AppState, sync_time, unix_now};
 use crate::works::ContributorInfo;
 
 const DEFAULT_LIMIT: i64 = 200;
@@ -216,8 +216,12 @@ pub struct StatsInfo {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct StatsQuery {
-    /// The year for the monthly numbers (default: the current year, UTC).
+    /// The year for the monthly numbers (default: the current year in your time zone).
     year: Option<i32>,
+    /// Your time zone, in minutes east of UTC (UTC+2 is `120`, UTC-3 is `-180`; the browser's
+    /// `-new Date().getTimezoneOffset()`), from -840 to 840. Hours listened in a year are counted
+    /// from your local midnights instead of UTC ones. Default 0 (UTC).
+    tz_offset_minutes: Option<i32>,
 }
 
 fn counts(c: FormatCounts) -> (i64, i64, i64) {
@@ -231,7 +235,7 @@ fn counts(c: FormatCounts) -> (i64, i64, i64) {
     params(StatsQuery),
     responses(
         (status = 200, body = StatsInfo),
-        (status = 400, description = "Bad year (`invalid_request`)", body = ErrorBody),
+        (status = 400, description = "Bad year or `tz_offset_minutes` (`invalid_request`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
     )
 )]
@@ -240,11 +244,20 @@ pub(crate) async fn my_stats(
     user: AuthUser,
     ApiQuery(query): ApiQuery<StatsQuery>,
 ) -> Result<Json<StatsInfo>, ApiError> {
+    let tz_offset_minutes = query.tz_offset_minutes.unwrap_or(0);
+    if !stats::TZ_OFFSET_RANGE_MINUTES.contains(&tz_offset_minutes) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "tz_offset_minutes must be between -840 and 840.",
+        ));
+    }
     let year = match query.year {
         Some(year) => check_year(year)?,
-        None => dates::year_of_unix(unix_now()).clamp(1000, 9999),
+        None => {
+            dates::year_of_unix(unix_now() + i64::from(tz_offset_minutes) * 60).clamp(1000, 9999)
+        }
     };
-    let s = stats::compute(&state.db, user.id, year).await?;
+    let s = stats::compute_with_offset(&state.db, user.id, year, tz_offset_minutes).await?;
     Ok(Json(StatsInfo {
         year: s.year,
         available_years: s.available_years,
@@ -299,7 +312,8 @@ pub struct ReadChange {
 /// Your reviews and reads that changed, for syncing a device.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ChangesInfo {
-    /// The server's clock, unix seconds. Use it as `since` of the next call (see the endpoint).
+    /// The server's clock 5 seconds back, unix seconds (the margin covers writes that were still
+    /// waiting for the database). Use it as `since` of the next call (see the endpoint).
     pub server_time: i64,
     pub reviews: Vec<ReviewChange>,
     pub reads: Vec<ReadChange>,
@@ -315,9 +329,10 @@ pub struct ChangesQuery {
 /// Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as
 /// tombstones, oldest change first.
 ///
-/// To sync, remember `server_time` of an answer and send it, minus a few seconds, as `since` the
-/// next time: `since` is inclusive and a row that comes again is harmless (apply it by `work_id`
-/// for reviews and by `id` for reads; the newest `updated_at` wins).
+/// To sync, remember `server_time` of an answer and send it as `since` the next time. It is
+/// already 5 seconds behind the server's clock, so a write that was still in flight is not
+/// missed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for
+/// reviews and by `id` for reads; the newest `updated_at` wins).
 #[utoipa::path(
     get, path = "/api/v1/me/changes", operation_id = "get_my_changes", tag = "reviews",
     security(("bearer" = []), ("cookie" = [])),
@@ -340,7 +355,7 @@ pub(crate) async fn changes(
             "since must be 0 or more.",
         ));
     }
-    let server_time = unix_now();
+    let server_time = sync_time();
     let review_rows = reviews::changed_since(&state.db, user.id, since).await?;
     let read_rows = reads::changed_since(&state.db, user.id, since).await?;
     Ok(Json(ChangesInfo {

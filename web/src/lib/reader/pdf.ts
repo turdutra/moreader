@@ -55,6 +55,9 @@ export function createPdfEngine(): PdfEngine {
 	return {
 		async open(url) {
 			try {
+				// A PDF is untrusted input. pdfjs-dist 6 has no `isEvalSupported` option (it no longer
+				// generates code at run time) and we never create its scripting sandbox
+				// (`enableScripting` belongs to its viewer); pdfSafety.test.ts fails if that changes.
 				loading = pdfjs.getDocument({
 					url,
 					withCredentials: true,

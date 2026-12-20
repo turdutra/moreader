@@ -1,4 +1,5 @@
 // Ratings, reviews, reads, history, statistics and the changes feed of the signed-in user.
+import { tzOffsetMinutes } from '../dates';
 import { api, call, type Api } from './client';
 import type { components } from './schema';
 
@@ -75,6 +76,11 @@ export function listHistory(query: HistoryQuery = {}, client: Api = api): Promis
 	return call(client.GET('/api/v1/me/reads', { params: { query } }));
 }
 
+/**
+ * Reading stats. The browser's time zone goes along so that the server counts hours listened from
+ * local midnights: the offset in effect on 1 January of `year` (now, when no year is asked).
+ */
 export function getStats(year?: number, client: Api = api): Promise<StatsInfo> {
-	return call(client.GET('/api/v1/me/stats', { params: { query: { year } } }));
+	const tz_offset_minutes = tzOffsetMinutes(year === undefined ? new Date() : new Date(year, 0, 1));
+	return call(client.GET('/api/v1/me/stats', { params: { query: { year, tz_offset_minutes } } }));
 }

@@ -72,6 +72,30 @@ layers fail), and a test pins that `script-src` never contains `blob:`.
 Not decided here: a stricter policy for the book frame alone (the iframe shares the page's origin,
 so it cannot have its own CSP header; a `<meta>` CSP injected into each chapter is possible later).
 
+## Amendment 2026-12-20 (security review): the iframe sandbox is not a boundary, the CSP is
+The chapter iframes of the reader (`<iframe sandbox="allow-same-origin allow-scripts">` on a
+same-origin `blob:` URL, above) are **not** a security boundary. A document with both
+`allow-same-origin` and `allow-scripts` can reach its parent (`window.parent`, shared origin and
+cookies) and remove its own sandbox; the flags are there only because foliate-js needs them to
+read the chapter and for a WebKit bug. What really stops a script in a book is this CSP, which the
+`blob:` chapter inherits. Consequences, now enforced by tests:
+
+- `script-src` is exactly `'self'` plus `sha256-` hashes of our own inline bootstrap script. It
+  must never get `'unsafe-inline'`, `'unsafe-eval'`, `'unsafe-hashes'`, `blob:`, `data:`, a host,
+  `https:` or `*`, and `script-src-elem`, `script-src-attr` and `worker-src` follow the same rule
+  (`default-src` too, since they fall back to it). Needing one of them for a feature means the
+  feature is wrong, or this ADR gets a new decision first; it is not a quick fix.
+- Tests: `server/crates/webui/tests/csp_guard.rs` checks `DEFAULT_CSP` and the `<meta>` CSP of the
+  real built `index.html`; `web/src/lib/csp.test.ts` checks `kit.csp` in `web/vite.config.ts`.
+- The code-level cleaning (`sanitize.ts`) is a second layer only, and fails closed: a chapter that
+  does not parse is replaced by a placeholder page. It also removes SVG `<foreignObject>`, `<use>`
+  with an external or `data:` target, `<animate>`/`<set>` that change an `href` or an `on*`
+  attribute, `<form>`, `formaction`, `<link rel=import|preload|prefetch>`, `<meta http-equiv=refresh>`
+  and `<base>`.
+- Files of the library are never served as pages or scripts: `content_type_for` is an allow-list
+  (EPUB, PDF, audio), and every other type (HTML, XHTML, SVG, JS, XML...) is
+  `application/octet-stream` with `Content-Disposition: attachment` and `nosniff`.
+
 ## Rejected
 - `script-src 'self' 'unsafe-inline'`: makes the CSP useless against injected scripts.
 - Nonces: need a dynamic page; the app is static and the nonce would be reused on every load.

@@ -113,9 +113,40 @@ Keys and tokens come from environment variables only (`metadata::providers_from_
 - Covers are downloaded by the server only (HTTP(S), 5 s connect / 30 s total timeout, 8 MB cap,
   checked to be a JPEG, PNG, WebP or GIF and not a tiny placeholder). The Inbox shows candidate
   covers through `GET /api/v1/candidates/cover`, so the browser never contacts a provider.
+- **A cover URL comes from a provider's answer, so it is untrusted** (SSRF guard,
+  `matcher::ssrf`): the download refuses every address that is not a normal public one (loopback,
+  private 10/8, 172.16/12, 192.168/16, link-local 169.254/16 and fe80::/10, CGNAT 100.64/10,
+  unique-local fc00::/7, unspecified, multicast, broadcast, reserved and documentation ranges, and
+  the IPv4-mapped, NAT64 and 6to4 forms of those). IP literals in the URL are checked first;
+  names are resolved by the client's own resolver (`GuardedResolver`), which drops forbidden
+  addresses, and the client connects only to what the resolver returned, so DNS rebinding between
+  a check and the connection is not possible. Every redirect hop goes through the same checks, at
+  most 3 hops. System proxy settings are ignored for covers (a proxy would resolve the name
+  itself). Tests use `CoverGuard::Disabled`/`NamesUnchecked` to reach a mock server on 127.0.0.1;
+  the server always uses `CoverGuard::Strict`. A cover on a private address (a LAN mirror of a
+  provider, say) is therefore not supported.
+  - Not done on purpose: an allow-list of cover hosts. Covers come from several CDNs
+    (`covers.openlibrary.org` redirecting to `*.archive.org`, `books.google.com`,
+    `*.googleusercontent.com`, `assets.hardcover.app`, `m.media-amazon.com`) and Open Library
+    moves them between hosts; an allow-list would break covers without adding protection beyond
+    the address check. Revisit if a provider is ever self-hosted by a third party.
+  - Open Library record keys (`/authors/OL..A`, `/works/OL..W`) from a response are appended to
+    the API base URL; the provider accepts only that shape (`is_record_key`), so a key such as
+    `@host` or `.host` cannot redirect the request to another server.
+  - The stored cover and the fields are written only after the lock list is read again under the
+    database write lock (see "Locks while matching" below).
 - There is no "get by provider id" in the trait. When a candidate is applied, the server asks its
   provider for a fresh copy only when it can: by ASIN (Audnexus) or by the ISBN the candidate
   carries, accepting only a record with the same id; otherwise it uses the candidate it has.
+
+## Locks while matching
+A match reads the work first, then talks to the providers (seconds), then writes. A person may
+edit and lock fields, or merge the work into another, in between. So the write
+(`db::edit::apply_unlocked`) re-reads `locked_fields` inside its `BEGIN IMMEDIATE` transaction and
+drops the fields locked at that moment; a work that no longer exists gives `PatchOutcome::WorkGone`
+and the matcher writes nothing for it (no cover, no `metadata_sources`, no match state; the outcome
+is `MatchOutcome::WorkGone`). A downloaded cover is stored with `db::covers::store_cover_unless_locked`,
+which checks the `cover` lock under the same write lock, after the download.
 
 ## Not done here
 iTunes Search (audiobook covers, in PLAN.md) is not implemented in this step.

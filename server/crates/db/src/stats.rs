@@ -124,8 +124,26 @@ fn finished_cte() -> String {
     )
 }
 
-/// All statistics of `user_id` for `year` (and all time).
+/// The offsets [`compute_with_offset`] accepts, in minutes east of UTC (UTC-14:00 to UTC+14:00).
+pub const TZ_OFFSET_RANGE_MINUTES: std::ops::RangeInclusive<i32> = -840..=840;
+
+/// All statistics of `user_id` for `year` (and all time), with the year taken as a UTC year.
+/// See [`compute_with_offset`].
 pub async fn compute(db: &Db, user_id: i64, year: i32) -> Result<Stats> {
+    compute_with_offset(db, user_id, year, 0).await
+}
+
+/// Like [`compute`] for a reader whose clock is `tz_offset_minutes` east of UTC (UTC+2 is 120,
+/// UTC-3 is -180). `finished_on` is a calendar date the client chose, so it needs no shifting;
+/// listening sessions are stored as unix seconds, so the year's bounds for the hours listened
+/// are the reader's local midnights, not UTC ones. The one offset is applied to both bounds: in
+/// a zone with daylight saving time the end of the year can be an hour off.
+pub async fn compute_with_offset(
+    db: &Db,
+    user_id: i64,
+    year: i32,
+    tz_offset_minutes: i32,
+) -> Result<Stats> {
     // One read transaction: every number comes from the same snapshot.
     let mut tx = db.pool().begin().await?;
     let (from, to) = dates::year_bounds(year);
@@ -178,8 +196,15 @@ pub async fn compute(db: &Db, user_id: i64, year: i32) -> Result<Stats> {
 
     // After the commit: the in-memory test database has one connection, which the transaction
     // held until now.
-    selected.hours_listened =
-        listening_seconds(db, user_id, unix_of_date(&from), unix_of_date(&to)).await? / 3600.0;
+    let shift = i64::from(tz_offset_minutes) * 60;
+    selected.hours_listened = listening_seconds(
+        db,
+        user_id,
+        unix_of_date(&from) - shift,
+        unix_of_date(&to) - shift,
+    )
+    .await?
+        / 3600.0;
     all_time.hours_listened = listening_seconds(db, user_id, i64::MIN, i64::MAX).await? / 3600.0;
 
     Ok(Stats {

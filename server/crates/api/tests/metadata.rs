@@ -90,11 +90,12 @@ fn multipart(name: &str, filename: &str, body: &[u8]) -> (String, Vec<u8>) {
 async fn rig(provider: Arc<Fake>) -> Library {
     let db = db::Db::open_in_memory().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let matcher = Matcher::new(
+    let matcher = Matcher::with_cover_guard(
         db.clone(),
         dir.path(),
         vec![provider],
         MatcherConfig::default(),
+        matcher::CoverGuard::Disabled, // covers come from a mock server on 127.0.0.1
     )
     .unwrap();
     let state = AppState::with_config(db, test_config())

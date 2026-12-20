@@ -83,6 +83,54 @@ impl WorkPatch {
     pub fn is_empty(&self) -> bool {
         self.fields().is_empty()
     }
+
+    /// This patch without the fields named in `locked`.
+    pub fn without(&self, locked: &[String]) -> WorkPatch {
+        let free = |name: &str| !locked.iter().any(|l| l == name);
+        let mut out = self.clone();
+        if !free("title") {
+            out.title = None;
+        }
+        if !free("subtitle") {
+            out.subtitle = None;
+        }
+        if !free("description") {
+            out.description = None;
+        }
+        if !free("series") {
+            out.series = None;
+        }
+        if !free("language") {
+            out.language = None;
+        }
+        if !free("isbn") {
+            out.isbn = None;
+        }
+        if !free("asin") {
+            out.asin = None;
+        }
+        if !free("published_year") {
+            out.published_year = None;
+        }
+        if !free("authors") {
+            out.authors = None;
+        }
+        if !free("narrators") {
+            out.narrators = None;
+        }
+        out
+    }
+}
+
+/// What [`apply_unlocked`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatchOutcome {
+    /// The work exists; these are the fields that were written: those of the patch that were not
+    /// locked at that moment (possibly none, then nothing was written).
+    Written(Vec<&'static str>),
+    /// The work does not exist (any more: it may have been merged into another one). Nothing was
+    /// written.
+    WorkGone,
 }
 
 /// The locked fields of a work (sorted), or `None` if there is no such work.
@@ -118,6 +166,44 @@ pub async fn apply(
     unlock: &[&str],
     now: i64,
 ) -> Result<bool> {
+    Ok(apply_in_tx(db, work_id, patch, lock, unlock, now, false)
+        .await?
+        .is_some())
+}
+
+/// Write the fields of `patch` that are not locked, deciding *inside* the write transaction.
+///
+/// For callers that computed `patch` from an earlier snapshot of the work (the matcher does, and
+/// then talks to providers for seconds): a person may have edited and locked a field since, and
+/// the snapshot's lock list is stale. The lock list is read again under the write lock and the
+/// locked fields are dropped from the patch. A work that vanished meanwhile (merged into another
+/// one) is reported as [`PatchOutcome::WorkGone`] and the caller must write nothing about it.
+pub async fn apply_unlocked(
+    db: &Db,
+    work_id: i64,
+    patch: &WorkPatch,
+    now: i64,
+) -> Result<PatchOutcome> {
+    Ok(
+        match apply_in_tx(db, work_id, patch, &[], &[], now, true).await? {
+            Some(written) => PatchOutcome::Written(written.fields()),
+            None => PatchOutcome::WorkGone,
+        },
+    )
+}
+
+/// The body of [`apply`] and [`apply_unlocked`]; `None` if there is no such work, else the patch
+/// that was written. With `skip_locked` the fields locked right now are left out of it, and an
+/// empty result writes nothing at all.
+async fn apply_in_tx(
+    db: &Db,
+    work_id: i64,
+    patch: &WorkPatch,
+    lock: &[&str],
+    unlock: &[&str],
+    now: i64,
+    skip_locked: bool,
+) -> Result<Option<WorkPatch>> {
     // IMMEDIATE: nobody else writes between our reads and writes (new authors, lock list).
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let Some(current): Option<String> =
@@ -126,7 +212,17 @@ pub async fn apply(
             .fetch_optional(&mut *tx)
             .await?
     else {
-        return Ok(false);
+        return Ok(None);
+    };
+    let filtered;
+    let patch = if skip_locked {
+        filtered = patch.without(&parse_locked(&current));
+        if filtered.is_empty() {
+            return Ok(Some(filtered));
+        }
+        &filtered
+    } else {
+        patch
     };
 
     let series_id = match &patch.series {
@@ -188,7 +284,7 @@ pub async fn apply(
         replace_credits_tx(&mut tx, work_id, ContributorRole::Narrator, names).await?;
     }
     tx.commit().await?;
-    Ok(true)
+    Ok(Some(patch.clone()))
 }
 
 async fn series_get_or_create_tx(tx: &mut Transaction<'_, Sqlite>, name: &str) -> Result<i64> {

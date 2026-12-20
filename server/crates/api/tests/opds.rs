@@ -657,3 +657,55 @@ async fn the_account_password_never_opens_the_catalogue() {
         .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_huge_page_number_is_a_400_not_an_overflow() {
+    let f = Fixture::new().await;
+    f.epub("Book", "Writer", None).await;
+    let max = i64::MAX;
+    for feed in [
+        "/opds/all",
+        "/opds/new",
+        "/opds/authors",
+        "/opds/series",
+        "/opds/search?q=book",
+    ] {
+        let sep = if feed.contains('?') { '&' } else { '?' };
+        for page in [max, 1_000_001] {
+            let res = f.get(&format!("{feed}{sep}page={page}")).await;
+            assert_eq!(res.status, StatusCode::BAD_REQUEST, "{feed} page={page}");
+        }
+        let res = f.get(&format!("{feed}{sep}page=1000000")).await;
+        assert_eq!(res.status, StatusCode::OK, "{feed}: the last allowed page");
+        let res = f.get(&format!("{feed}{sep}page={}", i64::MIN)).await;
+        assert_eq!(res.status, StatusCode::OK, "{feed}: below 1 is page 1");
+    }
+}
+
+#[tokio::test]
+async fn opds_never_serves_a_page_or_script_even_if_the_library_holds_one() {
+    let f = Fixture::new().await;
+    let work = f.lib.work("Hostile", "A").await;
+    let page = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+    f.lib.write("evil.svg", page);
+    f.lib.write("evil.html", page);
+    let (_, ids) = f
+        .lib
+        .item(
+            work,
+            ItemKind::Epub,
+            "x",
+            &[
+                ("evil.svg", page.len() as i64),
+                ("evil.html", page.len() as i64),
+            ],
+        )
+        .await;
+    for id in ids {
+        let r = f.get(&format!("/opds/files/{id}/content")).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(r.header("content-type"), "application/octet-stream");
+        assert!(r.header("content-disposition").starts_with("attachment;"));
+        assert_eq!(r.header("x-content-type-options"), "nosniff");
+    }
+}
