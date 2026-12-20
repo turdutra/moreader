@@ -21,7 +21,13 @@ impl Assets for Fake {
     }
 }
 
-fn fake_app() -> Router {
+/// The API router with an empty in-memory database (the web routes do not need data).
+async fn api_router() -> Router {
+    let db = db::Db::open_in_memory().await.expect("in-memory db");
+    api::router(api::AppState::new(db))
+}
+
+async fn fake_app() -> Router {
     let files = HashMap::from([
         ("index.html", ("text/html", "<html>app</html>")),
         ("favicon.svg", ("image/svg+xml", "<svg/>")),
@@ -30,7 +36,7 @@ fn fake_app() -> Router {
             ("text/javascript", "console.log(1)"),
         ),
     ]);
-    api::router().merge(webui::router_with(Fake(files)))
+    api_router().await.merge(webui::router_with(Fake(files)))
 }
 
 async fn send(app: Router, method: Method, uri: &str) -> (Response<Body>, Vec<u8>) {
@@ -46,7 +52,7 @@ async fn send(app: Router, method: Method, uri: &str) -> (Response<Body>, Vec<u8
 }
 
 async fn get(uri: &str) -> (Response<Body>, Vec<u8>) {
-    send(fake_app(), Method::GET, uri).await
+    send(fake_app().await, Method::GET, uri).await
 }
 
 fn header_of(response: &Response<Body>, name: header::HeaderName) -> &str {
@@ -91,7 +97,7 @@ async fn matching_etag_gives_304() {
         .header(header::IF_NONE_MATCH, &etag)
         .body(Body::empty())
         .unwrap();
-    let response = fake_app().oneshot(request).await.unwrap();
+    let response = fake_app().await.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
 }
 
@@ -142,7 +148,7 @@ async fn api_routes_keep_working_next_to_the_web_ui() {
 
 #[tokio::test]
 async fn posting_to_a_page_is_405() {
-    let (response, _) = send(fake_app(), Method::POST, "/login").await;
+    let (response, _) = send(fake_app().await, Method::POST, "/login").await;
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
 
@@ -150,7 +156,8 @@ async fn posting_to_a_page_is_405() {
 /// unknown route gives the same page.
 #[tokio::test]
 async fn embedded_build_serves_html_at_root_and_for_spa_routes() {
-    let app = || api::router().merge(webui::router());
+    let router = api_router().await.merge(webui::router());
+    let app = || router.clone();
     let (root, root_body) = send(app(), Method::GET, "/").await;
     assert_eq!(root.status(), StatusCode::OK);
     assert!(header_of(&root, header::CONTENT_TYPE).starts_with("text/html"));

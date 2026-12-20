@@ -11,6 +11,12 @@
 //! - `MOREADER_CONFIG_DIR` (default `/config`): the writable state folder. It is created if
 //!   missing and holds the SQLite database `moreader.db`. Only `moreader` (the server) opens it;
 //!   `openapi` and `healthcheck` do not touch it.
+//! - `MOREADER_ADMIN_USER` + `MOREADER_ADMIN_PASSWORD`: if both are set and there are no users
+//!   yet, an admin with these credentials is created at startup. Ignored once any user exists.
+//!   Without them, the first admin is created through `POST /api/v1/setup`.
+//! - `MOREADER_TRUST_PROXY` (default off): set to `1`/`true` when a reverse proxy (e.g.
+//!   `tailscale serve`) is in front, so `X-Forwarded-For` is used as the client address for the
+//!   login rate limit. Leave it off when clients connect directly.
 //! - `RUST_LOG` (default `info`).
 
 use std::path::PathBuf;
@@ -43,18 +49,54 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot open the database {}", db_path.display()))?;
     tracing::info!(path = %db_path.display(), "database ready");
 
+    let admin_user = non_empty_env("MOREADER_ADMIN_USER");
+    let admin_password = non_empty_env("MOREADER_ADMIN_PASSWORD");
+    match api::bootstrap_admin(&db, admin_user.as_deref(), admin_password.as_deref())
+        .await
+        .context("cannot create the admin from MOREADER_ADMIN_USER / MOREADER_ADMIN_PASSWORD")?
+    {
+        api::Bootstrap::Created => tracing::info!("created the first admin from the environment"),
+        api::Bootstrap::UsersExist if admin_user.is_some() => tracing::info!(
+            "MOREADER_ADMIN_USER is set but users already exist: ignored (you can remove it)"
+        ),
+        api::Bootstrap::UsersExist | api::Bootstrap::NotConfigured => {}
+    }
+    let state = api::AppState::with_config(
+        db.clone(),
+        api::AuthConfig {
+            trust_proxy: env_flag("MOREADER_TRUST_PROXY"),
+            ..api::AuthConfig::default()
+        },
+    );
+
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
         .with_context(|| format!("cannot listen on {bind}"))?;
     tracing::info!(version = env!("CARGO_PKG_VERSION"), %bind, "moreader started");
 
-    axum::serve(listener, api::router().merge(webui::router()))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        api::router(state)
+            .merge(webui::router())
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     db.close().await;
     tracing::info!("moreader stopped");
     Ok(())
+}
+
+/// An environment variable, or `None` if it is unset or empty.
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// True for `1`, `true`, `yes` or `on` (any case).
+fn env_flag(name: &str) -> bool {
+    non_empty_env(name)
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 /// `moreader healthcheck`: exit 0 if the server on this machine answers `/healthz` with 200.

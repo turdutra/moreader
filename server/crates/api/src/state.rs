@@ -1,0 +1,71 @@
+//! Shared state handed to the router: [`AppState`].
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use db::Db;
+
+use crate::limiter::{LimiterConfig, LoginLimiter};
+
+/// Settings for sign-in and sessions. `Default` is what production uses.
+#[derive(Debug, Clone)]
+pub struct AuthConfig {
+    /// Believe `X-Forwarded-For` for the client address (set it when a reverse proxy such as
+    /// `tailscale serve` sits in front; never when clients connect directly, since they could
+    /// then pick their own address and dodge the login rate limit).
+    pub trust_proxy: bool,
+    /// A session unused for this long is signed out.
+    pub session_idle: Duration,
+    /// How often `last_seen` is rewritten (so streaming does not write to the DB per request).
+    pub touch_interval: Duration,
+    pub limiter: LimiterConfig,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            trust_proxy: false,
+            session_idle: Duration::from_secs(90 * 24 * 3600),
+            touch_interval: Duration::from_secs(60),
+            limiter: LimiterConfig::default(),
+        }
+    }
+}
+
+pub(crate) struct AuthShared {
+    pub config: AuthConfig,
+    pub limiter: LoginLimiter,
+}
+
+/// Everything the handlers share. Cheap to clone. Later slices add their own fields here
+/// (and read them with `State<AppState>`).
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Db,
+    pub(crate) auth: Arc<AuthShared>,
+}
+
+impl AppState {
+    pub fn new(db: Db) -> Self {
+        Self::with_config(db, AuthConfig::default())
+    }
+
+    pub fn with_config(db: Db, config: AuthConfig) -> Self {
+        let limiter = LoginLimiter::new(config.limiter.clone());
+        Self {
+            db,
+            auth: Arc::new(AuthShared { config, limiter }),
+        }
+    }
+
+    pub fn auth_config(&self) -> &AuthConfig {
+        &self.auth.config
+    }
+}
+
+/// Seconds since the unix epoch.
+pub(crate) fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
