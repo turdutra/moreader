@@ -23,6 +23,7 @@ with a **web client** and an **Android client** (phone and tablet).
 | F10 | Modern reader (Android first) | Themes, fonts, margins, page or scroll mode, two pages on tablets, a list of chapters, read aloud (TTS) with the current sentence highlighted. |
 | F11 | Annotations | Highlights in colours, notes on highlights, bookmarks (also in audiobooks, at a time). List per book, export to Markdown. |
 | F12 | Search | Search inside the open book (offline). Search the whole library by title/author/series on the server. |
+| F15 | Personal organisation and access (ADR 0014) | Per-user hiding, virtual folders (tree, reading lists, smart folders, shared or private), saved filters, comic page bookmarks; admin library access and age-rating limits enforced on every route; send to e-reader by email. |
 | F14 | Comics, manga, more formats (ADR 0012) | CBZ/CBR/CB7/CBT and image folders, MOBI/AZW3, FB2; series/volume/chapter grouping from ComicInfo.xml and names; comic reader with RTL, double page and webtoon modes; OPDS page streaming. On par with Kavita. |
 | F13 | Dictionary / translation | Long-press a word → popup with its definition (offline dictionary) or translation into a chosen language. Works offline after downloading dictionaries/language models. |
 

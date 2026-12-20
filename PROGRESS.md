@@ -79,6 +79,9 @@
   `compose.yaml` and ghcr.io access (registry login or public package).
 - Not browser-tested by a human yet: reader, PDF, audio player on a phone lock screen.
 
+- Next after the Android 6b agents finish (RAM): ADR 0014 personal organisation and access
+  (hide per user, virtual folders/reading lists/smart folders, filters, comic bookmarks, library
+  access + age limits enforced everywhere, send to e-reader), server + web agents, migration 0008.
 - Final step (Arthur, 2026-12-20): after phases 6b and 7 are merged, a Claude Fable 5.2 agent
   reviews the whole codebase (server, web, Android, Docker/CI) for security and memory
   efficiency and PROPOSES changes (no edits); the orchestrator brings the list to Arthur.
