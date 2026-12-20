@@ -12,6 +12,7 @@ db = { version = "0.1.0", path = "../crates/db" }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "io-util"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+webui = { version = "0.1.0", path = "../crates/webui" }
 
 [lints]
 workspace = true

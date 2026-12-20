@@ -4,6 +4,8 @@
 //! `moreader openapi`  print the OpenAPI document (used by `just openapi` and CI)
 //! `moreader healthcheck`  exit 0 if the local server is healthy (Docker HEALTHCHECK)
 //!
+//! The web client (`web/build`) is embedded in the binary and served for every non-API path.
+//!
 //! Configuration comes from environment variables (see `compose.yaml`):
 //! - `MOREADER_BIND` (default `0.0.0.0:8080`): address to listen on.
 //! - `MOREADER_CONFIG_DIR` (default `/config`): the writable state folder. It is created if
@@ -47,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {bind}"))?;
     tracing::info!(version = env!("CARGO_PKG_VERSION"), %bind, "moreader started");
 
-    axum::serve(listener, api::router())
+    axum::serve(listener, api::router().merge(webui::router()))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     db.close().await;
