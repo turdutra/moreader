@@ -11,6 +11,7 @@
 
 use sqlx::{Sqlite, Transaction};
 
+use crate::reviews::{self, MoveCounts};
 use crate::{ContributorRole, Db, Result};
 
 /// The fields a person can lock. `series` covers the series and the position in it; `authors`
@@ -290,6 +291,8 @@ pub struct MergeOutcome {
     pub moved_items: u64,
     /// The works that were deleted (the ones that existed and were not the target).
     pub deleted: Vec<i64>,
+    /// What happened to the reviews and reads of the deleted works, summed over them.
+    pub user_data: MoveCounts,
 }
 
 /// Merge the works `from` into `into`, in one transaction: their items move to `into` and the
@@ -298,14 +301,19 @@ pub struct MergeOutcome {
 /// `into` itself, are skipped. A target that does not exist is an error
 /// ([`crate::Error::Sqlx`], foreign key) when there is something to move.
 ///
-/// **Extending it:** user data that belongs to a work (ADR 0006: ratings, reviews, reads, added
-/// in later phases) must be re-pointed to `into` in [`repoint_work_data`] before the old work is
-/// deleted, or it would be deleted with it.
+/// Reviews (ratings) and reads of the merged works move to `into` in the same transaction, with
+/// the conflict rules of [`crate::reviews::move_reviews_and_reads`] (the newer live review wins, the
+/// stronger open read wins, finished reads are all kept); the moved rows get `updated_at = now`,
+/// so they show in the changes feed. `outcome.reviews` and `outcome.reads` add up what that did.
+///
+/// **Extending it:** any other user data that belongs to a work must be re-pointed to `into` in
+/// [`repoint_work_data`] before the old work is deleted, or it would be deleted with it.
 pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<MergeOutcome> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let mut outcome = MergeOutcome {
         moved_items: 0,
         deleted: Vec::new(),
+        user_data: MoveCounts::default(),
     };
     for &old in from {
         if old == into || outcome.deleted.contains(&old) {
@@ -325,7 +333,11 @@ pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<M
             .execute(&mut *tx)
             .await?
             .rows_affected();
-        repoint_work_data(&mut tx, old, into).await?;
+        let counts = repoint_work_data(&mut tx, old, into, now).await?;
+        outcome.user_data.reviews_moved += counts.reviews_moved;
+        outcome.user_data.reviews_dropped += counts.reviews_dropped;
+        outcome.user_data.reads_moved += counts.reads_moved;
+        outcome.user_data.reads_dropped += counts.reads_dropped;
         sqlx::query("DELETE FROM works WHERE id = ?")
             .bind(old)
             .execute(&mut *tx)
@@ -344,13 +356,17 @@ pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<M
     Ok(outcome)
 }
 
-/// Re-point the data that belongs to work `old` to work `into`, so deleting `old` loses nothing.
-/// Today only `items` hangs off a work (moved by the caller). Per-user rows keyed by
-/// `(user_id, work_id)` (ratings, reads) will need a conflict rule when both works have one
-/// (keep the newest rating, keep every read): add that here, in this transaction.
-#[allow(clippy::unused_async)]
-async fn repoint_work_data(_tx: &mut Transaction<'_, Sqlite>, _old: i64, _into: i64) -> Result<()> {
-    Ok(())
+/// Re-point the data that belongs to work `old` to work `into`, so deleting `old` loses nothing:
+/// the items are moved by the caller; reviews and reads move here (ADR 0006), with the conflict
+/// rules of [`crate::reviews::move_reviews_and_reads`]. Progress hangs off the item, so it moves
+/// with it. Add any new per-work user data here, in this transaction.
+async fn repoint_work_data(
+    tx: &mut Transaction<'_, Sqlite>,
+    old: i64,
+    into: i64,
+    now: i64,
+) -> Result<MoveCounts> {
+    reviews::move_reviews_and_reads_tx(tx, old, into, now).await
 }
 
 /// What [`split_item`] did.
@@ -362,7 +378,10 @@ pub struct SplitOutcome {
 
 /// Move an item to a new work that copies the metadata of its current work (fields, locks,
 /// credits, the match state and the stored provider records; the cover file is the caller's to
-/// copy). Returns `None` if there is no such item. Both works get
+/// copy). Reviews, ratings and reads stay on the **original** work: they are about the book as a
+/// person knew it (ADR 0006), the split cannot tell which of the two books the person meant, and
+/// copying them would double-count stats; progress follows the item. A person who meant the new
+/// work re-rates it, and nothing is lost. Returns `None` if there is no such item. Both works get
 /// `updated_at = now`.
 pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitOutcome>> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;

@@ -460,3 +460,223 @@ async fn app_passwords_do_not_open_the_rest_api_and_sessions_do_not_open_kosync(
         .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+/// A library with one EPUB and one PDF that KOReader can name by hash.
+struct Linked {
+    f: Fixture,
+    epub_item: i64,
+    epub_doc: String,
+    pdf_item: i64,
+    pdf_doc: String,
+}
+
+async fn linked() -> Linked {
+    let f = Fixture::new().await;
+    let epub = pseudo_random(50_000);
+    // Not a prefix of the EPUB: the partial MD5 samples the same offsets.
+    let pdf: Vec<u8> = pseudo_random(30_000).iter().map(|b| b ^ 0x5a).collect();
+    f.lib.write("Dune.epub", &epub);
+    f.lib.write("Emma.pdf", &pdf);
+    let dune = f.lib.work("Dune", "Frank Herbert").await;
+    let emma = f.lib.work("Emma", "Jane Austen").await;
+    let (epub_item, _) = f
+        .lib
+        .item(dune, ItemKind::Epub, "Dune.epub", &[("Dune.epub", 50_000)])
+        .await;
+    let (pdf_item, _) = f
+        .lib
+        .item(emma, ItemKind::Pdf, "Emma.pdf", &[("Emma.pdf", 30_000)])
+        .await;
+    Linked {
+        epub_doc: reference_partial_md5(&epub),
+        pdf_doc: reference_partial_md5(&pdf),
+        f,
+        epub_item,
+        pdf_item,
+    }
+}
+
+impl Linked {
+    async fn web_progress(&self, item: i64) -> serde_json::Value {
+        self.f
+            .send(Req::get(&format!("/api/v1/items/{item}/progress")).bearer(&self.f.lib.user))
+            .await
+            .json
+    }
+
+    async fn web_put(&self, item: i64, body: serde_json::Value) -> Res {
+        self.f
+            .send(
+                Req::put(&format!("/api/v1/items/{item}/progress"))
+                    .bearer(&self.f.lib.user)
+                    .json(body),
+            )
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_koreader_push_updates_the_web_progress_of_an_epub_and_a_pdf() {
+    let l = linked().await;
+    assert_eq!(l.web_progress(l.epub_item).await, json!(null));
+
+    // First push for a book nobody asked the hash of yet: it is hashed on the miss and linked.
+    let xp = "/body/DocFragment[3]/body/p[12]/text().5";
+    let r = l.f.put(&l.epub_doc, xp, 0.31).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let web = l.web_progress(l.epub_item).await;
+    assert!(
+        (web["percent"].as_f64().unwrap() - 31.0).abs() < 1e-9,
+        "{web}"
+    );
+    assert_eq!(web["locator"]["locations"]["totalProgression"], 0.31);
+    assert_eq!(web["locator"]["koreader"]["progress"], xp);
+    assert_eq!(web["locator"]["koreader"]["document"], l.epub_doc.as_str());
+    assert!(web["updated_at"].as_i64().unwrap() > 1_700_000_000);
+
+    // A PDF: KOReader's progress is the page.
+    l.f.put(&l.pdf_doc, "7", 0.5).await;
+    let web = l.web_progress(l.pdf_item).await;
+    assert_eq!(web["percent"], 50.0);
+    assert_eq!(web["locator"]["locations"]["position"], 7);
+    assert_eq!(web["locator"]["href"], "pdf");
+
+    // It is the user's own row: the admin has nothing, and an unknown hash links nothing.
+    let r = l
+        .f
+        .send(Req::get(&format!("/api/v1/items/{}/progress", l.epub_item)).bearer(&l.f.lib.admin))
+        .await;
+    assert_eq!(r.json, json!(null));
+    l.f.put("ffffffffffffffffffffffffffffffff", "5", 0.9).await;
+    let all =
+        l.f.send(Req::get("/api/v1/progress").bearer(&l.f.lib.user))
+            .await;
+    assert_eq!(all.json["progress"].as_array().unwrap().len(), 2);
+}
+
+impl Linked {
+    async fn user_id(&self) -> i64 {
+        db::users::find_by_username(self.f.lib.app.db(), "reader")
+            .await
+            .unwrap()
+            .unwrap()
+            .id
+    }
+
+    /// A KOReader row as if pushed at `at` (unix seconds).
+    async fn kosync_at(&self, document: &str, progress: &str, percentage: f64, at: i64) {
+        db::kosync::put_progress(
+            self.f.lib.app.db(),
+            &db::kosync::Progress {
+                user_id: self.user_id().await,
+                document: document.into(),
+                progress: progress.into(),
+                percentage,
+                device: "Kobo Libra".into(),
+                device_id: "A1B2C3".into(),
+                updated_at: at,
+            },
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_newer_web_row_is_not_overwritten_by_a_koreader_push() {
+    let l = linked().await;
+    let db = l.f.lib.app.db();
+    let newer = db::progress::NewProgress {
+        locator_json: r#"{"href":"c9.xhtml"}"#.into(),
+        percent: 99.0,
+        position_s: None,
+        updated_at: 9_000_000_000,
+        device_id: None,
+    };
+    db::progress::put(db, l.user_id().await, l.epub_item, &newer, 1)
+        .await
+        .unwrap();
+    let r = l.f.put(&l.epub_doc, "/body/DocFragment[2]", 0.2).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let kept = l.web_progress(l.epub_item).await;
+    assert_eq!(kept["percent"], 99.0, "the newer web row stays");
+    assert_eq!(kept["locator"]["href"], "c9.xhtml");
+    // KOReader's own row is still updated, and the web 409 rule is the same one.
+    assert_eq!(
+        l.f.get(&l.epub_doc).await.json["progress"],
+        "/body/DocFragment[2]"
+    );
+    let r = l
+        .web_put(
+            l.epub_item,
+            json!({"locator": {"href": "c1.xhtml"}, "percent": 5.0, "updated_at": 100}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn koreader_gets_the_web_page_of_a_pdf_when_the_web_is_newer() {
+    let l = linked().await;
+    let web_pdf = |page: i64, percent: f64| {
+        json!({"locator": {"href": "pdf",
+                           "locations": {"position": page, "totalProgression": percent / 100.0}},
+               "percent": percent, "updated_at": 4_000_000_000i64})
+    };
+
+    // The web reader is on page 12 and KOReader has never pushed: it is told page 12.
+    let r = l.web_put(l.pdf_item, web_pdf(12, 30.0)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let web_ts = r.json["updated_at"].as_i64().unwrap();
+    let r = l.f.get(&l.pdf_doc).await;
+    assert_eq!(r.json["document"], l.pdf_doc.as_str());
+    assert_eq!(r.json["progress"], "12");
+    assert_eq!(r.json["percentage"], 0.3);
+    assert_eq!(r.json["device"], "moreader web");
+    assert_eq!(r.json["device_id"], "moreader-web");
+    assert_eq!(r.json["timestamp"], web_ts);
+
+    // KOReader pushed page 3 long ago: the web (newer) still wins.
+    l.kosync_at(&l.pdf_doc, "3", 0.075, 1_000).await;
+    assert_eq!(l.f.get(&l.pdf_doc).await.json["progress"], "12");
+
+    // KOReader pushes page 20 now: its row is at least as new, so KOReader gets its own row
+    // back, and the web row follows it.
+    l.f.put(&l.pdf_doc, "20", 0.5).await;
+    let r = l.f.get(&l.pdf_doc).await;
+    assert_eq!(r.json["progress"], "20");
+    assert_eq!(r.json["device"], "Kobo Libra");
+    assert_eq!(
+        l.web_progress(l.pdf_item).await["locator"]["locations"]["position"],
+        20
+    );
+
+    // Another user's web progress is never offered.
+    l.f.lib.app.create_user(&l.f.lib.admin, "sam", "user").await;
+    let sam = l.f.lib.app.token("sam", "t").await;
+    let (_, sam_secret) = l.f.lib.app.app_password(&sam, "KOReader", "any").await;
+    let r =
+        l.f.send(
+            Req::get(&format!("/koreader/syncs/progress/{}", l.pdf_doc)).kosync("sam", &sam_secret),
+        )
+        .await;
+    assert_eq!(r.json, json!({}));
+}
+
+#[tokio::test]
+async fn koreader_gets_its_own_position_for_an_epub_even_when_the_web_is_newer() {
+    let l = linked().await;
+    l.f.put(&l.epub_doc, "/body/DocFragment[2]", 0.2).await;
+    l.web_put(
+        l.epub_item,
+        json!({"locator": {"href": "c5.xhtml", "locations": {"cfi": "epubcfi(/6/10)", "totalProgression": 0.6}},
+               "percent": 60.0, "updated_at": 4_000_000_000i64}),
+    )
+    .await;
+    let r = l.f.get(&l.epub_doc).await;
+    // A percentage alone cannot be applied by KOReader (it jumps with `progress`), and a CFI is
+    // not an xpointer: the stored KOReader position comes back.
+    assert_eq!(r.json["progress"], "/body/DocFragment[2]");
+    assert_eq!(r.json["percentage"], 0.2);
+    assert_eq!(r.json["device"], "Kobo Libra");
+}

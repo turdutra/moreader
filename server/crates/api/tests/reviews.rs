@@ -925,3 +925,150 @@ async fn work_responses_carry_my_rating_and_read_status() {
         (&Value::Null, &Value::Null)
     );
 }
+
+#[tokio::test]
+async fn merging_works_keeps_ratings_reviews_and_reads_of_every_user() {
+    let w = world().await;
+    let keep = w.lib.work("Dune", "Frank Herbert").await;
+    let dup = w.lib.work("Dune (copy)", "Frank Herbert").await;
+    let third = w.lib.work("Dune (audio)", "Frank Herbert").await;
+    w.lib
+        .item(keep, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+    w.lib
+        .item(dup, ItemKind::Pdf, "d.pdf", &[("d.pdf", 1)])
+        .await;
+    w.lib
+        .item(third, ItemKind::Audio, "d", &[("d/1.mp3", 1)])
+        .await;
+    let review = |work: i64| format!("/api/v1/works/{work}/review");
+    let reads = |work: i64| format!("/api/v1/works/{work}/reads");
+
+    // alice reviewed all three works, bob only `dup`.
+    w.put(
+        &w.alice,
+        &review(keep),
+        json!({"rating_half_stars": 2, "body": "meh"}),
+    )
+    .await;
+    w.put(
+        &w.bob,
+        &review(dup),
+        json!({"rating_half_stars": 8, "body": "bob likes it"}),
+    )
+    .await;
+    w.put(
+        &w.alice,
+        &review(third),
+        json!({"rating_half_stars": 10, "body": "audio"}),
+    )
+    .await;
+    // Make alice's review of `keep` clearly older than the one of `dup`.
+    sqlx_set_review_time(&w, "reader", keep, 1_000).await;
+    w.put(
+        &w.alice,
+        &review(dup),
+        json!({"rating_half_stars": 9, "body": "alice on dup"}),
+    )
+    .await;
+    // reads: alice finished `dup`, is reading `keep`; bob finished `keep` and `dup`.
+    w.finish(&w.alice, dup, "2023-05-01").await;
+    w.post(&w.alice, &reads(keep), json!({"status": "reading"}))
+        .await;
+    w.finish(&w.bob, keep, "2022-02-02").await;
+    w.finish(&w.bob, dup, "2022-03-03").await;
+
+    let before = w.get(&w.bob, "/api/v1/me/changes").await.json["server_time"]
+        .as_i64()
+        .unwrap();
+    let r = w
+        .post(
+            &w.lib.admin,
+            "/api/v1/works/merge",
+            json!({"into": keep, "from": [dup, third]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+
+    // alice had a review on all three works but there is one per user and work: the newest one
+    // (the one written last, on `dup`) won, the two older ones were dropped.
+    let mine = w.get(&w.alice, &review(keep)).await.json;
+    assert_eq!(mine["body"], "alice on dup", "{mine}");
+    assert_eq!(mine["rating_half_stars"], 9);
+    let theirs = w.get(&w.bob, &review(keep)).await.json;
+    assert_eq!(theirs["body"], "bob likes it");
+    // The merged-away works are gone and their reviews are not left behind.
+    for gone in [dup, third] {
+        assert_eq!(
+            w.get(&w.alice, &format!("/api/v1/works/{gone}"))
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    // Reads: alice has her reading and her finished read; bob both finished reads.
+    let statuses = |r: Res| {
+        let mut v: Vec<String> = r
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["status"].as_str().unwrap().to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        statuses(w.get(&w.alice, &reads(keep)).await),
+        ["finished", "reading"]
+    );
+    assert_eq!(
+        statuses(w.get(&w.bob, &reads(keep)).await),
+        ["finished", "finished"]
+    );
+    // bob sees alice's public review on the merged work.
+    let list = w
+        .get(&w.bob, &format!("/api/v1/works/{keep}/reviews"))
+        .await;
+    assert_eq!(list.json.as_array().unwrap().len(), 1);
+
+    // The changes feed of each user shows the moved rows.
+    let feed = w
+        .get(&w.bob, &format!("/api/v1/me/changes?since={before}"))
+        .await;
+    let works: Vec<i64> = feed.json["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["work_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(works, [keep], "{:?}", feed.json);
+    assert_eq!(feed.json["reads"].as_array().unwrap().len(), 2);
+    let feed = w
+        .get(&w.alice, &format!("/api/v1/me/changes?since={before}"))
+        .await;
+    assert!(
+        feed.json["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["work_id"] == keep && r["body"] == "alice on dup")
+    );
+    assert_eq!(feed.json["reads"].as_array().unwrap().len(), 2);
+}
+
+/// Back-date a user's review (the API always stamps "now").
+async fn sqlx_set_review_time(w: &World, user: &str, work: i64, at: i64) {
+    let u = db::users::find_by_username(w.lib.app.db(), user)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    sqlx::query("UPDATE reviews SET updated_at = ? WHERE user_id = ? AND work_id = ?")
+        .bind(at)
+        .bind(u)
+        .bind(work)
+        .execute(w.lib.app.db().pool())
+        .await
+        .unwrap();
+}

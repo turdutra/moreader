@@ -16,7 +16,9 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
-	openSync
+	openSync,
+	utimesSync,
+	writeFileSync
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -35,6 +37,39 @@ function freePort(): Promise<number> {
 			probe.close(() => done(port));
 		});
 	});
+}
+
+/** A valid three-page PDF (Helvetica text, no fonts to embed) with a title and an author. */
+export function tinyPdf(): Buffer {
+	const pages = [1, 2, 3];
+	const objects: string[] = [];
+	// 1 catalog, 2 page tree, 3 font, 4 info, then a page and its content stream per page.
+	objects.push('<< /Type /Catalog /Pages 2 0 R >>');
+	objects.push(
+		`<< /Type /Pages /Kids [${pages.map((n) => `${5 + 2 * (n - 1)} 0 R`).join(' ')}] /Count 3 >>`
+	);
+	objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+	objects.push('<< /Title (Tiny Test PDF) /Author (E2E Author) >>');
+	for (const n of pages) {
+		const page = 5 + 2 * (n - 1);
+		objects.push(
+			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents ${page + 1} 0 R ` +
+				'/Resources << /Font << /F1 3 0 R >> >> >>'
+		);
+		const text = `BT /F1 24 Tf 40 200 Td (Page ${n} of 3) Tj ET`;
+		objects.push(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
+	}
+	let out = '%PDF-1.4\n';
+	const offsets: number[] = [];
+	objects.forEach((body, i) => {
+		offsets.push(out.length);
+		out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+	});
+	const xref = out.length;
+	out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	for (const offset of offsets) out += `${String(offset).padStart(10, '0')} 00000 n \n`;
+	out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+	return Buffer.from(out, 'latin1');
 }
 
 class Fatal extends Error {}
@@ -90,6 +125,11 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	// Keep the modification times: the scanner skips files younger than a few seconds (they might
 	// still be copied), which a plain copy would be.
 	cpSync(fixtures, library, { recursive: true, preserveTimestamps: true });
+	// The public domain fixtures have no PDF: add a tiny one (an hour old, for the same reason).
+	const pdf = join(library, 'Tiny Test PDF.pdf');
+	writeFileSync(pdf, tinyPdf());
+	const hourAgo = new Date(Date.now() - 3_600_000);
+	utimesSync(pdf, hourAgo, hourAgo);
 
 	const port = await freePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
@@ -120,6 +160,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 				MOREADER_ADMIN_PASSWORD: ADMIN_PASSWORD,
 				MOREADER_LIBRARIES: `Books=${library}`,
 				MOREADER_RESCAN_MINUTES: '0',
+				// No network in tests: the Inbox page must work without metadata providers.
+				MOREADER_AUTO_MATCH: '0',
 				RUST_LOG: 'info'
 			}
 		});

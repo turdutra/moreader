@@ -12,5 +12,15 @@ export default defineConfig({
 	timeout: 90_000,
 	expect: { timeout: 10_000 },
 	reporter: [['list']],
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }]
+	projects: [
+		{
+			name: 'chromium',
+			use: {
+				...devices['Desktop Chrome'],
+				// The audio test starts playback from a script-driven click; let Chromium play
+				// without insisting on a "real" user gesture, and do not need an audio device.
+				launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] }
+			}
+		}
+	]
 });

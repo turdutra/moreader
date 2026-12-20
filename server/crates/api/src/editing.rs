@@ -442,7 +442,10 @@ pub struct MergeRequest {
 
 /// Merge works: the items of the works in `from` move to `into`, and the emptied works are
 /// deleted. `into` keeps its metadata (and takes the cover of a merged work if it has none).
-/// Ratings, reviews and read dates will move with the items once they exist (ADR 0006).
+/// Every user's rating/review and reads of the merged works move to `into` in the same transaction
+/// (ADR 0006); when a user has a review of both, the newer one wins, and of two open reads
+/// (`want`/`reading`) the stronger one stays. Finished and abandoned reads are all kept. Reading
+/// progress belongs to the items, which move.
 #[utoipa::path(
     post, path = "/api/v1/works/merge", operation_id = "merge_works", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),
@@ -502,7 +505,9 @@ pub struct SplitResponse {
 }
 
 /// Move an item (one format of a book) to a new work that starts as a copy of its metadata. For
-/// when a scan put two different books together. The old work keeps its other items.
+/// when a scan put two different books together. The old work keeps its other items, and its
+/// ratings, reviews and reads (they cannot be told apart per book); reading progress moves with
+/// the item.
 #[utoipa::path(
     post, path = "/api/v1/items/{id}/split", operation_id = "split_item", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),

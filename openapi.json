@@ -1334,7 +1334,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Move an item (one format of a book) to a new work that starts as a copy of its metadata. For\nwhen a scan put two different books together. The old work keeps its other items.",
+        "summary": "Move an item (one format of a book) to a new work that starts as a copy of its metadata. For\nwhen a scan put two different books together. The old work keeps its other items, and its\nratings, reviews and reads (they cannot be told apart per book); reading progress moves with\nthe item.",
         "operationId": "split_item",
         "parameters": [
           {
@@ -2746,7 +2746,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Merge works: the items of the works in `from` move to `into`, and the emptied works are\ndeleted. `into` keeps its metadata (and takes the cover of a merged work if it has none).\nRatings, reviews and read dates will move with the items once they exist (ADR 0006).",
+        "summary": "Merge works: the items of the works in `from` move to `into`, and the emptied works are\ndeleted. `into` keeps its metadata (and takes the cover of a merged work if it has none).\nEvery user's rating/review and reads of the merged works move to `into` in the same transaction\n(ADR 0006); when a user has a review of both, the newer one wins, and of two open reads\n(`want`/`reading`) the stronger one stays. Finished and abandoned reads are all kept. Reading\nprogress belongs to the items, which move.",
         "operationId": "merge_works",
         "requestBody": {
           "content": {

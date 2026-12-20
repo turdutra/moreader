@@ -291,6 +291,115 @@ async fn merging_moves_the_items_and_deletes_the_emptied_works() {
 }
 
 #[tokio::test]
+async fn merging_moves_reviews_and_reads_and_keeps_progress() {
+    use db::reads::{self, NewRead, ReadStatus};
+    use db::reviews::{self, NewReview};
+    use db::{UserRole, users};
+
+    let db = Db::open_in_memory().await.unwrap();
+    let alice = users::create(&db, "alice", "h", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let bob = users::create(&db, "bob", "h", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let into = work(&db, "Keep", &["Ann"]).await;
+    let a = work(&db, "Dup A", &["Ann"]).await;
+    let b = work(&db, "Dup B", &["Ann"]).await;
+    let a_item = item(&db, a, "a.epub").await;
+    let review = |rating: i64, body: &str| NewReview {
+        rating_half_stars: Some(rating),
+        body: body.into(),
+        private: false,
+    };
+    // alice: reviews on `into` (old) and `a` (newer): the newer one wins. bob: only on `b`.
+    reviews::upsert(&db, alice, into, &review(2, "old"), 100)
+        .await
+        .unwrap();
+    reviews::upsert(&db, alice, a, &review(9, "alice on a"), 200)
+        .await
+        .unwrap();
+    reviews::upsert(&db, bob, b, &review(7, "bob on b"), 150)
+        .await
+        .unwrap();
+    // reads: alice is reading `into` and wants `a`; bob finished `a` and `b`.
+    reads::insert(&db, alice, into, &NewRead::new(ReadStatus::Reading), 10)
+        .await
+        .unwrap();
+    reads::insert(&db, alice, a, &NewRead::new(ReadStatus::Want), 10)
+        .await
+        .unwrap();
+    let finished = |on: &str| NewRead {
+        finished_on: Some(on.into()),
+        ..NewRead::new(ReadStatus::Finished)
+    };
+    reads::insert(&db, bob, a, &finished("2020-05-01"), 10)
+        .await
+        .unwrap();
+    reads::insert(&db, bob, b, &finished("2021-06-01"), 10)
+        .await
+        .unwrap();
+    // progress hangs off the item and survives the move.
+    let np = db::progress::NewProgress {
+        locator_json: "{}".into(),
+        percent: 42.0,
+        position_s: None,
+        updated_at: 50,
+        device_id: None,
+    };
+    db::progress::put(&db, alice, a_item, &np, 50)
+        .await
+        .unwrap();
+
+    let out = edit::merge_works(&db, into, &[a, b], 1000).await.unwrap();
+    assert_eq!(out.deleted, [a, b]);
+    // alice's review on `into` lost to `a`'s (dropped), her `a` review moved, bob's moved.
+    assert_eq!(out.user_data.reviews_moved, 2);
+    assert_eq!(out.user_data.reviews_dropped, 1);
+    // 3 reads moved (alice's want, both of bob's); alice's want lost to her reading.
+    assert_eq!(out.user_data.reads_moved, 3);
+    assert_eq!(out.user_data.reads_dropped, 1);
+
+    assert_eq!(
+        reviews::get(&db, alice, into).await.unwrap().unwrap().body,
+        "alice on a"
+    );
+    assert_eq!(
+        reviews::get(&db, bob, into).await.unwrap().unwrap().body,
+        "bob on b"
+    );
+    let live = |v: Vec<reads::Read>| {
+        let mut s: Vec<_> = v
+            .into_iter()
+            .filter(|r| r.deleted_at.is_none())
+            .map(|r| r.status.as_str())
+            .collect();
+        s.sort_unstable();
+        s
+    };
+    assert_eq!(
+        live(reads::for_work(&db, alice, into).await.unwrap()),
+        ["reading"]
+    );
+    assert_eq!(
+        live(reads::for_work(&db, bob, into).await.unwrap()),
+        ["finished", "finished"]
+    );
+    // The changes feed shows the moved rows (updated_at = the merge time).
+    let rev = reviews::changed_since(&db, bob, 1000).await.unwrap();
+    assert_eq!((rev.len(), rev[0].work_id), (1, into));
+    assert_eq!(reads::changed_since(&db, bob, 1000).await.unwrap().len(), 2);
+    assert!(
+        db::progress::get(&db, alice, a_item)
+            .await
+            .unwrap()
+            .is_some_and(|p| p.percent == 42.0)
+    );
+}
+
+#[tokio::test]
 async fn merging_into_a_missing_work_changes_nothing() {
     let db = Db::open_in_memory().await.unwrap();
     let a = work(&db, "A", &[]).await;
@@ -363,4 +472,65 @@ async fn splitting_gives_the_item_a_copy_of_the_metadata() {
     );
 
     assert_eq!(edit::split_item(&db, 9999, 1).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn splitting_leaves_reviews_and_reads_on_the_original_work_and_progress_follows_the_item() {
+    use db::reads::{self, NewRead, ReadStatus};
+    use db::reviews::{self, NewReview};
+    use db::{UserRole, users};
+
+    let db = Db::open_in_memory().await.unwrap();
+    let alice = users::create(&db, "alice", "h", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let w = work(&db, "Both", &["Ann"]).await;
+    let epub = item(&db, w, "b.epub").await;
+    let _pdf = item(&db, w, "b.pdf").await;
+    reviews::upsert(
+        &db,
+        alice,
+        w,
+        &NewReview {
+            rating_half_stars: Some(8),
+            body: "good".into(),
+            private: false,
+        },
+        10,
+    )
+    .await
+    .unwrap();
+    reads::insert(&db, alice, w, &NewRead::new(ReadStatus::Reading), 10)
+        .await
+        .unwrap();
+    let np = db::progress::NewProgress {
+        locator_json: "{}".into(),
+        percent: 10.0,
+        position_s: None,
+        updated_at: 10,
+        device_id: None,
+    };
+    db::progress::put(&db, alice, epub, &np, 10).await.unwrap();
+
+    let out = edit::split_item(&db, epub, 500).await.unwrap().unwrap();
+    assert_eq!(out.old_work_id, w);
+    assert_eq!(
+        reviews::get(&db, alice, w).await.unwrap().unwrap().body,
+        "good"
+    );
+    assert!(
+        reviews::get(&db, alice, out.new_work_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(reads::for_work(&db, alice, w).await.unwrap().len(), 1);
+    assert!(
+        reads::for_work(&db, alice, out.new_work_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(db::progress::get(&db, alice, epub).await.unwrap().is_some());
 }

@@ -42,3 +42,21 @@ password for anyone who sees it.
   which app a token belongs to.
 - Argon2 for app passwords: far too slow for one check per cover/download request, and pointless
   for a random secret.
+
+## Amendment (2026-12-20): KOReader positions and web progress
+- A `PUT /koreader/syncs/progress` for a document that is one of our EPUB or PDF files (hash in
+  `item_files.koreader_md5`, computed on a miss) also writes the user's `progress` row for that item
+  through the normal last-write-wins rule: `percent` = `percentage` x 100, `updated_at` = now, and a
+  locator with `locations.totalProgression` (what the web reader restores from for an EPUB), the PDF
+  page in `locations.position`, and KOReader's own `progress`/`document`/`device` in a `koreader`
+  extension field.
+- KOReader's pull applies only `progress` (`GotoPage(tonumber(progress))` or `GotoXPointer(progress)`
+  in `kosync.koplugin/main.lua`); it needs `percentage` to exist, shows it in its prompt and decides
+  who is newer from `timestamp`. A percentage alone cannot move it. So `GET` answers with the web
+  reader's page (`device` "moreader web") for a **PDF** whose web row is newer than KOReader's, and
+  with KOReader's own stored position for an **EPUB** (a CFI cannot be turned into an xpointer
+  without rendering the book). Known limit: the web position of an EPUB reaches KOReader only after
+  KOReader pushes again.
+- KOReader pushes carry no client timestamp, so a push is always "now": reading further on the web
+  and then closing an out-of-date book in KOReader overwrites the web position (same as two devices
+  without a sync strategy).
