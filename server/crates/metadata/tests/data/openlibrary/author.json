@@ -1,0 +1,10 @@
+{
+ "key": "/authors/OL25342A",
+ "name": "Mary Shelley",
+ "personal_name": "Mary Wollstonecraft Shelley",
+ "birth_date": "30 August 1797",
+ "death_date": "1 February 1851",
+ "type": {
+  "key": "/type/author"
+ }
+}

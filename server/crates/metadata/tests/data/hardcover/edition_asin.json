@@ -1,0 +1,62 @@
+{
+ "data": {
+  "editions": [
+   {
+    "id": 30000002,
+    "title": "Fixture Audio Book",
+    "subtitle": null,
+    "isbn_10": null,
+    "isbn_13": null,
+    "asin": "B00FIXTURE",
+    "pages": null,
+    "audio_seconds": 30900,
+    "release_date": "2013-10-29",
+    "language": {
+     "language": "English",
+     "code2": "en"
+    },
+    "image": null,
+    "contributions": [
+     {
+      "contribution": null,
+      "author": {
+       "name": "Jane Writer"
+      }
+     },
+     {
+      "contribution": "Narrator",
+      "author": {
+       "name": "Sam Voice"
+      }
+     }
+    ],
+    "book": {
+     "id": 10002,
+     "slug": "fixture-audio-book",
+     "title": "Fixture Audio Book",
+     "subtitle": null,
+     "description": "An invented audiobook for tests.",
+     "release_year": 2012,
+     "image": {
+      "url": "https://assets.hardcover.app/books/10002/fixture.jpg"
+     },
+     "contributions": [],
+     "book_series": [
+      {
+       "position": null,
+       "series": {
+        "name": "Fixture Collection"
+       }
+      },
+      {
+       "position": 2.5,
+       "series": {
+        "name": "Fixture Saga"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

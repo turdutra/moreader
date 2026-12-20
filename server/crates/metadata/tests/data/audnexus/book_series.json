@@ -1,0 +1,55 @@
+{
+ "asin": "B017V4IM1G",
+ "authors": [
+  {
+   "asin": "B000AP9A6K",
+   "name": "J.K. Rowling"
+  }
+ ],
+ "copyright": 1997,
+ "description": "Harry Potter lives hidden away in the cupboard under the stairs at Number Four, Privet Drive. When letters start arriving for him, they are swiftly confiscated by his cruel aunt and uncle.",
+ "formatType": "unabridged",
+ "genres": [
+  {
+   "asin": "18572091011",
+   "name": "Children's Audiobooks",
+   "type": "genre"
+  },
+  {
+   "asin": "18572323011",
+   "name": "Growing Up & Facts of Life",
+   "type": "tag"
+  }
+ ],
+ "image": "https://m.media-amazon.com/images/I/91LDfWN4CKL.jpg",
+ "isAdult": false,
+ "isbn": "9781781102633",
+ "language": "english",
+ "literatureType": "fiction",
+ "narrators": [
+  {
+   "name": "Jim Dale"
+  }
+ ],
+ "publisherName": "Pottermore Publishing",
+ "ratings": {
+  "value": "4.9",
+  "numRatings": 204493
+ },
+ "rating": "4.9",
+ "region": "us",
+ "releaseDate": "2015-11-20T00:00:00.000Z",
+ "runtimeLengthMin": 498,
+ "seriesPrimary": {
+  "asin": "B0182NWM9I",
+  "name": "Harry Potter",
+  "position": "1"
+ },
+ "seriesSecondary": {
+  "asin": "B07CM5ZDJL",
+  "name": "Wizarding World Collection",
+  "position": "1"
+ },
+ "summary": "<p><b>A new era of Hogwarts begins. The HBO Original Series </b><b><i>Harry Potter and the Philosopher's Stone</i></b><b> is coming this Christmas.</b></p> <p>---------</p> <p>Harry Potter lives hidde…",
+ "title": "Harry Potter and the Sorcerer's Stone, Book 1"
+}

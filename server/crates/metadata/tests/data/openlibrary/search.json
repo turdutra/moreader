@@ -1,0 +1,89 @@
+{
+ "numFound": 536,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 536,
+ "q": "",
+ "offset": null,
+ "docs": [
+  {
+   "author_key": [
+    "OL25342A"
+   ],
+   "author_name": [
+    "Mary Shelley"
+   ],
+   "cover_i": 12356249,
+   "edition_count": 2190,
+   "first_publish_year": 1818,
+   "isbn": [
+    "1539992861",
+    "9798710413135",
+    "1443433187",
+    "9798603037202",
+    "9780582525467",
+    "9798465927857"
+   ],
+   "key": "/works/OL450063W",
+   "number_of_pages_median": 240,
+   "publisher": [
+    "Tutis Digital Publishing Pvt. Limited",
+    "Macmillan Collector's Library"
+   ],
+   "title": "Frankenstein; or, The Modern Prometheus"
+  },
+  {
+   "author_key": [
+    "OL25342A"
+   ],
+   "author_name": [
+    "Mary Shelley"
+   ],
+   "cover_i": 7267770,
+   "edition_count": 90,
+   "first_publish_year": 1818,
+   "isbn": [
+    "9798775700546",
+    "9798766863601",
+    "9798771141060",
+    "1624669131",
+    "1442938412",
+    "9780199537150"
+   ],
+   "key": "/works/OL25595002W",
+   "number_of_pages_median": 261,
+   "publisher": [
+    "W.W. Norton & Company",
+    "Everyman Paperbacks"
+   ],
+   "title": "Mary Shelley's Frankenstein; or, the Modern Prometheus (1818 text)"
+  },
+  {
+   "author_key": [
+    "OL25342A"
+   ],
+   "author_name": [
+    "Mary Shelley"
+   ],
+   "cover_i": 15266215,
+   "edition_count": 85,
+   "first_publish_year": 2017,
+   "isbn": [
+    "9798588898799",
+    "9798561287268",
+    "9798708354716",
+    "9798714439490",
+    "9798698788775",
+    "9798560585761"
+   ],
+   "key": "/works/OL26860869W",
+   "number_of_pages_median": 291,
+   "publisher": [
+    "Independently Published",
+    "Editorial Planeta"
+   ],
+   "subtitle": "ou O Prometeu Moderno",
+   "title": "Frankenstein"
+  }
+ ]
+}

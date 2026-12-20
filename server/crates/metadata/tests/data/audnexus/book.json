@@ -1,0 +1,44 @@
+{
+ "asin": "B00FQRCM9O",
+ "authors": [
+  {
+   "asin": "B00R1DJSQQ",
+   "name": "Mary Shelley"
+  }
+ ],
+ "description": "Narrator Dan Stevens ( Downton Abbey) presents an uncanny performance of Mary Shelley's timeless gothic novel, an epic battle between man and monster at its greatest literary pitch....",
+ "formatType": "unabridged",
+ "genres": [
+  {
+   "asin": "18574426011",
+   "name": "Literature & Fiction",
+   "type": "genre"
+  },
+  {
+   "asin": "18574449011",
+   "name": "Classics",
+   "type": "tag"
+  }
+ ],
+ "image": "https://m.media-amazon.com/images/I/815sLi+gYLL.jpg",
+ "isAdult": false,
+ "isbn": "9781603932905",
+ "language": "english",
+ "literatureType": "fiction",
+ "narrators": [
+  {
+   "name": "Dan Stevens"
+  }
+ ],
+ "publisherName": "Audible Studios",
+ "ratings": {
+  "value": "4.5",
+  "numRatings": 23635
+ },
+ "rating": "4.5",
+ "region": "us",
+ "releaseDate": "2013-10-29T00:00:00.000Z",
+ "runtimeLengthMin": 515,
+ "summary": "<p><b>Audie Award Finalist, Solo Narration - Male, 2013</b></p> <p><b>Audie Award Finalist, Classic, 2013</b></p> <p>Narrator Dan Stevens (<i>Downton Abbey</i>) presents an uncanny performance of Mary…",
+ "title": "Frankenstein"
+}

@@ -1,0 +1,11 @@
+{
+ "errors": [
+  {
+   "message": "field 'bogus' not found in type: 'editions'",
+   "extensions": {
+    "path": "$.selectionSet.editions.selectionSet.bogus",
+    "code": "validation-failed"
+   }
+  }
+ ]
+}

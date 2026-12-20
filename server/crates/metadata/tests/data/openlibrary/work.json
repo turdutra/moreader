@@ -1,0 +1,27 @@
+{
+ "key": "/works/OL450063W",
+ "title": "Frankenstein; or, The Modern Prometheus",
+ "description": {
+  "type": "/type/text",
+  "value": "*Frankenstein; or, The Modern Prometheus* is an 1818 novel written by English author Mary Shelley. Frankenstein tells the story of Victor Frankenstein, a young scientist who creates a sapient creature in an unorthodox scientific experiment. Shelley started writing the story when she was 18, and the first edition was published anonymously in London on 1 January 1818, when she was 20. Her name first appeared in the second edition, which was published in Paris in 1821."
+ },
+ "first_publish_date": "2006",
+ "authors": [
+  {
+   "author": {
+    "key": "/authors/OL25342A"
+   },
+   "type": {
+    "key": "/type/author_role"
+   }
+  }
+ ],
+ "covers": [
+  12356249,
+  10872750,
+  5613131
+ ],
+ "type": {
+  "key": "/type/work"
+ }
+}

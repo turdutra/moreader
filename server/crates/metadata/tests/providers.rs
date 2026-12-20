@@ -1,0 +1,879 @@
+//! Every provider against a mock HTTP server serving recorded (or documented) responses, so the
+//! whole request path is tested: URL, query, headers, status handling, parsing. No network.
+
+use std::time::Duration;
+
+use metadata::providers::{
+    audnexus::Audnexus, googlebooks::GoogleBooks, hardcover::Hardcover, openlibrary::OpenLibrary,
+};
+use metadata::{Error, Kind, MetadataProvider, Query, Quota, USER_AGENT};
+use serde_json::{Value, json};
+use wiremock::matchers::{body_partial_json, header, header_exists, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn data(file: &str) -> Value {
+    let p = format!("{}/tests/data/{file}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}")))
+        .unwrap()
+}
+
+fn ok(file: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(data(file))
+}
+
+/// Fast enough that rate limiting never slows a test.
+fn fast() -> Quota {
+    Quota::per_second(1000.try_into().unwrap())
+}
+
+// ---------------------------------------------------------------- Open Library
+
+async fn ol(server: &MockServer) -> OpenLibrary {
+    OpenLibrary::new()
+        .unwrap()
+        .with_base_url(server.uri())
+        .with_quota(fast())
+}
+
+#[tokio::test]
+async fn openlibrary_lookup_isbn_follows_edition_author_and_sends_a_generic_user_agent() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/isbn/9780141439471.json"))
+        .and(header("user-agent", USER_AGENT))
+        .respond_with(ok("openlibrary/isbn_edition.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/authors/OL25342A.json"))
+        .respond_with(ok("openlibrary/author.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // The recorded edition has a description, so the work must not be fetched.
+    Mock::given(method("GET"))
+        .and(path("/works/OL450063W.json"))
+        .respond_with(ok("openlibrary/work.json"))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let c = ol(&server)
+        .await
+        .lookup_isbn("978-0-14-143947-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.provider, "openlibrary");
+    assert_eq!(c.external_id, "OL3701481M");
+    assert_eq!(c.title, "Frankenstein");
+    assert_eq!(c.authors, ["Mary Shelley"]);
+    assert_eq!(c.isbn13.as_deref(), Some("9780141439471"));
+    assert_eq!(c.isbn10.as_deref(), Some("0141439475"));
+    assert_eq!(c.published_year, Some(2003));
+    assert_eq!(c.page_count, Some(273));
+    assert_eq!(c.language.as_deref(), Some("en"));
+    assert!(
+        c.description
+            .as_deref()
+            .unwrap()
+            .starts_with("Presents the story of Dr. Frankenstein")
+    );
+    assert_eq!(
+        c.cover_urls,
+        [
+            "https://covers.openlibrary.org/b/id/109033-L.jpg",
+            "https://covers.openlibrary.org/b/id/109033-M.jpg"
+        ]
+    );
+    // The raw record is kept for later re-use.
+    assert_eq!(c.raw["edition"]["key"], "/books/OL3701481M");
+    assert_eq!(c.raw["authors"][0]["name"], "Mary Shelley");
+}
+
+#[tokio::test]
+async fn openlibrary_takes_the_description_from_the_work_when_the_edition_has_none() {
+    let server = MockServer::start().await;
+    let mut edition = data("openlibrary/isbn_edition.json");
+    edition.as_object_mut().unwrap().remove("description");
+    Mock::given(path("/isbn/9780141439471.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(edition))
+        .mount(&server)
+        .await;
+    Mock::given(path("/authors/OL25342A.json"))
+        .respond_with(ok("openlibrary/author.json"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/works/OL450063W.json"))
+        .respond_with(ok("openlibrary/work.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let c = ol(&server)
+        .await
+        .lookup_isbn("9780141439471")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        c.description
+            .as_deref()
+            .unwrap()
+            .contains("1818 novel written by English author Mary Shelley")
+    );
+}
+
+#[tokio::test]
+async fn openlibrary_isbn10_input_works_and_unknown_isbn_is_none() {
+    let server = MockServer::start().await;
+    Mock::given(path("/isbn/0141439475.json"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let p = ol(&server).await;
+    assert!(p.lookup_isbn("0-14-143947-5").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn openlibrary_missing_author_record_keeps_the_book() {
+    let server = MockServer::start().await;
+    Mock::given(path("/isbn/9780141439471.json"))
+        .respond_with(ok("openlibrary/isbn_edition.json"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/authors/OL25342A.json"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let c = ol(&server)
+        .await
+        .lookup_isbn("9780141439471")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(c.authors.is_empty());
+    assert_eq!(c.title, "Frankenstein");
+}
+
+#[tokio::test]
+async fn openlibrary_rejects_an_invalid_isbn_without_a_request() {
+    let server = MockServer::start().await; // no mocks: any request would 404 and fail the call differently
+    let err = ol(&server)
+        .await
+        .lookup_isbn("9780141439472")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn openlibrary_search() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search.json"))
+        .and(query_param("title", "Frankenstein"))
+        .and(query_param("author", "Mary Shelley"))
+        .and(query_param("limit", "10"))
+        .respond_with(ok("openlibrary/search.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let q = Query::new("Frankenstein", Kind::Ebook).author("Mary Shelley");
+    let found = ol(&server).await.search(&q).await.unwrap();
+    assert_eq!(found.len(), 3);
+    let first = &found[0];
+    assert_eq!(first.external_id, "OL450063W");
+    assert_eq!(first.title, "Frankenstein; or, The Modern Prometheus");
+    assert_eq!(first.authors, ["Mary Shelley"]);
+    assert_eq!(first.published_year, Some(1818));
+    assert_eq!(
+        first.cover_urls[0],
+        "https://covers.openlibrary.org/b/id/12356249-L.jpg"
+    );
+    assert_eq!(first.isbn13, None, "a work hit is not one edition");
+    assert_eq!(first.raw["key"], "/works/OL450063W");
+    // and scoring ranks the right one first
+    let best = metadata::rank(&q, found).remove(0);
+    assert!(best.0 > 0.95, "{}", best.0);
+}
+
+#[tokio::test]
+async fn openlibrary_search_rejects_an_empty_title() {
+    let server = MockServer::start().await;
+    let err = ol(&server)
+        .await
+        .search(&Query::new("  ", Kind::Ebook))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidInput(_)));
+}
+
+#[tokio::test]
+async fn openlibrary_asin_lookup_is_unsupported() {
+    let server = MockServer::start().await;
+    let err = ol(&server)
+        .await
+        .lookup_asin("B00FQRCM9O")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Unsupported {
+                provider: "openlibrary",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn errors_map_429_5xx_and_garbage() {
+    let server = MockServer::start().await;
+    Mock::given(path("/isbn/9780141439471.json"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "30"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/isbn/9780141439471.json"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("down for maintenance"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/isbn/9780141439471.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>not json</html>"))
+        .mount(&server)
+        .await;
+    let p = ol(&server).await;
+
+    let e = p.lookup_isbn("9780141439471").await.unwrap_err();
+    assert!(
+        matches!(e, Error::RateLimited { retry_after: Some(d), .. } if d == Duration::from_secs(30)),
+        "{e:?}"
+    );
+    assert!(e.is_retryable());
+
+    let e = p.lookup_isbn("9780141439471").await.unwrap_err();
+    assert!(
+        matches!(
+            e,
+            Error::Http {
+                status: Some(503),
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(e.is_retryable());
+
+    let e = p.lookup_isbn("9780141439471").await.unwrap_err();
+    assert!(matches!(e, Error::Parse { .. }), "{e:?}");
+    assert!(!e.is_retryable());
+}
+
+#[tokio::test]
+async fn connection_failure_is_an_http_error() {
+    // Nothing listens here.
+    let p = OpenLibrary::new()
+        .unwrap()
+        .with_base_url("http://127.0.0.1:9")
+        .with_quota(fast());
+    let e = p.lookup_isbn("9780141439471").await.unwrap_err();
+    assert!(matches!(e, Error::Http { status: None, .. }), "{e:?}");
+}
+
+#[tokio::test]
+async fn the_rate_limiter_spaces_requests() {
+    let server = MockServer::start().await;
+    Mock::given(path("/search.json"))
+        .respond_with(ok("openlibrary/search.json"))
+        .mount(&server)
+        .await;
+    // 5 requests per second, burst 1: the 3 calls need at least 2 x 200 ms.
+    let quota = Quota::per_second(5.try_into().unwrap()).allow_burst(1.try_into().unwrap());
+    let p = OpenLibrary::new()
+        .unwrap()
+        .with_base_url(server.uri())
+        .with_quota(quota);
+    let t = std::time::Instant::now();
+    for _ in 0..3 {
+        p.search(&Query::new("Frankenstein", Kind::Ebook))
+            .await
+            .unwrap();
+    }
+    assert!(
+        t.elapsed() >= Duration::from_millis(380),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+// ---------------------------------------------------------------- Google Books
+
+fn gb(server: &MockServer, key: Option<&str>) -> GoogleBooks {
+    GoogleBooks::new(key.map(str::to_string))
+        .unwrap()
+        .with_base_url(server.uri())
+        .with_quota(fast())
+}
+
+#[tokio::test]
+async fn googlebooks_lookup_isbn_prefers_the_volume_with_that_isbn() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/volumes"))
+        .and(query_param("q", "isbn:9780141439471"))
+        .and(header("user-agent", USER_AGENT))
+        .respond_with(ok("googlebooks/isbn.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = gb(&server, None)
+        .lookup_isbn("978-0-14-143947-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.external_id, "fixture-frankenstein");
+    assert_eq!(c.title, "Frankenstein");
+    assert_eq!(c.subtitle.as_deref(), Some("Or, The Modern Prometheus"));
+    assert_eq!(c.authors, ["Mary Wollstonecraft Shelley"]);
+    assert_eq!(c.isbn13.as_deref(), Some("9780141439471"));
+    assert_eq!(c.isbn10.as_deref(), Some("0141439475"));
+    assert_eq!(c.published_year, Some(2003));
+    assert_eq!(c.page_count, Some(273));
+    assert_eq!(c.language.as_deref(), Some("en"));
+    assert_eq!(
+        c.description.as_deref(),
+        Some(
+            "Mary Shelley's Gothic novel of a scientist and the creature he made.\nThis edition includes an introduction & notes."
+        )
+    );
+    assert_eq!(
+        c.cover_urls,
+        [
+            "https://books.google.com/books/content?id=fixture-frankenstein&printsec=frontcover&img=1&zoom=1&source=gbs_api",
+            "https://books.google.com/books/content?id=fixture-frankenstein&printsec=frontcover&img=1&zoom=5&source=gbs_api"
+        ]
+    );
+    assert_eq!(c.raw["id"], "fixture-frankenstein");
+}
+
+#[tokio::test]
+async fn googlebooks_sends_the_key_only_when_configured_and_never_prints_it() {
+    let server = MockServer::start().await;
+    Mock::given(path("/volumes"))
+        .and(query_param("key", "SECRET-TEST-KEY"))
+        .respond_with(ok("googlebooks/empty.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(
+        gb(&server, Some("SECRET-TEST-KEY"))
+            .lookup_isbn("9780141439471")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let anon = MockServer::start().await;
+    Mock::given(path("/volumes"))
+        .respond_with(ok("googlebooks/empty.json"))
+        .mount(&anon)
+        .await;
+    gb(&anon, None).lookup_isbn("9780141439471").await.unwrap();
+    assert!(
+        !anon.received_requests().await.unwrap()[0]
+            .url
+            .query()
+            .unwrap()
+            .contains("key=")
+    );
+
+    // A transport error must not leak the key through the URL.
+    let p = GoogleBooks::new(Some("SECRET-TEST-KEY".into()))
+        .unwrap()
+        .with_base_url("http://127.0.0.1:9")
+        .with_quota(fast());
+    let e = p.lookup_isbn("9780141439471").await.unwrap_err();
+    assert!(!format!("{e} {e:?}").contains("SECRET-TEST-KEY"));
+}
+
+#[tokio::test]
+async fn googlebooks_search_builds_the_intitle_inauthor_query() {
+    let server = MockServer::start().await;
+    Mock::given(path("/volumes"))
+        .and(query_param(
+            "q",
+            "intitle:\"Frankenstein\" inauthor:\"Mary Shelley\"",
+        ))
+        .and(query_param("maxResults", "10"))
+        .respond_with(ok("googlebooks/search.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let q = Query::new("Frankenstein", Kind::Ebook).author("Mary Shelley");
+    let found = gb(&server, None).search(&q).await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].external_id, "fixture-search-2");
+    assert_eq!(found[1].authors, ["Mary Shelley", "Maurice Hindle"]);
+    assert_eq!(found[1].published_year, Some(1818));
+    assert_eq!(found[1].language.as_deref(), Some("fr"));
+    assert_eq!(found[1].page_count, None, "pageCount 0 means unknown");
+    assert!(found[1].cover_urls.is_empty());
+}
+
+#[tokio::test]
+async fn googlebooks_no_results_is_empty_not_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(path("/volumes"))
+        .respond_with(ok("googlebooks/empty.json"))
+        .mount(&server)
+        .await;
+    let p = gb(&server, None);
+    assert!(
+        p.search(&Query::new("zzzz", Kind::Ebook))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(p.lookup_isbn("9780141439471").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn googlebooks_real_429_body_is_rate_limited() {
+    let server = MockServer::start().await;
+    Mock::given(path("/volumes"))
+        .respond_with(ResponseTemplate::new(429).set_body_json(data("googlebooks/error_429.json")))
+        .mount(&server)
+        .await;
+    let e = gb(&server, None)
+        .lookup_isbn("9780141439471")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            Error::RateLimited {
+                provider: "googlebooks",
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+}
+
+#[tokio::test]
+async fn googlebooks_403_quota_is_rate_limited_but_other_403_is_auth() {
+    let server = MockServer::start().await;
+    Mock::given(path("/volumes"))
+        .and(query_param("q", "isbn:9780141439471"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_string(r#"{"error":{"errors":[{"reason":"dailyLimitExceeded"}]}}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/volumes"))
+        .and(query_param("q", "isbn:9780306406157"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_string(r#"{"error":{"errors":[{"reason":"keyInvalid"}]}}"#),
+        )
+        .mount(&server)
+        .await;
+    let p = gb(&server, None);
+    assert!(matches!(
+        p.lookup_isbn("9780141439471").await.unwrap_err(),
+        Error::RateLimited { .. }
+    ));
+    assert!(matches!(
+        p.lookup_isbn("9780306406157").await.unwrap_err(),
+        Error::Auth { .. }
+    ));
+}
+
+// ---------------------------------------------------------------- Audnexus
+
+fn an(server: &MockServer) -> Audnexus {
+    Audnexus::new()
+        .unwrap()
+        .with_base_url(server.uri())
+        .with_quota(fast())
+}
+
+#[tokio::test]
+async fn audnexus_lookup_asin() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/books/B00FQRCM9O"))
+        .and(header("user-agent", USER_AGENT))
+        .respond_with(ok("audnexus/book.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = an(&server)
+        .lookup_asin("B00FQRCM9O")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.provider, "audnexus");
+    assert_eq!(c.external_id, "B00FQRCM9O");
+    assert_eq!(c.asin.as_deref(), Some("B00FQRCM9O"));
+    assert_eq!(c.title, "Frankenstein");
+    assert_eq!(c.authors, ["Mary Shelley"]);
+    assert_eq!(c.narrators, ["Dan Stevens"]);
+    assert_eq!(c.language.as_deref(), Some("en"));
+    assert_eq!(c.published_year, Some(2013));
+    assert_eq!(c.isbn13.as_deref(), Some("9781603932905"));
+    assert_eq!(c.duration_secs, Some(515 * 60));
+    assert_eq!(
+        c.cover_urls,
+        ["https://m.media-amazon.com/images/I/815sLi+gYLL.jpg"]
+    );
+    assert!(
+        c.description
+            .as_deref()
+            .unwrap()
+            .contains("Audie Award Finalist")
+    );
+    assert!(!c.description.as_deref().unwrap().contains('<'));
+    assert_eq!(c.series, None);
+    assert_eq!(c.raw["asin"], "B00FQRCM9O");
+}
+
+#[tokio::test]
+async fn audnexus_series_and_region() {
+    let server = MockServer::start().await;
+    Mock::given(path("/books/B017V4IM1G"))
+        .and(query_param("region", "uk"))
+        .respond_with(ok("audnexus/book_series.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = an(&server)
+        .with_region("uk")
+        .lookup_asin("B017V4IM1G")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.series.as_deref(), Some("Harry Potter"));
+    assert_eq!(c.series_index, Some(1.0));
+    assert_eq!(c.narrators, ["Jim Dale"]);
+}
+
+#[tokio::test]
+async fn audnexus_series_position_variants() {
+    let server = MockServer::start().await;
+    for (asin, pos, want) in [
+        ("B000000001", "2.5", Some(2.5)),
+        ("B000000002", "1-3", Some(1.0)),
+        ("B000000003", "", None),
+    ] {
+        let mut book = data("audnexus/book_series.json");
+        book["asin"] = json!(asin);
+        book["seriesPrimary"]["position"] = json!(pos);
+        Mock::given(path(format!("/books/{asin}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(book))
+            .mount(&server)
+            .await;
+        let c = an(&server).lookup_asin(asin).await.unwrap().unwrap();
+        assert_eq!(c.series_index, want, "{pos:?}");
+    }
+}
+
+#[tokio::test]
+async fn audnexus_not_found_variants_are_none() {
+    let server = MockServer::start().await;
+    Mock::given(path("/books/B000000404"))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(json!({"error":{"code":"NOT_FOUND"}})),
+        )
+        .mount(&server)
+        .await;
+    // Audnexus passes an Audible 404 through as a 500 with this message.
+    Mock::given(path("/books/B000000500"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"statusCode":500,"error":"Internal Server Error","message":"An error occured while fetching data from Audible API. Response: 404, ASIN: B000000500"})))
+        .mount(&server)
+        .await;
+    // Audible's own 503 is a real failure.
+    Mock::given(path("/books/B000000503"))
+        .respond_with(
+            ResponseTemplate::new(500)
+                .set_body_json(json!({"message":"... Response: 503, ASIN: B000000503"})),
+        )
+        .mount(&server)
+        .await;
+    let p = an(&server);
+    assert!(p.lookup_asin("B000000404").await.unwrap().is_none());
+    assert!(p.lookup_asin("B000000500").await.unwrap().is_none());
+    assert!(matches!(
+        p.lookup_asin("B000000503").await.unwrap_err(),
+        Error::Http {
+            status: Some(500),
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn audnexus_validates_asin_and_rejects_isbn_and_search() {
+    let server = MockServer::start().await;
+    let p = an(&server);
+    assert!(matches!(
+        p.lookup_asin("not-an-asin").await.unwrap_err(),
+        Error::InvalidInput(_)
+    ));
+    assert!(matches!(
+        p.lookup_isbn("9780141439471").await.unwrap_err(),
+        Error::Unsupported { .. }
+    ));
+    assert!(matches!(
+        p.search(&Query::new("x", Kind::Audiobook))
+            .await
+            .unwrap_err(),
+        Error::Unsupported { .. }
+    ));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn audnexus_chapters() {
+    let server = MockServer::start().await;
+    Mock::given(path("/books/B00FQRCM9O/chapters"))
+        .respond_with(ok("audnexus/chapters.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let ch = an(&server).chapters("B00FQRCM9O").await.unwrap().unwrap();
+    assert_eq!(ch.len(), 6);
+    assert_eq!(ch[0].title, "Opening Credits");
+    assert_eq!((ch[0].start_ms, ch[0].length_ms), (0, 25920));
+    assert_eq!(ch[3].title, "Letter 1");
+    assert_eq!(ch[3].start_ms, 46198);
+}
+
+// ---------------------------------------------------------------- Hardcover
+
+fn hc(server: &MockServer) -> Hardcover {
+    Hardcover::new("test-token-123")
+        .unwrap()
+        .with_base_url(format!("{}/v1/graphql", server.uri()))
+        .with_quota(fast())
+}
+
+#[tokio::test]
+async fn hardcover_lookup_isbn() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/graphql"))
+        .and(header("authorization", "Bearer test-token-123"))
+        .and(header("user-agent", USER_AGENT))
+        .and(body_partial_json(
+            json!({"variables": {"where": {"isbn_13": {"_eq": "9780141439471"}}}}),
+        ))
+        .respond_with(ok("hardcover/edition_isbn.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = hc(&server)
+        .lookup_isbn("978-0-14-143947-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.provider, "hardcover");
+    assert_eq!(c.external_id, "10001");
+    assert_eq!(c.title, "Frankenstein");
+    assert_eq!(
+        c.subtitle.as_deref(),
+        Some("Or, The Modern Prometheus"),
+        "falls back to the book's subtitle"
+    );
+    assert_eq!(c.authors, ["Mary Shelley"], "editors are not authors");
+    assert!(c.narrators.is_empty());
+    assert_eq!(c.isbn13.as_deref(), Some("9780141439471"));
+    assert_eq!(c.isbn10.as_deref(), Some("0141439475"));
+    assert_eq!(c.page_count, Some(273));
+    assert_eq!(c.published_year, Some(1818));
+    assert_eq!(c.language.as_deref(), Some("en"));
+    assert_eq!(c.series, None);
+    assert_eq!(c.cover_urls.len(), 2);
+    assert_eq!(c.raw["id"], 30000001);
+}
+
+#[tokio::test]
+async fn hardcover_isbn10_uses_the_isbn_10_column() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            json!({"variables": {"where": {"isbn_10": {"_eq": "0141439475"}}}}),
+        ))
+        .respond_with(ok("hardcover/edition_none.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(
+        hc(&server)
+            .lookup_isbn("0141439475")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn hardcover_lookup_asin_gets_narrator_duration_and_series() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            json!({"variables": {"where": {"asin": {"_eq": "B00FIXTURE"}}}}),
+        ))
+        .respond_with(ok("hardcover/edition_asin.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = hc(&server)
+        .lookup_asin("B00FIXTURE")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.authors, ["Jane Writer"]);
+    assert_eq!(c.narrators, ["Sam Voice"]);
+    assert_eq!(c.duration_secs, Some(30900));
+    assert_eq!(c.asin.as_deref(), Some("B00FIXTURE"));
+    assert_eq!(
+        c.series.as_deref(),
+        Some("Fixture Saga"),
+        "the series with a position wins"
+    );
+    assert_eq!(c.series_index, Some(2.5));
+    assert_eq!(c.published_year, Some(2012));
+    assert_eq!(
+        c.cover_urls,
+        ["https://assets.hardcover.app/books/10002/fixture.jpg"]
+    );
+}
+
+#[tokio::test]
+async fn hardcover_search() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            json!({"variables": {"q": "Frankenstein Mary Shelley", "per_page": 10}}),
+        ))
+        .respond_with(ok("hardcover/search.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let q = Query::new("Frankenstein", Kind::Ebook).author("Mary Shelley");
+    let found = hc(&server).search(&q).await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].external_id, "10001");
+    assert_eq!(found[0].authors, ["Mary Shelley"]);
+    assert_eq!(found[0].published_year, Some(1818));
+    assert_eq!(found[0].isbn13, None);
+    assert_eq!(found[1].series.as_deref(), Some("Fixture Saga"));
+    assert_eq!(found[1].series_index, Some(2.0));
+    assert_eq!(found[1].raw["slug"], "fixture-saga-part-two");
+}
+
+#[tokio::test]
+async fn hardcover_search_accepts_results_as_a_json_string() {
+    let server = MockServer::start().await;
+    let mut body = data("hardcover/search.json");
+    let results = body["data"]["search"]["results"].to_string();
+    body["data"]["search"]["results"] = json!(results);
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    assert_eq!(
+        hc(&server)
+            .search(&Query::new("Frankenstein", Kind::Ebook))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn hardcover_errors() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/graphql"))
+        .and(body_partial_json(
+            json!({"variables": {"where": {"isbn_13": {"_eq": "9780141439471"}}}}),
+        ))
+        .respond_with(ok("hardcover/error_graphql.json"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/graphql"))
+        .and(body_partial_json(
+            json!({"variables": {"where": {"isbn_13": {"_eq": "9780306406157"}}}}),
+        ))
+        .respond_with(ResponseTemplate::new(401).set_body_json(data("hardcover/error_401.json")))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/graphql"))
+        .and(body_partial_json(
+            json!({"variables": {"where": {"isbn_13": {"_eq": "9791090636071"}}}}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .set_body_json(json!({"error": "Too Many Requests", "message": "try again later"})),
+        )
+        .mount(&server)
+        .await;
+    let p = hc(&server);
+    let e = p.lookup_isbn("9780141439471").await.unwrap_err();
+    assert!(
+        matches!(&e, Error::Api { message, .. } if message.contains("not found in type")),
+        "{e:?}"
+    );
+    let e = p.lookup_isbn("9780306406157").await.unwrap_err();
+    assert!(matches!(e, Error::Auth { .. }), "{e:?}");
+    let e = p.lookup_isbn("9791090636071").await.unwrap_err();
+    assert!(matches!(e, Error::RateLimited { .. }), "{e:?}");
+}
+
+#[tokio::test]
+async fn hardcover_token_forms() {
+    let server = MockServer::start().await;
+    Mock::given(header("authorization", "Bearer abc"))
+        .respond_with(ok("hardcover/edition_none.json"))
+        .expect(2)
+        .mount(&server)
+        .await;
+    for token in ["abc", "Bearer abc"] {
+        let p = Hardcover::new(token)
+            .unwrap()
+            .with_base_url(server.uri())
+            .with_quota(fast());
+        assert!(p.lookup_isbn("9780141439471").await.unwrap().is_none());
+    }
+    assert!(matches!(
+        Hardcover::new("  ").err(),
+        Some(Error::InvalidInput(_))
+    ));
+}
+
+#[tokio::test]
+async fn every_request_has_a_user_agent_and_no_cookie_or_referer() {
+    let server = MockServer::start().await;
+    Mock::given(header_exists("user-agent"))
+        .respond_with(ok("audnexus/book.json"))
+        .mount(&server)
+        .await;
+    an(&server).lookup_asin("B00FQRCM9O").await.unwrap();
+    let req = &server.received_requests().await.unwrap()[0];
+    assert_eq!(
+        req.headers.get("user-agent").unwrap().to_str().unwrap(),
+        USER_AGENT
+    );
+    assert!(req.headers.get("cookie").is_none());
+    assert!(req.headers.get("referer").is_none());
+}

@@ -1,0 +1,127 @@
+{
+ "notes": {
+  "type": "/type/text",
+  "value": "Includes bibliographical references (p. [li]-lvii)."
+ },
+ "identifiers": {
+  "goodreads": [
+   "18490"
+  ],
+  "wikidata": [
+   "Q102292880"
+  ],
+  "librarything": [
+   "8294"
+  ]
+ },
+ "title": "Frankenstein",
+ "authors": [
+  {
+   "key": "/authors/OL25342A"
+  }
+ ],
+ "publish_date": "2003",
+ "other_titles": [
+  "Modern Prometheus"
+ ],
+ "publishers": [
+  "Penguin Books"
+ ],
+ "subject_place": [
+  "Geneva (Switzerland)"
+ ],
+ "pagination": "lxiii, 273 p. ;",
+ "covers": [
+  109033
+ ],
+ "publish_places": [
+  "London",
+  "New York"
+ ],
+ "contributions": [
+  "Hindle, Maurice."
+ ],
+ "subjects": [
+  "Frankenstein (Fictitious character) -- Fiction",
+  "Scientists -- Fiction",
+  "Monsters -- Fiction",
+  "Geneva (Switzerland) -- Fiction"
+ ],
+ "languages": [
+  {
+   "key": "/languages/eng"
+  }
+ ],
+ "genres": [
+  "Fiction."
+ ],
+ "source_records": [
+  "marc:marc_records_scriblio_net/part14.dat:165147025:1086",
+  "marc:marc_loc_updates/v35.i20.records.utf8:13789512:1312",
+  "marc:marc_loc_updates/v38.i16.records.utf8:3321201:1392",
+  "marc:marc_loc_updates/v40.i08.records.utf8:6237786:1485",
+  "marc:marc_openlibraries_sanfranciscopubliclibrary/sfpl_chq_2018_12_24_run01.mrc:194967764:9254",
+  "marc:marc_openlibraries_sanfranciscopubliclibrary/sfpl_chq_2018_12_24_run03.mrc:113193819:7326",
+  "bwb:9780141439471",
+  "marc:marc_loc_2016/BooksAll.2016.part30.utf8:220655035:1485",
+  "ia:frankensteinormo0000shel_d5q4",
+  "marc:marc_scms/20220805_ADAM_MARC_records.mrc:103665114:2199",
+  "marc:marc_columbia/Columbia-extract-20221130-013.mrc:16873586:1669",
+  "idb:9780141439471",
+  "marc:harvard_bibliographic_metadata/20220215_002.bib.mrc:250218208:6847"
+ ],
+ "edition_name": "Rev. ed.",
+ "publish_country": "enk",
+ "series": [
+  "Penguin classics"
+ ],
+ "by_statement": "Mary Shelley ; edited with an introduction and notes by Maurice Hindle.",
+ "type": {
+  "key": "/type/edition"
+ },
+ "isbn_10": [
+  "0141439475"
+ ],
+ "lccn": [
+  "2003267787",
+  "79040909"
+ ],
+ "isbn_13": [
+  "9780141439471"
+ ],
+ "dewey_decimal_class": [
+  "823/.7"
+ ],
+ "lc_classifications": [
+  "PR5397 .F7 2003c",
+  "PR5397.F7 2003c",
+  "PR5397 .F7 1980",
+  "PR5397 .F7 2003"
+ ],
+ "physical_format": "Paperback",
+ "ocaid": "frankensteinormo0000shel_d5q4",
+ "key": "/books/OL3701481M",
+ "number_of_pages": 273,
+ "works": [
+  {
+   "key": "/works/OL450063W"
+  }
+ ],
+ "oclc_numbers": [
+  "51621898"
+ ],
+ "description": {
+  "type": "/type/text",
+  "value": "Presents the story of Dr. Frankenstein and his obsessive experiment that leads to the creation of a monstrous and deadly creature."
+ },
+ "latest_revision": 23,
+ "revision": 23,
+ "created": {
+  "type": "/type/datetime",
+  "value": "2008-04-01T03:28:50.625462"
+ },
+ "last_modified": {
+  "type": "/type/datetime",
+  "value": "2025-05-02T04:49:41.441611"
+ }
+}
