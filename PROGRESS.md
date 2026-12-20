@@ -22,15 +22,27 @@
   chapters, covers); repositories for users, devices, works/authors and items/files, all tested.
   `moreader` opens `$MOREADER_CONFIG_DIR/moreader.db` (default `/config`) at startup;
   `openapi`/`healthcheck` do not. HTTP API unchanged.
+- 2026-12-20: Orchestration: work is split into slices built by delegated agents (Sonnet high)
+  in worktrees, reviewed by Opus low; the orchestrator merges to main, runs lint/test, pushes.
+- 2026-12-20: Slice 1a review fixes: migration `0002` (libraries table + relative paths, partial
+  unique index so missing files free their path, items.work_id RESTRICT, author/series name_key
+  with Unicode normalisation, updated_at everywhere, redacted Debug for secrets).
+- 2026-12-20: Slice 1e-base: SvelteKit 3 static web client embedded in the binary (`webui`
+  crate, SPA fallback, cache headers), TS API types generated from openapi.json.
+- 2026-12-20: Slice 1c: accounts (argon2id, opaque device tokens via bearer or HttpOnly cookie,
+  CSRF header for cookie writes, first admin via env or /setup, admin user routes, login rate
+  limit).
+- 2026-12-20: CI fix: web built with Node 24 (npm 10 on Node 22 rejected the peer ranges).
 
 ## Next
+- In progress (agents): 1b-core scanner crate; 1d library API (libraries, works, covers, file
+  streaming with Range); web review fixes (security headers/CSP, ADR 0009); metadata providers
+  crate (phase 3 early); Opus review of 1c.
+- Then: wire scanner into db + ScanTrigger, web library pages + login, phase 1 deploy test.
 - Arthur: set the real dataset paths in `compose.yaml`. The GHCR package is private, so TrueNAS
   needs a registry login for ghcr.io (token with `read:packages`) to pull it.
-- Phase 1, slice 1b: `scanner` crate (walk the library, fingerprints, EPUB/audio/PDF metadata,
-  grouping into works/items, missing-file handling) writing through the `db` repositories.
-- Phase 1, slice 1c: accounts (argon2 login, first-run admin, access + refresh tokens on
-  `users`/`devices`).
-- Phase 1, later: web list of books with covers.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
+- Agents share one CARGO_TARGET_DIR (low RAM). Stale-build symptom: impossible unresolved
+  imports of workspace crates; fix with `touch server/crates/*/src/lib.rs`.
