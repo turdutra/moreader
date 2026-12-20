@@ -1,4 +1,4 @@
-//! Signed-in devices: one row per browser or phone, holding a hash of its refresh token.
+//! Signed-in devices: one row per browser or phone, holding a hash of its session token.
 
 use sqlx::FromRow;
 
@@ -52,4 +52,35 @@ pub async fn delete(db: &Db, id: i64) -> Result<bool> {
         .execute(db.pool())
         .await?;
     Ok(done.rows_affected() > 0)
+}
+
+/// The devices of one user, most recently used first.
+pub async fn list_for_user(db: &Db, user_id: i64) -> Result<Vec<Device>> {
+    let devices =
+        sqlx::query_as("SELECT * FROM devices WHERE user_id = ? ORDER BY last_seen DESC, id DESC")
+            .bind(user_id)
+            .fetch_all(db.pool())
+            .await?;
+    Ok(devices)
+}
+
+/// Sign out one device, but only if it belongs to `user_id`. Returns false if there is no such
+/// device for that user.
+pub async fn delete_for_user(db: &Db, id: i64, user_id: i64) -> Result<bool> {
+    let done = sqlx::query("DELETE FROM devices WHERE id = ? AND user_id = ?")
+        .bind(id)
+        .bind(user_id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Sign out every device of the user except `keep_id`. Returns how many were removed.
+pub async fn delete_others(db: &Db, user_id: i64, keep_id: i64) -> Result<u64> {
+    let done = sqlx::query("DELETE FROM devices WHERE user_id = ? AND id <> ?")
+        .bind(user_id)
+        .bind(keep_id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected())
 }

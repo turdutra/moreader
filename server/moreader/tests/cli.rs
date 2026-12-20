@@ -54,3 +54,68 @@ fn the_server_creates_the_config_folder_and_the_database() {
     child.wait().unwrap();
     assert!(created, "{} was not created", db_file.display());
 }
+
+/// One HTTP/1.0 request over a raw socket; returns the whole response text.
+fn http(port: u16, request: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+fn post_json(port: u16, path: &str, body: &str) -> String {
+    http(
+        port,
+        &format!(
+            "POST {path} HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+}
+
+#[test]
+fn the_admin_from_the_environment_can_log_in_and_setup_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let mut child = moreader(&config)
+        .env("MOREADER_BIND", format!("127.0.0.1:{port}"))
+        .env("MOREADER_ADMIN_USER", "arthur")
+        .env("MOREADER_ADMIN_PASSWORD", "a long enough password")
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut health = String::new();
+    while !health.starts_with("HTTP/1.0 200") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            health = http(port, "GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n");
+        }
+    }
+
+    let login = post_json(
+        port,
+        "/api/v1/auth/login",
+        r#"{"username":"arthur","password":"a long enough password"}"#,
+    );
+    let setup = post_json(
+        port,
+        "/api/v1/setup",
+        r#"{"username":"evil","password":"another long password"}"#,
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert!(health.starts_with("HTTP/1.0 200"), "{health}");
+    assert!(login.starts_with("HTTP/1.0 200"), "{login}");
+    assert!(login.contains("\"role\":\"admin\""), "{login}");
+    assert!(login.contains("set-cookie: moreader_session="), "{login}");
+    assert!(setup.starts_with("HTTP/1.0 409"), "{setup}");
+}

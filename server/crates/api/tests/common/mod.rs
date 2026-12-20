@@ -1,0 +1,188 @@
+//! A tiny HTTP test harness: the real router over an in-memory database, driven with `oneshot`.
+#![allow(dead_code)]
+
+use api::{AppState, AuthConfig};
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+pub const PASSWORD: &str = "correct horse battery";
+
+pub struct App {
+    pub router: Router,
+    pub state: AppState,
+}
+
+pub struct Res {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    /// The JSON body, or `Null` if there is none.
+    pub json: Value,
+}
+
+impl Res {
+    pub fn set_cookie(&self) -> Option<String> {
+        self.headers
+            .get(header::SET_COOKIE)
+            .map(|v| v.to_str().unwrap().to_owned())
+    }
+
+    /// The value of the session cookie that `Set-Cookie` sets.
+    pub fn cookie_token(&self) -> String {
+        let c = self.set_cookie().expect("a Set-Cookie header");
+        let first = c.split(';').next().unwrap();
+        first
+            .strip_prefix("moreader_session=")
+            .expect("the session cookie")
+            .to_owned()
+    }
+
+    pub fn error_code(&self) -> &str {
+        self.json["error"].as_str().unwrap_or("<no error code>")
+    }
+}
+
+/// A request under construction.
+pub struct Req {
+    builder: axum::http::request::Builder,
+    body: Body,
+}
+
+impl Req {
+    pub fn new(method: Method, uri: &str) -> Self {
+        Self {
+            builder: Request::builder().method(method).uri(uri),
+            body: Body::empty(),
+        }
+    }
+    pub fn get(uri: &str) -> Self {
+        Self::new(Method::GET, uri)
+    }
+    pub fn post(uri: &str) -> Self {
+        Self::new(Method::POST, uri)
+    }
+    pub fn put(uri: &str) -> Self {
+        Self::new(Method::PUT, uri)
+    }
+    pub fn delete(uri: &str) -> Self {
+        Self::new(Method::DELETE, uri)
+    }
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.builder = self.builder.header(name, value);
+        self
+    }
+    pub fn bearer(self, token: &str) -> Self {
+        self.header("authorization", &format!("Bearer {token}"))
+    }
+    pub fn cookie(self, token: &str) -> Self {
+        self.header("cookie", &format!("moreader_session={token}"))
+    }
+    pub fn csrf(self) -> Self {
+        self.header("x-requested-with", "moreader")
+    }
+    pub fn ip(self, ip: &str) -> Self {
+        self.header("x-forwarded-for", ip)
+    }
+    pub fn json(mut self, body: Value) -> Self {
+        self.builder = self.builder.header("content-type", "application/json");
+        self.body = Body::from(body.to_string());
+        self
+    }
+    pub fn raw_body(mut self, content_type: &str, body: &str) -> Self {
+        self.builder = self.builder.header("content-type", content_type);
+        self.body = Body::from(body.to_owned());
+        self
+    }
+}
+
+impl App {
+    pub async fn new() -> Self {
+        Self::with_config(test_config()).await
+    }
+
+    pub async fn with_config(config: AuthConfig) -> Self {
+        let db = db::Db::open_in_memory().await.unwrap();
+        let state = AppState::with_config(db, config);
+        Self {
+            router: api::router(state.clone()),
+            state,
+        }
+    }
+
+    pub async fn send(&self, req: Req) -> Res {
+        let request = req.builder.body(req.body).unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let json = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(&bytes)))
+        };
+        Res {
+            status,
+            headers,
+            json,
+        }
+    }
+
+    /// First-run setup of an admin named `admin`; returns the bearer token.
+    pub async fn setup_admin(&self) -> String {
+        let r = self
+            .send(
+                Req::post("/api/v1/setup").json(
+                    json!({"username": "admin", "password": PASSWORD, "device_name": "setup"}),
+                ),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
+        r.json["token"].as_str().unwrap().to_owned()
+    }
+
+    /// Create a user as `admin_token`; returns the new user's id.
+    pub async fn create_user(&self, admin_token: &str, name: &str, role: &str) -> i64 {
+        let r = self
+            .send(
+                Req::post("/api/v1/users")
+                    .bearer(admin_token)
+                    .json(json!({"username": name, "password": PASSWORD, "role": role})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
+        r.json["id"].as_i64().unwrap()
+    }
+
+    pub async fn login(&self, name: &str, password: &str, device: &str) -> Res {
+        self.send(
+            Req::post("/api/v1/auth/login")
+                .json(json!({"username": name, "password": password, "device_name": device})),
+        )
+        .await
+    }
+
+    /// Log in with the shared test password and return the bearer token.
+    pub async fn token(&self, name: &str, device: &str) -> String {
+        let r = self.login(name, PASSWORD, device).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        r.json["token"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn me_status(&self, token: &str) -> StatusCode {
+        self.send(Req::get("/api/v1/auth/me").bearer(token))
+            .await
+            .status
+    }
+}
+
+/// Production defaults, except that `X-Forwarded-For` is believed so tests can pick addresses.
+pub fn test_config() -> AuthConfig {
+    AuthConfig {
+        trust_proxy: true,
+        ..AuthConfig::default()
+    }
+}

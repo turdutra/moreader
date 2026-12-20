@@ -12,6 +12,13 @@ services:
     environment:
       RUST_LOG: info
       # MOREADER_CONFIG_DIR: /config   # default; holds moreader.db (SQLite), so back it up
+      # First start: create the admin here (used only while there are no users; remove it
+      # afterwards). Or leave both unset and create it through POST /api/v1/setup.
+      # MOREADER_ADMIN_USER: admin
+      # MOREADER_ADMIN_PASSWORD: change-me-please
+      # Set to "1" if a reverse proxy (e.g. `tailscale serve`) is in front of the container, so the
+      # login rate limit sees real client addresses.
+      # MOREADER_TRUST_PROXY: "1"
     volumes:
       - /mnt/POOL_main/media/books:/books:ro
       - /mnt/POOL_main/media/audiobooks:/audiobooks:ro
