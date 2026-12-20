@@ -81,7 +81,7 @@ That list is the real spec.
 | Concern | Choice | Why |
 |---------|--------|-----|
 | HTTP | `axum` + `tower-http` | Most used, simple. `ServeFile` handles Range requests for audio seeking. |
-| DB | **SQLite** via `sqlx` (checked at compile time), migrations in `migrations/` | One file, easy to back up with ZFS snapshots, more than enough for a household. |
+| DB | **SQLite** via `sqlx` (queries checked at run time, each covered by a test: ADR 0008), migrations in `migrations/` | One file, easy to back up with ZFS snapshots, more than enough for a household. |
 | API docs | `utoipa` produces `openapi.json` | **The contract.** The TypeScript and Kotlin clients are generated from it. |
 | Auth | `argon2` passwords; short-lived access token + refresh token per device | Works the same for the web and phones. Same design later for OIDC. |
 | EPUB metadata | `epub` crate or parse the OPF with `quick-xml` | ISBN, title, authors, cover. |

@@ -1,0 +1,55 @@
+//! Signed-in devices: one row per browser or phone, holding a hash of its refresh token.
+
+use sqlx::FromRow;
+
+use crate::{Db, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct Device {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    pub token_hash: String,
+    pub created_at: i64,
+    pub last_seen: i64,
+}
+
+/// Register a device. `token_hash` must be unique (otherwise [`crate::Error::Conflict`]).
+pub async fn create(db: &Db, user_id: i64, name: &str, token_hash: &str) -> Result<Device> {
+    let device = sqlx::query_as(
+        "INSERT INTO devices (user_id, name, token_hash) VALUES (?, ?, ?) RETURNING *",
+    )
+    .bind(user_id)
+    .bind(name)
+    .bind(token_hash)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(device)
+}
+
+pub async fn find_by_token_hash(db: &Db, token_hash: &str) -> Result<Option<Device>> {
+    let device = sqlx::query_as("SELECT * FROM devices WHERE token_hash = ?")
+        .bind(token_hash)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(device)
+}
+
+/// Record that the device was used at `now` (unix seconds). Returns false if it does not exist.
+pub async fn touch(db: &Db, id: i64, now: i64) -> Result<bool> {
+    let done = sqlx::query("UPDATE devices SET last_seen = ? WHERE id = ?")
+        .bind(now)
+        .bind(id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Sign a device out. Returns false if it did not exist.
+pub async fn delete(db: &Db, id: i64) -> Result<bool> {
+    let done = sqlx::query("DELETE FROM devices WHERE id = ?")
+        .bind(id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}

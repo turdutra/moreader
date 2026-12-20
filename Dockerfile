@@ -13,6 +13,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian12
 COPY --from=build /moreader /usr/local/bin/moreader
 ENV MOREADER_BIND=0.0.0.0:8080 \
+    MOREADER_CONFIG_DIR=/config \
     RUST_LOG=info
 EXPOSE 8080
 # The library folders are mounted read-only at /books and /audiobooks; state lives in /config.

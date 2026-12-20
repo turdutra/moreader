@@ -4,7 +4,8 @@
 /web/build/
 /web/.svelte-kit/
 
-# local logs and scratch
+# local logs, scratch and `just dev` state
+/dev-config/
 /logs/
 *.log
 

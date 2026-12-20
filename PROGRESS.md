@@ -16,12 +16,21 @@
 - 2026-12-20: Licence: MIT (`LICENSE`).
 - 2026-12-20: Pushed to the private repo github.com/turdutra/moreader. First CI run green
   (lint, tests, Docker build) and `ghcr.io/turdutra/moreader:latest` published (private package).
+- 2026-12-20: Phase 1, slice 1a: `db` crate (sqlx + SQLite, runtime-checked queries, ADR 0008).
+  `Db::open` (WAL, foreign keys, embedded migrations) and `Db::open_in_memory`; migration
+  `0001_initial.sql` (users, devices, series, works, authors, work_authors, items, item_files,
+  chapters, covers); repositories for users, devices, works/authors and items/files, all tested.
+  `moreader` opens `$MOREADER_CONFIG_DIR/moreader.db` (default `/config`) at startup;
+  `openapi`/`healthcheck` do not. HTTP API unchanged.
 
 ## Next
 - Arthur: set the real dataset paths in `compose.yaml`. The GHCR package is private, so TrueNAS
   needs a registry login for ghcr.io (token with `read:packages`) to pull it.
-- Phase 1: `db` crate (sqlx + SQLite, migrations), `scanner` crate (fingerprints, EPUB/audio
-  metadata, grouping), login, web list of books with covers.
+- Phase 1, slice 1b: `scanner` crate (walk the library, fingerprints, EPUB/audio/PDF metadata,
+  grouping into works/items, missing-file handling) writing through the `db` repositories.
+- Phase 1, slice 1c: accounts (argon2 login, first-run admin, access + refresh tokens on
+  `users`/`devices`).
+- Phase 1, later: web list of books with covers.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

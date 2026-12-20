@@ -8,9 +8,9 @@ server := "server"
 default:
     @just --list
 
-# Run the server locally on :8080
+# Run the server locally on :8080 (state in ./dev-config, git-ignored)
 dev:
-    cd {{server}} && RUST_LOG=${RUST_LOG:-debug} cargo run -p moreader
+    cd {{server}} && RUST_LOG=${RUST_LOG:-debug} MOREADER_CONFIG_DIR=${MOREADER_CONFIG_DIR:-../dev-config} cargo run -p moreader
 
 # Run all tests
 test:

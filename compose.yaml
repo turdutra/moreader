@@ -11,6 +11,7 @@ services:
       - "8080:8080"
     environment:
       RUST_LOG: info
+      # MOREADER_CONFIG_DIR: /config   # default; holds moreader.db (SQLite), so back it up
     volumes:
       - /mnt/POOL_main/media/books:/books:ro
       - /mnt/POOL_main/media/audiobooks:/audiobooks:ro

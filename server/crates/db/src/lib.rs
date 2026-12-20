@@ -1,0 +1,105 @@
+//! The SQLite database: connection setup, embedded migrations and the repository functions.
+//!
+//! Queries are checked at run time (`sqlx::query` + `FromRow`), not by the compile-time macros
+//! (ADR 0008), so every query has a test in `tests/`. One module per area: [`users`], [`devices`],
+//! [`works`] (works, authors, series) and [`items`] (items and their files). Each function takes a
+//! [`Db`]; the ones that write several rows do it in one transaction.
+//!
+//! Timestamps are unix seconds. Functions whose result depends on the clock take `now` as an
+//! argument; plain `created_at` columns default to `unixepoch()` in SQL.
+
+use std::path::Path;
+use std::time::Duration;
+
+use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+
+pub mod devices;
+pub mod items;
+pub mod users;
+pub mod works;
+
+pub use domain::{ContributorRole, ItemKind, MediaKind, UserRole};
+
+/// What the repository functions return on failure.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// A UNIQUE or PRIMARY KEY constraint failed (e.g. the username is taken).
+    #[error("already exists")]
+    Conflict,
+    /// Any other database error, including a constraint (FOREIGN KEY, CHECK) that failed.
+    #[error(transparent)]
+    Sqlx(sqlx::Error),
+    #[error("cannot apply migrations: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(e: sqlx::Error) -> Self {
+        match &e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => Self::Conflict,
+            _ => Self::Sqlx(e),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The migrations in `migrations/`, embedded in the binary.
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Handle to the database. Cheap to clone (it wraps a connection pool).
+#[derive(Debug, Clone)]
+pub struct Db {
+    pool: SqlitePool,
+}
+
+impl Db {
+    /// Open (and create if missing) the database file at `path`, then apply pending migrations.
+    /// Uses the WAL journal, enforces foreign keys and waits up to 5 s on a locked database.
+    pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(options)
+            .await?;
+        Self::migrated(pool).await
+    }
+
+    /// A private in-memory database for tests. It uses a single connection that is never closed,
+    /// because every new connection to `:memory:` would be a different, empty database.
+    pub async fn open_in_memory() -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .in_memory(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .min_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options)
+            .await?;
+        Self::migrated(pool).await
+    }
+
+    async fn migrated(pool: SqlitePool) -> Result<Self> {
+        MIGRATOR.run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    /// The underlying pool, for queries that do not have a repository function yet.
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    /// Close all connections (flushes the WAL). Mostly useful in tests and at shutdown.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+}

@@ -5,7 +5,13 @@
 //! `moreader healthcheck`  exit 0 if the local server is healthy (Docker HEALTHCHECK)
 //!
 //! Configuration comes from environment variables (see `compose.yaml`):
-//! `MOREADER_BIND` (default `0.0.0.0:8080`), `RUST_LOG` (default `info`).
+//! - `MOREADER_BIND` (default `0.0.0.0:8080`): address to listen on.
+//! - `MOREADER_CONFIG_DIR` (default `/config`): the writable state folder. It is created if
+//!   missing and holds the SQLite database `moreader.db`. Only `moreader` (the server) opens it;
+//!   `openapi` and `healthcheck` do not touch it.
+//! - `RUST_LOG` (default `info`).
+
+use std::path::PathBuf;
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
@@ -25,6 +31,16 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
+    let config_dir =
+        PathBuf::from(std::env::var("MOREADER_CONFIG_DIR").unwrap_or_else(|_| "/config".into()));
+    std::fs::create_dir_all(&config_dir)
+        .with_context(|| format!("cannot create the config folder {}", config_dir.display()))?;
+    let db_path = config_dir.join("moreader.db");
+    let db = db::Db::open(&db_path)
+        .await
+        .with_context(|| format!("cannot open the database {}", db_path.display()))?;
+    tracing::info!(path = %db_path.display(), "database ready");
+
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
@@ -34,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, api::router())
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+    db.close().await;
     tracing::info!("moreader stopped");
     Ok(())
 }
