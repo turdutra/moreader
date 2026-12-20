@@ -14,10 +14,12 @@
   `image.yml`: publish to GHCR), README. The Docker build and CI have not run yet (no Docker
   here, nothing pushed).
 - 2026-12-20: Licence: MIT (`LICENSE`).
+- 2026-12-20: Pushed to the private repo github.com/turdutra/moreader. First CI run green
+  (lint, tests, Docker build) and `ghcr.io/turdutra/moreader:latest` published (private package).
 
 ## Next
-- Push to the private repo `turdutra/moreader`; check that CI and the image build pass.
-- Arthur: set the real dataset paths in `compose.yaml`.
+- Arthur: set the real dataset paths in `compose.yaml`. The GHCR package is private, so TrueNAS
+  needs a registry login for ghcr.io (token with `read:packages`) to pull it.
 - Phase 1: `db` crate (sqlx + SQLite, migrations), `scanner` crate (fingerprints, EPUB/audio
   metadata, grouping), login, web list of books with covers.
 
