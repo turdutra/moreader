@@ -1,5 +1,6 @@
 package app.moreader.ui.detail
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,21 +37,35 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.model.ContributorRole
+import app.moreader.data.model.ItemKind
+import app.moreader.data.model.ItemProgress
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.formatClock
 import app.moreader.ui.common.formatDuration
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.ratingStars
 import app.moreader.ui.common.ratingText
+import app.moreader.ui.common.volumeChapterLabel
 
 object DetailTags {
     const val TITLE = "detail-title"
     const val DESCRIPTION = "detail-description"
+    const val SERIES = "detail-series"
+    const val VOLUME = "detail-volume"
+    const val DIRECTION = "detail-direction"
+    const val GENRES = "detail-genres"
+    const val TAGS = "detail-tags"
+
+    fun listen(itemId: Long) = "detail-listen-$itemId"
+
+    fun read(itemId: Long) = "detail-read-$itemId"
 }
 
 /** The detail of a work. [onBack] is null in the tablet's detail pane, which has no back button. */
@@ -59,6 +76,9 @@ fun WorkDetailScreen(
     onRetry: () -> Unit,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    onListen: (itemId: Long) -> Unit = {},
+    onRead: (itemId: Long) -> Unit = {},
+    onOpenSeries: (seriesId: Long) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier,
@@ -89,7 +109,7 @@ fun WorkDetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
-                    DetailBody(work)
+                    DetailBody(work, state.progress, onListen, onRead, onOpenSeries)
                 }
 
                 state.error != null -> {
@@ -110,7 +130,13 @@ fun WorkDetailScreen(
 }
 
 @Composable
-private fun DetailBody(work: WorkDetail) {
+private fun DetailBody(
+    work: WorkDetail,
+    progress: Map<Long, ItemProgress>,
+    onListen: (Long) -> Unit,
+    onRead: (Long) -> Unit,
+    onOpenSeries: (Long) -> Unit,
+) {
     val summary = work.summary
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sideBySide = maxWidth >= 520.dp
@@ -128,12 +154,12 @@ private fun DetailBody(work: WorkDetail) {
             if (sideBySide) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     header()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries) }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     header()
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work) }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries) }
                 }
             }
             work.description?.let {
@@ -147,14 +173,17 @@ private fun DetailBody(work: WorkDetail) {
                 if (work.items.isEmpty() && work.hasDetail) {
                     Text(stringResource(R.string.detail_no_items), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                work.items.forEach { ItemRow(it) }
+                work.items.forEach { ItemRow(it, progress[it.id], onListen, onRead) }
             }
         }
     }
 }
 
 @Composable
-private fun Facts(work: WorkDetail) {
+private fun Facts(
+    work: WorkDetail,
+    onOpenSeries: (Long) -> Unit,
+) {
     val summary = work.summary
     Text(
         summary.title,
@@ -180,6 +209,29 @@ private fun Facts(work: WorkDetail) {
                 stringResource(R.string.detail_series_no_index, series.name)
             },
             color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable { onOpenSeries(series.id) }.testTag(DetailTags.SERIES),
+        )
+    }
+    volumeChapterLabel(summary.volumeNumber, summary.chapterNumber)?.let {
+        Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag(DetailTags.VOLUME))
+    }
+    work.readingDirection?.takeIf { it != ReadingDirection.Unknown }?.let {
+        Text(stringResource(R.string.detail_reading_direction, it.label()), modifier = Modifier.testTag(DetailTags.DIRECTION))
+    }
+    work.ageRating?.let { Text(stringResource(R.string.detail_age_rating, it), style = MaterialTheme.typography.bodySmall) }
+    if (work.genres.isNotEmpty()) {
+        Text(
+            stringResource(R.string.detail_genres, work.genres.joinToString(", ")),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag(DetailTags.GENRES),
+        )
+    }
+    if (work.tags.isNotEmpty()) {
+        Text(
+            stringResource(R.string.detail_tags, work.tags.joinToString(", ")),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(DetailTags.TAGS),
         )
     }
     summary.ratingHalfStars?.let {
@@ -208,7 +260,12 @@ private fun Facts(work: WorkDetail) {
 }
 
 @Composable
-private fun ItemRow(item: WorkItem) {
+private fun ItemRow(
+    item: WorkItem,
+    progress: ItemProgress?,
+    onListen: (Long) -> Unit,
+    onRead: (Long) -> Unit,
+) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.kind.label(), style = MaterialTheme.typography.titleSmall)
@@ -225,6 +282,31 @@ private fun ItemRow(item: WorkItem) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (item.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!item.missing && item.kind == ItemKind.Audio) {
+                val at = progress?.takeIf { !it.finished }?.positionSeconds?.takeIf { it >= 1.0 }
+                Button(onClick = { onListen(item.id) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.listen(item.id))) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Text(
+                        if (at !=
+                            null
+                        ) {
+                            stringResource(R.string.action_listen_continue, formatClock(at))
+                        } else {
+                            stringResource(R.string.action_listen)
+                        },
+                    )
+                }
+            }
+            if (!item.missing && item.kind == ItemKind.Comic) {
+                Button(onClick = { onRead(item.id) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.read(item.id))) {
+                    Text(stringResource(R.string.action_read))
+                }
+                progress?.takeIf { it.percent > 0 }?.let {
+                    LinearProgressIndicator(progress = {
+                        (it.percent / 100).toFloat().coerceIn(0f, 1f)
+                    }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
+            }
         }
     }
 }

@@ -3,9 +3,11 @@ package app.moreader.data.api
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.Role
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /*
  * Wire types of the REST API, written by hand against openapi.json (see android/README.md for why
@@ -67,6 +69,8 @@ data class WorkSummaryDto(
     @SerialName("my_rating_half_stars") val myRatingHalfStars: Long? = null,
     @SerialName("my_read_status") val myReadStatus: ReadStatus? = null,
     val series: SeriesRefDto? = null,
+    @SerialName("volume_number") val volumeNumber: Double? = null,
+    @SerialName("chapter_number") val chapterNumber: Double? = null,
 )
 
 @Serializable
@@ -108,6 +112,12 @@ data class WorkDetailDto(
     @SerialName("my_read_status") val myReadStatus: ReadStatus? = null,
     @SerialName("published_year") val publishedYear: Long? = null,
     val series: SeriesRefDto? = null,
+    @SerialName("volume_number") val volumeNumber: Double? = null,
+    @SerialName("chapter_number") val chapterNumber: Double? = null,
+    @SerialName("reading_direction") val readingDirection: ReadingDirection? = null,
+    @SerialName("age_rating") val ageRating: String? = null,
+    val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
 )
 
 @Serializable
@@ -129,4 +139,146 @@ data class ContinueEntryDto(
 data class ErrorBodyDto(
     val error: String,
     val message: String,
+)
+
+/** An item with its work's title, credits and cover (`GET /items/{id}`): what the player shows. */
+@Serializable
+data class ItemDetailDto(
+    val id: Long,
+    @SerialName("work_id") val workId: Long,
+    @SerialName("work_title") val workTitle: String,
+    val authors: List<ContributorDto>,
+    @SerialName("library_id") val libraryId: Long,
+    val kind: ItemKind,
+    @SerialName("files_count") val filesCount: Long,
+    val missing: Boolean,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("duration_s") val durationS: Double? = null,
+    val pages: Long? = null,
+)
+
+@Serializable
+data class ChapterDto(
+    val position: Long,
+    val title: String,
+    val href: String? = null,
+    @SerialName("start_s") val startS: Double? = null,
+)
+
+@Serializable
+data class FileDto(
+    val id: Long,
+    val path: String,
+    val size: Long,
+    val missing: Boolean,
+    @SerialName("content_type") val contentType: String,
+    @SerialName("content_url") val contentUrl: String,
+    @SerialName("duration_s") val durationS: Double? = null,
+    @SerialName("track_no") val trackNo: Long? = null,
+)
+
+@Serializable
+data class ListeningRequestDto(
+    val seconds: Long,
+    @SerialName("client_id") val clientId: String? = null,
+    @SerialName("started_at") val startedAt: Long? = null,
+)
+
+@Serializable
+data class ListeningInfoDto(
+    val id: Long,
+    @SerialName("item_id") val itemId: Long,
+    val seconds: Long,
+    @SerialName("started_at") val startedAt: Long,
+)
+
+@Serializable
+data class PageInfoDto(
+    val index: Int,
+    val name: String,
+    val width: Int? = null,
+    val height: Int? = null,
+)
+
+@Serializable
+data class PagesResponseDto(
+    val count: Int,
+    val pages: List<PageInfoDto>,
+)
+
+@Serializable
+data class ProgressInfoDto(
+    @SerialName("item_id") val itemId: Long,
+    val locator: JsonObject,
+    val percent: Double,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("changed_at") val changedAt: Long,
+    @SerialName("device_id") val deviceId: Long? = null,
+    @SerialName("position_s") val positionS: Double? = null,
+)
+
+@Serializable
+data class PutProgressRequestDto(
+    val locator: JsonObject,
+    val percent: Double,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("position_s") val positionS: Double? = null,
+)
+
+/** The 409 body of `PUT /items/{id}/progress`: the stored position is newer. */
+@Serializable
+data class ProgressConflictDto(
+    val error: String,
+    val message: String,
+    val current: ProgressInfoDto,
+)
+
+@Serializable
+data class SeriesSummaryDto(
+    val id: Long,
+    val name: String,
+    @SerialName("work_count") val workCount: Long,
+    @SerialName("finished_count") val finishedCount: Long,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("cover_work_id") val coverWorkId: Long? = null,
+)
+
+@Serializable
+data class SeriesPageDto(
+    val total: Long,
+    val limit: Long,
+    val offset: Long,
+    val items: List<SeriesSummaryDto>,
+)
+
+@Serializable
+data class SeriesWorkDto(
+    val id: Long,
+    val title: String,
+    val kinds: List<ItemKind>,
+    val missing: Boolean,
+    @SerialName("chapter_number") val chapterNumber: Double? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("item_id") val itemId: Long? = null,
+    @SerialName("my_read_status") val myReadStatus: ReadStatus? = null,
+    @SerialName("progress_percent") val progressPercent: Double? = null,
+    @SerialName("series_index") val seriesIndex: Double? = null,
+    val subtitle: String? = null,
+    @SerialName("volume_number") val volumeNumber: Double? = null,
+)
+
+@Serializable
+data class SeriesDetailDto(
+    val id: Long,
+    val name: String,
+    @SerialName("work_count") val workCount: Long,
+    @SerialName("finished_count") val finishedCount: Long,
+    val authors: List<ContributorDto>,
+    val genres: List<String>,
+    val tags: List<String>,
+    val works: List<SeriesWorkDto>,
+    @SerialName("age_rating") val ageRating: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("cover_work_id") val coverWorkId: Long? = null,
+    @SerialName("reading_direction") val readingDirection: ReadingDirection? = null,
 )

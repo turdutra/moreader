@@ -1,0 +1,352 @@
+package app.moreader.ui.series
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.moreader.R
+import app.moreader.data.model.SeriesDetail
+import app.moreader.data.model.SeriesSummary
+import app.moreader.data.model.SeriesVolume
+import app.moreader.data.repo.SeriesOrder
+import app.moreader.ui.common.CenteredProgress
+import app.moreader.ui.common.CoverAspect
+import app.moreader.ui.common.CoverImage
+import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.label
+import app.moreader.ui.common.message
+import app.moreader.ui.common.volumeChapterLabel
+
+object SeriesTags {
+    const val LIST = "series-list"
+    const val SEARCH = "series-search"
+    const val CONTINUE = "series-continue"
+    const val VOLUMES = "series-volumes"
+
+    fun card(id: Long) = "series-$id"
+
+    fun volume(workId: Long) = "volume-$workId"
+}
+
+/** The Series tab: a searchable grid of series, loaded a page at a time. */
+@Composable
+fun SeriesListScreen(
+    state: SeriesListState,
+    onQueryChange: (String) -> Unit,
+    onOpen: (Long) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focus = LocalFocusManager.current
+    Column(modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = onQueryChange,
+            placeholder = { Text(stringResource(R.string.series_search)) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (state.query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag(SeriesTags.SEARCH),
+        )
+        when {
+            state.items.isEmpty() && state.loading -> {
+                CenteredProgress()
+            }
+
+            state.items.isEmpty() && state.error != null -> {
+                MessageState(
+                    stringResource(R.string.series_error_title),
+                    state.error.message(),
+                    actionLabel = stringResource(R.string.retry),
+                    onAction = onRetry,
+                )
+            }
+
+            state.items.isEmpty() -> {
+                MessageState(
+                    stringResource(if (state.query.isBlank()) R.string.series_empty_title else R.string.library_empty_search_title),
+                    stringResource(if (state.query.isBlank()) R.string.series_empty_body else R.string.library_empty_search_body),
+                )
+            }
+
+            else -> {
+                SeriesGrid(state, onOpen, onLoadMore, onRetry)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesGrid(
+    state: SeriesListState,
+    onOpen: (Long) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val grid = rememberLazyGridState()
+    val nearEnd by remember {
+        derivedStateOf {
+            (
+                grid.layoutInfo.visibleItemsInfo
+                    .lastOrNull()
+                    ?.index ?: 0
+            ) >= state.items.size - 6
+        }
+    }
+    LaunchedEffect(nearEnd, state.items.size) { if (nearEnd) onLoadMore() }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(128.dp),
+        state = grid,
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize().testTag(SeriesTags.LIST),
+    ) {
+        items(state.items, key = { it.id }) { series -> SeriesCard(series, onClick = { onOpen(series.id) }) }
+        if (state.error != null) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "error") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.series_load_more_failed), Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesCard(
+    series: SeriesSummary,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier
+            .clickable(onClick = onClick)
+            .testTag(SeriesTags.card(series.id)),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CoverImage(series.coverUrl, series.name, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+        Text(series.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            stringResource(R.string.series_read_count, series.finishedCount, series.workCount),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** A series with its volumes and chapters in server order, how far you got in each, and a Continue button. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SeriesDetailScreen(
+    state: SeriesDetailState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenVolume: (SeriesVolume) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(state.series?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            val series = state.series
+            when {
+                series != null -> {
+                    SeriesBody(series, onOpenVolume)
+                }
+
+                state.error != null -> {
+                    MessageState(
+                        stringResource(R.string.error_unexpected),
+                        state.error.message(),
+                        actionLabel = stringResource(R.string.retry),
+                        onAction = onRetry,
+                    )
+                }
+
+                else -> {
+                    CenteredProgress()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesBody(
+    series: SeriesDetail,
+    onOpenVolume: (SeriesVolume) -> Unit,
+) {
+    val target = SeriesOrder.firstUnfinished(series.volumes) ?: SeriesOrder.first(series.volumes)
+    val started = SeriesOrder.started(series.volumes)
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize().testTag(SeriesTags.VOLUMES),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CoverImage(series.coverUrl, series.name, Modifier.width(110.dp).aspectRatio(CoverAspect))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (series.authors.isNotEmpty()) Text(stringResource(R.string.detail_authors, series.authors.joinToString(", ")))
+                        Text(
+                            stringResource(R.string.series_read_count, series.finishedCount, series.workCount),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        series.readingDirection?.let { Text(it.label(), style = MaterialTheme.typography.bodySmall) }
+                        series.ageRating?.let {
+                            Text(
+                                stringResource(R.string.detail_age_rating, it),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+                if (series.genres.isNotEmpty()) {
+                    Text(series.genres.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                }
+                if (series.tags.isNotEmpty()) {
+                    Text(
+                        series.tags.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (target != null) {
+                    val name = volumeChapterLabel(target.volumeNumber, target.chapterNumber) ?: target.title
+                    Button(
+                        onClick = { onOpenVolume(target) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag(SeriesTags.CONTINUE),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Text(stringResource(if (started) R.string.series_continue else R.string.series_start, name))
+                    }
+                }
+            }
+        }
+        items(series.volumes, key = { it.workId }) { volume ->
+            VolumeRow(volume, onClick = { onOpenVolume(volume) })
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun VolumeRow(
+    volume: SeriesVolume,
+    onClick: () -> Unit,
+) {
+    val number = volumeChapterLabel(volume.volumeNumber, volume.chapterNumber)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag(SeriesTags.volume(volume.workId)),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverImage(volume.coverUrl, volume.title, Modifier.width(48.dp).aspectRatio(CoverAspect))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(number ?: volume.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val second = if (number != null) volume.subtitle ?: volume.title else volume.subtitle
+            if (second != null) {
+                Text(
+                    second,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val percent = volume.progressPercent
+            if (percent != null && percent > 0 && !volume.finished) {
+                LinearProgressIndicator(progress = { (percent / 100).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        val status =
+            when {
+                volume.missing -> stringResource(R.string.work_missing)
+                volume.finished -> stringResource(R.string.status_finished)
+                (volume.progressPercent ?: 0.0) > 0 -> stringResource(R.string.continue_item_percent, volume.progressPercent!!.toInt())
+                else -> null
+            }
+        if (status != null) {
+            Text(
+                status,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (volume.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

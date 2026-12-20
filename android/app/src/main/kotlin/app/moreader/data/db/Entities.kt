@@ -1,5 +1,6 @@
 package app.moreader.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -62,6 +63,9 @@ data class WorkEntity(
     /** Lower-cased title, subtitle and credited names, for the offline search. */
     val searchText: String,
     val cachedAt: Long,
+    /** Comics (database version 2): the volume and chapter this work is. */
+    val volumeNumber: Double? = null,
+    val chapterNumber: Double? = null,
 )
 
 /** The fields only the detail call returns. */
@@ -75,6 +79,12 @@ data class WorkDetailEntity(
     val language: String?,
     val publishedYear: Int?,
     val cachedAt: Long,
+    /** `ltr`, `rtl` or `webtoon` (database version 2). */
+    val readingDirection: String? = null,
+    val ageRating: String? = null,
+    /** JSON arrays of strings. */
+    @ColumnInfo(defaultValue = "[]") val genresJson: String = "[]",
+    @ColumnInfo(defaultValue = "[]") val tagsJson: String = "[]",
 )
 
 @Entity(tableName = "items", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])

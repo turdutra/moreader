@@ -1,0 +1,167 @@
+package app.moreader.audio
+
+import android.content.Context
+import android.os.Looper
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.test.core.app.ApplicationProvider
+import app.moreader.support.FakeServer
+import app.moreader.support.TestHttp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * The wiring of [PlaybackManager] and [PlaybackService] under Robolectric: a real ExoPlayer object
+ * and MediaSession, but no audio output and no real playback. It proves the manifest, the session and
+ * the loading of a book fit together; what the speakers do is for a device.
+ */
+@RunWith(RobolectricTestRunner::class)
+class PlaybackManagerTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val fake = FakeServer()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var manager: PlaybackManager
+
+    @Before fun setUp() {
+        val progress =
+            """{"item_id":9,"locator":{"file_id":2,"position_s":150.0,"offset_s":50.0},"percent":42.0,"updated_at":10,"changed_at":11,"position_s":150.0}"""
+        fake.json(
+            "GET",
+            "/api/v1/items/9",
+            """{"id":9,"work_id":3,"work_title":"Dune","authors":[{"id":1,"name":"Frank Herbert","role":"author"}],""" +
+                """"library_id":1,"kind":"audio","files_count":2,"missing":false,"cover_url":"/api/v1/works/3/cover"}""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/items/9/files",
+            """[{"id":1,"path":"01.mp3","size":100,"missing":false,"content_type":"audio/mpeg","content_url":"/x","duration_s":100.0},""" +
+                """{"id":2,"path":"02.mp3","size":100,"missing":false,"content_type":"audio/mpeg","content_url":"/x","duration_s":250.0}]""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/items/9/chapters",
+            """[{"position":0,"title":"One","start_s":0.0},{"position":1,"title":"Two","start_s":120.0}]""",
+        )
+        fake.json("GET", "/api/v1/items/9/progress", progress)
+        fake.on("GET", "/api/v1/files/1/content") {
+            app.moreader.support.FakeServer
+                .jsonResponse("{}", 404)
+        }
+        fake.on("GET", "/api/v1/files/2/content") {
+            app.moreader.support.FakeServer
+                .jsonResponse("{}", 404)
+        }
+        fake.json("PUT", "/api/v1/items/9/progress", """{"item_id":9,"locator":{},"percent":1.0,"updated_at":1,"changed_at":1}""")
+        fake.start()
+        val http = TestHttp(listOf(fake.baseUrl))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        manager =
+            PlaybackManager(
+                context = context,
+                appScope = scope,
+                apiProvider = { http.api(fake.baseUrl) },
+                httpClient = http.client,
+                prefsStore = PlayerPrefsStore(
+                    PreferenceDataStoreFactory.create(scope = scope) { folder.newFile("p.preferences_pb").also { it.delete() } },
+                ),
+                onUnauthorized = {},
+            )
+    }
+
+    @After fun tearDown() {
+        manager.close()
+        fake.stop()
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("condition not met; state=${manager.state.value}")
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    @Test fun `opening a book loads it as one timeline, resumes where the server says and lists the chapters`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        val s = manager.state.value
+        assertEquals(9L, s.itemId)
+        assertEquals("Dune", s.title)
+        assertEquals("Frank Herbert", s.authors)
+        assertEquals(350.0, s.totalS, 0.0)
+        assertEquals(150.0, s.positionS, 0.5)
+        assertEquals(listOf("One", "Two"), s.chapters.map { it.title })
+        assertEquals(1, s.chapterIndex)
+        assertFalse(s.playing)
+        assertEquals("Two", s.chapterTitle)
+    }
+
+    @Test fun `the controls change the state`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.setSpeed(1.5f)
+        assertEquals(1.5f, manager.state.value.speed, 0f)
+        manager.setSpeed(3f) // not one of the offered speeds
+        assertEquals(1.5f, manager.state.value.speed, 0f)
+
+        manager.seekTo(10.0)
+        assertEquals(10.0, manager.state.value.positionS, 0.5)
+        assertEquals(0, manager.state.value.chapterIndex)
+        manager.nextChapter()
+        assertEquals(120.0, manager.state.value.positionS, 0.5)
+        manager.skipForward()
+        assertEquals(150.0, manager.state.value.positionS, 0.5) // +30 s
+        manager.skipBack()
+        assertEquals(135.0, manager.state.value.positionS, 0.5) // -15 s
+        manager.previousChapter()
+        assertEquals(120.0, manager.state.value.positionS, 0.5) // the start of this chapter
+        manager.seekTo(9999.0)
+        assertEquals(350.0, manager.state.value.positionS, 0.5)
+
+        manager.startSleep(SleepSpec.Minutes(15))
+        assertTrue(manager.state.value.sleep is SleepTimer.At)
+        manager.cancelSleep()
+        assertEquals(null, manager.state.value.sleep)
+        manager.startSleep(SleepSpec.EndOfChapter)
+        assertTrue(manager.state.value.sleep is SleepTimer.AtPosition)
+    }
+
+    @Test fun `a book that cannot be loaded is an error the player can show and retry`() {
+        fake.json("GET", "/api/v1/items/77", """{"error":"not_found","message":"no"}""", 404)
+        manager.open(77, play = false)
+        await { manager.state.value.status == PlayerStatus.Error }
+        assertNotNull(manager.state.value.error)
+        assertEquals(77L, manager.state.value.itemId)
+    }
+
+    @Test fun `closing stops and hides the player`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.close()
+        assertEquals(PlayerStatus.Idle, manager.state.value.status)
+        assertEquals(null, manager.state.value.itemId)
+    }
+
+    @Test fun `the playback service builds its session around the manager's player`() {
+        // The service reads the manager from the application's container; this only checks that the
+        // manifest entry, the session and the notification provider come up and go down cleanly.
+        val controller = Robolectric.buildService(PlaybackService::class.java)
+        val service = controller.create().get()
+        assertNotNull(service)
+        controller.destroy()
+    }
+}

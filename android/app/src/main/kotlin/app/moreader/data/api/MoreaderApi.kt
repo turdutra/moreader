@@ -4,6 +4,7 @@ import app.moreader.data.model.ItemKind
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
@@ -23,8 +24,21 @@ class ApiException(
     val code: String?,
     message: String,
     val retryAfterSeconds: Long? = null,
+    /** The raw error body, for the few endpoints with a richer one (409 of the progress PUT). */
+    val body: String = "",
 ) : Exception(message) {
     val isUnauthorized get() = status == 401
+}
+
+/** The answer to a progress PUT: stored, or refused because the server keeps a newer position. */
+sealed interface PutProgressResult {
+    data class Saved(
+        val info: ProgressInfoDto,
+    ) : PutProgressResult
+
+    data class Stale(
+        val current: ProgressInfoDto,
+    ) : PutProgressResult
 }
 
 /** The server answered 2xx with a body this app cannot read (version mismatch, or not moreader). */
@@ -95,6 +109,96 @@ class MoreaderApi(
             query = mapOf("limit" to limit.toString()),
         )
 
+    suspend fun item(id: Long): ItemDetailDto = get(Endpoints.getItem, ItemDetailDto.serializer(), pathArgs = idArg(id))
+
+    suspend fun itemFiles(id: Long): List<FileDto> =
+        get(Endpoints.listItemFiles, ListSerializer(FileDto.serializer()), pathArgs = idArg(id))
+
+    suspend fun chapters(id: Long): List<ChapterDto> =
+        get(Endpoints.listItemChapters, ListSerializer(ChapterDto.serializer()), pathArgs = idArg(id))
+
+    suspend fun pages(id: Long): PagesResponseDto = get(Endpoints.listItemPages, PagesResponseDto.serializer(), pathArgs = idArg(id))
+
+    /** The saved position of an item, or null when there is none yet. */
+    suspend fun progress(id: Long): ProgressInfoDto? =
+        get(Endpoints.getProgress, ProgressInfoDto.serializer().nullable, pathArgs = idArg(id))
+
+    /**
+     * Stores a position. A `409` (the server keeps a newer one) is not an error: it comes back as
+     * [PutProgressResult.Stale] with the row the server keeps.
+     */
+    suspend fun putProgress(
+        id: Long,
+        body: PutProgressRequestDto,
+    ): PutProgressResult =
+        try {
+            PutProgressResult.Saved(
+                send(
+                    Endpoints.putProgress,
+                    ProgressInfoDto.serializer(),
+                    body = json.encodeToString(PutProgressRequestDto.serializer(), body),
+                    pathArgs = idArg(id),
+                ),
+            )
+        } catch (e: ApiException) {
+            if (e.status != 409) throw e
+            val conflict =
+                try {
+                    json.decodeFromString(ProgressConflictDto.serializer(), e.body)
+                } catch (_: SerializationException) {
+                    throw BadResponseException("Unexpected answer from the server", e)
+                }
+            PutProgressResult.Stale(conflict.current)
+        }
+
+    /** One chunk of listening time. The same [ListeningRequestDto.clientId] is never counted twice. */
+    suspend fun addListening(
+        id: Long,
+        body: ListeningRequestDto,
+    ): ListeningInfoDto =
+        send(
+            Endpoints.addListening,
+            ListeningInfoDto.serializer(),
+            body = json.encodeToString(ListeningRequestDto.serializer(), body),
+            pathArgs = idArg(id),
+        )
+
+    suspend fun series(
+        limit: Int,
+        offset: Int,
+        query: String?,
+    ): SeriesPageDto =
+        get(
+            Endpoints.listSeries,
+            SeriesPageDto.serializer(),
+            query =
+                buildMap {
+                    put("limit", limit.toString())
+                    put("offset", offset.toString())
+                    if (!query.isNullOrBlank()) put("q", query.trim())
+                },
+        )
+
+    suspend fun seriesDetail(id: Long): SeriesDetailDto = get(Endpoints.getSeries, SeriesDetailDto.serializer(), pathArgs = idArg(id))
+
+    /** The URL of page [index] (0-based, as the server numbers it); [maxWidthPx] <= 0 asks for the original. */
+    fun pageUrl(
+        itemId: Long,
+        index: Int,
+        maxWidthPx: Int,
+    ): HttpUrl =
+        resolve(
+            Endpoints.getItemPage.path
+                .replace("{id}", itemId.toString())
+                .replace("{index}", index.toString()),
+            if (maxWidthPx > 0) mapOf("width" to maxWidthPx.coerceAtMost(MAX_PAGE_WIDTH).toString()) else emptyMap(),
+        )
+
+    /** Where the bytes of a file are (Range requests work). Server-relative `content_url`s are resolved too. */
+    fun fileUrl(fileId: Long): HttpUrl = resolve(Endpoints.getFileContent.path.replace("{id}", fileId.toString()))
+
+    private fun idArg(id: Long) = mapOf("id" to id.toString())
+
     /** Where a server-relative path such as a work's `cover_url` lives for this server. */
     fun resolve(
         path: String,
@@ -112,7 +216,8 @@ class MoreaderApi(
         endpoint: Endpoint,
         serializer: kotlinx.serialization.KSerializer<T>,
         body: String,
-    ): T = decode(execute(request(endpoint, body = body)), serializer)
+        pathArgs: Map<String, String> = emptyMap(),
+    ): T = decode(execute(request(endpoint, pathArgs, body = body)), serializer)
 
     private fun request(
         endpoint: Endpoint,
@@ -183,11 +288,15 @@ class MoreaderApi(
             code = parsed?.error,
             message = parsed?.message ?: "HTTP ${response.code}",
             retryAfterSeconds = response.header("Retry-After")?.toLongOrNull(),
+            body = body,
         )
     }
 
     private companion object {
         val JSON_MEDIA = "application/json".toMediaType()
+
+        /** The server resizes to 1..4096 pixels. */
+        const val MAX_PAGE_WIDTH = 4096
     }
 }
 

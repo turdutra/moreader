@@ -5,6 +5,7 @@ import app.moreader.data.api.Endpoints
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.Role
 import app.moreader.data.model.WireValue
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -114,6 +115,7 @@ class ApiContractTest {
                 "ContributorRole" to ContributorRole.entries - ContributorRole.Unknown,
                 "ReadStatus" to ReadStatus.entries - ReadStatus.Unknown,
                 "Role" to Role.entries - Role.Unknown,
+                "ReadingDirection" to ReadingDirection.entries - ReadingDirection.Unknown,
             )
         val problems = mutableListOf<String>()
         for ((name, values) in known) {

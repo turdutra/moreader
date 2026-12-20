@@ -6,4 +6,11 @@
         <ignore regexp="mipmap-anydpi-v26" />
         <ignore path="**/mipmap-anydpi-v26" />
     </issue>
+    <!-- A MediaSessionService must be exported: the system UI, Bluetooth and headset buttons and Android Auto bind
+         to it, and Media3 checks each controller itself (onConnect), so a permission would lock them out. -->
+    <issue id="ExportedService">
+        <ignore path="**/AndroidManifest.xml" />
+    </issue>
+    <!-- "2 of 6 read" and "Back 15 seconds": the numbers are never 1 in a way that changes the grammar. -->
+    <issue id="PluralsCandidate" severity="ignore" />
 </lint>

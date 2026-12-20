@@ -1,0 +1,508 @@
+package app.moreader.audio
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.net.forStreaming
+import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.toLoadError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+
+/**
+ * Plays one audiobook at a time and keeps the server informed. It owns the ExoPlayer; the
+ * [PlaybackService] wraps that player in a MediaSession (notification, lock screen, Bluetooth and
+ * headset buttons) and the UI talks to this class through [PlaybackPort].
+ *
+ * - **Authenticated streaming:** ExoPlayer reads `/api/v1/files/{id}/content` through an
+ *   [OkHttpDataSource] built from the app's one OkHttpClient (derived with [forStreaming]: same
+ *   interceptors, so the bearer token and the cleartext guard apply, only the call timeout is off).
+ * - **One timeline:** the files are concatenated into a single media item
+ *   ([ConcatenatingMediaSource2]) with the durations the server knows, so the position, the duration,
+ *   seeking and the system seek bar are all on the whole book, as in the web player.
+ * - Position is saved every 15 s while playing and at once on pause, end and close ([ProgressSaver],
+ *   409 aware); listening time goes out in chunks with a client id ([ListeningUploader]).
+ *
+ * Everything here runs on the main thread, like the player.
+ */
+@OptIn(UnstableApi::class)
+class PlaybackManager(
+    private val context: Context,
+    private val appScope: CoroutineScope,
+    private val apiProvider: () -> MoreaderApi?,
+    httpClient: OkHttpClient,
+    private val prefsStore: PlayerPrefsStore,
+    private val onUnauthorized: () -> Unit,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : PlaybackPort {
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(PlayerUiState())
+    override val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val dataSourceFactory = OkHttpDataSource.Factory(httpClient.forStreaming())
+    private var exo: ExoPlayer? = null
+
+    private var book: Audiobook? = null
+    private var tracker = ListeningTracker()
+    private var uploader: ListeningUploader? = null
+    private var saver: ProgressSaver? = null
+    private var sleep: SleepTimer? = null
+    private var ticker: Job? = null
+    private var loadJob: Job? = null
+    private var finished = false
+
+    /** The player the session wraps. Created on first use, released by [close]. */
+    fun player(): ExoPlayer =
+        exo ?: ExoPlayer
+            .Builder(context)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)),
+            ).setAudioAttributes(
+                AudioAttributes
+                    .Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build(),
+                // Audio focus: pause for a call, duck or pause for other apps, resume when it returns.
+                true,
+            ).setHandleAudioBecomingNoisy(true) // unplugged headphones or a lost Bluetooth link pause playback
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(PlayerChoices.DEFAULT_BACK * 1000L)
+            .setSeekForwardIncrementMs(PlayerChoices.DEFAULT_FORWARD * 1000L)
+            .build()
+            .also {
+                it.addListener(listener)
+                exo = it
+            }
+
+    /** Loads the cover for the notification and lock screen through the app's client (bearer token included). */
+    fun bitmapLoader() = DataSourceBitmapLoader.Builder(context).setDataSourceFactory(dataSourceFactory).build()
+
+    private val listener =
+        object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    tracker.reset()
+                    startTicker()
+                } else {
+                    stopTicker()
+                    flushListening()
+                    saveNow()
+                }
+                _state.update { it.copy(playing = isPlaying) }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                _state.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING) }
+                if (playbackState == Player.STATE_ENDED && book != null) {
+                    finished = true
+                    sleep = null
+                    exo?.volume = 1f
+                    snapshot()
+                    flushListening()
+                    saveNow()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.w(TAG, "playback error ${error.errorCodeName}", error)
+                val unauthorized = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode == 401
+                if (unauthorized) onUnauthorized()
+                val load =
+                    when {
+                        unauthorized -> LoadError.SessionExpired
+                        error.errorCode in NETWORK_ERRORS -> LoadError.Offline
+                        else -> LoadError.Unexpected
+                    }
+                _state.update { it.copy(error = load, playing = false, buffering = false) }
+            }
+        }
+
+    // ---- opening ----
+
+    override fun open(
+        itemId: Long,
+        play: Boolean,
+    ) {
+        val current = _state.value
+        if (current.itemId == itemId && current.status == PlayerStatus.Ready) {
+            if (play) play()
+            return
+        }
+        if (current.itemId == itemId && current.status == PlayerStatus.Loading) return
+        loadJob?.cancel()
+        loadJob =
+            main.launch {
+                endSession()
+                val prefs = prefsStore.load()
+                _state.value =
+                    PlayerUiState(
+                        itemId = itemId,
+                        status = PlayerStatus.Loading,
+                        speed = prefs.speed,
+                        skipBackS = prefs.skipBackS,
+                        skipForwardS = prefs.skipForwardS,
+                    )
+                startService()
+                val api = apiProvider()
+                if (api == null) {
+                    fail(LoadError.SessionExpired)
+                    return@launch
+                }
+                val loaded =
+                    try {
+                        withContext(Dispatchers.IO) { AudiobookLoader(api).load(itemId) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if ((e as? app.moreader.data.api.ApiException)?.isUnauthorized == true) onUnauthorized()
+                        fail(e.toLoadError())
+                        return@launch
+                    }
+                begin(api, loaded, prefs, play)
+            }
+    }
+
+    private fun begin(
+        api: MoreaderApi,
+        loaded: Audiobook,
+        prefs: PlayerPrefs,
+        play: Boolean,
+    ) {
+        book = loaded
+        finished = false
+        tracker = ListeningTracker()
+        uploader = ListeningUploader(api.listeningSink())
+        saver =
+            ProgressSaver(
+                scope = appScope,
+                sink = { body -> api.putProgress(loaded.itemId, body) },
+                onStale = { current -> _state.update { it.copy(serverPositionS = current.positionS) } },
+                clock = clock,
+            )
+        val start = loaded.timeline.resumePosition(loaded.saved)
+        val player = player()
+        val metadata =
+            MediaMetadata
+                .Builder()
+                .setTitle(loaded.title)
+                .setArtist(loaded.authors.ifEmpty { null })
+                .setAlbumTitle(loaded.title)
+                .setArtworkUri(loaded.coverUrl?.let(Uri::parse))
+                .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+                .setIsPlayable(true)
+                .setIsBrowsable(false)
+                .build()
+        val whole = MediaItem
+            .Builder()
+            .setMediaId("audiobook:${loaded.itemId}")
+            .setMediaMetadata(metadata)
+            .build()
+        val source =
+            ConcatenatingMediaSource2
+                .Builder()
+                .setMediaSourceFactory(
+                    DefaultMediaSourceFactory(dataSourceFactory, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)),
+                ).setMediaItem(whole)
+                .apply {
+                    for (track in loaded.tracks) {
+                        val item = MediaItem
+                            .Builder()
+                            .setUri(track.url)
+                            .setMimeType(track.mimeType)
+                            .build()
+                        add(item, (track.spec.durationS * 1000).toLong().coerceAtLeast(1000))
+                    }
+                }.build()
+        player.setMediaSource(source, (start * 1000).toLong())
+        player.setPlaybackSpeed(prefs.speed)
+        player.volume = 1f
+        player.prepare()
+        player.playWhenReady = play
+        _state.update {
+            it.copy(
+                workId = loaded.workId,
+                title = loaded.title,
+                authors = loaded.authors,
+                coverUrl = loaded.coverUrl,
+                status = PlayerStatus.Ready,
+                totalS = loaded.timeline.totalS,
+                positionS = start,
+                chapters = loaded.chapters,
+                chapterIndex = Chapters.indexAt(loaded.chapters, start),
+            )
+        }
+    }
+
+    private fun fail(error: LoadError) {
+        _state.update { it.copy(status = PlayerStatus.Error, error = error, playing = false) }
+    }
+
+    private fun startService() {
+        try {
+            context.startService(Intent(context, PlaybackService::class.java))
+        } catch (e: IllegalStateException) {
+            // Started from the background on a recent Android: playback works, the notification waits for the next start.
+            Log.w(TAG, "could not start the playback service", e)
+        }
+    }
+
+    // ---- controls ----
+
+    override fun play() {
+        val player = exo ?: return
+        if (_state.value.status != PlayerStatus.Ready) return
+        val s = _state.value
+        if (s.totalS > 0 && s.positionS >= s.totalS - 0.5) {
+            finished = false
+            player.seekTo(0)
+        }
+        if (player.playerError != null) player.prepare()
+        player.volume = 1f
+        player.play()
+        _state.update { it.copy(error = null) }
+    }
+
+    override fun pause() {
+        exo?.pause()
+    }
+
+    override fun toggle() {
+        if (_state.value.playing) pause() else play()
+    }
+
+    override fun seekTo(positionS: Double) {
+        val player = exo ?: return
+        val b = book ?: return
+        val target = b.timeline.clamp(positionS)
+        finished = false
+        tracker.reset()
+        player.seekTo((target * 1000).toLong())
+        snapshot()
+        // Playing: the next 15 s save picks it up. Paused: nothing else would send it, so send it now.
+        if (_state.value.playing) saveSoon() else saveNow()
+    }
+
+    override fun skipBack() = seekTo(positionNow() - _state.value.skipBackS)
+
+    override fun skipForward() = seekTo(positionNow() + _state.value.skipForwardS)
+
+    override fun previousChapter() {
+        val b = book ?: return
+        seekTo(Chapters.previousStart(b.chapters, positionNow()))
+    }
+
+    override fun nextChapter() {
+        val b = book ?: return
+        Chapters.nextStart(b.chapters, positionNow())?.let(::seekTo)
+    }
+
+    override fun goToChapter(index: Int) {
+        val c = book?.chapters?.getOrNull(index) ?: return
+        seekTo(c.startS)
+    }
+
+    override fun setSpeed(speed: Float) {
+        if (speed !in PlayerChoices.SPEEDS) return
+        exo?.setPlaybackSpeed(speed)
+        _state.update { it.copy(speed = speed) }
+        appScope.launch { prefsStore.saveSpeed(speed) }
+    }
+
+    override fun setSkipSeconds(
+        back: Int,
+        forward: Int,
+    ) {
+        _state.update { it.copy(skipBackS = back, skipForwardS = forward) }
+        appScope.launch { prefsStore.saveSkip(back, forward) }
+    }
+
+    override fun startSleep(spec: SleepSpec) {
+        val b = book ?: return
+        val end = Chapters.currentSectionEnd(b.timeline, b.chapters, positionNow())
+        sleep = SleepTimer.start(spec, clock(), end)
+        snapshot()
+    }
+
+    override fun cancelSleep() {
+        sleep = null
+        exo?.volume = 1f
+        snapshot()
+    }
+
+    override fun acceptServerPosition() {
+        val target = _state.value.serverPositionS ?: return
+        _state.update { it.copy(serverPositionS = null) }
+        seekTo(target)
+    }
+
+    override fun dismissServerPosition() {
+        _state.update { it.copy(serverPositionS = null) }
+    }
+
+    /** The position the service shows and the UI reads, in seconds on the whole book. */
+    fun positionNow(): Double = exo?.let { it.currentPosition / 1000.0 } ?: _state.value.positionS
+
+    /** Skip amounts for the system controls (notification, headset), in milliseconds. */
+    fun skipBackMs() = _state.value.skipBackS * 1000L
+
+    fun skipForwardMs() = _state.value.skipForwardS * 1000L
+
+    override fun close() {
+        loadJob?.cancel()
+        main.launch { endSession() }
+        exo?.release()
+        exo = null
+        _state.value = PlayerUiState()
+        context.stopService(Intent(context, PlaybackService::class.java))
+    }
+
+    // ---- ticking, saving, listening ----
+
+    private fun startTicker() {
+        if (ticker?.isActive == true) return
+        ticker =
+            main.launch {
+                while (true) {
+                    tick()
+                    delay(TICK_MS)
+                }
+            }
+    }
+
+    private fun stopTicker() {
+        ticker?.cancel()
+        ticker = null
+        snapshot()
+    }
+
+    private fun tick() {
+        val player = exo ?: return
+        val position = snapshot()
+        if (player.isPlaying) {
+            tracker.tick(clock())?.let(::queueListening)
+            val timer = sleep.tick(clock(), position, _state.value.speed)
+            if (timer.fire) {
+                sleep = null
+                player.pause()
+                player.volume = 1f
+                snapshot()
+                return
+            }
+            player.volume = timer.volume
+            saveSoon()
+        }
+    }
+
+    /** Copies the player's position, the chapter and the sleep timer into the UI state; returns the position. */
+    private fun snapshot(): Double {
+        val b = book ?: return _state.value.positionS
+        val position = b.timeline.clamp(positionNow())
+        _state.update {
+            it.copy(
+                positionS = position,
+                chapterIndex = Chapters.indexAt(b.chapters, position),
+                sleep = sleep,
+                sleepRemainingMs = sleep.remainingMs(clock()),
+            )
+        }
+        return position
+    }
+
+    private fun currentBody(): app.moreader.data.api.PutProgressRequestDto? {
+        val b = book ?: return null
+        val position = if (finished) b.timeline.totalS else b.timeline.clamp(positionNow())
+        val at = b.timeline.locate(position)
+        return ProgressBodies.audio(
+            fileId = b.tracks
+                .getOrNull(at.index)
+                ?.spec
+                ?.fileId ?: 0,
+            positionS = position,
+            offsetS = at.offsetS,
+            totalS = b.timeline.totalS,
+            finished = finished,
+            nowS = clock() / 1000,
+        )
+    }
+
+    private fun saveSoon() {
+        currentBody()?.let { saver?.offer(it) }
+    }
+
+    private fun saveNow() {
+        val s = saver ?: return
+        currentBody()?.let { s.offer(it) }
+        appScope.launch { s.flush() }
+    }
+
+    private fun queueListening(chunk: ListeningChunk) {
+        val id = book?.itemId ?: return
+        val u = uploader ?: return
+        u.enqueue(id, chunk)
+        appScope.launch { u.drain() }
+    }
+
+    private fun flushListening() {
+        tracker.flush(clock())?.let(::queueListening)
+        val u = uploader ?: return
+        if (u.pending > 0) appScope.launch { u.drain() }
+    }
+
+    /** Saves and uploads what is pending for the current book, and lets go of it. */
+    private fun endSession() {
+        if (book != null) {
+            ticker?.cancel()
+            ticker = null
+            flushListening()
+            saveNow()
+        }
+        // Forget the book BEFORE stopping the player: stopping makes the position jump back to 0, and the
+        // listener's save would write that over the real one.
+        book = null
+        saver = null
+        uploader = null
+        sleep = null
+        finished = false
+        exo?.stop()
+        exo?.clearMediaItems()
+    }
+
+    private companion object {
+        const val TAG = "PlaybackManager"
+        const val TICK_MS = 500L
+        val NETWORK_ERRORS =
+            setOf(
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            )
+    }
+}

@@ -1,0 +1,193 @@
+package app.moreader.comic
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.model.ReadingDirection
+import app.moreader.data.repo.SeriesRepository
+import app.moreader.feature.comic.ComicSettings
+import app.moreader.feature.comic.ReaderTheme
+import app.moreader.support.FakeServer
+import app.moreader.support.TestHttp
+import app.moreader.ui.comic.ComicLoadState
+import app.moreader.ui.comic.ComicViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import app.moreader.feature.comic.ReadingDirection as ReaderDirection
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class ComicViewModelTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val fake = FakeServer()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+        fake.stop()
+    }
+
+    private fun store() = ComicSettingsStore(
+        PreferenceDataStoreFactory.create(scope = scope) {
+            folder.newFile("settings.preferences_pb").also { it.delete() }
+        },
+    )
+
+    private fun work(
+        series: String = ""","series":{"id":5,"name":"Akira","index":2.0}""",
+        direction: String? = "rtl",
+    ) = """{"id":20,"title":"Akira v2","authors":[],"items":[],"locked_fields":[],"created_at":1,"updated_at":1,"genres":[],"tags":[]""" +
+        (if (direction != null) ""","reading_direction":"$direction"""" else "") + series + "}"
+
+    private fun serve(
+        progress: String = "null",
+        work: String = work(),
+        seriesWorks: String =
+            """{"id":10,"title":"Akira v1","kinds":["comic"],"missing":false,"item_id":100,"volume_number":1.0},""" +
+                """{"id":20,"title":"Akira v2","kinds":["comic"],"missing":false,"item_id":200,"volume_number":2.0},""" +
+                """{"id":30,"title":"Akira v3","kinds":["comic"],"missing":true,"item_id":300,"volume_number":3.0},""" +
+                """{"id":40,"title":"Akira v4","kinds":["comic"],"missing":false,"item_id":400,"volume_number":4.0}""",
+    ): ComicViewModel {
+        fake.json(
+            "GET",
+            "/api/v1/items/200",
+            """{"id":200,"work_id":20,"work_title":"Akira v2","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}""",
+        )
+        fake.json("GET", "/api/v1/works/20", work)
+        fake.json("GET", "/api/v1/items/200/progress", progress)
+        fake.json(
+            "GET",
+            "/api/v1/series/5",
+            """{"id":5,"name":"Akira","work_count":4,"finished_count":0,"authors":[],"genres":[],"tags":[],"reading_direction":"rtl","works":[$seriesWorks]}""",
+        )
+        fake.json("PUT", "/api/v1/items/200/progress", """{"item_id":200,"locator":{},"percent":1.0,"updated_at":1,"changed_at":1}""")
+        fake.start()
+        val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
+        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 })
+    }
+
+    private lateinit var settings: ComicSettingsStore
+
+    private fun ready(vm: ComicViewModel): ComicLoadState.Ready {
+        val end = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < end) {
+            val s = vm.state.value
+            if (s is ComicLoadState.Ready) return s
+            if (s is ComicLoadState.Failed) throw AssertionError("failed: ${s.error}")
+            Thread.sleep(20)
+        }
+        throw AssertionError("not ready")
+    }
+
+    @Test fun `opening a comic reads the work, the series, the saved page and the next volume`() {
+        settings = store()
+        val vm =
+            serve(
+                progress =
+                    """{"item_id":200,"locator":{"type":"comic","page":37,"pages":180},"percent":20.5,"updated_at":1,"changed_at":1}""",
+            )
+        val comic = ready(vm).comic
+        assertEquals("Akira v2", comic.title)
+        assertEquals(37, comic.startPage)
+        // the next one that can be opened: volume 3 is missing, so it is volume 4
+        assertEquals(400L, comic.next!!.itemId)
+        assertEquals(4.0, comic.next!!.volumeNumber!!, 0.0)
+    }
+
+    @Test fun `the first time a manga series opens right to left, from the reading direction of its metadata`() {
+        settings = store()
+        val comic = ready(serve()).comic
+        assertEquals(ReaderDirection.RTL, comic.settings.direction)
+        assertEquals(1, comic.startPage)
+    }
+
+    @Test fun `a volume without a direction of its own takes the one of its series`() {
+        settings = store()
+        val comic = ready(serve(work = work(direction = null))).comic // the series says rtl
+        assertEquals(ReaderDirection.RTL, comic.settings.direction)
+    }
+
+    @Test fun `a comic with no series and no direction opens left to right, and has no next volume`() {
+        settings = store()
+        val comic = ready(serve(work = work(series = "", direction = null))).comic
+        assertEquals(ReaderDirection.LTR, comic.settings.direction)
+        assertNull(comic.next)
+    }
+
+    @Test fun `settings are kept per series and come back for the next volume`() {
+        settings = store()
+        val vm = serve()
+        ready(vm)
+        vm.onSettingsChanged(ComicSettings(direction = ReaderDirection.LTR, theme = ReaderTheme.SEPIA, volumeKeys = true))
+        // wait until DataStore has it
+        val end = System.currentTimeMillis() + 5_000
+        while (runBlocking { settings.load("series-5") } == null && System.currentTimeMillis() < end) Thread.sleep(20)
+        val stored = runBlocking { settings.load("series-5") }!!
+        assertEquals(ReaderTheme.SEPIA, stored.theme)
+        assertEquals(ReaderDirection.LTR, stored.direction)
+        assertTrue(stored.volumeKeys)
+        assertNull("another series has its own", runBlocking { settings.load("series-6") })
+    }
+
+    @Test fun `a work without a series keeps its settings under its own key`() {
+        assertEquals("series-5", ComicSettingsStore.key(5, 20))
+        assertEquals("work-20", ComicSettingsStore.key(null, 20))
+        assertEquals(ReaderDirection.WEBTOON, ComicSettingsStore.initial(ReadingDirection.Webtoon).direction)
+        assertEquals(ReaderDirection.LTR, ComicSettingsStore.initial(null).direction)
+    }
+
+    @Test fun `a page change is saved with the 409 rule of the progress API`() {
+        settings = store()
+        val vm = serve()
+        ready(vm)
+        vm.onPage(12, 48)
+        val end = System.currentTimeMillis() + 5_000
+        while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < end) Thread.sleep(20)
+        val put = fake.requests.first { it.method == "PUT" }
+        assertEquals("""{"locator":{"type":"comic","page":12,"pages":48},"percent":25.0,"updated_at":1700000000}""", put.body!!.utf8())
+    }
+
+    @Test fun `the start page is the saved page, or the first for a finished or unreadable position`() {
+        fun info(
+            locator: JsonObject,
+            percent: Double,
+        ) = ProgressInfoDto(1, locator, percent, 1, 1)
+
+        fun page(p: Int) = JsonObject(mapOf("type" to JsonPrimitive("comic"), "page" to JsonPrimitive(p), "pages" to JsonPrimitive(100)))
+        assertEquals(1, ComicViewModel.startPage(null))
+        assertEquals(42, ComicViewModel.startPage(info(page(42), 42.0)))
+        assertEquals(1, ComicViewModel.startPage(info(page(100), 100.0)))
+        assertEquals(1, ComicViewModel.startPage(info(page(0), 0.0)))
+        assertEquals(1, ComicViewModel.startPage(info(JsonObject(emptyMap()), 10.0)))
+    }
+
+    @Test fun `the last volume has no next card`() {
+        settings = store()
+        val vm =
+            serve(
+                seriesWorks =
+                    """{"id":10,"title":"v1","kinds":["comic"],"missing":false,"item_id":100,"volume_number":1.0},""" +
+                        """{"id":20,"title":"v2","kinds":["comic"],"missing":false,"item_id":200,"volume_number":2.0}""",
+            )
+        assertNull(ready(vm).comic.next)
+    }
+}

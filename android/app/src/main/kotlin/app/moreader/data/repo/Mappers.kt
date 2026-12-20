@@ -14,11 +14,13 @@ import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesRef
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.model.WorkSummary
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.util.Locale
 
@@ -29,6 +31,7 @@ internal class Mappers(
     private val json: Json,
 ) {
     private val contributorsSerializer = ListSerializer(ContributorDto.serializer())
+    private val stringsSerializer = ListSerializer(String.serializer())
 
     fun toEntity(
         dto: WorkSummaryDto,
@@ -50,6 +53,8 @@ internal class Mappers(
         sortTitle = sortKey(dto.title),
         searchText = searchText(dto.title, dto.subtitle, dto.authors.map { it.name }),
         cachedAt = now,
+        volumeNumber = dto.volumeNumber,
+        chapterNumber = dto.chapterNumber,
     )
 
     fun toEntity(
@@ -78,6 +83,8 @@ internal class Mappers(
         sortTitle = sortKey(dto.title),
         searchText = searchText(dto.title, dto.subtitle, dto.authors.map { it.name }),
         cachedAt = now,
+        volumeNumber = dto.volumeNumber,
+        chapterNumber = dto.chapterNumber,
     )
 
     fun detailEntity(
@@ -92,6 +99,10 @@ internal class Mappers(
         language = dto.language,
         publishedYear = dto.publishedYear?.toInt(),
         cachedAt = now,
+        readingDirection = dto.readingDirection?.wire,
+        ageRating = dto.ageRating,
+        genresJson = json.encodeToString(stringsSerializer, dto.genres),
+        tagsJson = json.encodeToString(stringsSerializer, dto.tags),
     )
 
     fun itemEntity(
@@ -145,6 +156,8 @@ internal class Mappers(
             ratingHalfStars = e.ratingHalfStars,
             readStatus = e.readStatus?.let { raw -> ReadStatus.entries.firstOrNull { it.wire == raw } ?: ReadStatus.Unknown },
             series = e.seriesId?.let { SeriesRef(it, e.seriesName.orEmpty(), e.seriesIndex) },
+            volumeNumber = e.volumeNumber,
+            chapterNumber = e.chapterNumber,
         )
 
     fun toModel(
@@ -164,6 +177,10 @@ internal class Mappers(
                 WorkItem(it.id, it.libraryId, kindOf(it.kind), it.filesCount, it.missing, it.addedAt, it.durationSeconds, it.pages)
             },
         hasDetail = detail != null,
+        readingDirection = detail?.readingDirection?.let { raw -> ReadingDirection.entries.firstOrNull { it.wire == raw } },
+        ageRating = detail?.ageRating,
+        genres = detail?.let { strings(it.genresJson) }.orEmpty(),
+        tags = detail?.let { strings(it.tagsJson) }.orEmpty(),
     )
 
     fun toModel(e: ContinueEntity) =
@@ -185,6 +202,8 @@ internal class Mappers(
         runCatching { json.decodeFromString(contributorsSerializer, raw) }
             .getOrDefault(emptyList())
             .map { Contributor(it.id, it.name, it.role) }
+
+    private fun strings(raw: String): List<String> = runCatching { json.decodeFromString(stringsSerializer, raw) }.getOrDefault(emptyList())
 
     private fun coverUrl(
         path: String?,

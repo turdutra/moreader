@@ -9,7 +9,9 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
+import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.WorkDetail
+import app.moreader.data.model.WorkItem
 import app.moreader.data.model.WorkSummary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The library of the signed-in server: the API when it can be reached, otherwise what was cached.
@@ -74,9 +78,9 @@ class LibraryRepository(
             dao.observeItems(session.serverId, id),
         ) { work, detail, items -> work?.let { mappers.toModel(it, detail, items) } }
 
-    /** Fetches the detail and caches it. @throws java.io.IOException @throws ApiException */
-    suspend fun refreshWork(id: Long) =
-        guarded {
+    /** Fetches the detail and caches it; returns its items. @throws java.io.IOException @throws ApiException */
+    suspend fun refreshWork(id: Long): List<WorkItem> =
+        guardedValue {
             val dto = api.work(id)
             val now = clock()
             dao.saveWorkDetail(
@@ -84,6 +88,38 @@ class LibraryRepository(
                 mappers.detailEntity(dto, now),
                 dto.items.map { mappers.itemEntity(dto.id, it) },
             )
+            dto.items.map {
+                WorkItem(
+                    it.id,
+                    it.libraryId,
+                    it.kind,
+                    it.filesCount.toInt(),
+                    it.missing,
+                    it.addedAt,
+                    it.durationS,
+                    it.pages?.toInt(),
+                )
+            }
+        }
+
+    /** Where the user is in an item (audio position or comic page), or null. @throws java.io.IOException @throws ApiException */
+    suspend fun progress(itemId: Long): ItemProgress? =
+        guardedValue {
+            api.progress(itemId)?.let {
+                ItemProgress(
+                    percent = it.percent,
+                    positionSeconds = it.positionS,
+                    page = it.locator["page"]?.let { p -> runCatching { p.jsonPrimitive.int }.getOrNull() },
+                )
+            }
+        }
+
+    private suspend fun <T> guardedValue(block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            throw e
         }
 
     private suspend fun guarded(block: suspend () -> Unit) {
