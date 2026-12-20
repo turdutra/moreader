@@ -416,8 +416,9 @@
 
 	canvas {
 		display: block;
+		/* A PDF page is white paper in every theme. */
 		background: #fff;
-		box-shadow: 0 2px 12px rgb(0 0 0 / 0.25);
+		box-shadow: 0 2px 12px rgb(var(--shadow-color) / 0.25);
 	}
 
 	canvas.busy {
@@ -448,7 +449,7 @@
 		border-radius: 10px;
 		background: var(--surface);
 		border: 1px solid var(--border);
-		box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+		box-shadow: var(--shadow-lg);
 	}
 
 	.bottom input {

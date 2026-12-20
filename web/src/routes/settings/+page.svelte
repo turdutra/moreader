@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import AppPasswords from '../../lib/components/AppPasswords.svelte';
+	import ThemePicker from '../../lib/components/ThemePicker.svelte';
 	import { changePassword, deleteDevice, listDevices, type DeviceInfo } from '../../lib/api/auth';
 	import { errorMessage, formatTimestamp, passwordErrorMessage } from '../../lib/format';
 	import { session } from '../../lib/session.svelte';
@@ -73,6 +74,12 @@
 
 <h1>Settings</h1>
 <p class="muted">Signed in as <strong>{session.user?.username}</strong>.</p>
+
+<section class="card">
+	<h2>Appearance</h2>
+	<p class="muted">Light, dark, or follow the system. Saved on this device only.</p>
+	<ThemePicker />
+</section>
 
 <section class="card">
 	<h2>Change password</h2>
@@ -180,7 +187,7 @@
 		margin-left: 0.4rem;
 		padding: 0 0.5rem;
 		border: 1px solid var(--ok);
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		color: var(--ok);
 		font-size: 0.72rem;
 		font-weight: 600;

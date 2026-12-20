@@ -202,7 +202,7 @@
 		z-index: 40;
 		background: var(--surface);
 		border-top: 1px solid var(--border);
-		box-shadow: 0 -4px 16px rgb(0 0 0 / 0.12);
+		box-shadow: 0 -4px 16px rgb(var(--shadow-color) / 0.12);
 		padding-bottom: env(safe-area-inset-bottom, 0px);
 	}
 

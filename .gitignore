@@ -17,3 +17,5 @@
 *.env.local
 /fixtures/library/
 /server/target-integ/
+/server/target-brand/
+__pycache__/

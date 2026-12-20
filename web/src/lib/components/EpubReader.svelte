@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import type { ProgressInfo } from '../api/progress';
 	import { errorMessage } from '../format';
+	import { resolvedTheme } from '../theme.svelte';
 	import {
 		createEpubEngine,
 		type BookInfo,
@@ -51,7 +52,8 @@
 	let tocHref = $state<string | null>(null);
 	let chrome = $state(true);
 	let panel = $state<'none' | 'toc' | 'settings'>('none');
-	let systemDark = $state(false);
+	// 'auto' follows the app's theme (system or the user's own choice), see lib/theme.svelte.ts.
+	const systemDark = $derived(resolvedTheme() === 'dark');
 	let settings = $state<ReaderSettings>(
 		loadSettings(typeof localStorage === 'undefined' ? null : localStorage)
 	);
@@ -133,11 +135,6 @@
 	}
 
 	onMount(() => {
-		const query = window.matchMedia('(prefers-color-scheme: dark)');
-		systemDark = query.matches;
-		const onScheme = (e: MediaQueryListEvent) => (systemDark = e.matches);
-		query.addEventListener('change', onScheme);
-
 		saver = createProgressSaver(itemId, { onStale: (current) => (conflict = current) });
 		const instance = createEpubEngine();
 		engine = instance;
@@ -159,8 +156,6 @@
 				phase = 'error';
 			}
 		})();
-
-		return () => query.removeEventListener('change', onScheme);
 	});
 
 	onDestroy(() => {
@@ -437,7 +432,7 @@
 		background: var(--surface);
 		color: var(--text);
 		border: 1px solid var(--border);
-		box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+		box-shadow: var(--shadow-lg);
 		z-index: 3;
 	}
 
@@ -452,7 +447,7 @@
 		background: var(--surface);
 		color: var(--text);
 		border-left: 1px solid var(--border);
-		box-shadow: -4px 0 16px rgb(0 0 0 / 0.15);
+		box-shadow: -4px 0 16px rgb(var(--shadow-color) / 0.15);
 		z-index: 2;
 	}
 
