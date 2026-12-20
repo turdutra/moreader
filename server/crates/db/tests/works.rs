@@ -73,6 +73,14 @@ async fn a_work_without_authors_and_a_missing_work() {
     assert_eq!(works::get(&db, id + 1).await.unwrap(), None);
 }
 
+async fn author_count(db: &Db) -> i64 {
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM authors")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    n
+}
+
 #[tokio::test]
 async fn authors_are_shared_between_works_ignoring_case() {
     let db = Db::open_in_memory().await.unwrap();
@@ -89,11 +97,75 @@ async fn authors_are_shared_between_works_ignoring_case() {
         gb.authors[0].name, "Ursula K. Le Guin",
         "the first spelling is kept"
     );
-    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM authors")
+    assert_eq!(author_count(&db).await, 1);
+    let (key,): (String,) = sqlx::query_as("SELECT name_key FROM authors")
         .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(key, "ursula k. le guin");
+}
+
+#[tokio::test]
+async fn authors_match_by_unicode_case_normal_form_and_spacing() {
+    // SQLite's NOCASE only folds ASCII, so these need the key computed in Rust.
+    let db = Db::open_in_memory().await.unwrap();
+    let id = |w: i64| {
+        let db = db.clone();
+        async move { works::get(&db, w).await.unwrap().unwrap().authors[0].author_id }
+    };
+    let first = works::insert(&db, &work("1", &[("Éloïse Zoe\u{301}", Author)]))
+        .await
+        .unwrap();
+    for (title, name) in [
+        ("2", "éLOÏSE ZOÉ"),
+        ("3", "  Éloïse   Zo\u{e9}\t"),
+        ("4", "E\u{301}loi\u{308}se Zoé"),
+    ] {
+        let w = works::insert(&db, &work(title, &[(name, Author)]))
+            .await
+            .unwrap();
+        assert_eq!(id(w).await, id(first).await, "{name:?}");
+    }
+    assert_eq!(author_count(&db).await, 1);
+
+    // Different letters are different people: no accent folding.
+    works::insert(&db, &work("5", &[("Eloise Zoe", Author)]))
+        .await
+        .unwrap();
+    assert_eq!(author_count(&db).await, 2);
+}
+
+#[tokio::test]
+async fn people_who_share_a_name_are_not_merged_when_it_is_ambiguous() {
+    // Two authors with the same key can exist (disambiguation is phase 3). A new credit with that
+    // name cannot tell which one is meant, so it gets its own author.
+    let db = Db::open_in_memory().await.unwrap();
+    let first = works::insert(&db, &work("1", &[("John Smith", Author)]))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO authors (name, name_key) VALUES ('John Smith', 'john smith')")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(author_count(&db).await, 2);
+
+    let third = works::insert(&db, &work("2", &[("john smith", Author)]))
+        .await
+        .unwrap();
+    assert_eq!(author_count(&db).await, 3);
+    let g1 = works::get(&db, first).await.unwrap().unwrap();
+    let g3 = works::get(&db, third).await.unwrap().unwrap();
+    assert_ne!(g1.authors[0].author_id, g3.authors[0].author_id);
+    assert_eq!(g3.authors[0].name, "john smith");
+
+    // A single match is still reused afterwards.
+    works::insert(&db, &work("3", &[("Jane Doe", Author)]))
+        .await
+        .unwrap();
+    works::insert(&db, &work("4", &[("JANE DOE", Author)]))
+        .await
+        .unwrap();
+    assert_eq!(author_count(&db).await, 4);
 }
 
 #[tokio::test]
@@ -157,6 +229,35 @@ async fn series_get_or_create_reuses_the_series_ignoring_case() {
         .unwrap();
     assert_eq!(a, b);
     assert_ne!(a, c);
+    let (name,): (String,) = sqlx::query_as("SELECT name FROM series WHERE id = ?")
+        .bind(a)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(name, "Dune", "the first spelling is kept");
+}
+
+#[tokio::test]
+async fn series_are_matched_by_the_same_normalised_key() {
+    let db = Db::open_in_memory().await.unwrap();
+    let a = works::series_get_or_create(&db, "Les Misérables")
+        .await
+        .unwrap();
+    for name in [
+        "LES MISÉRABLES",
+        "  les   misérables ",
+        "Les Mise\u{301}rables",
+    ] {
+        assert_eq!(
+            works::series_get_or_create(&db, name).await.unwrap(),
+            a,
+            "{name:?}"
+        );
+    }
+    let other = works::series_get_or_create(&db, "Les Miserables")
+        .await
+        .unwrap();
+    assert_ne!(a, other, "no accent folding");
 }
 
 #[tokio::test]
@@ -173,4 +274,41 @@ async fn a_work_cannot_point_to_a_missing_series() {
     .await
     .unwrap_err();
     assert!(matches!(err, Error::Sqlx(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn list_attaches_the_right_credits_to_every_work_of_a_page() {
+    let db = Db::open_in_memory().await.unwrap();
+    // 12 works with 0..=3 credits each; the page cuts through the middle.
+    for n in 0..12 {
+        let credits: Vec<(String, db::ContributorRole)> = (0..n % 4)
+            .map(|k| {
+                (
+                    format!("Person {n}-{k}"),
+                    if k == 0 { Author } else { Narrator },
+                )
+            })
+            .collect();
+        let credits: Vec<(&str, db::ContributorRole)> =
+            credits.iter().map(|(n, r)| (n.as_str(), *r)).collect();
+        works::insert(&db, &work(&format!("Book {n:02}"), &credits))
+            .await
+            .unwrap();
+    }
+    let page = works::list(&db, 5, 4).await.unwrap();
+    let titles: Vec<_> = page.iter().map(|w| w.work.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Book 04", "Book 05", "Book 06", "Book 07", "Book 08"]
+    );
+    for entry in &page {
+        let n: usize = entry.work.title[5..].parse().unwrap();
+        let names: Vec<_> = entry.authors.iter().map(|a| a.name.clone()).collect();
+        let expected: Vec<_> = (0..n % 4).map(|k| format!("Person {n}-{k}")).collect();
+        assert_eq!(names, expected, "{}", entry.work.title);
+        for (k, a) in entry.authors.iter().enumerate() {
+            assert_eq!(a.position, k as i64);
+        }
+    }
+    assert!(works::list(&db, 0, 0).await.unwrap().is_empty());
 }

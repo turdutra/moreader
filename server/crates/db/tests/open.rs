@@ -25,7 +25,7 @@ async fn open_creates_the_file_and_reopening_keeps_the_data() {
         .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(applied, 1);
+    assert_eq!(applied, 2);
 }
 
 #[tokio::test]

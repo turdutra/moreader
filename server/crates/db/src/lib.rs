@@ -2,11 +2,12 @@
 //!
 //! Queries are checked at run time (`sqlx::query` + `FromRow`), not by the compile-time macros
 //! (ADR 0008), so every query has a test in `tests/`. One module per area: [`users`], [`devices`],
-//! [`works`] (works, authors, series) and [`items`] (items and their files). Each function takes a
-//! [`Db`]; the ones that write several rows do it in one transaction.
+//! [`libraries`], [`works`] (works, authors, series) and [`items`] (items and their files). Each
+//! function takes a [`Db`]; the ones that write several rows do it in one transaction.
 //!
 //! Timestamps are unix seconds. Functions whose result depends on the clock take `now` as an
-//! argument; plain `created_at` columns default to `unixepoch()` in SQL.
+//! argument (every function that changes a work, item or file stores it in `updated_at`, which
+//! sync relies on); plain `created_at` columns default to `unixepoch()` in SQL.
 
 use std::path::Path;
 use std::time::Duration;
@@ -16,10 +17,11 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 pub mod devices;
 pub mod items;
+pub mod libraries;
 pub mod users;
 pub mod works;
 
-pub use domain::{ContributorRole, ItemKind, MediaKind, UserRole};
+pub use domain::{ContributorRole, ItemKind, LibraryKind, MediaKind, UserRole};
 
 /// What the repository functions return on failure.
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +50,29 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// The migrations in `migrations/`, embedded in the binary.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// Fill in `name_key` for the rows `select` returns (those where it is still empty).
+/// Cheap when there is nothing to do: one indexed lookup. Safe to repeat after a crash.
+async fn backfill_name_keys(
+    pool: &SqlitePool,
+    select: &'static str,
+    update: &'static str,
+) -> Result<()> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(select).fetch_all(pool).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    for (id, name) in rows {
+        sqlx::query(update)
+            .bind(domain::normalize_name(&name))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Handle to the database. Cheap to clone (it wraps a connection pool).
 #[derive(Debug, Clone)]
 pub struct Db {
@@ -74,6 +99,10 @@ impl Db {
 
     /// A private in-memory database for tests. It uses a single connection that is never closed,
     /// because every new connection to `:memory:` would be a different, empty database.
+    ///
+    /// Because there is only one connection, a test that holds a transaction (or any other
+    /// borrowed connection) and then calls a repository function waits forever for that
+    /// connection: a deadlock, not an error. Finish or drop the transaction first.
     pub async fn open_in_memory() -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .in_memory(true)
@@ -90,6 +119,19 @@ impl Db {
 
     async fn migrated(pool: SqlitePool) -> Result<Self> {
         MIGRATOR.run(&pool).await?;
+        // Rows from before migration 0002 have no name key yet (SQL cannot compute it).
+        backfill_name_keys(
+            &pool,
+            "SELECT id, name FROM authors WHERE name_key = ''",
+            "UPDATE authors SET name_key = ? WHERE id = ?",
+        )
+        .await?;
+        backfill_name_keys(
+            &pool,
+            "SELECT id, name FROM series WHERE name_key = ''",
+            "UPDATE series SET name_key = ? WHERE id = ?",
+        )
+        .await?;
         Ok(Self { pool })
     }
 
