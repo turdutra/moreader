@@ -36,9 +36,16 @@ export function listItemFiles(itemId: number, client: Api = api): Promise<FileIn
 	return call(client.GET('/api/v1/items/{id}/files', { params: { path: { id: itemId } } }));
 }
 
-/** `<img src>` of a cover. */
-export function coverUrl(workId: number, size: 'thumb' | 'full' = 'thumb'): string {
-	return `/api/v1/works/${workId}/cover${buildQuery({ size })}`;
+/**
+ * `<img src>` of a cover. `version` (e.g. the work's `updated_at`) makes the browser fetch the
+ * image again after the cover was changed.
+ */
+export function coverUrl(
+	workId: number,
+	size: 'thumb' | 'full' = 'thumb',
+	version?: number
+): string {
+	return `/api/v1/works/${workId}/cover${buildQuery({ size, v: version })}`;
 }
 
 /** URL of the bytes of a file; `download` asks for `Content-Disposition: attachment`. */

@@ -71,6 +71,9 @@ impl Req {
     pub fn post(uri: &str) -> Self {
         Self::new(Method::POST, uri)
     }
+    pub fn patch(uri: &str) -> Self {
+        Self::new(Method::PATCH, uri)
+    }
     pub fn put(uri: &str) -> Self {
         Self::new(Method::PUT, uri)
     }
@@ -96,6 +99,12 @@ impl Req {
     pub fn json(mut self, body: Value) -> Self {
         self.builder = self.builder.header("content-type", "application/json");
         self.body = Body::from(body.to_string());
+        self
+    }
+    /// A body of arbitrary bytes (an upload).
+    pub fn bytes_body(mut self, content_type: &str, body: Vec<u8>) -> Self {
+        self.builder = self.builder.header("content-type", content_type);
+        self.body = Body::from(body);
         self
     }
     pub fn raw_body(mut self, content_type: &str, body: &str) -> Self {

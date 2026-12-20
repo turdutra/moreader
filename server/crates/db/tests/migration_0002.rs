@@ -85,7 +85,7 @@ async fn data_written_under_0001_survives_the_migration() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 2);
+    assert!(applied >= 2, "{applied} migrations applied"); // later phases add more
 
     // Nothing dangles, and foreign keys are enforced again on the connections that are used.
     let broken: Vec<(String, i64, String, i64)> = sqlx::query_as("PRAGMA foreign_key_check")
@@ -259,7 +259,7 @@ async fn opening_the_migrated_database_again_changes_nothing() {
         .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(applied, 2);
+    assert!(applied >= 2, "{applied} migrations applied"); // later phases add more
 }
 
 #[tokio::test]

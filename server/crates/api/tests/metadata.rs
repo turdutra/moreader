@@ -1,0 +1,953 @@
+//! Metadata matching, the Inbox and editing works, through the real router, with a fake
+//! provider (no network) and a local mock server for cover downloads.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use api::AppState;
+use axum::http::StatusCode;
+use common::{App, Library, Req, test_config};
+use db::ItemKind;
+use matcher::{Candidate, Matcher, MatcherConfig, MetadataProvider};
+use metadata::Query;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+struct Fake {
+    results: Mutex<Vec<Candidate>>,
+    failing: Mutex<bool>,
+}
+
+impl Fake {
+    fn new(results: Vec<Candidate>) -> Arc<Self> {
+        Arc::new(Self {
+            results: Mutex::new(results),
+            failing: Mutex::new(false),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl MetadataProvider for Fake {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    async fn lookup_isbn(&self, _isbn: &str) -> metadata::Result<Option<Candidate>> {
+        Ok(None)
+    }
+    async fn search(&self, _query: &Query) -> metadata::Result<Vec<Candidate>> {
+        if *self.failing.lock().unwrap() {
+            return Err(metadata::Error::Http {
+                provider: "fake",
+                status: Some(503),
+                message: "down".into(),
+            });
+        }
+        Ok(self.results.lock().unwrap().clone())
+    }
+}
+
+fn candidate(id: &str, title: &str, author: &str) -> Candidate {
+    Candidate {
+        provider: "fake".into(),
+        external_id: id.into(),
+        title: title.into(),
+        authors: vec![author.into()],
+        description: Some("From the provider".into()),
+        published_year: Some(1965),
+        language: Some("en".into()),
+        raw: json!({"id": id}),
+        ..Default::default()
+    }
+}
+
+fn png() -> Vec<u8> {
+    vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0,
+        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0x3F, 0, 5, 0xFE, 2, 0xFE, 0xDC, 0xCC,
+        0x59, 0xE7, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ]
+}
+
+fn multipart(name: &str, filename: &str, body: &[u8]) -> (String, Vec<u8>) {
+    let boundary = "----moreadertest";
+    let mut out = Vec::new();
+    out.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(body);
+    out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), out)
+}
+
+/// An app with an admin, a plain user and a library, whose matcher uses `provider`.
+async fn rig(provider: Arc<Fake>) -> Library {
+    let db = db::Db::open_in_memory().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let matcher = Matcher::new(
+        db.clone(),
+        dir.path(),
+        vec![provider],
+        MatcherConfig::default(),
+    )
+    .unwrap();
+    let state = AppState::with_config(db, test_config())
+        .with_config_dir(dir.path())
+        .with_matcher(Arc::new(matcher));
+    let app = App::from_state(state, dir);
+    let admin = app.setup_admin().await;
+    app.create_user(&admin, "reader", "user").await;
+    let user = app.token("reader", "test").await;
+    let files = tempfile::tempdir().unwrap();
+    let library = db::libraries::create(app.db(), "Books", files.path().to_str().unwrap(), None)
+        .await
+        .unwrap();
+    Library {
+        app,
+        admin,
+        user,
+        dir: files,
+        library_id: library.id,
+    }
+}
+
+async fn admin_post(lib: &Library, uri: &str, body: Value) -> common::Res {
+    lib.app
+        .send(Req::post(uri).bearer(&lib.admin).json(body))
+        .await
+}
+
+async fn admin_patch(lib: &Library, uri: &str, body: Value) -> common::Res {
+    lib.app
+        .send(Req::patch(uri).bearer(&lib.admin).json(body))
+        .await
+}
+
+async fn admin_get(lib: &Library, uri: &str) -> common::Res {
+    lib.app.send(Req::get(uri).bearer(&lib.admin)).await
+}
+
+/// Make a work in the Inbox: two candidates that are too close to call.
+async fn inbox_work(lib: &Library, title: &str) -> i64 {
+    let work = lib.work(title, "Frank Herbert").await;
+    lib.item(
+        work,
+        ItemKind::Epub,
+        &format!("{title}.epub"),
+        &[(&format!("{title}.epub"), 10)],
+    )
+    .await;
+    let r = admin_post(lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    work
+}
+
+fn two_close() -> Vec<Candidate> {
+    vec![
+        candidate("A", "Dune", "Frank Herbert"),
+        candidate("B", "Dune", "Frank Herbert Jr"),
+    ]
+}
+
+#[tokio::test]
+async fn every_metadata_route_needs_an_admin() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let (item, _) = lib
+        .item(work, ItemKind::Epub, "a.epub", &[("a.epub", 1)])
+        .await;
+    lib.item(work, ItemKind::Pdf, "a.pdf", &[("a.pdf", 1)])
+        .await;
+    let (ct, body) = multipart("file", "c.png", &png());
+    let calls: Vec<(&str, String, Value)> = vec![
+        ("GET", "/api/v1/inbox".into(), Value::Null),
+        ("POST", format!("/api/v1/works/{work}/match"), json!({})),
+        (
+            "GET",
+            format!("/api/v1/works/{work}/candidates?q=x"),
+            Value::Null,
+        ),
+        (
+            "POST",
+            format!("/api/v1/works/{work}/apply"),
+            json!({"provider": "fake", "external_id": "A"}),
+        ),
+        ("POST", format!("/api/v1/works/{work}/no-match"), json!({})),
+        (
+            "PATCH",
+            format!("/api/v1/works/{work}"),
+            json!({"title": "x"}),
+        ),
+        (
+            "POST",
+            "/api/v1/works/merge".into(),
+            json!({"into": work, "from": [999]}),
+        ),
+        ("POST", format!("/api/v1/items/{item}/split"), json!({})),
+        (
+            "GET",
+            format!("/api/v1/candidates/cover?work_id={work}&provider=fake&external_id=A"),
+            Value::Null,
+        ),
+    ];
+    for (verb, uri, body) in calls {
+        let build = |token: Option<&str>| {
+            let req = match verb {
+                "GET" => Req::get(&uri),
+                "PATCH" => Req::patch(&uri),
+                _ => Req::post(&uri),
+            };
+            let req = if body.is_null() {
+                req
+            } else {
+                req.json(body.clone())
+            };
+            match token {
+                Some(t) => req.bearer(t),
+                None => req,
+            }
+        };
+        let anonymous = lib.app.send(build(None)).await;
+        assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED, "{verb} {uri}");
+        let user = lib.app.send(build(Some(&lib.user))).await;
+        assert_eq!(
+            user.status,
+            StatusCode::FORBIDDEN,
+            "{verb} {uri}: {:?}",
+            user.json
+        );
+        assert_eq!(user.error_code(), "admin_required", "{verb} {uri}");
+    }
+    // The cover upload too.
+    let r = lib
+        .app
+        .send(
+            Req::post(&format!("/api/v1/works/{work}/cover"))
+                .bearer(&lib.user)
+                .bytes_body(&ct, body.clone()),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = lib
+        .app
+        .send(Req::post(&format!("/api/v1/works/{work}/cover")).bytes_body(&ct, body))
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    // Nothing above changed anything.
+    assert_eq!(
+        lib.get(&format!("/api/v1/works/{work}")).await.json["title"],
+        "Dune"
+    );
+}
+
+#[tokio::test]
+async fn cookie_sessions_need_the_csrf_header_for_the_new_writes() {
+    let lib = rig(Fake::new(vec![])).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let login = lib.app.login("admin", common::PASSWORD, "browser").await;
+    let cookie = login.cookie_token();
+    let r = lib
+        .app
+        .send(
+            Req::patch(&format!("/api/v1/works/{work}"))
+                .cookie(&cookie)
+                .json(json!({"title": "Hacked"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.error_code(), "csrf");
+    let r = lib
+        .app
+        .send(
+            Req::patch(&format!("/api/v1/works/{work}"))
+                .cookie(&cookie)
+                .csrf()
+                .json(json!({"title": "Fine"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}
+
+#[tokio::test]
+async fn the_inbox_lists_works_that_need_review_with_candidates_and_files() {
+    let lib = rig(Fake::new(two_close())).await;
+    let a = inbox_work(&lib, "Dune").await;
+    let settled = lib.work("Settled", "Someone").await;
+    db::matching::set_match(
+        lib.app.db(),
+        settled,
+        db::matching::MatchState::Confirmed,
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+
+    let r = admin_get(&lib, "/api/v1/inbox").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["total"], 1);
+    let entry = &r.json["items"][0];
+    assert_eq!(entry["work_id"], a);
+    assert_eq!(entry["title"], "Dune");
+    assert_eq!(entry["state"], "needs_review");
+    assert_eq!(entry["authors"][0]["name"], "Frank Herbert");
+    assert_eq!(entry["items"][0]["kind"], "epub");
+    assert_eq!(entry["items"][0]["library"], "Books");
+    assert_eq!(entry["items"][0]["path"], "Dune.epub");
+    assert_eq!(entry["items"][0]["files"][0], "Dune.epub");
+    let candidates = entry["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["provider"], "fake");
+    assert!(candidates[0]["score"].as_f64().unwrap() >= candidates[1]["score"].as_f64().unwrap());
+    assert_eq!(candidates[0]["description"], "From the provider");
+    assert_eq!(candidates[0]["cover_url"], Value::Null, "no cover to show");
+
+    // Paging, and "just the count" for the badge.
+    let r = admin_get(&lib, "/api/v1/inbox?limit=0").await;
+    assert_eq!(
+        (
+            r.json["total"].as_i64(),
+            r.json["items"].as_array().unwrap().len()
+        ),
+        (Some(1), 0)
+    );
+    let r = admin_get(&lib, "/api/v1/inbox?offset=5").await;
+    assert_eq!(
+        (
+            r.json["total"].as_i64(),
+            r.json["items"].as_array().unwrap().len()
+        ),
+        (Some(1), 0)
+    );
+    for bad in ["limit=-1", "limit=101", "offset=-1", "limit=x"] {
+        let r = admin_get(&lib, &format!("/api/v1/inbox?{bad}")).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(r.error_code(), "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn a_rerun_applies_a_clear_match_and_reports_a_failure() {
+    let provider = Fake::new(vec![candidate("A", "Dune", "Frank Herbert")]);
+    let lib = rig(provider.clone()).await;
+    let work = lib.work("dune", "frank herbert").await;
+    lib.item(work, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["result"], "applied");
+    assert_eq!(r.json["work"]["title"], "Dune");
+    assert_eq!(r.json["work"]["description"], "From the provider");
+    assert_eq!(r.json["work"]["published_year"], 1965);
+    assert_eq!(r.json["work"]["match_state"], "auto_matched");
+    assert_eq!(r.json["work"]["locked_fields"], json!([]));
+
+    *provider.failing.lock().unwrap() = true;
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.json["result"], "failed");
+    assert!(r.json["message"].as_str().unwrap().contains("HTTP error"));
+    assert_eq!(
+        r.json["work"]["match_state"], "auto_matched",
+        "a failed re-run changes nothing"
+    );
+
+    let r = admin_post(&lib, "/api/v1/works/9999/match", json!({})).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn without_a_matcher_the_matching_routes_answer_503() {
+    let app = App::new().await;
+    let admin = app.setup_admin().await;
+    let work = db::works::insert(
+        app.db(),
+        &db::works::NewWork {
+            title: "W".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    for (req, what) in [
+        (
+            Req::post(&format!("/api/v1/works/{work}/match"))
+                .bearer(&admin)
+                .json(json!({})),
+            "match",
+        ),
+        (
+            Req::get(&format!("/api/v1/works/{work}/candidates")).bearer(&admin),
+            "candidates",
+        ),
+        (
+            Req::post(&format!("/api/v1/works/{work}/apply"))
+                .bearer(&admin)
+                .json(json!({"provider": "p", "external_id": "1"})),
+            "apply",
+        ),
+    ] {
+        let r = app.send(req).await;
+        assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{what}");
+        assert_eq!(r.error_code(), "metadata_unavailable");
+    }
+    // Editing and the inbox do not need providers.
+    let r = app.send(Req::get("/api/v1/inbox").bearer(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_manual_search_and_applying_a_result() {
+    let lib = rig(Fake::new(vec![
+        candidate("A", "Dune", "Frank Herbert"),
+        candidate("M", "Dune Messiah", "Frank Herbert"),
+    ]))
+    .await;
+    let work = lib.work("scan_garbage_01", "").await;
+    lib.item(work, ItemKind::Epub, "g.epub", &[("g.epub", 1)])
+        .await;
+
+    let r = admin_get(
+        &lib,
+        &format!("/api/v1/works/{work}/candidates?q=Dune&author=Frank%20Herbert"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["candidates"][0]["external_id"], "A");
+    assert_eq!(r.json["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(r.json["errors"], json!([]));
+
+    // Searching stored nothing.
+    let w = lib.get(&format!("/api/v1/works/{work}")).await;
+    assert_eq!(w.json["match_state"], Value::Null);
+
+    let r = admin_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "A"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["title"], "Dune");
+    assert_eq!(r.json["match_state"], "confirmed");
+    assert_eq!(r.json["authors"][0]["name"], "Frank Herbert");
+
+    let r = admin_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "nope"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.error_code(), "candidate_gone");
+    let r = admin_post(
+        &lib,
+        "/api/v1/works/9999/apply",
+        json!({"provider": "fake", "external_id": "A"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = admin_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let long = "x".repeat(201);
+    let r = admin_get(&lib, &format!("/api/v1/works/{work}/candidates?q={long}")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_search_that_hits_an_outage_says_so() {
+    let provider = Fake::new(vec![]);
+    *provider.failing.lock().unwrap() = true;
+    let lib = rig(provider).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let r = admin_get(&lib, &format!("/api/v1/works/{work}/candidates")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json["candidates"], json!([]));
+    assert!(r.json["errors"][0].as_str().unwrap().contains("fake"));
+}
+
+#[tokio::test]
+async fn choosing_a_candidate_from_the_inbox_empties_the_inbox() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+    let r = admin_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "B"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["authors"][0]["name"], "Frank Herbert Jr");
+    assert_eq!(admin_get(&lib, "/api/v1/inbox").await.json["total"], 0);
+}
+
+#[tokio::test]
+async fn no_match_leaves_the_inbox_and_the_job_alone() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/no-match"), json!({})).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(admin_get(&lib, "/api/v1/inbox").await.json["total"], 0);
+    assert_eq!(
+        lib.get(&format!("/api/v1/works/{work}")).await.json["match_state"],
+        "no_match"
+    );
+    assert!(
+        db::matching::candidates(lib.app.db(), work)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        db::matching::pending_works(lib.app.db(), i64::MAX, 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the background job skips it"
+    );
+    let r = admin_post(&lib, "/api/v1/works/9999/no-match", json!({})).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn editing_locks_the_fields_and_matching_leaves_them_alone() {
+    let provider = Fake::new(vec![candidate("A", "Dune", "Frank Herbert")]);
+    let lib = rig(provider).await;
+    let work = lib.work("dune", "Frank Herbert").await;
+    lib.item(work, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+
+    let r = admin_patch(
+        &lib,
+        &format!("/api/v1/works/{work}"),
+        json!({
+            "description": "My own words",
+            "subtitle": "Mine",
+            "series": {"name": "Saga", "index": 2.5},
+            "isbn": "0-306-40615-2",
+            "narrators": ["Nora"],
+            "published_year": 1999
+        }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["description"], "My own words");
+    assert_eq!(r.json["series"]["name"], "Saga");
+    assert_eq!(r.json["series"]["index"], 2.5);
+    assert_eq!(r.json["isbn"], "9780306406157");
+    assert_eq!(r.json["published_year"], 1999);
+    assert_eq!(
+        r.json["locked_fields"],
+        json!([
+            "description",
+            "isbn",
+            "narrators",
+            "published_year",
+            "series",
+            "subtitle"
+        ])
+    );
+    let credits: Vec<_> = r.json["authors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["name"].as_str().unwrap().to_owned(),
+                a["role"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert!(credits.contains(&("Nora".into(), "narrator".into())));
+
+    // The match fills the title, but the locked description and year stay.
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.json["result"], "applied", "{:?}", r.json);
+    assert_eq!(r.json["work"]["title"], "Dune");
+    assert_eq!(r.json["work"]["description"], "My own words");
+    assert_eq!(r.json["work"]["published_year"], 1999);
+
+    // Unlock the description: the next match may overwrite it.
+    let r = admin_patch(
+        &lib,
+        &format!("/api/v1/works/{work}"),
+        json!({"unlock": ["description"]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        !r.json["locked_fields"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("description"))
+    );
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.json["work"]["description"], "From the provider");
+    assert_eq!(r.json["work"]["published_year"], 1999, "still locked");
+
+    // Clearing is an edit too.
+    let r = admin_patch(
+        &lib,
+        &format!("/api/v1/works/{work}"),
+        json!({"series": null, "subtitle": null}),
+    )
+    .await;
+    assert_eq!(r.json["series"], Value::Null);
+    assert_eq!(r.json["subtitle"], Value::Null);
+}
+
+#[tokio::test]
+async fn bad_edits_are_refused_and_change_nothing() {
+    let lib = rig(Fake::new(vec![])).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    for body in [
+        json!({"title": ""}),
+        json!({"isbn": "12345"}),
+        json!({"asin": "x"}),
+        json!({"published_year": 99999}),
+        json!({"unlock": ["nonsense"]}),
+        json!({"titel": "typo"}),
+        json!({"title": 5}),
+    ] {
+        let r = admin_patch(&lib, &format!("/api/v1/works/{work}"), body.clone()).await;
+        assert!(
+            r.status == StatusCode::BAD_REQUEST || r.status == StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}: {} {:?}",
+            r.status,
+            r.json
+        );
+    }
+    let w = lib.get(&format!("/api/v1/works/{work}")).await;
+    assert_eq!(w.json["title"], "Dune");
+    assert_eq!(w.json["locked_fields"], json!([]));
+    let r = admin_patch(&lib, "/api/v1/works/9999", json!({"title": "x"})).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_uploaded_cover_is_stored_locked_and_never_replaced_by_matching() {
+    let server = MockServer::start().await;
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.resize(3000, 1);
+    Mock::given(method("GET"))
+        .and(path("/c.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jpeg))
+        .mount(&server)
+        .await;
+    let mut with_cover = candidate("A", "Dune", "Frank Herbert");
+    with_cover.cover_urls = vec![format!("{}/c.jpg", server.uri())];
+    let lib = rig(Fake::new(vec![with_cover])).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    lib.item(work, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+
+    let (ct, body) = multipart("file", "mine.png", &png());
+    let r = lib
+        .app
+        .send(
+            Req::post(&format!("/api/v1/works/{work}/cover"))
+                .bearer(&lib.admin)
+                .bytes_body(&ct, body),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["cover_url"], format!("/api/v1/works/{work}/cover"));
+    assert_eq!(r.json["locked_fields"], json!(["cover"]));
+    let img = lib.get(&format!("/api/v1/works/{work}/cover")).await;
+    assert_eq!(img.status, StatusCode::OK);
+    assert_eq!(img.header("content-type"), "image/png");
+    assert_eq!(img.body, png());
+
+    // The provider has a cover, but this one is locked.
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.json["result"], "applied", "{:?}", r.json);
+    assert_eq!(
+        lib.get(&format!("/api/v1/works/{work}/cover")).await.body,
+        png()
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // Unlocked, the next match takes the provider's cover.
+    admin_patch(
+        &lib,
+        &format!("/api/v1/works/{work}"),
+        json!({"unlock": ["cover"]}),
+    )
+    .await;
+    admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    let img = lib.get(&format!("/api/v1/works/{work}/cover")).await;
+    assert_eq!(img.header("content-type"), "image/jpeg");
+}
+
+#[tokio::test]
+async fn a_bad_cover_upload_is_refused() {
+    let lib = rig(Fake::new(vec![])).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let uri = format!("/api/v1/works/{work}/cover");
+    let send = |ct: String, body: Vec<u8>, uri: String| {
+        let lib = &lib;
+        async move {
+            lib.app
+                .send(Req::post(&uri).bearer(&lib.admin).bytes_body(&ct, body))
+                .await
+        }
+    };
+
+    let (ct, body) = multipart("file", "x.png", b"<html>not an image</html>");
+    let r = send(ct, body, uri.clone()).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image")
+    );
+
+    let (ct, body) = multipart("other", "x.png", &png());
+    let r = send(ct, body, uri.clone()).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::BAD_REQUEST, "invalid_request")
+    );
+
+    let r = lib
+        .app
+        .send(
+            Req::post(&uri)
+                .bearer(&lib.admin)
+                .json(json!({"file": "x"})),
+        )
+        .await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+
+    let mut big = png();
+    big.resize(api_max_cover() + 1024, 0);
+    let (ct, body) = multipart("file", "big.png", &big);
+    let r = send(ct, body, uri.clone()).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{:?}", r.json);
+    assert_eq!(r.error_code(), "cover_too_large");
+
+    let (ct, body) = multipart("file", "x.png", &png());
+    let r = send(ct, body, "/api/v1/works/9999/cover".into()).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // None of it left a cover or a lock behind.
+    let w = lib.get(&format!("/api/v1/works/{work}")).await;
+    assert_eq!(
+        (w.json["cover_url"].clone(), w.json["locked_fields"].clone()),
+        (Value::Null, json!([]))
+    );
+}
+
+fn api_max_cover() -> usize {
+    8 * 1024 * 1024
+}
+
+#[tokio::test]
+async fn candidate_covers_are_fetched_by_the_server() {
+    let server = MockServer::start().await;
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.resize(3000, 1);
+    Mock::given(method("GET"))
+        .and(path("/a.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jpeg.clone()))
+        .mount(&server)
+        .await;
+    let mut a = candidate("A", "Dune", "Frank Herbert");
+    a.cover_urls = vec![format!("{}/a.jpg", server.uri())];
+    let b = candidate("B", "Dune", "Frank Herbert Jr");
+    let lib = rig(Fake::new(vec![a, b])).await;
+    let work = inbox_work(&lib, "Dune").await;
+
+    let inbox = admin_get(&lib, "/api/v1/inbox").await;
+    let cands = inbox.json["items"][0]["candidates"].as_array().unwrap();
+    let with = cands.iter().find(|c| c["external_id"] == "A").unwrap();
+    let without = cands.iter().find(|c| c["external_id"] == "B").unwrap();
+    assert_eq!(without["cover_url"], Value::Null);
+    let url = with["cover_url"].as_str().unwrap();
+    assert!(
+        url.starts_with("/api/v1/candidates/cover?"),
+        "{url}: the browser only talks to this server"
+    );
+
+    let r = admin_get(&lib, url).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.header("content-type"), "image/jpeg");
+    assert_eq!(r.body, jpeg);
+    let r = admin_get(
+        &lib,
+        &format!("/api/v1/candidates/cover?work_id={work}&provider=fake&external_id=B"),
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::NOT_FOUND, "no_cover")
+    );
+    let r = admin_get(&lib, "/api/v1/candidates/cover?work_id=1&provider=fake").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn merging_moves_every_item_and_deletes_the_other_works() {
+    let lib = rig(Fake::new(vec![])).await;
+    let keep = lib.work("Dune", "Frank Herbert").await;
+    let dup = lib.work("Dune (copy)", "F. Herbert").await;
+    let audio = lib.work("Dune (audio)", "Frank Herbert").await;
+    let (keep_item, _) = lib
+        .item(keep, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+    let (dup_item, _) = lib.item(dup, ItemKind::Pdf, "d.pdf", &[("d.pdf", 1)]).await;
+    let (audio_item, _) = lib
+        .item(
+            audio,
+            ItemKind::Audio,
+            "d",
+            &[("d/1.mp3", 1), ("d/2.mp3", 1)],
+        )
+        .await;
+    // The audiobook work has a cover; the target has none: it is taken over.
+    db::covers::store_cover(
+        lib.app.db(),
+        lib.app.config.path(),
+        audio,
+        &png(),
+        "image/png",
+        "embedded",
+        None,
+    )
+    .await
+    .unwrap();
+
+    let r = admin_post(
+        &lib,
+        "/api/v1/works/merge",
+        json!({"into": keep, "from": [dup, audio]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["id"], keep);
+    assert_eq!(r.json["title"], "Dune", "the target keeps its metadata");
+    let kinds: Vec<_> = r.json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds.len(), 3);
+    for kind in ["epub", "pdf", "audio"] {
+        assert!(kinds.contains(&kind), "{kinds:?}");
+    }
+    assert!(r.json["cover_url"].is_string(), "the cover moved over");
+    for item in [keep_item, dup_item, audio_item] {
+        let files = lib.get(&format!("/api/v1/items/{item}/files")).await;
+        assert_eq!(
+            files.status,
+            StatusCode::OK,
+            "the item and its files are still there"
+        );
+    }
+    for gone in [dup, audio] {
+        assert_eq!(
+            lib.get(&format!("/api/v1/works/{gone}")).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(lib.get("/api/v1/works").await.json["total"], 1);
+}
+
+#[tokio::test]
+async fn bad_merges_are_refused_and_change_nothing() {
+    let lib = rig(Fake::new(vec![])).await;
+    let a = lib.work("A", "x").await;
+    let b = lib.work("B", "y").await;
+    let (item, _) = lib
+        .item(b, ItemKind::Epub, "b.epub", &[("b.epub", 1)])
+        .await;
+    for (body, status) in [
+        (json!({"into": a, "from": []}), StatusCode::BAD_REQUEST),
+        (json!({"into": a, "from": [a]}), StatusCode::BAD_REQUEST),
+        (json!({"into": a, "from": [b, a]}), StatusCode::BAD_REQUEST),
+        (
+            json!({"into": a, "from": (0..51).collect::<Vec<i64>>()}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (json!({"into": a, "from": [b, 9999]}), StatusCode::NOT_FOUND),
+        (json!({"into": 9999, "from": [b]}), StatusCode::NOT_FOUND),
+    ] {
+        let r = admin_post(&lib, "/api/v1/works/merge", body.clone()).await;
+        assert_eq!(r.status, status, "{body}: {:?}", r.json);
+    }
+    assert_eq!(
+        lib.get(&format!("/api/v1/works/{b}")).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        lib.get(&format!("/api/v1/items/{item}/files")).await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn splitting_an_item_gives_it_a_work_with_the_same_metadata() {
+    let lib = rig(Fake::new(vec![])).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let (epub, _) = lib
+        .item(work, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+    let (audio, _) = lib
+        .item(work, ItemKind::Audio, "da", &[("da/1.mp3", 1)])
+        .await;
+    db::covers::store_cover(
+        lib.app.db(),
+        lib.app.config.path(),
+        work,
+        &png(),
+        "image/png",
+        "embedded",
+        None,
+    )
+    .await
+    .unwrap();
+    admin_patch(
+        &lib,
+        &format!("/api/v1/works/{work}"),
+        json!({"description": "Mine"}),
+    )
+    .await;
+
+    let r = admin_post(&lib, &format!("/api/v1/items/{audio}/split"), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["old_work_id"], work);
+    let new = r.json["work_id"].as_i64().unwrap();
+    assert_ne!(new, work);
+
+    let old = lib.get(&format!("/api/v1/works/{work}")).await;
+    let fresh = lib.get(&format!("/api/v1/works/{new}")).await;
+    assert_eq!(old.json["items"].as_array().unwrap().len(), 1);
+    assert_eq!(old.json["items"][0]["id"], epub);
+    assert_eq!(fresh.json["items"].as_array().unwrap().len(), 1);
+    assert_eq!(fresh.json["items"][0]["id"], audio);
+    assert_eq!(fresh.json["title"], "Dune");
+    assert_eq!(fresh.json["description"], "Mine");
+    assert_eq!(fresh.json["locked_fields"], json!(["description"]));
+    assert_eq!(fresh.json["authors"][0]["name"], "Frank Herbert");
+    assert!(fresh.json["cover_url"].is_string(), "the cover was copied");
+
+    // The new work is the only item of its work now.
+    let r = admin_post(&lib, &format!("/api/v1/items/{audio}/split"), json!({})).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::CONFLICT, "only_item")
+    );
+    let r = admin_post(&lib, "/api/v1/items/9999/split", json!({})).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}

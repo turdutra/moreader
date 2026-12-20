@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use db::Db;
+use matcher::Matcher;
+use matcher::job::MatchTrigger;
 use tokio::sync::Semaphore;
 
 use crate::limiter::{LimiterConfig, LoginLimiter};
@@ -60,6 +62,9 @@ pub struct AppState {
     scan_board: Arc<ScanBoard>,
     /// Limits how many cover thumbnails are generated at once (decoding is memory-hungry).
     pub(crate) thumbnail_gate: Arc<Semaphore>,
+    /// Metadata matching (providers). `None`: the routes that need it answer 503.
+    matcher: Option<Arc<Matcher>>,
+    match_trigger: MatchTrigger,
 }
 
 /// How many cover thumbnails may be generated at the same time.
@@ -84,6 +89,8 @@ impl AppState {
             scan: Arc::new(LoggingScanTrigger),
             scan_board: Arc::new(ScanBoard::new()),
             thumbnail_gate: Arc::new(Semaphore::new(THUMBNAIL_JOBS)),
+            matcher: None,
+            match_trigger: MatchTrigger::new(),
         }
     }
 
@@ -107,6 +114,32 @@ impl AppState {
     pub fn with_scan_board(mut self, board: Arc<ScanBoard>) -> Self {
         self.scan_board = board;
         self
+    }
+
+    /// The metadata matcher (providers) the matching routes use. Without one, they answer 503
+    /// `metadata_unavailable`.
+    #[must_use]
+    pub fn with_matcher(mut self, matcher: Arc<Matcher>) -> Self {
+        self.matcher = Some(matcher);
+        self
+    }
+
+    /// The trigger of the background matching job: the API pulls it when works change in a way
+    /// that may need matching (the scan worker pulls it after each scan). Give the job the same
+    /// trigger.
+    #[must_use]
+    pub fn with_match_trigger(mut self, trigger: MatchTrigger) -> Self {
+        self.match_trigger = trigger;
+        self
+    }
+
+    /// Ask the background matching job to look for works to match.
+    pub(crate) fn trigger_matching(&self) {
+        self.match_trigger.trigger();
+    }
+
+    pub(crate) fn matcher(&self) -> Option<&Matcher> {
+        self.matcher.as_deref()
     }
 
     pub fn config_dir(&self) -> &Path {

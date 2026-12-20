@@ -10,10 +10,12 @@
 mod auth;
 mod bootstrap;
 mod covers;
+mod editing;
 mod error;
 mod files;
 mod libraries;
 mod limiter;
+mod matching;
 mod password;
 mod scan;
 mod serve;
@@ -34,6 +36,7 @@ pub use auth::{
     ChangePasswordRequest, DeviceInfo, LoginRequest, LoginResponse, Role, SetupRequest, UserInfo,
 };
 pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
+pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
 pub use libraries::{
@@ -41,6 +44,10 @@ pub use libraries::{
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
 };
 pub use limiter::LimiterConfig;
+pub use matching::{
+    ApplyRequest, CandidateInfo, CandidateList, InboxEntry, InboxItem, InboxPage, MatchResponse,
+    MatchResult, MatchState,
+};
 pub use scan::{
     ChannelScanTrigger, LoggingScanTrigger, ScanBoard, ScanCounts, ScanState, ScanStatus,
     ScanTrigger,
@@ -137,6 +144,16 @@ impl Modify for SecurityAddon {
         works::list,
         works::get,
         covers::get,
+        matching::inbox,
+        matching::match_work,
+        matching::candidates,
+        matching::apply,
+        matching::no_match,
+        matching::candidate_cover,
+        editing::edit_work,
+        editing::upload_cover,
+        editing::merge,
+        editing::split,
         files::list,
         files::content,
     ),
@@ -146,7 +163,9 @@ impl Modify for SecurityAddon {
         LibraryInfo, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
         ScanCounts, ContributorRole,
         ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
-        FileInfo, covers::CoverSize
+        FileInfo, covers::CoverSize, MatchState, CandidateInfo, InboxItem, InboxEntry, InboxPage,
+        MatchResult, MatchResponse, CandidateList, ApplyRequest, SeriesEdit, WorkEdit,
+        editing::CoverUpload, MergeRequest, SplitResponse
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -154,7 +173,8 @@ impl Modify for SecurityAddon {
         (name = "users", description = "User management (admin only)"),
         (name = "libraries", description = "Library folders and scan requests (admin only)"),
         (name = "works", description = "Browse books and their covers"),
-        (name = "items", description = "The files of a book and their content")
+        (name = "items", description = "The files of a book and their content"),
+        (name = "metadata", description = "Metadata matching, the Inbox and editing works (admin only)")
     )
 )]
 pub struct ApiDoc;
@@ -187,8 +207,24 @@ pub fn routes() -> Router<AppState> {
             get(libraries::scan_status).post(libraries::scan),
         )
         .route("/api/v1/works", get(works::list))
-        .route("/api/v1/works/{id}", get(works::get))
-        .route("/api/v1/works/{id}/cover", get(covers::get))
+        .route("/api/v1/works/merge", post(editing::merge))
+        .route(
+            "/api/v1/works/{id}",
+            get(works::get).patch(editing::edit_work),
+        )
+        .route(
+            "/api/v1/works/{id}/cover",
+            get(covers::get)
+                .post(editing::upload_cover)
+                .layer(editing::cover_upload_limit()),
+        )
+        .route("/api/v1/inbox", get(matching::inbox))
+        .route("/api/v1/works/{id}/match", post(matching::match_work))
+        .route("/api/v1/works/{id}/candidates", get(matching::candidates))
+        .route("/api/v1/works/{id}/apply", post(matching::apply))
+        .route("/api/v1/works/{id}/no-match", post(matching::no_match))
+        .route("/api/v1/candidates/cover", get(matching::candidate_cover))
+        .route("/api/v1/items/{id}/split", post(editing::split))
         .route("/api/v1/items/{id}/files", get(files::list))
         .route("/api/v1/files/{id}/content", get(files::content))
 }

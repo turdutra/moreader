@@ -24,6 +24,18 @@ pub struct Work {
     pub asin: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The year it was published, from a metadata provider or a person.
+    pub published_year: Option<i64>,
+    /// JSON array of the fields a person set by hand; matching leaves them alone. Use
+    /// [`Work::locked`].
+    pub locked_fields: String,
+}
+
+impl Work {
+    /// The names of the locked fields, sorted (see [`crate::edit::LOCKABLE_FIELDS`]).
+    pub fn locked(&self) -> Vec<String> {
+        crate::edit::parse_locked(&self.locked_fields)
+    }
 }
 
 /// A person credited on a work.

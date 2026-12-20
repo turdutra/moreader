@@ -1,0 +1,433 @@
+//! Changing a work after it was created: editing fields (by a person, or from a metadata
+//! candidate), locking fields so that matching leaves them alone, merging works and splitting an
+//! item off into its own work.
+//!
+//! A *locked* field is one a person set by hand. [`apply`] writes whatever the [`WorkPatch`] says
+//! and records the lock changes it is given; deciding which fields a metadata candidate may
+//! change (the unlocked ones) is the caller's job, see `matcher::plan`.
+//!
+//! The people on a work are matched like [`crate::works::insert`] does: by normalised name, a
+//! name shared by several authors creates a new author.
+
+use sqlx::{Sqlite, Transaction};
+
+use crate::{ContributorRole, Db, Result};
+
+/// The fields a person can lock. `series` covers the series and the position in it; `authors`
+/// and `narrators` are the credits of that role.
+pub const LOCKABLE_FIELDS: [&str; 11] = [
+    "title",
+    "subtitle",
+    "description",
+    "series",
+    "language",
+    "isbn",
+    "asin",
+    "published_year",
+    "authors",
+    "narrators",
+    "cover",
+];
+
+/// True for a name in [`LOCKABLE_FIELDS`].
+pub fn is_lockable(field: &str) -> bool {
+    LOCKABLE_FIELDS.contains(&field)
+}
+
+/// The series of a work and its position in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeriesPatch {
+    pub name: String,
+    pub index: Option<f64>,
+}
+
+/// What to change on a work. `None` leaves a field alone; for the optional fields,
+/// `Some(None)` clears it. `title` cannot be cleared.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkPatch {
+    pub title: Option<String>,
+    pub subtitle: Option<Option<String>>,
+    pub description: Option<Option<String>>,
+    pub series: Option<Option<SeriesPatch>>,
+    pub language: Option<Option<String>>,
+    pub isbn: Option<Option<String>>,
+    pub asin: Option<Option<String>>,
+    pub published_year: Option<Option<i64>>,
+    /// The whole list of people credited as author, in order. An empty list removes them all.
+    pub authors: Option<Vec<String>>,
+    pub narrators: Option<Vec<String>>,
+}
+
+impl WorkPatch {
+    /// The lockable names of the fields this patch changes.
+    pub fn fields(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut add = |present: bool, name: &'static str| {
+            if present {
+                out.push(name);
+            }
+        };
+        add(self.title.is_some(), "title");
+        add(self.subtitle.is_some(), "subtitle");
+        add(self.description.is_some(), "description");
+        add(self.series.is_some(), "series");
+        add(self.language.is_some(), "language");
+        add(self.isbn.is_some(), "isbn");
+        add(self.asin.is_some(), "asin");
+        add(self.published_year.is_some(), "published_year");
+        add(self.authors.is_some(), "authors");
+        add(self.narrators.is_some(), "narrators");
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fields().is_empty()
+    }
+}
+
+/// The locked fields of a work (sorted), or `None` if there is no such work.
+pub async fn locked_fields(db: &Db, work_id: i64) -> Result<Option<Vec<String>>> {
+    let json: Option<String> = sqlx::query_scalar("SELECT locked_fields FROM works WHERE id = ?")
+        .bind(work_id)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(json.map(|j| parse_locked(&j)))
+}
+
+/// The field names in a `locked_fields` JSON array (what `works.locked_fields` stores), sorted.
+/// Anything that is not an array of strings gives an empty list.
+pub fn parse_locked(json: &str) -> Vec<String> {
+    let mut v: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn encode_locked(fields: &[String]) -> String {
+    serde_json::to_string(fields).expect("a list of strings always serialises")
+}
+
+/// Change a work in one transaction: write `patch`, then add `lock` to and remove `unlock` from
+/// its locked fields (names that are not in [`LOCKABLE_FIELDS`] are ignored; `unlock` wins when
+/// a name is in both). `updated_at` becomes `now`. Returns false if there is no such work.
+pub async fn apply(
+    db: &Db,
+    work_id: i64,
+    patch: &WorkPatch,
+    lock: &[&str],
+    unlock: &[&str],
+    now: i64,
+) -> Result<bool> {
+    // IMMEDIATE: nobody else writes between our reads and writes (new authors, lock list).
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let Some(current): Option<String> =
+        sqlx::query_scalar("SELECT locked_fields FROM works WHERE id = ?")
+            .bind(work_id)
+            .fetch_optional(&mut *tx)
+            .await?
+    else {
+        return Ok(false);
+    };
+
+    let series_id = match &patch.series {
+        Some(Some(s)) => Some(series_get_or_create_tx(&mut tx, &s.name).await?),
+        _ => None,
+    };
+
+    let mut qb = sqlx::QueryBuilder::<Sqlite>::new("UPDATE works SET updated_at = ");
+    qb.push_bind(now);
+    if let Some(v) = &patch.title {
+        qb.push(", title = ").push_bind(v.clone());
+    }
+    if let Some(v) = &patch.subtitle {
+        qb.push(", subtitle = ").push_bind(v.clone());
+    }
+    if let Some(v) = &patch.description {
+        qb.push(", description = ").push_bind(v.clone());
+    }
+    match &patch.series {
+        Some(Some(s)) => {
+            qb.push(", series_id = ").push_bind(series_id);
+            qb.push(", series_index = ").push_bind(s.index);
+        }
+        Some(None) => {
+            qb.push(", series_id = NULL, series_index = NULL");
+        }
+        None => {}
+    }
+    if let Some(v) = &patch.language {
+        qb.push(", language = ").push_bind(v.clone());
+    }
+    if let Some(v) = &patch.isbn {
+        qb.push(", isbn = ").push_bind(v.clone());
+    }
+    if let Some(v) = &patch.asin {
+        qb.push(", asin = ").push_bind(v.clone());
+    }
+    if let Some(v) = &patch.published_year {
+        qb.push(", published_year = ").push_bind(*v);
+    }
+
+    let mut locked = parse_locked(&current);
+    for field in lock {
+        if is_lockable(field) && !locked.iter().any(|l| l == field) {
+            locked.push((*field).to_owned());
+        }
+    }
+    locked.retain(|l| is_lockable(l) && !unlock.contains(&l.as_str()));
+    locked.sort();
+    qb.push(", locked_fields = ")
+        .push_bind(encode_locked(&locked));
+    qb.push(" WHERE id = ").push_bind(work_id);
+    qb.build().execute(&mut *tx).await?;
+
+    if let Some(names) = &patch.authors {
+        replace_credits_tx(&mut tx, work_id, ContributorRole::Author, names).await?;
+    }
+    if let Some(names) = &patch.narrators {
+        replace_credits_tx(&mut tx, work_id, ContributorRole::Narrator, names).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn series_get_or_create_tx(tx: &mut Transaction<'_, Sqlite>, name: &str) -> Result<i64> {
+    let key = domain::normalize_name(name);
+    let existing: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM series WHERE name_key = ? ORDER BY id LIMIT 1")
+            .bind(&key)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let id = sqlx::query_scalar("INSERT INTO series (name, name_key) VALUES (?, ?) RETURNING id")
+        .bind(name)
+        .bind(&key)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(id)
+}
+
+/// Replace the people credited in `role` with `names` (in order; blank names and repeats are
+/// dropped). Authors left without any credit are deleted.
+async fn replace_credits_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    work_id: i64,
+    role: ContributorRole,
+    names: &[String],
+) -> Result<()> {
+    let before: Vec<i64> =
+        sqlx::query_scalar("SELECT author_id FROM work_authors WHERE work_id = ? AND role = ?")
+            .bind(work_id)
+            .bind(role.as_str())
+            .fetch_all(&mut **tx)
+            .await?;
+    sqlx::query("DELETE FROM work_authors WHERE work_id = ? AND role = ?")
+        .bind(work_id)
+        .bind(role.as_str())
+        .execute(&mut **tx)
+        .await?;
+
+    let mut position: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM work_authors WHERE work_id = ?",
+    )
+    .bind(work_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let mut seen = Vec::new();
+    for name in names {
+        let name = name.trim();
+        let key = domain::normalize_name(name);
+        if key.is_empty() || seen.contains(&key) {
+            continue;
+        }
+        let existing: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM authors WHERE name_key = ? LIMIT 2")
+                .bind(&key)
+                .fetch_all(&mut **tx)
+                .await?;
+        let author_id = match existing.as_slice() {
+            [id] => *id,
+            _ => {
+                sqlx::query_scalar(
+                    "INSERT INTO authors (name, name_key) VALUES (?, ?) RETURNING id",
+                )
+                .bind(name)
+                .bind(&key)
+                .fetch_one(&mut **tx)
+                .await?
+            }
+        };
+        sqlx::query(
+            "INSERT INTO work_authors (work_id, author_id, role, position) VALUES (?, ?, ?, ?)",
+        )
+        .bind(work_id)
+        .bind(author_id)
+        .bind(role.as_str())
+        .bind(position)
+        .execute(&mut **tx)
+        .await?;
+        position += 1;
+        seen.push(key);
+    }
+    for author_id in before {
+        sqlx::query(
+            "DELETE FROM authors WHERE id = ?
+             AND NOT EXISTS (SELECT 1 FROM work_authors WHERE author_id = authors.id)",
+        )
+        .bind(author_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// What [`merge_works`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeOutcome {
+    /// How many items moved to the target work.
+    pub moved_items: u64,
+    /// The works that were deleted (the ones that existed and were not the target).
+    pub deleted: Vec<i64>,
+}
+
+/// Merge the works `from` into `into`, in one transaction: their items move to `into` and the
+/// emptied works are deleted (their credits, cover row, match state, candidates and metadata
+/// sources go with them). `into` keeps its own metadata. Works in `from` that do not exist, and
+/// `into` itself, are skipped. A target that does not exist is an error
+/// ([`crate::Error::Sqlx`], foreign key) when there is something to move.
+///
+/// **Extending it:** user data that belongs to a work (ADR 0006: ratings, reviews, reads, added
+/// in later phases) must be re-pointed to `into` in [`repoint_work_data`] before the old work is
+/// deleted, or it would be deleted with it.
+pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<MergeOutcome> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let mut outcome = MergeOutcome {
+        moved_items: 0,
+        deleted: Vec::new(),
+    };
+    for &old in from {
+        if old == into || outcome.deleted.contains(&old) {
+            continue;
+        }
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM works WHERE id = ?)")
+            .bind(old)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !exists {
+            continue;
+        }
+        let moved = sqlx::query("UPDATE items SET work_id = ?, updated_at = ? WHERE work_id = ?")
+            .bind(into)
+            .bind(now)
+            .bind(old)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        repoint_work_data(&mut tx, old, into).await?;
+        sqlx::query("DELETE FROM works WHERE id = ?")
+            .bind(old)
+            .execute(&mut *tx)
+            .await?;
+        outcome.moved_items += moved;
+        outcome.deleted.push(old);
+    }
+    if !outcome.deleted.is_empty() {
+        sqlx::query("UPDATE works SET updated_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(into)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+/// Re-point the data that belongs to work `old` to work `into`, so deleting `old` loses nothing.
+/// Today only `items` hangs off a work (moved by the caller). Per-user rows keyed by
+/// `(user_id, work_id)` (ratings, reads) will need a conflict rule when both works have one
+/// (keep the newest rating, keep every read): add that here, in this transaction.
+#[allow(clippy::unused_async)]
+async fn repoint_work_data(_tx: &mut Transaction<'_, Sqlite>, _old: i64, _into: i64) -> Result<()> {
+    Ok(())
+}
+
+/// What [`split_item`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitOutcome {
+    pub old_work_id: i64,
+    pub new_work_id: i64,
+}
+
+/// Move an item to a new work that copies the metadata of its current work (fields, locks,
+/// credits, the match state and the stored provider records; the cover file is the caller's to
+/// copy). Returns `None` if there is no such item. Both works get
+/// `updated_at = now`.
+pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitOutcome>> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let Some(old): Option<i64> = sqlx::query_scalar("SELECT work_id FROM items WHERE id = ?")
+        .bind(item_id)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let new: i64 = sqlx::query_scalar(
+        "INSERT INTO works (title, subtitle, description, series_id, series_index, language,
+                            isbn, asin, published_year, locked_fields, created_at, updated_at)
+         SELECT title, subtitle, description, series_id, series_index, language, isbn, asin,
+                published_year, locked_fields, ?1, ?1 FROM works WHERE id = ?2
+         RETURNING id",
+    )
+    .bind(now)
+    .bind(old)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO work_authors (work_id, author_id, role, position)
+         SELECT ?, author_id, role, position FROM work_authors WHERE work_id = ?",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?;
+    // A work that is still waiting for a match is matched again on its own; one a person or the
+    // matcher settled keeps its state.
+    sqlx::query(
+        "INSERT INTO work_match (work_id, state, score, attempts, updated_at)
+         SELECT ?, state, score, 0, ? FROM work_match
+         WHERE work_id = ? AND state IN ('auto_matched', 'confirmed', 'no_match')",
+    )
+    .bind(new)
+    .bind(now)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO metadata_sources (work_id, provider, external_id, raw_json, fetched_at,
+                                       applied_at)
+         SELECT ?, provider, external_id, raw_json, fetched_at, applied_at
+         FROM metadata_sources WHERE work_id = ?",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE items SET work_id = ?, updated_at = ? WHERE id = ?")
+        .bind(new)
+        .bind(now)
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE works SET updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(old)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(SplitOutcome {
+        old_work_id: old,
+        new_work_id: new,
+    }))
+}

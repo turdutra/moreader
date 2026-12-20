@@ -1,0 +1,123 @@
+//! The background job: after a library scan, match the works that are not matched yet, one at a
+//! time. It never blocks a scan (its own task, its own queue) and is resumable: what is left to
+//! do is in the database (`work_match`), so a restart picks up where it stopped, and a work whose
+//! providers failed waits for its back-off time.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+
+use crate::{MatchOutcome, Matcher};
+
+/// How the job paces itself.
+#[derive(Debug, Clone)]
+pub struct JobSettings {
+    /// Pause after each work. The providers have their own rate limiters; this keeps the job
+    /// from running flat out when they are fast.
+    pub pause: Duration,
+    /// The longest the job sleeps without being asked (it also wakes up for the next retry).
+    pub idle: Duration,
+}
+
+impl Default for JobSettings {
+    fn default() -> Self {
+        Self {
+            pause: Duration::from_millis(250),
+            idle: Duration::from_secs(15 * 60),
+        }
+    }
+}
+
+/// Wakes the job. Cheap to clone; asking twice before it wakes up is the same as asking once.
+#[derive(Debug, Clone, Default)]
+pub struct MatchTrigger(Arc<Notify>);
+
+impl MatchTrigger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// "There may be new works": look for something to match.
+    pub fn trigger(&self) {
+        self.0.notify_one();
+    }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// Match every work that is due, one by one, and return how many were looked at. A work is
+/// looked at once per call, whatever happens to it.
+pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
+    if !matcher.has_providers() {
+        return 0;
+    }
+    let mut done = HashSet::new();
+    loop {
+        let now = unix_now();
+        let next = match db::matching::pending_works(&matcher.db, now, 20).await {
+            Ok(ids) => ids.into_iter().find(|id| !done.contains(id)),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot list the works to match");
+                return done.len();
+            }
+        };
+        let Some(work_id) = next else {
+            return done.len();
+        };
+        done.insert(work_id);
+        match matcher.match_work(work_id, false, now).await {
+            Ok(MatchOutcome::Applied {
+                provider,
+                external_id,
+                score,
+            }) => tracing::info!(work_id, %provider, %external_id, score, "matched"),
+            Ok(MatchOutcome::NeedsReview { candidates, best }) => {
+                tracing::info!(work_id, candidates, ?best, "needs review");
+            }
+            Ok(MatchOutcome::Deferred {
+                error,
+                retry_at,
+                attempts,
+            }) => tracing::info!(work_id, attempts, retry_at, %error, "matching deferred"),
+            Ok(other) => tracing::debug!(work_id, ?other, "nothing to do"),
+            Err(e) => tracing::warn!(work_id, error = %e, "matching failed"),
+        }
+        tokio::time::sleep(pause).await;
+    }
+}
+
+/// Start the job. It runs once at the start (resuming what was left), whenever `trigger` is
+/// pulled, and when a failed work becomes due again.
+pub fn spawn(
+    matcher: Arc<Matcher>,
+    trigger: &MatchTrigger,
+    settings: JobSettings,
+) -> JoinHandle<()> {
+    let notify = trigger.0.clone();
+    tokio::spawn(async move {
+        loop {
+            let n = run_pending(&matcher, settings.pause).await;
+            if n > 0 {
+                tracing::info!(works = n, "matching round finished");
+            }
+            let wait = match db::matching::next_retry_at(&matcher.db).await {
+                Ok(Some(at)) => {
+                    Duration::from_secs(u64::try_from((at - unix_now()).max(1)).unwrap_or(1))
+                        .min(settings.idle)
+                }
+                _ => settings.idle,
+            };
+            tokio::select! {
+                () = notify.notified() => {}
+                () = tokio::time::sleep(wait) => {}
+            }
+        }
+    })
+}

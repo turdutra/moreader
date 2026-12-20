@@ -6,10 +6,12 @@ license.workspace = true
 
 [dependencies]
 argon2 = "0.6.0"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["multipart"] }
 base64 = "0.23.1"
 db = { version = "0.1.0", path = "../db" }
 httpdate = "1.0.4"
+matcher = { version = "0.1.0", path = "../matcher" }
+metadata = { version = "0.1.0", path = "../metadata" }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 percent-encoding = "2.3.2"
 rand = "0.10.5"
@@ -25,7 +27,9 @@ utoipa = { version = "6.0.0", features = ["axum_extras"] }
 workspace = true
 
 [dev-dependencies]
+async-trait = "0.1.92"
 http-body-util = "0.1.5"
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5.3", features = ["util"] }
+wiremock = "0.6.5"

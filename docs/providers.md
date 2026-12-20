@@ -93,6 +93,30 @@ Keys and tokens come from environment variables only (`metadata::providers_from_
   at its successor, AudiobookDB; revisit this provider if audnexus goes away.
 - Cover URLs are Amazon CDN images: link or cache for the owner's own library; do not republish.
 
+## How the server uses them (`server/crates/matcher`)
+- `metadata::providers_from_env()` builds the list once at startup. The matcher asks them in
+  order (Hardcover, Open Library, Google Books, Audnexus), one call at a time.
+- A work with an ISBN/ASIN is looked up by it first; if a candidate scores at least
+  `MOREADER_MATCH_THRESHOLD` (default 0.85) the search is skipped. Otherwise every provider is
+  searched with the title and author, results are pooled, deduplicated by `(provider, id)` and
+  ranked with `metadata::score`.
+- **Auto-apply** needs the best score >= the threshold and a lead of 0.05 over the best candidate
+  that is a *different* book (the same book from two providers, by ISBN/ASIN or by title and first
+  author, is not a rival). Otherwise the top 5 (score >= 0.2) are stored in `match_candidates` and
+  the work is `needs_review`.
+- Errors: `Unsupported` and `InvalidInput` are ignored; `Error::is_retryable()` failures (rate
+  limit, network, 5xx) put the work back with a back-off (5 min, doubling, at most 24 h, or the
+  provider's `Retry-After` if longer) and after 6 failures the work goes to the Inbox. A failure
+  that is not retryable (a wrong key) is only retried when no provider answered at all.
+- The raw record is stored whole (`Candidate` JSON, including `raw`) in
+  `metadata_sources.raw_json`, with `applied_at` set when it was applied.
+- Covers are downloaded by the server only (HTTP(S), 5 s connect / 30 s total timeout, 8 MB cap,
+  checked to be a JPEG, PNG, WebP or GIF and not a tiny placeholder). The Inbox shows candidate
+  covers through `GET /api/v1/candidates/cover`, so the browser never contacts a provider.
+- There is no "get by provider id" in the trait. When a candidate is applied, the server asks its
+  provider for a fresh copy only when it can: by ASIN (Audnexus) or by the ISBN the candidate
+  carries, accepting only a record with the same id; otherwise it uses the candidate it has.
+
 ## Not done here
 iTunes Search (audiobook covers, in PLAN.md) is not implemented in this step.
 

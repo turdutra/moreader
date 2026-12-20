@@ -103,6 +103,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/candidates/cover': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The cover image of a candidate, fetched by the server (never by the browser). Only for
+		 *     candidates the server knows from the Inbox or a recent search.
+		 */
+		get: operations['get_candidate_cover'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/files/{id}/content': {
 		parameters: {
 			query?: never;
@@ -117,6 +137,26 @@ export interface paths {
 		 *     `If-Modified-Since`. Works as `<audio src>` with the session cookie.
 		 */
 		get: operations['get_file_content'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/inbox': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The works that need a person to choose: oldest first, with their candidates and where their
+		 *     files are.
+		 */
+		get: operations['list_inbox'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -152,6 +192,26 @@ export interface paths {
 		get: operations['list_item_files'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/split': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Move an item (one format of a book) to a new work that starts as a copy of its metadata. For
+		 *     when a scan put two different books together. The old work keeps its other items.
+		 */
+		post: operations['split_item'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -294,6 +354,27 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/merge': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Merge works: the items of the works in `from` move to `into`, and the emptied works are
+		 *     deleted. `into` keeps its metadata (and takes the cover of a merged work if it has none).
+		 *     Ratings, reviews and read dates will move with the items once they exist (ADR 0006).
+		 */
+		post: operations['merge_works'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/{id}': {
 		parameters: {
 			query?: never;
@@ -303,6 +384,53 @@ export interface paths {
 		};
 		/** One work with its authors and items. */
 		get: operations['get_work'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/**
+		 * Edit a work by hand. Every field that is set becomes locked, so metadata matching leaves it
+		 *     alone from now on (`unlock` hands fields back). Answers with the work as it is now.
+		 */
+		patch: operations['edit_work'];
+		trace?: never;
+	};
+	'/api/v1/works/{id}/apply': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Apply a candidate to a work: fills empty fields and overwrites the ones a person has not
+		 *     locked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),
+		 *     downloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes
+		 *     from the Inbox or a recent search; the provider is asked for a fresh copy when it can be.
+		 */
+		post: operations['apply_candidate'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/candidates': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Search the providers by hand, for a work. `q` and `author` replace the work's own title and
+		 *     author (and then its ISBN/ASIN are not used). Nothing is stored: pick a result with
+		 *     `POST /api/v1/works/{id}/apply` (soon after, results are only kept in memory).
+		 */
+		get: operations['search_candidates'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -325,7 +453,52 @@ export interface paths {
 		 */
 		get: operations['get_cover'];
 		put?: never;
-		post?: never;
+		/**
+		 * Upload a cover image for a work. It replaces the current cover and is locked: metadata
+		 *     matching never replaces it (unlock `cover` to allow that).
+		 */
+		post: operations['upload_cover'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/match': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Look the work up again at the providers (ISBN/ASIN first, then title and author) and apply
+		 *     the best candidate if it is clearly right, else put the work in the Inbox. Fields a person
+		 *     locked are never changed. Works that were already confirmed are matched again too.
+		 */
+		post: operations['match_work'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/no-match': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Say that a work has no match: it leaves the Inbox and the background job leaves it alone
+		 *     (a manual match or `POST /api/v1/works/{id}/match` still works).
+		 */
+		post: operations['mark_no_match'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -352,11 +525,51 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/** @description Which candidate to apply. */
+		ApplyRequest: {
+			external_id: string;
+			provider: string;
+		};
 		/**
 		 * Format: binary
 		 * @description Placeholder schema for responses that are raw bytes.
 		 */
 		Binary: string;
+		/** @description A possible identity for a book, from one provider. */
+		CandidateInfo: {
+			asin?: string | null;
+			authors: string[];
+			/** @description Where to get the cover (through this server), or null when the provider has none. */
+			cover_url?: string | null;
+			/** @description Plain text, cut to 1000 characters. */
+			description?: string | null;
+			/** @description The id at that provider. */
+			external_id: string;
+			isbn?: string | null;
+			language?: string | null;
+			narrators: string[];
+			/** @description The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`). */
+			provider: string;
+			/** Format: int64 */
+			published_year?: number | null;
+			/**
+			 * Format: double
+			 * @description How well it fits the work, 0 to 1.
+			 */
+			score: number;
+			series?: string | null;
+			/** Format: double */
+			series_index?: number | null;
+			subtitle?: string | null;
+			title: string;
+		};
+		/** @description The result of a manual search. */
+		CandidateList: {
+			/** @description Best first. */
+			candidates: components['schemas']['CandidateInfo'][];
+			/** @description One line for each provider that failed, so an empty list can be told from an outage. */
+			errors: string[];
+		};
 		ChangePasswordRequest: {
 			current: string;
 			/** @description At least 8 characters. */
@@ -376,6 +589,14 @@ export interface components {
 		ContributorRole: 'author' | 'narrator' | 'translator';
 		/** @enum {string} */
 		CoverSize: 'thumb' | 'full';
+		/** @description What the multipart body for the cover looks like (documentation only). */
+		CoverUpload: {
+			/**
+			 * Format: binary
+			 * @description The image: JPEG, PNG, WebP or GIF, at most 8 MiB.
+			 */
+			file: string;
+		};
 		CreateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
 			/** @description 1 to 100 characters. */
@@ -446,6 +667,50 @@ export interface components {
 		/** @description Liveness check, used by Docker/TrueNAS. */
 		Health: {
 			status: string;
+		};
+		/** @description A work that waits for a person. */
+		InboxEntry: {
+			authors: components['schemas']['ContributorInfo'][];
+			/**
+			 * Format: double
+			 * @description The score of the best candidate, if there is one.
+			 */
+			best_score?: number | null;
+			/** @description Best first (at most 5). */
+			candidates: components['schemas']['CandidateInfo'][];
+			cover_url?: string | null;
+			items: components['schemas']['InboxItem'][];
+			state: components['schemas']['MatchState'];
+			subtitle?: string | null;
+			title: string;
+			/** Format: int64 */
+			work_id: number;
+		};
+		/** @description One file or folder of an item, as the Inbox shows where a book comes from. */
+		InboxItem: {
+			/** @description The first files (at most 5; audiobooks may have hundreds). */
+			files: string[];
+			/** Format: int64 */
+			files_count: number;
+			/** Format: int64 */
+			id: number;
+			kind: components['schemas']['ItemKind'];
+			library: string;
+			/** @description The file, or the folder of an audiobook, relative to the library folder. */
+			path: string;
+		};
+		/** @description One page of the Inbox. */
+		InboxPage: {
+			items: components['schemas']['InboxEntry'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many works wait in all (the badge in the admin menu).
+			 */
+			total: number;
 		};
 		/** @description One format of a work. */
 		ItemInfo: {
@@ -524,6 +789,34 @@ export interface components {
 			 */
 			token: string;
 			user: components['schemas']['UserInfo'];
+		};
+		/** @description The answer of `POST /api/v1/works/{id}/match`. */
+		MatchResponse: {
+			/** @description What went wrong (`failed`), or which candidate was applied. */
+			message?: string | null;
+			result: components['schemas']['MatchResult'];
+			/** @description The work as it is now. */
+			work: components['schemas']['WorkDetail'];
+		};
+		/**
+		 * @description What a re-run of the match did.
+		 * @enum {string}
+		 */
+		MatchResult: 'applied' | 'needs_review' | 'failed' | 'no_providers';
+		/**
+		 * @description Where a work is in metadata matching.
+		 * @enum {string}
+		 */
+		MatchState: 'unmatched' | 'auto_matched' | 'needs_review' | 'confirmed' | 'no_match';
+		/** @description Which works to merge. */
+		MergeRequest: {
+			/** @description The works that go: their items move to `into` and they are deleted. At most 50. */
+			from: number[];
+			/**
+			 * Format: int64
+			 * @description The work that stays; it keeps its own metadata.
+			 */
+			into: number;
 		};
 		/**
 		 * @description What a user may do.
@@ -630,6 +923,15 @@ export interface components {
 			last_summary?: components['schemas']['ScanCounts'] | null;
 			state: components['schemas']['ScanState'];
 		};
+		/** @description A series and the position in it. */
+		SeriesEdit: {
+			/**
+			 * Format: double
+			 * @description Position in the series (can be fractional, e.g. 2.5).
+			 */
+			index?: number | null;
+			name: string;
+		};
 		/** @description The series a work belongs to. */
 		SeriesRef: {
 			/** Format: int64 */
@@ -657,6 +959,19 @@ export interface components {
 			password: string;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. */
 			username: string;
+		};
+		/** @description The answer of `POST /api/v1/items/{id}/split`. */
+		SplitResponse: {
+			/**
+			 * Format: int64
+			 * @description The work the item came from.
+			 */
+			old_work_id: number;
+			/**
+			 * Format: int64
+			 * @description The new work that now owns the item.
+			 */
+			work_id: number;
 		};
 		/** @description Fields that are left out stay as they are. */
 		UpdateLibraryRequest: {
@@ -704,6 +1019,18 @@ export interface components {
 			items: components['schemas']['ItemInfo'][];
 			/** @description Language code, e.g. `en`. */
 			language?: string | null;
+			/**
+			 * @description The fields a person edited by hand (`title`, `subtitle`, `description`, `series`,
+			 *     `language`, `isbn`, `asin`, `published_year`, `authors`, `narrators`, `cover`). Matching
+			 *     metadata from the providers never changes them.
+			 */
+			locked_fields: string[];
+			match_state?: components['schemas']['MatchState'] | null;
+			/**
+			 * Format: int64
+			 * @description The year it was published, when known.
+			 */
+			published_year?: number | null;
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
@@ -712,6 +1039,36 @@ export interface components {
 			 * @description Unix seconds.
 			 */
 			updated_at: number;
+		};
+		/**
+		 * @description What to change on a work. A field that is left out stays as it is; `null` clears the fields
+		 *     that can be empty. Every field that is set becomes locked.
+		 */
+		WorkEdit: {
+			/** @description Audible/Amazon ASIN (10 letters and digits). */
+			asin?: string | null;
+			/** @description All the authors, in order. Replaces the list; an empty list removes them. */
+			authors?: string[] | null;
+			/** @description Plain text. */
+			description?: string | null;
+			/** @description ISBN-10 or ISBN-13 (hyphens allowed); stored as ISBN-13. */
+			isbn?: string | null;
+			/** @description Language code such as `en` or `pt-br`. */
+			language?: string | null;
+			/** @description All the narrators, in order. */
+			narrators?: string[] | null;
+			/** Format: int64 */
+			published_year?: number | null;
+			series?: components['schemas']['SeriesEdit'] | null;
+			subtitle?: string | null;
+			/** @description 1 to 500 characters. */
+			title?: string | null;
+			/**
+			 * @description Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,
+			 *     `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
+			 *     `narrators`, `cover`. Wins over a lock caused by editing the same field in this request.
+			 */
+			unlock?: string[] | null;
 		};
 		/** @description One page of the list of works. */
 		WorkPage: {
@@ -1020,6 +1377,66 @@ export interface operations {
 			};
 		};
 	};
+	get_candidate_cover: {
+		parameters: {
+			query: {
+				work_id: number;
+				provider: string;
+				external_id: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The image */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'image/*': components['schemas']['Binary'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown candidate, no cover or it cannot be fetched (`no_cover`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Matching is not set up (`metadata_unavailable`) */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_file_content: {
 		parameters: {
 			query?: {
@@ -1101,6 +1518,56 @@ export interface operations {
 			};
 		};
 	};
+	list_inbox: {
+		parameters: {
+			query?: {
+				/** @description Page size, 0 to 100 (default 20). 0 only asks for the total. */
+				limit?: number;
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['InboxPage'];
+				};
+			};
+			/** @description Bad paging (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	info: {
 		parameters: {
 			query?: never;
@@ -1159,6 +1626,64 @@ export interface operations {
 			};
 			/** @description No such item */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	split_item: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SplitResponse'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is the only item of its work (`only_item`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -1756,6 +2281,66 @@ export interface operations {
 			};
 		};
 	};
+	merge_works: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['MergeRequest'];
+			};
+		};
+		responses: {
+			/** @description The merged work */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkDetail'];
+				};
+			};
+			/** @description `from` is empty, too long or contains `into` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A work does not exist */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_work: {
 		parameters: {
 			query?: never;
@@ -1787,6 +2372,203 @@ export interface operations {
 			};
 			/** @description No such work */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	edit_work: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['WorkEdit'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkDetail'];
+				};
+			};
+			/** @description A value is not valid (`invalid_request`, `invalid_isbn`, `invalid_asin`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	apply_candidate: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ApplyRequest'];
+			};
+		};
+		responses: {
+			/** @description The work as it is now */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkDetail'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work, or the candidate is not known any more (`candidate_gone`: search again) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Matching is not set up (`metadata_unavailable`) */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	search_candidates: {
+		parameters: {
+			query?: {
+				/** @description Words to search for instead of the work's title. */
+				q?: string;
+				/** @description An author to search for instead of the work's. */
+				author?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CandidateList'];
+				};
+			};
+			/** @description A search text is too long (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Matching is not set up (`metadata_unavailable`) */
+			503: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -1846,6 +2628,192 @@ export interface operations {
 				};
 			};
 			/** @description No such work, or it has no cover (`no_cover`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	upload_cover: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'multipart/form-data': components['schemas']['CoverUpload'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkDetail'];
+				};
+			};
+			/** @description No `file` part, or the image is too large in pixels (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description More than 8 MiB (`cover_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not a JPEG, PNG, WebP or GIF image (`unsupported_image`) */
+			415: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	match_work: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['MatchResponse'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Matching is not set up (`metadata_unavailable`) */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	mark_no_match: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Marked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;

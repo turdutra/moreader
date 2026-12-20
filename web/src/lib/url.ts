@@ -54,12 +54,13 @@ export interface SessionView {
 }
 
 const PUBLIC_PATHS = ['/login', '/setup'];
+const ADMIN_PATHS = ['/admin', '/inbox'];
 
 /**
  * Where the current page must send the visitor, or `null` if they may stay.
  * - no users yet: only /setup;
  * - not signed in: only /login (with `?next=` to come back);
- * - signed in: not /login or /setup; /admin only for admins.
+ * - signed in: not /login or /setup; /admin and /inbox only for admins.
  * `returnTo` is the full path and query of the page, used for `?next=`; `next` is the `?next=` of
  * the page itself, where a signed-in user on /login goes.
  */
@@ -77,6 +78,6 @@ export function guardRedirect(
 		return `/login${buildQuery({ next: back === '/' ? undefined : back })}`;
 	}
 	if (PUBLIC_PATHS.includes(pathname)) return safeNext(next);
-	if (pathname === '/admin' && !session.isAdmin) return '/';
+	if (ADMIN_PATHS.includes(pathname) && !session.isAdmin) return '/';
 	return null;
 }

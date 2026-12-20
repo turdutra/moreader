@@ -74,8 +74,10 @@ describe('guardRedirect', () => {
 		expect(guardRedirect('/login', user, '/login', 'https://evil.example')).toBe('/');
 	});
 
-	it('lets only admins into /admin', () => {
+	it('lets only admins into /admin and /inbox', () => {
 		expect(guardRedirect('/admin', user)).toBe('/');
 		expect(guardRedirect('/admin', admin)).toBeNull();
+		expect(guardRedirect('/inbox', user)).toBe('/');
+		expect(guardRedirect('/inbox', admin)).toBeNull();
 	});
 });

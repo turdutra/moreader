@@ -44,6 +44,10 @@ Reach it from phones over Tailscale (ADR 0005).
 | `MOREADER_ADMIN_USER`, `MOREADER_ADMIN_PASSWORD` | unset | Create the first admin at startup. Used only while there are no users; ignored (and can be removed) afterwards. Set both or neither. |
 | `MOREADER_TRUST_PROXY` | off | Set to `1` when a reverse proxy such as `tailscale serve` is in front: `X-Forwarded-For` is then used as the client address for the login rate limit. Leave it off when clients connect directly. |
 | `MOREADER_LIBRARIES` | unset | Library folders to create at startup, e.g. `Books=/books,Audiobooks=/audiobooks`. See [Libraries](#libraries). |
+| `MOREADER_MATCH_THRESHOLD` | `0.85` | Score (0 to 1) a metadata candidate needs to be applied without asking. Below it, or when two different books are close, the book goes to the Inbox. See [Metadata matching](#metadata-matching). |
+| `MOREADER_AUTO_MATCH` | on | Set to `0`, `false` or `off` to stop the background job that asks the metadata providers about new books after each scan. Matching by hand still works. |
+| `MOREADER_HARDCOVER_TOKEN` | unset | Hardcover API token. Hardcover is off without it. |
+| `MOREADER_GOOGLE_BOOKS_KEY` | unset | Google Books API key. Without one Google Books is usually rate limited. Open Library and Audnexus need no key. |
 | `MOREADER_RESCAN_MINUTES` | `360` | Every library is scanned at startup and then every this many minutes. `0` turns the periodic rescan off (a scan can still be requested by an admin). See [Scanning](#scanning). |
 | `RUST_LOG` | `info` | Log level |
 
@@ -129,6 +133,31 @@ ratings and progress.
 - Failures never stop the server: each is logged and shown in `last_error`. Every scan logs a
   one-line summary at `info` level; the details of single files are at `debug`.
 
+### Metadata matching
+
+After a scan the server looks up the books it has not matched yet at the metadata providers (Open
+Library, Google Books, Hardcover, Audnexus: [docs/providers.md](docs/providers.md)), one book at a
+time and slowly, in a background task that never delays a scan. Titles and authors of your books
+are sent to those services (no other data, a generic `User-Agent`); set `MOREADER_AUTO_MATCH=0` to
+keep that from happening on its own.
+
+- An **ISBN or ASIN** found in the file is looked up first. Otherwise a title and author search
+  runs across the providers and every candidate gets a score (0 to 1).
+- A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`
+  (default 0.85) and it is clearly ahead (0.05) of the best *different* book. Otherwise the best
+  candidates are stored and the book waits in the **Inbox** (`/inbox`, admins: a badge in the menu
+  counts them). There you accept a candidate, search by hand, try again, or say "no match".
+- Applying a candidate fills empty fields and overwrites the others (title, subtitle, description,
+  series and position, language, year, ISBN/ASIN, authors, narrators) and downloads the cover (at
+  most 8 MB, JPEG, PNG, WebP or GIF). The provider's record is kept in the database
+  (`metadata_sources`). **Nothing is ever written to your book files.**
+- **Editing and locks:** on a book's page an admin can edit the fields, upload a cover, match again,
+  merge another book into this one, or split a format off into its own book. A field you edit (or a
+  cover you upload) is **locked** and matching never changes it; tick the field to unlock it.
+- If a provider is down or rate limits us, the book is tried again later (5 minutes, then twice as
+  long each time, at most a day) and goes to the Inbox after 6 failures. What is left to do is in
+  the database, so a restart resumes where it stopped.
+
 ## API overview
 
 All routes are in `openapi.json` (the contract); every one below needs a session (bearer token or
@@ -142,6 +171,16 @@ cookie) and answers errors as `{"error", "message"}`.
 | `GET /api/v1/items/{id}/files` | The files of an item in play order: relative path, size, track, duration. |
 | `GET /api/v1/files/{id}/content[?download=1]` | The file itself, with one `Range` (`206`, `416`), `ETag`, `Last-Modified`. `404 file_missing` if it is gone from the disk. |
 | `/api/v1/libraries…` | Library configuration, scan requests and scan status (admin). |
+| `GET /api/v1/inbox?limit&offset` | Admin. Books that need a person, oldest first, with their files and candidates; `total` is the badge count (`limit=0` asks only for it). |
+| `POST /api/v1/works/{id}/match` | Admin. Look the book up again; answers what happened and the book. |
+| `GET /api/v1/works/{id}/candidates?q&author` | Admin. Search the providers by hand. Nothing is stored. |
+| `POST /api/v1/works/{id}/apply` | Admin. `{provider, external_id}`: apply that candidate (it comes from the Inbox or a recent search). |
+| `POST /api/v1/works/{id}/no-match` | Admin. Leave the Inbox; the background job skips the book. |
+| `PATCH /api/v1/works/{id}` | Admin. Edit fields (they become locked); `unlock` lists fields to give back. |
+| `POST /api/v1/works/{id}/cover` | Admin. Multipart upload (`file`), at most 8 MiB; the cover is locked. |
+| `POST /api/v1/works/merge` | Admin. `{into, from: [...]}`: move the items of the other books into one and delete the others. |
+| `POST /api/v1/items/{id}/split` | Admin. Move an item into a new book that copies the metadata. |
+| `GET /api/v1/candidates/cover` | Admin. A candidate's cover, fetched by the server (the browser never contacts a provider). |
 
 The two media routes also work as `<img src>` and `<audio src>`: the session cookie is enough for
 GET requests. Stored paths are relative to the library root and are resolved safely: `..`, absolute
@@ -152,7 +191,7 @@ Covers live in `<config>/covers/`.
 
 | Path | What |
 |------|------|
-| `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/db` (SQLite, migrations, queries), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
+| `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/db` (SQLite, migrations, queries), `crates/metadata` (providers, scoring), `crates/matcher` (matching service and background job), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
 | `web/` | Web client: TypeScript + SvelteKit, static build (ADR 0001). `src/lib/api/schema.d.ts` is generated |
 | `openapi.json` | The API contract, generated from the server code |
 | `fixtures/` | Downloader for the test library |

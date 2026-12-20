@@ -2,8 +2,9 @@
 //!
 //! Queries are checked at run time (`sqlx::query` + `FromRow`), not by the compile-time macros
 //! (ADR 0008), so every query has a test in `tests/`. One module per area: [`users`], [`devices`],
-//! [`libraries`], [`works`] (works, authors, series), [`items`] (items and their files) and
-//! [`covers`] (cover rows and the cover files under the config folder). Each
+//! [`libraries`], [`works`] (works, authors, series), [`items`] (items and their files),
+//! [`covers`] (cover rows and the cover files under the config folder), [`matching`] (match
+//! state, candidates, provider records) and [`edit`] (editing, locking, merging, splitting). Each
 //! function takes a [`Db`]; the ones that write several rows do it in one transaction.
 //!
 //! Timestamps are unix seconds. Functions whose result depends on the clock take `now` as an
@@ -18,8 +19,10 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 pub mod covers;
 pub mod devices;
+pub mod edit;
 pub mod items;
 pub mod libraries;
+pub mod matching;
 pub mod users;
 pub mod works;
 
