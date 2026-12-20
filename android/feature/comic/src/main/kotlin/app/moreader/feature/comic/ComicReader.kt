@@ -1,0 +1,377 @@
+package app.moreader.feature.comic
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import kotlinx.coroutines.CancellationException
+
+private sealed interface PagesState {
+    data object Loading : PagesState
+
+    data object Failed : PagesState
+
+    data class Ready(val pages: List<PageInfo>) : PagesState
+}
+
+/**
+ * The comic and manga reader (ADR 0012). It opens [source], shows it as [settings] ask (paged,
+ * double-page spreads or webtoon, left to right or right to left) and reports where the reader is.
+ *
+ * - [startPage] is 1-based, like the `page` of the progress locator; it is clamped into range.
+ * - [onPageChanged] gets the 1-based page and the page count each time the reader moves to
+ *   another page. Opening the comic does not call it, so the saved position is not overwritten
+ *   before the reader acts. Debouncing and saving are the app's job (see [PageReporter]). In a
+ *   double-page spread the page is the last of the two in reading order.
+ * - [onSettingsChanged] gets the new settings when the reader changes them in its panel; the app
+ *   stores them (per series) and passes them back in.
+ * - When both [nextLabel] (for example "Vol. 3") and [onNext] are given, a "Next: Vol. 3" card
+ *   follows the last page.
+ * - [imageLoader] loads the pages; it must send the app's authentication.
+ * - [title] is shown in the top bar.
+ */
+@Composable
+fun ComicReader(
+    source: PageSource,
+    settings: ComicSettings,
+    startPage: Int,
+    onPageChanged: (page: Int, pages: Int) -> Unit,
+    onSettingsChanged: (ComicSettings) -> Unit,
+    onExit: () -> Unit,
+    nextLabel: String?,
+    onNext: (() -> Unit)?,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+    title: String = "",
+) {
+    val palette = settings.theme.palette()
+    MaterialTheme(colorScheme = palette.colorScheme()) {
+        var attempt by remember { mutableIntStateOf(0) }
+        val state by produceState<PagesState>(PagesState.Loading, source, attempt) {
+            value = PagesState.Loading
+            value =
+                try {
+                    PagesState.Ready(source.pages())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    PagesState.Failed
+                }
+        }
+        Box(modifier.fillMaxSize().background(palette.background).testTag(TAG_READER)) {
+            when (val s = state) {
+                PagesState.Loading ->
+                    Message(palette, stringResource(R.string.comic_loading), onExit = onExit, loading = true)
+                PagesState.Failed ->
+                    Message(
+                        palette,
+                        stringResource(R.string.comic_load_failed),
+                        onExit = onExit,
+                        onRetry = { attempt += 1 },
+                    )
+                is PagesState.Ready ->
+                    if (s.pages.isEmpty()) {
+                        Message(palette, stringResource(R.string.comic_no_pages), onExit = onExit)
+                    } else {
+                        ReaderScaffold(
+                            pages = s.pages,
+                            source = source,
+                            settings = settings,
+                            startPage = startPage,
+                            onPageChanged = onPageChanged,
+                            onSettingsChanged = onSettingsChanged,
+                            onExit = onExit,
+                            end = if (nextLabel != null && onNext != null) EndCardData(nextLabel, onNext) else null,
+                            imageLoader = imageLoader,
+                            title = title,
+                            palette = palette,
+                        )
+                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Message(
+    palette: ComicPalette,
+    text: String,
+    onExit: () -> Unit,
+    loading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (loading) CircularProgressIndicator(color = palette.accent)
+        Text(text, color = palette.onBackground, textAlign = TextAlign.Center)
+        if (onRetry != null) Button(onClick = onRetry) { Text(stringResource(R.string.comic_retry)) }
+        if (!loading) Button(onClick = onExit) { Text(stringResource(R.string.comic_back)) }
+    }
+}
+
+@Composable
+private fun ReaderScaffold(
+    pages: List<PageInfo>,
+    source: PageSource,
+    settings: ComicSettings,
+    startPage: Int,
+    onPageChanged: (Int, Int) -> Unit,
+    onSettingsChanged: (ComicSettings) -> Unit,
+    onExit: () -> Unit,
+    end: EndCardData?,
+    imageLoader: ImageLoader,
+    title: String,
+    palette: ComicPalette,
+) {
+    val count = pages.size
+    // The page the reader is on (0-based). Survives rotation and a change of mode.
+    var current by rememberSaveable { mutableIntStateOf((startPage - 1).coerceIn(0, count - 1)) }
+    var chrome by rememberSaveable { mutableStateOf(true) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    val latestPageChanged by rememberUpdatedState(onPageChanged)
+    val natural = remember(source) { mutableStateMapOf<Int, IntSize>() }
+    val density = LocalDensity.current.density
+
+    val moved: (Int) -> Unit = { page ->
+        val p = page.coerceIn(0, count - 1)
+        if (p != current) {
+            current = p
+            latestPageChanged(p + 1, count)
+        }
+    }
+
+    SystemBarsEffect(hidden = !chrome, keepScreenOn = settings.keepScreenOn)
+    BackHandler(enabled = showSettings) { showSettings = false }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val widthDp = maxWidth.value
+        val heightDp = maxHeight.value
+        val mode = effectiveMode(settings, widthDp, heightDp)
+        val rtl = settings.direction == ReadingDirection.RTL
+        val env =
+            remember(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural) {
+                ReaderEnv(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural)
+            }
+        // A new pager (or list) per mode, direction and pairing, opened on the page the reader is on.
+        key(mode, rtl, settings.coverAlone) {
+            ReaderBody(
+                env = env,
+                mode = mode,
+                rtl = rtl,
+                settings = settings,
+                current = current,
+                onMoved = moved,
+                end = end,
+                title = title,
+                chrome = chrome,
+                onChromeChange = { chrome = it; if (!it) showSettings = false },
+                showSettings = showSettings,
+                onShowSettings = { showSettings = it },
+                onSettingsChanged = onSettingsChanged,
+                onExit = onExit,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReaderBody(
+    env: ReaderEnv,
+    mode: ReaderMode,
+    rtl: Boolean,
+    settings: ComicSettings,
+    current: Int,
+    onMoved: (Int) -> Unit,
+    end: EndCardData?,
+    title: String,
+    chrome: Boolean,
+    onChromeChange: (Boolean) -> Unit,
+    showSettings: Boolean,
+    onShowSettings: (Boolean) -> Unit,
+    onSettingsChanged: (ComicSettings) -> Unit,
+    onExit: () -> Unit,
+) {
+    val count = env.pages.size
+    val nav = remember { PageNav() }
+    val reducedMotion = rememberReducedMotion()
+    val palette = env.palette
+    val webtoon = mode == ReaderMode.WEBTOON
+    val spreads =
+        remember(count, mode, settings.coverAlone, env.pages) {
+            buildSpreads(count, mode == ReaderMode.DOUBLE, settings.coverAlone) { env.pages[it].isLandscape }
+        }
+    val startSpread = remember { spreadIndexOf(spreads, current) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+    // Fetch the next pages (and the one before) at the width they will be shown at.
+    val ledger = remember(env) { PreloadLedger() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(env, spreads, current, webtoon) {
+        val plan =
+            if (webtoon) {
+                preloadPages(buildSpreads(count, double = false), current)
+            } else {
+                preloadPages(spreads, spreadIndexOf(spreads, current))
+            }
+        for (page in plan) {
+            val width = if (webtoon) env.webtoonWidth() else env.widthFor(page, spreads.firstOrNull { page in it }?.size ?: 1)
+            if (ledger.markNew(page, width)) {
+                env.imageLoader.enqueue(pageRequest(context, env.model(page, width), width))
+            }
+        }
+    }
+
+    val shownDescription = shownDescription(spreads, current, count, webtoon)
+    val previousLabel = stringResource(R.string.comic_previous_page)
+    val nextLabel = stringResource(R.string.comic_next_page)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .testTag(TAG_BODY)
+            .semantics {
+                stateDescription = shownDescription
+                liveRegion = LiveRegionMode.Polite
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(nextLabel) { nav.next(); true },
+                        CustomAccessibilityAction(previousLabel) { nav.previous(); true },
+                    )
+            }
+            .focusRequester(focus)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val command =
+                    keyCommand(event.key.nativeKeyCode, event.isShiftPressed, rtl, webtoon, settings.volumeKeys)
+                        ?: return@onPreviewKeyEvent false
+                when (command) {
+                    ReaderCommand.NEXT -> nav.next()
+                    ReaderCommand.PREVIOUS -> nav.previous()
+                    ReaderCommand.FIRST -> nav.goTo(0)
+                    ReaderCommand.LAST -> nav.goTo(count - 1)
+                }
+                true
+            },
+    ) {
+        // Pages are laid out left to right whatever the system language: right to left is ours.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            if (webtoon) {
+                WebtoonReader(
+                    env = env,
+                    startPage = current,
+                    nav = nav,
+                    reducedMotion = reducedMotion,
+                    endCard = end,
+                    onMoved = onMoved,
+                    onTap = { onChromeChange(!chrome) },
+                )
+            } else {
+                PagedReader(
+                    env = env,
+                    spreads = spreads,
+                    startSpread = startSpread,
+                    rtl = rtl,
+                    nav = nav,
+                    reducedMotion = reducedMotion,
+                    endCard = end,
+                    onMoved = onMoved,
+                    onTap = { action ->
+                        when (action) {
+                            TapAction.NEXT -> nav.next()
+                            TapAction.PREVIOUS -> nav.previous()
+                            TapAction.TOGGLE_CHROME -> onChromeChange(!chrome)
+                        }
+                    },
+                )
+            }
+        }
+
+        val enter = if (reducedMotion) EnterTransition.None else fadeIn()
+        val exit = if (reducedMotion) ExitTransition.None else fadeOut()
+        AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = enter, exit = exit) {
+            TopBar(title, palette, onBack = onExit, onSettings = { onShowSettings(!showSettings) })
+        }
+        AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = enter, exit = exit) {
+            Column {
+                if (showSettings) {
+                    SettingsPanel(
+                        settings = settings,
+                        palette = palette,
+                        onChange = onSettingsChanged,
+                        onClose = { onShowSettings(false) },
+                    )
+                }
+                BottomBar(env, current, rtl, onGoTo = { nav.goTo(it) })
+            }
+        }
+    }
+}
+
+/** What is on screen, for TalkBack: "Page 12 of 180", or "Pages 12 and 13 of 180" in a spread. */
+@Composable
+private fun shownDescription(spreads: List<List<Int>>, current: Int, count: Int, webtoon: Boolean): String {
+    val spread = if (webtoon) listOf(current) else spreads.getOrNull(spreadIndexOf(spreads, current)) ?: listOf(current)
+    return if (spread.size > 1) {
+        stringResource(R.string.comic_pages_of, spread.first() + 1, spread.last() + 1, count)
+    } else {
+        stringResource(R.string.comic_page_of, spread.first() + 1, count)
+    }
+}
+

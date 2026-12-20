@@ -1,0 +1,8 @@
+# standalone build for :feature:comic, merge into the app's
+.gradle/
+build/
+local.properties
+logs/
+*.iml
+.idea/
+.kotlin/

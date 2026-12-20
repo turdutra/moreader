@@ -1,0 +1,332 @@
+package app.moreader.feature.comic
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+private val THUMB_WIDTH = 48.dp
+private val THUMB_HEIGHT = 68.dp
+
+/** The widest thumbnail asked of the server, as the web reader does. */
+internal const val THUMBNAIL_MAX_WIDTH_PX = 200
+
+@Composable
+internal fun TopBar(
+    title: String,
+    palette: ComicPalette,
+    onBack: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier.testTag(TAG_TOP_BAR).fillMaxWidth(),
+        color = palette.chrome.copy(alpha = 0.96f),
+        contentColor = palette.onBackground,
+        shadowElevation = 2.dp,
+    ) {
+        Row(
+            Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.comic_back))
+            }
+            Text(
+                title,
+                Modifier.weight(1f).padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.comic_settings))
+            }
+        }
+    }
+}
+
+/** The page slider ("12 / 180") and the thumbnails strip. [current] and the jumps are 0-based. */
+@Composable
+internal fun BottomBar(
+    env: ReaderEnv,
+    current: Int,
+    rtl: Boolean,
+    onGoTo: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val count = env.pages.size
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val shown = dragging?.roundToInt() ?: (current + 1)
+    Surface(
+        modifier.testTag(TAG_BOTTOM_BAR).fillMaxWidth(),
+        color = env.palette.chrome.copy(alpha = 0.96f),
+        contentColor = env.palette.onBackground,
+        shadowElevation = 2.dp,
+    ) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 8.dp)) {
+            Thumbnails(env, current, rtl, onGoTo)
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    stringResource(R.string.comic_position, shown, count),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (count > 1) {
+                    val pageLabel = stringResource(R.string.comic_page_slider)
+                    val position = stringResource(R.string.comic_position, shown, count)
+                    // The slider follows the reading direction: right to left it grows leftwards.
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    ) {
+                        Slider(
+                            value = shown.toFloat(),
+                            onValueChange = { dragging = it },
+                            onValueChangeFinished = {
+                                dragging?.let { onGoTo(it.roundToInt() - 1) }
+                                dragging = null
+                            },
+                            valueRange = 1f..count.toFloat(),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .semantics {
+                                        contentDescription = pageLabel
+                                        stateDescription = position
+                                    },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Thumbnails(env: ReaderEnv, current: Int, rtl: Boolean, onGoTo: (Int) -> Unit) {
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (current - 2).coerceAtLeast(0))
+    LaunchedEffect(current) {
+        val first = listState.firstVisibleItemIndex
+        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
+        if (current !in first..last) listState.scrollToItem((current - 2).coerceAtLeast(0))
+    }
+    val label = stringResource(R.string.comic_thumbnails)
+    // The strip is always laid out left to right; right to left it is reversed, like the pager.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+            state = listState,
+            reverseLayout = rtl,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(env.pages, key = { i, _ -> i }) { i, info ->
+                val selected = i == current
+                val goTo = stringResource(R.string.comic_go_to_page, i + 1)
+                Box(
+                    Modifier
+                        .size(THUMB_WIDTH, THUMB_HEIGHT)
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) env.palette.accent else env.palette.outline.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(4.dp),
+                        )
+                        .clickable(role = Role.Button, onClickLabel = goTo) { onGoTo(i) }
+                        .semantics { contentDescription = goTo },
+                ) {
+                    PageImage(
+                        model = env.source.imageRequest(info.index, THUMBNAIL_MAX_WIDTH_PX),
+                        widthPx = THUMBNAIL_MAX_WIDTH_PX,
+                        imageLoader = env.imageLoader,
+                        palette = env.palette,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(THUMB_WIDTH, THUMB_HEIGHT),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The settings, as a card over the bottom of the page. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SettingsPanel(
+    settings: ComicSettings,
+    palette: ComicPalette,
+    onChange: (ComicSettings) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier.testTag(TAG_SETTINGS).widthIn(max = 560.dp).fillMaxWidth(),
+        color = palette.chrome,
+        contentColor = palette.onBackground,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, palette.outline.copy(alpha = 0.4f)),
+    ) {
+        Column(
+            Modifier
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.comic_settings),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.comic_close))
+                }
+            }
+            ChoiceRow(
+                stringResource(R.string.comic_direction),
+                listOf(
+                    ReadingDirection.LTR to stringResource(R.string.comic_direction_ltr),
+                    ReadingDirection.RTL to stringResource(R.string.comic_direction_rtl),
+                    ReadingDirection.WEBTOON to stringResource(R.string.comic_direction_webtoon),
+                ),
+                settings.direction,
+            ) { onChange(settings.copy(direction = it)) }
+            ChoiceRow(
+                stringResource(R.string.comic_layout),
+                listOf(
+                    PageLayout.SINGLE to stringResource(R.string.comic_layout_single),
+                    PageLayout.DOUBLE to stringResource(R.string.comic_layout_double),
+                    PageLayout.AUTO to stringResource(R.string.comic_layout_auto),
+                ),
+                settings.layout,
+            ) { onChange(settings.copy(layout = it)) }
+            ChoiceRow(
+                stringResource(R.string.comic_fit),
+                listOf(
+                    PageFit.SCREEN to stringResource(R.string.comic_fit_screen),
+                    PageFit.WIDTH to stringResource(R.string.comic_fit_width),
+                    PageFit.HEIGHT to stringResource(R.string.comic_fit_height),
+                    PageFit.ORIGINAL to stringResource(R.string.comic_fit_original),
+                ),
+                settings.fit,
+            ) { onChange(settings.copy(fit = it)) }
+            ChoiceRow(
+                stringResource(R.string.comic_theme),
+                listOf(
+                    ReaderTheme.PAPER to stringResource(R.string.comic_theme_paper),
+                    ReaderTheme.SEPIA to stringResource(R.string.comic_theme_sepia),
+                    ReaderTheme.NIGHT to stringResource(R.string.comic_theme_night),
+                ),
+                settings.theme,
+            ) { onChange(settings.copy(theme = it)) }
+            SwitchRow(stringResource(R.string.comic_cover_alone), settings.coverAlone) {
+                onChange(settings.copy(coverAlone = it))
+            }
+            SwitchRow(stringResource(R.string.comic_keep_screen_on), settings.keepScreenOn) {
+                onChange(settings.copy(keepScreenOn = it))
+            }
+            SwitchRow(stringResource(R.string.comic_volume_keys), settings.volumeKeys) {
+                onChange(settings.copy(volumeKeys = it))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> ChoiceRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (value, label) ->
+                FilterChip(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    label = { Text(label) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
