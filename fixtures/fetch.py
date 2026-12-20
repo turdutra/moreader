@@ -12,8 +12,11 @@ import zipfile
 from pathlib import Path
 
 LIBRARY = Path(__file__).resolve().parent / "library"
+# Other formats (ADR 0012), kept out of the library so the counts of the library tests stay.
+FORMATS = Path(__file__).resolve().parent / "formats"
 USER_AGENT = "moreader-fixtures/0.1"
 GUTENBERG = "https://www.gutenberg.org/cache/epub/{id}/pg{id}.epub"
+GUTENBERG_MOBI = "https://www.gutenberg.org/cache/epub/{id}/pg{id}.mobi"
 ARCHIVE = "https://archive.org/download/{item}/{name}"
 
 # (path in library, url, sha1 or None). Gutenberg rebuilds its EPUBs now and then, so they
@@ -46,6 +49,12 @@ FILES = [
 ]
 
 
+# (path in FORMATS, url). Rebuilt by Gutenberg now and then: checked to be a MOBI, not hashed.
+FORMAT_FILES = [
+    ("pg17192.mobi", GUTENBERG_MOBI.format(id=17192)),  # The Raven, a real MOBI with a cover
+]
+
+
 def sha1(path: Path) -> str:
     h = hashlib.sha1()
     with path.open("rb") as f:
@@ -54,9 +63,20 @@ def sha1(path: Path) -> str:
     return h.hexdigest()
 
 
+def valid_mobi(path: Path) -> bool:
+    """A PalmDB file of type BOOK/MOBI: 'BOOKMOBI' at byte 60."""
+    if not path.is_file():
+        return False
+    with path.open("rb") as f:
+        return f.read(68)[60:68] == b"BOOKMOBI"
+
+
 def valid(path: Path, expected_sha1: str | None) -> bool:
     if not path.is_file():
         return False
+    # A download is checked as `<name>.part` before it is renamed: judge it by the final name.
+    if path.name.removesuffix(".part").endswith(".mobi"):
+        return valid_mobi(path)
     if expected_sha1 is not None:
         return sha1(path) == expected_sha1
     try:
@@ -68,8 +88,9 @@ def valid(path: Path, expected_sha1: str | None) -> bool:
 
 def main() -> int:
     failed = 0
-    for rel, url, expected in FILES:
-        dest = LIBRARY / rel
+    wanted = [(LIBRARY / rel, rel, url, expected) for rel, url, expected in FILES]
+    wanted += [(FORMATS / rel, f"formats/{rel}", url, None) for rel, url in FORMAT_FILES]
+    for dest, rel, url, expected in wanted:
         if valid(dest, expected):
             print(f"ok       {rel}")
             continue

@@ -149,6 +149,8 @@ pub struct WorkFile {
     pub size: i64,
     pub kind: String,
     pub track_no: Option<i64>,
+    /// The page count of the item (comics, PDFs), when known.
+    pub pages: Option<i64>,
 }
 
 /// The present files of the given works (all formats), ordered by work, item and track.
@@ -162,7 +164,7 @@ pub async fn files_of_works(db: &Db, work_ids: &[i64]) -> Result<Vec<WorkFile>> 
             .join(",")
     );
     let rows = sqlx::query_as(
-        "SELECT i.work_id, f.id AS file_id, f.path, f.size, i.kind, f.track_no
+        "SELECT i.work_id, f.id AS file_id, f.path, f.size, i.kind, f.track_no, i.pages
          FROM items i JOIN item_files f ON f.item_id = i.id
          WHERE i.work_id IN (SELECT value FROM json_each(?))
            AND i.missing_since IS NULL AND f.missing_since IS NULL

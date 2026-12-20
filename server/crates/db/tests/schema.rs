@@ -138,7 +138,7 @@ async fn check_constraints_reject_unknown_values() {
 
     let err = exec(
         &db,
-        "INSERT INTO items (library_id, work_id, kind, root_path) VALUES (1, 1, 'mobi', 'b')",
+        "INSERT INTO items (library_id, work_id, kind, root_path) VALUES (1, 1, 'cbz', 'b')",
     )
     .await
     .unwrap_err();

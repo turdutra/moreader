@@ -30,6 +30,7 @@ pub enum LibraryKind {
     Ebooks,
     Audiobooks,
     Mixed,
+    Comics,
 }
 
 impl From<db::LibraryKind> for LibraryKind {
@@ -38,6 +39,7 @@ impl From<db::LibraryKind> for LibraryKind {
             db::LibraryKind::Ebooks => Self::Ebooks,
             db::LibraryKind::Audiobooks => Self::Audiobooks,
             db::LibraryKind::Mixed => Self::Mixed,
+            db::LibraryKind::Comics => Self::Comics,
         }
     }
 }
@@ -48,6 +50,7 @@ impl From<LibraryKind> for db::LibraryKind {
             LibraryKind::Ebooks => Self::Ebooks,
             LibraryKind::Audiobooks => Self::Audiobooks,
             LibraryKind::Mixed => Self::Mixed,
+            LibraryKind::Comics => Self::Comics,
         }
     }
 }
@@ -497,7 +500,7 @@ pub fn parse_library_specs(text: &str) -> Result<Vec<LibrarySpec>, String> {
             Some((root, kind)) => {
                 let kind = kind.trim().parse().map_err(|_| {
                     format!(
-                        "{entry:?}: unknown kind {:?} (use ebooks, audiobooks or mixed)",
+                        "{entry:?}: unknown kind {:?} (use ebooks, audiobooks, comics or mixed)",
                         kind.trim()
                     )
                 })?;
@@ -595,7 +598,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_entries_with_a_message_that_names_them() {
-        for bad in ["/books", "Books", "=/books", "Books=", "Books=/b|comics"] {
+        for bad in ["/books", "Books", "=/books", "Books=", "Books=/b|videos"] {
             let err = parse_library_specs(bad).unwrap_err();
             assert!(
                 err.contains(bad.split('|').next().unwrap()) || err.contains("kind"),
@@ -604,7 +607,7 @@ mod tests {
         }
         assert!(parse_library_specs("A=/a,B").unwrap_err().contains("\"B\""));
         assert!(
-            parse_library_specs("Books=/b|comics")
+            parse_library_specs("Books=/b|videos")
                 .unwrap_err()
                 .contains("unknown kind")
         );

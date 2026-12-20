@@ -239,3 +239,32 @@ fn a_generated_pdf_in_a_second_root_is_scanned_next_to_the_library() {
     assert_eq!(pdf.display_title().as_deref(), Some("A Study in Scarlet"));
     assert_eq!(pdf.display_authors(), vec!["Arthur Conan Doyle"]);
 }
+
+/// The extra formats of ADR 0012 live next to the library, not in it, so the counts of the
+/// library tests stay as they are.
+fn formats() -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/formats");
+    assert!(
+        dir.is_dir(),
+        "fixtures/formats/ is missing: run `just fixtures` first (CI does this before `just test`)"
+    );
+    dir
+}
+
+#[test]
+fn a_real_gutenberg_mobi_is_read() {
+    let report = scan_with(&[formats()], &options());
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let book = item(&report, "pg17192.mobi");
+    assert_eq!(book.kind, MediaKind::Mobi);
+    assert!(!book.needs_review, "{:?}", book.review_reasons);
+    let title = book.display_title().unwrap();
+    assert!(title.contains("Raven"), "title: {title}");
+    assert!(
+        book.display_authors().iter().any(|a| a.contains("Poe")),
+        "authors: {:?}",
+        book.display_authors()
+    );
+    assert!(book.metadata.language.is_some(), "{:?}", book.metadata);
+    assert!(has_cover(book), "the Gutenberg MOBI has a cover image");
+}

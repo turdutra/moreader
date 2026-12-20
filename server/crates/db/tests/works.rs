@@ -31,6 +31,7 @@ async fn insert_and_get_a_work_with_its_authors() {
                 NewContributor::new("Terry Pratchett", Author),
                 NewContributor::new("Nigel Planer", Narrator),
             ],
+            ..Default::default()
         },
     )
     .await

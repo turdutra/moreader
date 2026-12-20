@@ -100,6 +100,36 @@ pub(crate) async fn open_in_root(root: &Path, relative: &str) -> Result<File, Re
     Ok(file)
 }
 
+/// The canonical path of the folder `relative` under `root` (a comic made of loose images), with
+/// the same rules as [`open_in_root`]: a plain relative path, symlinks resolved, the result inside
+/// the root. The images in it are then opened one by one with [`open_in_root`], which checks
+/// each again.
+pub(crate) async fn resolve_dir_in_root(
+    root: &Path,
+    relative: &str,
+) -> Result<PathBuf, ResolveError> {
+    let root = tokio::fs::canonicalize(root).await.map_err(io_error)?;
+    if relative.is_empty()
+        || relative.contains('\0')
+        || !Path::new(relative)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(ResolveError::Outside);
+    }
+    let full = tokio::fs::canonicalize(root.join(relative))
+        .await
+        .map_err(io_error)?;
+    if !full.starts_with(&root) {
+        return Err(ResolveError::Outside);
+    }
+    let meta = tokio::fs::metadata(&full).await.map_err(io_error)?;
+    if !meta.is_dir() {
+        return Err(ResolveError::Missing);
+    }
+    Ok(full)
+}
+
 /// The check on an opened file that [`open_in_root`] makes (separate so tests can call it on a
 /// file that was opened "too late").
 async fn verify_opened(file: &File, canonical_root: &Path) -> Result<(), ResolveError> {

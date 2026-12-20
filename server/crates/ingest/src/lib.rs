@@ -412,6 +412,12 @@ async fn apply_item(
         db::items::add_files(db, item_id, library.id, &added, now).await?;
         s.new_files += added.len();
     }
+    // A comic that gained or lost pages (or a PDF that was edited): the count follows the file.
+    if let Some(pages) = p.item.metadata.page_count
+        && outcomes.iter().any(|o| matches!(o, Outcome::Changed(_)))
+    {
+        db::items::set_pages(db, item_id, i64::from(pages), now).await?;
+    }
     Ok(())
 }
 

@@ -51,6 +51,9 @@ pub enum ReviewReason {
     /// Audio files without an album tag were attached to a tagged audiobook because of their
     /// track numbers. Probably right, but worth a look.
     UntaggedFilesAttached,
+    /// A MOBI/AZW file is DRM-protected: it cannot be read by any reader here (ADR 0012 does no
+    /// DRM removal).
+    DrmProtected,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +88,22 @@ pub struct Metadata {
     pub duration: Option<Duration>,
     /// Audio (M4B): chapters of the first file, when the file has them.
     pub chapters: Vec<Chapter>,
+    /// ComicInfo `Genre`, FB2 `genre`: names as the file writes them.
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
+    /// ComicInfo `AgeRating`: free text.
+    pub age_rating: Option<String>,
+    /// Comics only (ADR 0012): what the file name, the folders and `ComicInfo.xml` say.
+    pub comic: Option<ComicMeta>,
+}
+
+/// What only comics have.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ComicMeta {
+    pub volume: Option<f64>,
+    pub chapter: Option<f64>,
+    /// `Some(Rtl)` when `ComicInfo.xml` says `YesAndRightToLeft`; `None` leaves it to the reader.
+    pub reading_direction: Option<domain::ReadingDirection>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

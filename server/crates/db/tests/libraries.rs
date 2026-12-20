@@ -33,6 +33,7 @@ async fn kind_hints_round_trip() {
         LibraryKind::Ebooks,
         LibraryKind::Audiobooks,
         LibraryKind::Mixed,
+        LibraryKind::Comics,
     ]
     .into_iter()
     .enumerate()
@@ -50,7 +51,7 @@ async fn kind_hints_round_trip() {
         );
     }
     let err =
-        sqlx::query("INSERT INTO libraries (name, root, kind_hint) VALUES ('x', '/x', 'comics')")
+        sqlx::query("INSERT INTO libraries (name, root, kind_hint) VALUES ('x', '/x', 'videos')")
             .execute(db.pool())
             .await
             .unwrap_err();

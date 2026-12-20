@@ -50,6 +50,8 @@ const ACQ: &str = "application/atom+xml;profile=opds-catalog;kind=acquisition";
 const REL_ACQ: &str = "http://opds-spec.org/acquisition";
 const REL_IMAGE: &str = "http://opds-spec.org/image";
 const REL_THUMB: &str = "http://opds-spec.org/image/thumbnail";
+/// OPDS Page Streaming Extension: apps such as Panels and Chunky read a comic page by page.
+const REL_PSE: &str = "http://vaemendis.net/opds-pse/stream";
 
 /// Escape text for XML content and attribute values, dropping characters XML 1.0 cannot hold.
 fn esc(s: &str) -> String {
@@ -167,6 +169,7 @@ impl<'a> Feed<'a> {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
             "<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/terms/\" ",
             "xmlns:opds=\"http://opds-spec.org/2010/catalog\" ",
+            "xmlns:pse=\"http://vaemendis.net/opds-pse/ns\" ",
             "xmlns:opensearch=\"http://a9.com/-/spec/opensearch/1.1/\">\n"
         ));
         x.push_str(&format!(
@@ -319,6 +322,20 @@ fn work_entry(base: &str, work: &WorkSummary, files: &[&WorkFile]) -> String {
         ));
     }
     for f in files {
+        let is_comic = f.kind.parse::<ItemKind>() == Ok(ItemKind::Comic);
+        if is_comic && let Some(pages) = f.pages.filter(|p| *p > 0) {
+            // The pages by number, scaled to the width the app asks for.
+            x.push_str(&format!(
+                "<link rel=\"{REL_PSE}\" type=\"image/jpeg\" \
+                 href=\"{}/opds/files/{}/pages/{{pageNumber}}?maxWidth={{maxWidth}}\" pse:count=\"{pages}\"/>\n",
+                esc(base),
+                f.file_id,
+            ));
+        }
+        // A folder of images has no file to download.
+        if is_comic && db::MediaKind::from_file_name(&f.path) != Some(db::MediaKind::Comic) {
+            continue;
+        }
         let ty = content_type_for(&f.path);
         let title_attr = if f.kind.parse::<ItemKind>() == Ok(ItemKind::Audio) {
             let name = f.path.rsplit('/').next().unwrap_or(&f.path);
@@ -603,6 +620,17 @@ pub(crate) async fn cover(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     serve_cover(&state, work_id, query.size.unwrap_or_default(), &headers).await
+}
+
+/// One page of a comic, for OPDS-PSE: `{pageNumber}` counts from 0, `maxWidth` scales it.
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    _user: OpdsUser,
+    ApiPath((file_id, page)): ApiPath<(i64, u32)>,
+    ApiQuery(query): ApiQuery<crate::pages::PageQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    crate::pages::serve_file_page(&state, file_id, page, &query, &headers).await
 }
 
 pub(crate) async fn content(

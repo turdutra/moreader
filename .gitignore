@@ -1,7 +1,5 @@
 # build output
-/server/target/
-/server/target-orch/
-/server/target-fix/
+/server/target*/
 /web/node_modules/
 /web/build/
 /web/.svelte-kit/
@@ -17,6 +15,5 @@
 .env
 *.env.local
 /fixtures/library/
-/server/target-integ/
-/server/target-brand/
 __pycache__/
+/fixtures/formats/

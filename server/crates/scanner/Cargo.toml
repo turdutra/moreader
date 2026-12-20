@@ -5,18 +5,39 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.23.1"
+encoding_rs = "0.8.35"
 blake3 = "1.8.9"
 domain = { path = "../domain" }
 lofty = "0.26.0"
 lopdf = "0.48.0"
+# MOBI/AZW3 metadata (headers only: the book text is never decompressed here).
+mobi = "0.8.0"
 mp4ameta = "0.13.0"
 rbook = "0.7.13"
 regex = "1.13.2"
-# Only to read entry sizes from an EPUB's zip directory (rbook does the parsing).
-zip = { version = "9.10.0", default-features = false }
+# RAR for comics (.cbr/.rar): pure Rust, Apache-2.0, extraction only (no writer, no encryption,
+# no recovery records, no threads). See ADR 0012 for why it is not the `unrar` C++ library.
+rars = { version = "0.13.5", default-features = false }
+# ComicInfo.xml and FB2.
+roxmltree = "0.21.3"
+# 7z for comics (.cb7/.7z): pure Rust, LZMA/LZMA2/COPY/BCJ/deflate.
+sevenz-rust2 = { version = "0.29.0", default-features = false, features = ["deflate"] }
+# tar for comics (.cbt/.tar).
+tar = { version = "0.4.47", default-features = false }
+# Zip: the entry sizes of an EPUB's directory, and cbz/fb2.zip (deflate and deflate64).
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2", "deflate64"] }
+
+[features]
+# `scanner::testutil`: builders of small test files, for the tests of other crates.
+testing = ["rars/write", "sevenz-rust2/compress"]
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+# The RAR writer builds the RAR files of the tests (nothing else here can).
+rars = { version = "0.13.5", default-features = false, features = ["write"] }
+# The 7z writer builds the 7z files of the tests.
+sevenz-rust2 = { version = "0.29.0", default-features = false, features = ["compress"] }
 tempfile = "3.27.0"

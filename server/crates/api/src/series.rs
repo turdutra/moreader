@@ -1,0 +1,283 @@
+//! Series pages (ADR 0012): `GET /api/v1/series` and `GET /api/v1/series/{id}`. A series is made
+//! by the scanner (ComicInfo `Series`, the file name, the folder, an EPUB's series) and holds
+//! works; comics and manga are the main users, but any series shows up here.
+
+use axum::Json;
+use axum::extract::State;
+use db::series::{self, SeriesFilter};
+use db::{reads, works::Work};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::reviews::ReadStatus;
+use crate::session::AuthUser;
+use crate::state::AppState;
+use crate::works::{ContributorInfo, ItemKind};
+
+const DEFAULT_LIMIT: i64 = 50;
+const MAX_LIMIT: i64 = 200;
+const MAX_QUERY_CHARS: usize = 200;
+
+/// A series as the grid shows it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeriesSummary {
+    pub id: i64,
+    pub name: String,
+    /// How many works the series has.
+    pub work_count: i64,
+    /// The work whose cover stands for the series: the first one, in reading order, with a cover.
+    pub cover_work_id: Option<i64>,
+    /// `/api/v1/works/{id}/cover` of that work.
+    pub cover_url: Option<String>,
+    /// How many of its works you finished.
+    pub finished_count: i64,
+}
+
+impl From<db::series::SeriesRow> for SeriesSummary {
+    fn from(row: db::series::SeriesRow) -> Self {
+        Self {
+            cover_url: row
+                .cover_work_id
+                .map(|id| format!("/api/v1/works/{id}/cover")),
+            id: row.id,
+            name: row.name,
+            work_count: row.work_count,
+            cover_work_id: row.cover_work_id,
+            finished_count: row.finished_count,
+        }
+    }
+}
+
+/// One page of the list of series.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeriesPage {
+    /// How many series match in all, not only on this page.
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+    pub items: Vec<SeriesSummary>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListSeriesQuery {
+    /// Page size, 1 to 200 (default 50).
+    limit: Option<i64>,
+    /// How many series to skip (default 0).
+    offset: Option<i64>,
+    /// Every word must appear in the name of the series, ignoring case.
+    q: Option<String>,
+    /// Only series with a work that has an item in this library.
+    library_id: Option<i64>,
+}
+
+/// The series, by name.
+#[utoipa::path(
+    get, path = "/api/v1/series", operation_id = "list_series", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    params(ListSeriesQuery),
+    responses(
+        (status = 200, body = SeriesPage),
+        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<ListSeriesQuery>,
+) -> Result<Json<SeriesPage>, ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+    let offset = query.offset.unwrap_or(0);
+    if limit < 1 || offset < 0 {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "limit must be at least 1 and offset at least 0.",
+        ));
+    }
+    if query
+        .q
+        .as_deref()
+        .is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS)
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("q can have at most {MAX_QUERY_CHARS} characters."),
+        ));
+    }
+    let limit = limit.min(MAX_LIMIT);
+    let filter = SeriesFilter {
+        q: query.q,
+        library_id: query.library_id,
+    };
+    let page = series::list(&state.db, user.id, &filter, limit, offset).await?;
+    Ok(Json(SeriesPage {
+        total: page.total,
+        limit,
+        offset,
+        items: page.rows.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// One work of a series.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeriesWork {
+    /// The work id.
+    pub id: i64,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub volume_number: Option<f64>,
+    pub chapter_number: Option<f64>,
+    /// Position in the series (the volume, else the chapter), if known.
+    pub series_index: Option<f64>,
+    pub cover_url: Option<String>,
+    pub kinds: Vec<ItemKind>,
+    /// None of its files is on disk now.
+    pub missing: bool,
+    /// The item to open in the reader: a comic that is on disk, else any item.
+    pub item_id: Option<i64>,
+    /// The status of your latest read of it, if you have one.
+    pub my_read_status: Option<ReadStatus>,
+    /// How far you got in it, 0 to 100; null if you never opened it.
+    pub progress_percent: Option<f64>,
+}
+
+/// A series with its works in reading order.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeriesDetail {
+    pub id: i64,
+    pub name: String,
+    pub work_count: i64,
+    pub cover_work_id: Option<i64>,
+    pub cover_url: Option<String>,
+    pub finished_count: i64,
+    /// The people credited as authors of its works (each once).
+    pub authors: Vec<ContributorInfo>,
+    /// The genres of its works, each once, in the order of the works.
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
+    /// The first age rating a work has.
+    pub age_rating: Option<String>,
+    /// The first reading direction a work sets (`ltr`, `rtl`, `webtoon`).
+    pub reading_direction: Option<ReadingDirection>,
+    /// By volume, then chapter, then title; works with neither (specials) last.
+    pub works: Vec<SeriesWork>,
+}
+
+/// The direction a comic is read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingDirection {
+    /// Left to right.
+    Ltr,
+    /// Right to left (manga).
+    Rtl,
+    /// One long vertical scroll.
+    Webtoon,
+}
+
+impl From<db::ReadingDirection> for ReadingDirection {
+    fn from(d: db::ReadingDirection) -> Self {
+        match d {
+            db::ReadingDirection::Ltr => Self::Ltr,
+            db::ReadingDirection::Rtl => Self::Rtl,
+            db::ReadingDirection::Webtoon => Self::Webtoon,
+        }
+    }
+}
+
+impl From<ReadingDirection> for db::ReadingDirection {
+    fn from(d: ReadingDirection) -> Self {
+        match d {
+            ReadingDirection::Ltr => Self::Ltr,
+            ReadingDirection::Rtl => Self::Rtl,
+            ReadingDirection::Webtoon => Self::Webtoon,
+        }
+    }
+}
+
+fn union(lists: impl Iterator<Item = Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in lists.flatten() {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&item)) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// A series and its works.
+#[utoipa::path(
+    get, path = "/api/v1/series/{id}", operation_id = "get_series", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Series id")),
+    responses(
+        (status = 200, body = SeriesDetail),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such series", body = ErrorBody),
+    )
+)]
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<i64>,
+) -> Result<Json<SeriesDetail>, ApiError> {
+    let db = &state.db;
+    let row = series::get(db, user.id, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such series."))?;
+    let rows = series::works(db, user.id, id).await?;
+    let ids: Vec<i64> = rows.iter().map(|w| w.work.id).collect();
+    let marks = reads::marks(db, user.id, &ids).await?;
+    let authors = series::authors(db, id, 20).await?;
+
+    let genres = union(rows.iter().map(|w| w.work.genre_list()));
+    let tags = union(rows.iter().map(|w| w.work.tag_list()));
+    let age_rating = rows.iter().find_map(|w| w.work.age_rating.clone());
+    let reading_direction = rows.iter().find_map(|w| w.work.direction()).map(Into::into);
+
+    let summary = SeriesSummary::from(row);
+    let works = rows
+        .into_iter()
+        .map(|w| {
+            let Work {
+                id,
+                title,
+                subtitle,
+                series_index,
+                volume_number,
+                chapter_number,
+                ..
+            } = w.work;
+            SeriesWork {
+                my_read_status: marks.get(&id).and_then(|m| m.read_status).map(Into::into),
+                id,
+                title,
+                subtitle,
+                volume_number,
+                chapter_number,
+                series_index,
+                cover_url: w.has_cover.then(|| format!("/api/v1/works/{id}/cover")),
+                kinds: w.kinds.into_iter().map(Into::into).collect(),
+                missing: w.missing,
+                item_id: w.item_id,
+                progress_percent: w.progress_percent,
+            }
+        })
+        .collect();
+    Ok(Json(SeriesDetail {
+        id: summary.id,
+        name: summary.name,
+        work_count: summary.work_count,
+        cover_work_id: summary.cover_work_id,
+        cover_url: summary.cover_url,
+        finished_count: summary.finished_count,
+        authors: authors.into_iter().map(Into::into).collect(),
+        genres,
+        tags,
+        age_rating,
+        reading_direction,
+        works,
+    }))
+}

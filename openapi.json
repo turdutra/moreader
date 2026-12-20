@@ -1172,6 +1172,193 @@
         ]
       }
     },
+    "/api/v1/items/{id}/pages": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The pages of the comic in an item.",
+        "operationId": "list_item_pages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item, it is not a comic (`not_a_comic`), or its file is not on disk (`file_missing`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The archive cannot be read (`not_a_comic`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/pages/{index}": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "One page of a comic: the image.",
+        "operationId": "get_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number from `GET /api/v1/items/{id}/pages`, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "width",
+            "in": "query",
+            "description": "Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,\nor when the page is not wider, the original image is sent.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "maxWidth",
+            "in": "query",
+            "description": "What OPDS-PSE clients call `width`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image: the original (`image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/gif`), or a JPEG scaled to `width`",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since `If-None-Match`"
+          },
+          "400": {
+            "description": "Bad `width` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page (`no_such_page`), not a comic (`not_a_comic`), or the file is not on disk (`file_missing`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The archive cannot be read (`not_a_comic`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/progress": {
       "get": {
         "tags": [
@@ -2354,6 +2541,155 @@
           },
           "409": {
             "description": "It would be a second open read of the work (`open_read_exists`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The series, by name.",
+        "operationId": "list_series",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many series to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Every word must appear in the name of the series, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Only series with a work that has an item in this library.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "A series and its works.",
+        "operationId": "get_series",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such series",
             "content": {
               "application/json": {
                 "schema": {
@@ -4882,7 +5218,10 @@
         "enum": [
           "epub",
           "pdf",
-          "audio"
+          "audio",
+          "comic",
+          "mobi",
+          "fb2"
         ]
       },
       "KoreaderProgress": {
@@ -4995,7 +5334,8 @@
         "enum": [
           "ebooks",
           "audiobooks",
-          "mixed"
+          "mixed",
+          "comics"
         ]
       },
       "LibrarySummary": {
@@ -5225,6 +5565,64 @@
           }
         }
       },
+      "PageInfo": {
+        "type": "object",
+        "description": "One page of a comic.",
+        "required": [
+          "index",
+          "name"
+        ],
+        "properties": {
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number to put in the page URL (0 is the first page).",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the image inside the archive or folder."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pixels; null: not known without decoding the image.",
+            "minimum": 0
+          }
+        }
+      },
+      "PagesResponse": {
+        "type": "object",
+        "description": "The pages of a comic in reading order.",
+        "required": [
+          "count",
+          "pages"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageInfo"
+            }
+          }
+        }
+      },
       "ProgressConflict": {
         "type": "object",
         "description": "The `409` body of `PUT /api/v1/items/{id}/progress`: the stored position is newer.",
@@ -5277,7 +5675,7 @@
           },
           "locator": {
             "type": "object",
-            "description": "A Readium Locator: `href`, `type`, `title`, `locations` (`progression` in the chapter,\n`totalProgression`, `position`, `fragments`, and `cfi`, an EPUB CFI) and `text`. For a PDF\n`locations.position` is the 1-based page. For audio: `{\"file_id\", \"position_s\" (whole\nbook), \"offset_s\" (in that file), \"total_s\"}`.",
+            "description": "A Readium Locator: `href`, `type`, `title`, `locations` (`progression` in the chapter,\n`totalProgression`, `position`, `fragments`, and `cfi`, an EPUB CFI) and `text`. For a PDF\n`locations.position` is the 1-based page. For audio: `{\"file_id\", \"position_s\" (whole\nbook), \"offset_s\" (in that file), \"total_s\"}`. For a comic: `{\"type\": \"comic\", \"page\"\n(1-based, 0 = not started), \"pages\" (the page count)}`; `percent` is `page / pages`.",
             "additionalProperties": {},
             "propertyNames": {
               "type": "string"
@@ -5572,6 +5970,15 @@
             "type": "string"
           }
         }
+      },
+      "ReadingDirection": {
+        "type": "string",
+        "description": "The direction a comic is read in.",
+        "enum": [
+          "ltr",
+          "rtl",
+          "webtoon"
+        ]
       },
       "ReviewChange": {
         "allOf": [
@@ -5906,6 +6313,95 @@
           }
         }
       },
+      "SeriesDetail": {
+        "type": "object",
+        "description": "A series with its works in reading order.",
+        "required": [
+          "id",
+          "name",
+          "work_count",
+          "finished_count",
+          "authors",
+          "genres",
+          "tags",
+          "works"
+        ],
+        "properties": {
+          "age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first age rating a work has."
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            },
+            "description": "The people credited as authors of its works (each once)."
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover_work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "finished_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The genres of its works, each once, in the order of the works."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reading_direction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingDirection",
+                "description": "The first reading direction a work sets (`ltr`, `rtl`, `webtoon`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "work_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "works": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesWork"
+            },
+            "description": "By volume, then chapter, then title; works with neither (specials) last."
+          }
+        }
+      },
       "SeriesEdit": {
         "type": "object",
         "description": "A series and the position in it.",
@@ -5926,6 +6422,37 @@
           }
         },
         "additionalProperties": false
+      },
+      "SeriesPage": {
+        "type": "object",
+        "description": "One page of the list of series.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesSummary"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many series match in all, not only on this page."
+          }
+        }
       },
       "SeriesRef": {
         "type": "object",
@@ -5949,6 +6476,141 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "SeriesSummary": {
+        "type": "object",
+        "description": "A series as the grid shows it.",
+        "required": [
+          "id",
+          "name",
+          "work_count",
+          "finished_count"
+        ],
+        "properties": {
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`/api/v1/works/{id}/cover` of that work."
+          },
+          "cover_work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The work whose cover stands for the series: the first one, in reading order, with a cover."
+          },
+          "finished_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of its works you finished."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "work_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many works the series has."
+          }
+        }
+      },
+      "SeriesWork": {
+        "type": "object",
+        "description": "One work of a series.",
+        "required": [
+          "id",
+          "title",
+          "kinds",
+          "missing"
+        ],
+        "properties": {
+          "chapter_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The work id."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The item to open in the reader: a comic that is on disk, else any item."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "None of its files is on disk now."
+          },
+          "my_read_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadStatus",
+                "description": "The status of your latest read of it, if you have one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How far you got in it, 0 to 100; null if you never opened it."
+          },
+          "series_index": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Position in the series (the volume, else the chapter), if known."
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "volume_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },
@@ -6210,6 +6872,8 @@
         "required": [
           "id",
           "title",
+          "genres",
+          "tags",
           "authors",
           "items",
           "locked_fields",
@@ -6217,6 +6881,13 @@
           "updated_at"
         ],
         "properties": {
+          "age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free text from ComicInfo, e.g. `Teen`."
+          },
           "asin": {
             "type": [
               "string",
@@ -6228,6 +6899,14 @@
             "items": {
               "$ref": "#/components/schemas/ContributorInfo"
             }
+          },
+          "chapter_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Comics: the chapter this work is (`c044.5` is 44.5), if it is one."
           },
           "cover_url": {
             "type": [
@@ -6245,6 +6924,12 @@
               "string",
               "null"
             ]
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "id": {
             "type": "integer",
@@ -6314,6 +6999,17 @@
             "format": "int64",
             "description": "The year it was published, when known."
           },
+          "reading_direction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingDirection",
+                "description": "Comics: how it is read; null means left to right (`ltr`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "series": {
             "oneOf": [
               {
@@ -6330,6 +7026,12 @@
               "null"
             ]
           },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "title": {
             "type": "string"
           },
@@ -6337,6 +7039,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Unix seconds."
+          },
+          "volume_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Comics: the volume this work is (`v03` is 3), if it is one."
           }
         }
       },
@@ -6398,6 +7108,17 @@
               "null"
             ],
             "format": "int64"
+          },
+          "reading_direction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingDirection",
+                "description": "Comics: how the reader turns pages (`ltr`, `rtl`, or `webtoon` for one long scroll).\nNot locked: a rescan never changes it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "series": {
             "oneOf": [
@@ -6484,6 +7205,14 @@
             },
             "description": "Everyone credited (authors, narrators, translators), in credit order."
           },
+          "chapter_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Comics: the chapter this work is, if it is one."
+          },
           "cover_url": {
             "type": [
               "string",
@@ -6543,6 +7272,14 @@
           },
           "title": {
             "type": "string"
+          },
+          "volume_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Comics: the volume this work is, if it is one."
           }
         }
       },

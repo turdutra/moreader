@@ -39,7 +39,8 @@ pub struct ProgressInfo {
     /// A Readium Locator: `href`, `type`, `title`, `locations` (`progression` in the chapter,
     /// `totalProgression`, `position`, `fragments`, and `cfi`, an EPUB CFI) and `text`. For a PDF
     /// `locations.position` is the 1-based page. For audio: `{"file_id", "position_s" (whole
-    /// book), "offset_s" (in that file), "total_s"}`.
+    /// book), "offset_s" (in that file), "total_s"}`. For a comic: `{"type": "comic", "page"
+    /// (1-based, 0 = not started), "pages" (the page count)}`; `percent` is `page / pages`.
     #[schema(value_type = HashMap<String, serde_json::Value>)]
     pub locator: serde_json::Value,
     /// 0 to 100 over the whole item.
@@ -202,6 +203,12 @@ pub(crate) async fn put(
         (_, None) => {}
     }
 
+    if kind == db::ItemKind::Comic {
+        check_comic_locator(&state, item_id, &body.locator)
+            .await
+            .map_err(PutError::Api)?;
+    }
+
     let now = unix_now();
     let new = NewProgress {
         locator_json,
@@ -214,6 +221,39 @@ pub(crate) async fn put(
         PutOutcome::Stored(row) => Ok(Json(row.into())),
         PutOutcome::Stale(current) => Err(PutError::Stale(Box::new(current.into()))),
     }
+}
+
+/// A comic's locator is `{"type": "comic", "page": n, "pages": count}`: `page` counts from 1
+/// (0 means not started) and cannot pass the number of pages the comic has.
+async fn check_comic_locator(
+    state: &AppState,
+    item_id: i64,
+    locator: &serde_json::Value,
+) -> Result<(), ApiError> {
+    let invalid = |message: String| ApiError::bad_request("invalid_request", message);
+    if locator.get("type").and_then(|t| t.as_str()) != Some("comic") {
+        return Err(invalid(
+            "a comic locator is {\"type\": \"comic\", \"page\": n, \"pages\": count}.".into(),
+        ));
+    }
+    let number = |field: &str| locator.get(field).and_then(serde_json::Value::as_i64);
+    let Some(page) = number("page").filter(|p| *p >= 0) else {
+        return Err(invalid("page must be a whole number, 0 or more.".into()));
+    };
+    let known = items::get(&state.db, item_id)
+        .await?
+        .and_then(|i| i.pages)
+        .filter(|p| *p > 0);
+    // The count the comic has now; a client with an older count is not refused for it.
+    let Some(count) = known.or_else(|| number("pages")).filter(|c| *c > 0) else {
+        return Err(invalid("pages (the number of pages) is required.".into()));
+    };
+    if page > count {
+        return Err(invalid(format!(
+            "page {page} is past the end: the comic has {count} pages."
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

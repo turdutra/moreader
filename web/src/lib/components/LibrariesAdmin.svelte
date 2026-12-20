@@ -14,7 +14,8 @@
 	const KIND_LABELS: Record<LibraryKind, string> = {
 		mixed: 'Mixed',
 		ebooks: 'Ebooks',
-		audiobooks: 'Audiobooks'
+		audiobooks: 'Audiobooks',
+		comics: 'Comics'
 	};
 
 	let libraries = $state<LibraryInfo[]>([]);

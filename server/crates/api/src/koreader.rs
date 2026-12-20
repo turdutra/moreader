@@ -286,10 +286,11 @@ async fn mirror_to_web(state: &AppState, p: &kosync::Progress) -> Result<(), Api
                 None,
             )
         }
-        // An EPUB: KOReader's xpointer means nothing to foliate-js, so only the fraction of the
-        // book is shared (the web reader restores from `totalProgression`); the xpointer is kept
-        // in the extension field for whoever can use it.
-        ItemKind::Epub => (
+        // An EPUB (or MOBI/AZW3/FB2, which the web reads with the same foliate-js engine):
+        // KOReader's xpointer means nothing to foliate-js, so only the fraction of the book is
+        // shared (the web reader restores from `totalProgression`); the xpointer is kept in the
+        // extension field for whoever can use it.
+        ItemKind::Epub | ItemKind::Mobi | ItemKind::Fb2 => (
             json!({
                 "href": "",
                 "locations": { "totalProgression": p.percentage },
@@ -297,7 +298,9 @@ async fn mirror_to_web(state: &AppState, p: &kosync::Progress) -> Result<(), Api
             }),
             None,
         ),
-        ItemKind::Audio => return Ok(()),
+        // Comics keep a page locator (`{type: "comic", page, pages}`) that KOReader's position
+        // does not map to yet; audio is never synced with KOReader.
+        ItemKind::Comic | ItemKind::Audio => return Ok(()),
     };
     let new = NewProgress {
         locator_json: locator.to_string(),

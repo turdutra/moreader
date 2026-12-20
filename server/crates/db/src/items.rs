@@ -504,6 +504,18 @@ pub async fn update_file_content(
     Ok(())
 }
 
+/// Record the page count of an item that was read again (a comic that gained a page). Does
+/// nothing, and leaves `updated_at` alone, when the count is the same.
+pub async fn set_pages(db: &Db, item_id: i64, pages: i64, now: i64) -> Result<()> {
+    sqlx::query("UPDATE items SET pages = ?1, updated_at = ?2 WHERE id = ?3 AND pages IS NOT ?1")
+        .bind(pages)
+        .bind(now)
+        .bind(item_id)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
 /// Audiobook chapters of an item as `(title, start in seconds)`, in order (their position is
 /// their index). One transaction; nothing to do for an empty list.
 pub async fn insert_chapters(db: &Db, item_id: i64, chapters: &[(String, f64)]) -> Result<()> {

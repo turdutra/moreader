@@ -209,6 +209,7 @@ mod tests {
                 updated_at: 0,
                 published_year: None,
                 locked_fields: "[]".into(),
+                ..Work::default()
             },
             authors: Vec::new(),
         }
