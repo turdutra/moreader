@@ -99,6 +99,17 @@ impl ApiError {
         e
     }
 
+    /// The server is working at capacity (e.g. all password hashing slots are taken): try again.
+    pub fn busy(retry_after_secs: u64) -> Self {
+        let mut e = Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "server_busy",
+            format!("The server is busy. Try again in {retry_after_secs} seconds."),
+        );
+        e.retry_after = Some(retry_after_secs);
+        e
+    }
+
     /// Log the cause and answer with a generic 500 (never leak internals to the client).
     pub fn internal(cause: impl std::fmt::Display) -> Self {
         tracing::error!(%cause, "internal error");

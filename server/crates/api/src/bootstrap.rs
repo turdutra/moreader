@@ -63,7 +63,9 @@ pub async fn bootstrap_admin(
     password::check_new_password(pass).map_err(|e| {
         BootstrapError::Invalid(format!("MOREADER_ADMIN_PASSWORD: {}", e.message()))
     })?;
-    let hash = password::hash_async(pass.to_owned())
+    // Startup, nobody else is hashing: one slot and a generous wait.
+    let hash = password::HashPool::new(1, std::time::Duration::from_secs(60))
+        .hash(pass.to_owned())
         .await
         .map_err(|e| BootstrapError::Invalid(e.message().to_owned()))?;
     let created = users::create_if_empty(db, &username, &hash, UserRole::Admin).await?;

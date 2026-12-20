@@ -6,6 +6,7 @@ use std::time::Duration;
 use db::Db;
 
 use crate::limiter::{LimiterConfig, LoginLimiter};
+use crate::password::HashPool;
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
 #[derive(Debug, Clone)]
@@ -19,6 +20,11 @@ pub struct AuthConfig {
     /// How often `last_seen` is rewritten (so streaming does not write to the DB per request).
     pub touch_interval: Duration,
     pub limiter: LimiterConfig,
+    /// Password hashes that may run at the same time (each takes about 19 MiB). 0 refuses all
+    /// hashing, which only tests want.
+    pub hash_slots: usize,
+    /// How long a request waits for a hashing slot before it gets 503 `server_busy`.
+    pub hash_wait: Duration,
 }
 
 impl Default for AuthConfig {
@@ -28,6 +34,8 @@ impl Default for AuthConfig {
             session_idle: Duration::from_secs(90 * 24 * 3600),
             touch_interval: Duration::from_secs(60),
             limiter: LimiterConfig::default(),
+            hash_slots: 4,
+            hash_wait: Duration::from_secs(3),
         }
     }
 }
@@ -35,6 +43,7 @@ impl Default for AuthConfig {
 pub(crate) struct AuthShared {
     pub config: AuthConfig,
     pub limiter: LoginLimiter,
+    pub hasher: HashPool,
 }
 
 /// Everything the handlers share. Cheap to clone. Later slices add their own fields here
@@ -52,9 +61,14 @@ impl AppState {
 
     pub fn with_config(db: Db, config: AuthConfig) -> Self {
         let limiter = LoginLimiter::new(config.limiter.clone());
+        let hasher = HashPool::new(config.hash_slots, config.hash_wait);
         Self {
             db,
-            auth: Arc::new(AuthShared { config, limiter }),
+            auth: Arc::new(AuthShared {
+                config,
+                limiter,
+                hasher,
+            }),
         }
     }
 
