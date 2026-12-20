@@ -33,14 +33,32 @@
   CSRF header for cookie writes, first admin via env or /setup, admin user routes, login rate
   limit).
 - 2026-12-20: CI fix: web built with Node 24 (npm 10 on Node 22 rejected the peer ranges).
+- 2026-12-20: Slice 1b: `scanner` crate (EPUB/audio/PDF metadata, fingerprints v2 that survive
+  MP3 re-tagging, multi-disc grouping, panic isolation, memory caps) and `ingest` crate (scan
+  report into the DB: moves/renames by fingerprint, missing/reappeared, idempotent).
+- 2026-12-20: Slice 1d: library API (libraries admin, works list/search/detail, covers +
+  thumbnails, file streaming with Range, path confinement), `MOREADER_LIBRARIES`.
+- 2026-12-20: Login limiter hardening from the 1c review (atomic reservation, no lock flush,
+  per-IP limit, bounded hashing queue, redacted Debug).
+- 2026-12-20: Web security: headers on every response, SvelteKit CSP in hash mode (ADR 0009),
+  build fails if the embedded UI is missing.
+- 2026-12-20: Metadata providers crate (Open Library, Google Books, Hardcover, Audnexus; scoring)
+  ahead of phase 3. Google Books and Hardcover not verified live (no key/token).
+- 2026-12-20: Phase 1 complete: scan worker (startup scan, MOREADER_RESCAN_MINUTES, daily purge
+  of items missing > 30 days, scan status endpoint), end-to-end test, web pages (setup, login,
+  library grid, work page with audio, settings, admin). CI green.
+
 
 ## Next
-- In progress (agents): 1b-core scanner crate; 1d library API (libraries, works, covers, file
-  streaming with Range); web review fixes (security headers/CSP, ADR 0009); metadata providers
-  crate (phase 3 early); Opus review of 1c.
-- Then: wire scanner into db + ScanTrigger, web library pages + login, phase 1 deploy test.
-- Arthur: set the real dataset paths in `compose.yaml`. The GHCR package is private, so TrueNAS
-  needs a registry login for ghcr.io (token with `read:packages`) to pull it.
+- In progress (agents, migrations reserved): phase 2 web reader + audio player + progress (0003);
+  phase 3 metadata matching + inbox + editing (0004); phase 4 ratings/reviews/reads/stats (0005);
+  phase 5 OPDS + KOReader sync with app passwords (0006); phase 1 polish (file-serving TOCTOU,
+  canonical roots, thumbnail race, library filter, Playwright browser smoke test).
+- After merging: link phase 4 stats to listening_sessions (phase 2), merge endpoint must move
+  reviews/reads (phase 3 + 4), link KOReader progress to web progress (phase 2 + 5).
+- Then: Android app (phases 6-7; needs JDK + Android SDK in the dev container, ask Arthur).
+- Deploy test on TrueNAS deferred to the end (Arthur's choice): needs real dataset paths in
+  `compose.yaml` and ghcr.io access (registry login or public package).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
