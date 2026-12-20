@@ -20,6 +20,25 @@ Run them from this folder, or use the `just` recipes from the repository root.
 | `npm test`              | `vitest run`                                                                      |
 | `npm run gen:api`       | Regenerate the API types (below)                                                  |
 | `npm run gen:api:check` | Fail if the generated API types are stale (part of `just lint`)                   |
+| `npx playwright test`   | Browser smoke test; run it with `just web-e2e`                                    |
+
+## Browser smoke test (`just web-e2e`)
+
+Playwright drives Chromium against the real server binary with the embedded web client
+(`e2e/smoke.spec.ts`): log in, 5 covers in the grid, search, the library filter, an audiobook with a
+`Range` request (206), settings, admin, log out. It fails on any console error, which includes
+Content-Security-Policy violations. It is **not** part of `just test`; CI runs it as the separate
+`e2e` job after the `server` job.
+
+- Once: `just fixtures` (the public domain books) and `just web-e2e-install` (downloads Chromium
+  into `~/.cache/ms-playwright`, or into `$PLAYWRIGHT_BROWSERS_PATH`; on a fresh Linux machine use
+  `npx playwright install --with-deps chromium` in this folder, which needs root for the system
+  libraries).
+- `e2e/global-setup.ts` starts the server on a free port with a temp config folder, an admin from
+  the environment and a temp copy of `fixtures/library` (timestamps kept: the scanner skips files
+  younger than a few seconds), and waits for the startup scan through the scan-status API.
+  `E2E_KEEP_TMP=1` keeps the temp folder (with `server.log`) after the run.
+- `@playwright/test` is pinned exactly: a Playwright update changes the Chromium it downloads.
 
 ## Structure
 
@@ -27,7 +46,7 @@ Run them from this folder, or use the `just` recipes from the repository root.
 - `src/lib/api/`: the API layer. `client.ts` builds the one typed client (openapi-fetch with the
   generated schema): it always sends the session cookie and `X-Requested-With: moreader`, turns
   errors into `ApiError` (`status`, `code`, `message`, `retryAfter`) and calls the unauthorized
-  handler on a 401. The other files are small typed wrappers (`auth`, `works`, `admin`, `info`).
+  handler on a 401. The other files are small typed wrappers (`auth`, `works`, `libraries`, `admin`, `info`).
 - `src/lib/session.svelte.ts`: who is signed in (`/info` + `/auth/me`). The root layout reads it and
   redirects (`guardRedirect` in `src/lib/url.ts`): no users -> `/setup`, not signed in -> `/login`
   (with `?next=`), `/admin` only for admins. A 401 anywhere clears the user, so the layout sends

@@ -14,6 +14,8 @@ export type ContributorInfo = components['schemas']['ContributorInfo'];
 export interface WorkQuery {
 	q?: string;
 	kind?: ItemKind;
+	/** Only works that have an item in this library. */
+	libraryId?: number;
 	limit?: number;
 	offset?: number;
 }
@@ -23,7 +25,8 @@ export function listWorks(query: WorkQuery = {}, client: Api = api): Promise<Wor
 		limit: query.limit,
 		offset: query.offset,
 		q: query.q || undefined,
-		kind: query.kind
+		kind: query.kind,
+		library_id: query.libraryId
 	};
 	return call(client.GET('/api/v1/works', { params: { query: params } }));
 }

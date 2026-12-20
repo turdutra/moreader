@@ -1,5 +1,5 @@
 // Admin: users and libraries, and the scan status of a library.
-import { api, call, getJson, ApiError, type Api } from './client';
+import { api, call, type Api } from './client';
 import type { components } from './schema';
 
 export type UserDetail = components['schemas']['UserDetail'];
@@ -42,33 +42,10 @@ export const scanLibrary = async (id: number, client: Api = api): Promise<void> 
 	await call(client.POST('/api/v1/libraries/{id}/scan', { params: { path: { id } } }));
 };
 
-export type ScanState = 'idle' | 'queued' | 'running';
+export type ScanStatus = components['schemas']['ScanStatus'];
+export type ScanState = components['schemas']['ScanState'];
+export type ScanCounts = components['schemas']['ScanCounts'];
 
-/** What the scan-status endpoint answers (agreed shape; the server side is built in parallel). */
-export interface ScanStatus {
-	state: ScanState;
-	/** Unix seconds (or an ISO string), null before the first scan. */
-	last_started: number | string | null;
-	last_finished: number | string | null;
-	/** Counts of the last scan, e.g. `{added: 3, updated: 0, missing: 1}`, or a text. */
-	last_summary: Record<string, unknown> | string | null;
-	last_error: string | null;
-}
-
-/**
- * GET /api/v1/libraries/{id}/scan.
- * TODO: this endpoint is not in openapi.json yet. When it is, switch to the generated client
- * (`client.GET('/api/v1/libraries/{id}/scan')`) and delete `ScanStatus` above.
- * Returns `null` when the server does not have the endpoint (404/405), so the UI degrades.
- */
-export async function getScanStatus(
-	id: number,
-	options: { fetch?: typeof fetch } = {}
-): Promise<ScanStatus | null> {
-	try {
-		return await getJson<ScanStatus>(`/api/v1/libraries/${id}/scan`, options);
-	} catch (e) {
-		if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return null;
-		throw e;
-	}
-}
+/** Where the scan of a library stands (kept in memory by the server: empty after a restart). */
+export const getScanStatus = (id: number, client: Api = api): Promise<ScanStatus> =>
+	call(client.GET('/api/v1/libraries/{id}/scan', { params: { path: { id } } }));

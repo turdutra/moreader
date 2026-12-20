@@ -2,9 +2,9 @@
 //! `GET /api/v1/files/{id}/content` (streamed from the library folder, with `Range` support, so
 //! audio can seek and downloads can resume).
 //!
-//! The database stores each file's path relative to its library root. Before a file is opened the
-//! path is resolved with [`resolve_in_root`]: `..`, absolute paths and symlinks that leave the
-//! library folder are refused.
+//! The database stores each file's path relative to its library root. The file is opened with
+//! [`open_in_root`]: `..`, absolute paths and symlinks that leave the library folder are refused,
+//! and the opened file is checked again, so a symlink swapped in meanwhile does not work either.
 
 use std::path::Path;
 
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
-use crate::serve::{ServeOptions, content_disposition, resolve_in_root, serve_file};
+use crate::serve::{ResolveError, ServeOptions, content_disposition, open_in_root, serve_file};
 use crate::session::AuthUser;
 use crate::state::AppState;
 
@@ -149,14 +149,12 @@ pub(crate) async fn content(
     let library = libraries::get(&state.db, file.library_id)
         .await?
         .ok_or_else(|| ApiError::internal("a file belongs to a library that does not exist"))?;
-    let path = resolve_in_root(Path::new(&library.root), &file.path).await?;
-    let opened = tokio::fs::File::open(&path).await.map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            missing()
-        } else {
-            ApiError::internal(e)
-        }
-    })?;
+    let opened = open_in_root(Path::new(&library.root), &file.path)
+        .await
+        .map_err(|e| match e {
+            ResolveError::Missing => missing(),
+            other => other.into(),
+        })?;
 
     let content_type = content_type_for(&file.path);
     let download = matches!(query.download.as_deref(), Some("1" | "true"));

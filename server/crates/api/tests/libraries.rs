@@ -413,3 +413,179 @@ async fn the_scan_status_follows_the_scan_from_queued_to_idle() {
         (StatusCode::NOT_FOUND, "not_found")
     );
 }
+
+#[tokio::test]
+async fn a_symlink_to_a_library_folder_is_the_same_library_root() {
+    let app = App::new().await;
+    let admin = app.setup_admin().await;
+    let (books, other, links) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let sub = books.path().join("sci-fi");
+    std::fs::create_dir(&sub).unwrap();
+    let books2 = links.path().join("books2");
+    let sci = links.path().join("sci");
+    let to_other = links.path().join("elsewhere");
+    std::os::unix::fs::symlink(books.path(), &books2).unwrap();
+    std::os::unix::fs::symlink(&sub, &sci).unwrap();
+    std::os::unix::fs::symlink(other.path(), &to_other).unwrap();
+    let create = |root: &std::path::Path| {
+        app.send(
+            Req::post("/api/v1/libraries")
+                .bearer(&admin)
+                .json(json!({"name": "L", "root": root.to_str().unwrap()})),
+        )
+    };
+
+    let first = create(&books2).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json);
+    assert_eq!(
+        first.json["root"],
+        std::fs::canonicalize(books.path())
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "stored as the real folder, not the link"
+    );
+    let same = create(books.path()).await;
+    assert_eq!(
+        (same.status, same.error_code()),
+        (StatusCode::CONFLICT, "root_in_use"),
+        "the real folder is the library behind the link"
+    );
+    let inside = create(&sci).await;
+    assert_eq!(
+        (inside.status, inside.error_code()),
+        (StatusCode::CONFLICT, "root_overlaps"),
+        "a link into a subfolder nests"
+    );
+    let fine = create(&to_other).await;
+    assert_eq!(fine.status, StatusCode::CREATED);
+    let id = fine.json["id"].as_i64().unwrap();
+
+    // Moving a library onto a link to another one's folder is refused as well.
+    let r = app
+        .send(
+            Req::new(
+                axum::http::Method::PATCH,
+                &format!("/api/v1/libraries/{id}"),
+            )
+            .bearer(&admin)
+            .json(json!({"root": books2.to_str().unwrap()})),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::CONFLICT, "root_in_use")
+    );
+}
+
+#[tokio::test]
+async fn the_config_folder_cannot_be_a_library() {
+    let app = App::new().await;
+    let admin = app.setup_admin().await;
+    let covers = app.config.path().join("covers");
+    std::fs::create_dir_all(&covers).unwrap();
+    let link = tempfile::tempdir().unwrap();
+    let link = link.path().join("cfg");
+    std::os::unix::fs::symlink(app.config.path(), &link).unwrap();
+    let parent = app.config.path().parent().unwrap().to_owned();
+
+    for root in [app.config.path(), covers.as_path(), link.as_path(), &parent] {
+        let r = app
+            .send(
+                Req::post("/api/v1/libraries")
+                    .bearer(&admin)
+                    .json(json!({"name": "L", "root": root.to_str().unwrap()})),
+            )
+            .await;
+        assert_eq!(
+            (r.status, r.error_code()),
+            (StatusCode::BAD_REQUEST, "invalid_root"),
+            "{}",
+            root.display()
+        );
+    }
+    assert!(db::libraries::list(app.db()).await.unwrap().is_empty());
+
+    // An existing library cannot be moved there either.
+    let ok = tempfile::tempdir().unwrap();
+    let created = app
+        .send(
+            Req::post("/api/v1/libraries")
+                .bearer(&admin)
+                .json(json!({"name": "L", "root": dir_str(&ok)})),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let id = created.json["id"].as_i64().unwrap();
+    let r = app
+        .send(
+            Req::new(
+                axum::http::Method::PATCH,
+                &format!("/api/v1/libraries/{id}"),
+            )
+            .bearer(&admin)
+            .json(json!({"root": covers.to_str().unwrap()})),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::BAD_REQUEST, "invalid_root")
+    );
+}
+
+#[tokio::test]
+async fn any_user_can_list_the_library_summaries_but_never_sees_the_folders() {
+    let lib = Library::new().await;
+    // A second, empty library with a hint.
+    let other = tempfile::tempdir().unwrap();
+    db::libraries::create(
+        lib.app.db(),
+        "Audio",
+        other.path().to_str().unwrap(),
+        Some(db::LibraryKind::Audiobooks),
+    )
+    .await
+    .unwrap();
+    // Two works in the first library (one of them with two formats), none in the second.
+    let (a, b) = (lib.work("A", "X").await, lib.work("B", "Y").await);
+    lib.item(a, db::ItemKind::Epub, "A", &[("A/a.epub", 1)])
+        .await;
+    lib.item(a, db::ItemKind::Pdf, "A.pdf", &[("A/a.pdf", 1)])
+        .await;
+    lib.item(b, db::ItemKind::Epub, "B", &[("B/b.epub", 1)])
+        .await;
+
+    let anonymous = lib.app.send(Req::get("/api/v1/libraries/summary")).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+    let r = lib.get("/api/v1/libraries/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let list = r.json.as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["id"], lib.library_id);
+    assert_eq!(list[0]["name"], "Books");
+    assert_eq!(list[0]["kind_hint"], serde_json::Value::Null);
+    assert_eq!(list[0]["work_count"], 2, "works, not items");
+    assert_eq!(list[1]["name"], "Audio");
+    assert_eq!(list[1]["kind_hint"], "audiobooks");
+    assert_eq!(list[1]["work_count"], 0);
+    let text = String::from_utf8_lossy(&r.body);
+    assert!(
+        !text.contains("root") && !text.contains(other.path().to_str().unwrap()),
+        "no folders in {text}"
+    );
+
+    // The same number the works list gives for that library.
+    let works = lib
+        .get(&format!("/api/v1/works?library_id={}", lib.library_id))
+        .await;
+    assert_eq!(works.json["total"], 2);
+
+    // The admin-only list is still admin-only.
+    let admin_only = lib.get("/api/v1/libraries").await;
+    assert_eq!(admin_only.status, StatusCode::FORBIDDEN);
+}

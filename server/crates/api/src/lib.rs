@@ -37,7 +37,7 @@ pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
 pub use libraries::{
-    CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, ScanAccepted,
+    CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, LibrarySummary, ScanAccepted,
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
 };
 pub use limiter::LimiterConfig;
@@ -129,6 +129,7 @@ impl Modify for SecurityAddon {
         users::create,
         users::delete,
         libraries::list,
+        libraries::summary,
         libraries::create,
         libraries::update,
         libraries::delete,
@@ -143,7 +144,7 @@ impl Modify for SecurityAddon {
     components(schemas(
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
         SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest, LibraryKind,
-        LibraryInfo, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
+        LibraryInfo, LibrarySummary, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
         ScanCounts, ContributorRole,
         ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
         FileInfo, covers::CoverSize
@@ -152,7 +153,7 @@ impl Modify for SecurityAddon {
     tags(
         (name = "auth", description = "First-run setup, sign-in and sessions"),
         (name = "users", description = "User management (admin only)"),
-        (name = "libraries", description = "Library folders and scan requests (admin only)"),
+        (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content")
     )
@@ -178,6 +179,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/libraries",
             get(libraries::list).post(libraries::create),
         )
+        .route("/api/v1/libraries/summary", get(libraries::summary))
         .route(
             "/api/v1/libraries/{id}",
             patch(libraries::update).delete(libraries::delete),

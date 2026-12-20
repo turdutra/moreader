@@ -176,6 +176,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/libraries/summary': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The libraries without their folders, for any signed-in user (a library filter in the clients). */
+		get: operations['list_library_summaries'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/libraries/{id}': {
 		parameters: {
 			query?: never;
@@ -507,6 +524,18 @@ export interface components {
 		 * @enum {string}
 		 */
 		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed';
+		/** @description A library as any signed-in user may see it: no folder path (that is the admin's business). */
+		LibrarySummary: {
+			/** Format: int64 */
+			id: number;
+			kind_hint?: components['schemas']['LibraryKind'] | null;
+			name: string;
+			/**
+			 * Format: int64
+			 * @description Works that have an item in this library: the `total` of `GET /api/v1/works?library_id=...`.
+			 */
+			work_count: number;
+		};
 		LoginRequest: {
 			/**
 			 * @description Shown in the list of sessions, e.g. "Pixel 8". Web clients may leave it out: the name is
@@ -1255,6 +1284,34 @@ export interface operations {
 			};
 			/** @description The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_library_summaries: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LibrarySummary'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};

@@ -57,6 +57,23 @@ web-dev: _web-deps
 web-check: _web-deps
     cd {{web}} && npm run check
 
+# Chromium for web-e2e: `--with-deps` on a fresh Linux box; PLAYWRIGHT_BROWSERS_PATH moves the download
+# Download Chromium for the browser smoke test (once)
+web-e2e-install: _web-deps
+    cd {{web}} && npx playwright install chromium
+
+# Starts the server on a free port with a temp config and a temp copy of fixtures/library (`just fixtures` first),
+# waits for the startup scan, then drives Chromium: log in, library, search, audiobook, settings, admin, log out.
+# Browser smoke test (not part of `just test`; needs `just web-e2e-install` once)
+web-e2e: web-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd {{server}} && cargo build -p moreader --locked)
+    target=$(cd {{server}} && cargo metadata --no-deps --format-version 1 \
+        | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).target_directory")
+    cd {{web}}
+    MOREADER_BIN="$target/debug/moreader" npx playwright test
+
 # npm ci, but only when node_modules is missing or older than package-lock.json
 [private]
 _web-deps:

@@ -17,22 +17,26 @@ export function buildQuery(params: Record<string, QueryValue>): string {
 export interface LibraryFilter {
 	q: string;
 	kind: ItemKind | null;
+	/** Id of one library (`?library=3`), or null for all of them. */
+	library: number | null;
 }
 
 const KINDS: readonly string[] = ['epub', 'pdf', 'audio'];
 
-/** Read the search text and the kind filter from the library page URL. */
+/** Read the search text, the kind and the library filter from the library page URL. */
 export function parseLibraryFilter(search: { get(name: string): string | null }): LibraryFilter {
 	const kind = search.get('kind');
+	const library = search.get('library');
 	return {
 		q: (search.get('q') ?? '').trim(),
-		kind: kind !== null && KINDS.includes(kind) ? (kind as ItemKind) : null
+		kind: kind !== null && KINDS.includes(kind) ? (kind as ItemKind) : null,
+		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null
 	};
 }
 
 /** The library page URL for a filter (no `?` when the filter is empty). */
 export function libraryHref(filter: LibraryFilter): string {
-	return `/${buildQuery({ q: filter.q.trim(), kind: filter.kind })}`;
+	return `/${buildQuery({ q: filter.q.trim(), kind: filter.kind, library: filter.library })}`;
 }
 
 /**

@@ -289,3 +289,64 @@ async fn covers_work_as_image_sources_with_the_session_cookie() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.header("content-type"), "image/png");
 }
+
+#[tokio::test]
+async fn a_cover_that_is_a_symlink_out_of_the_config_folder_is_refused() {
+    let lib = Library::new().await;
+    let work = lib.work("W", "A").await;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("secret.png"),
+        png(10, 10, [1, 2, 3, 255]),
+    )
+    .unwrap();
+    std::fs::create_dir_all(lib.app.config.path().join("covers")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.png"),
+        lib.app.config.path().join(format!("covers/{work}.png")),
+    )
+    .unwrap();
+    let row = db::covers::Cover {
+        work_id: work,
+        path: format!("covers/{work}.png"),
+        source: "test".into(),
+        width: None,
+        height: None,
+    };
+    db::covers::set(lib.app.db(), &row).await.unwrap();
+    for size in ["full", "thumb"] {
+        let r = lib
+            .get(&format!("/api/v1/works/{work}/cover?size={size}"))
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{size}");
+        assert_eq!(r.error_code(), "path_outside_library", "{size}");
+    }
+    // A normal cover in the same folder is fine.
+    store(&lib, work, &png(10, 10, [1, 2, 3, 255]), "image/png").await;
+    let r = lib.get(&format!("/api/v1/works/{work}/cover")).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_broken_cover_leaves_a_marker_and_is_served_as_is() {
+    let lib = Library::new().await;
+    let work = lib.work("W", "A").await;
+    store(&lib, work, &[b'x'; 500], "image/jpeg").await;
+    let uri = format!("/api/v1/works/{work}/cover?size=thumb");
+    let marker = db::covers::thumbnail_failed_path(lib.app.config.path(), work);
+    assert!(!marker.exists());
+    for _ in 0..2 {
+        let r = lib.get(&uri).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(r.body, [b'x'; 500]);
+    }
+    assert!(marker.exists(), "the failure is remembered on disk");
+    assert!(!db::covers::thumbnail_path(lib.app.config.path(), work).exists());
+
+    // A new cover clears the marker and gets its thumbnail.
+    store(&lib, work, &png(600, 600, [5, 5, 5, 255]), "image/png").await;
+    assert!(!marker.exists());
+    let r = lib.get(&uri).await;
+    assert_eq!(r.header("content-type"), "image/jpeg");
+    assert_eq!(image::load_from_memory(&r.body).unwrap().width(), 300);
+}

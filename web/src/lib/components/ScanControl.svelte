@@ -16,17 +16,12 @@
 	const POLL_MS = 2000;
 
 	let status = $state<ScanStatus | null>(null);
-	let supported = $state(true); // false: the server has no scan-status endpoint (yet)
-	let requested = $state(false); // a scan was requested and the status endpoint is missing
 	let error = $state<string | null>(null);
 	let starting = $state(false);
 	let inflight = false;
 
 	const active = $derived(status?.state === 'queued' || status?.state === 'running');
-	const counts = $derived(status ? summaryCounts(status.last_summary) : []);
-	const summaryText = $derived(
-		status && typeof status.last_summary === 'string' ? status.last_summary : null
-	);
+	const counts = $derived(status ? summaryCounts(status.last_summary ?? null) : []);
 
 	async function refresh() {
 		if (inflight) return;
@@ -34,14 +29,8 @@
 		try {
 			const wasActive = active;
 			const next = await getScanStatus(libraryId);
-			if (next === null) {
-				supported = false;
-				status = null;
-			} else {
-				supported = true;
-				status = next;
-				if (wasActive && next.state === 'idle') onfinished?.();
-			}
+			status = next;
+			if (wasActive && next.state === 'idle') onfinished?.();
 			error = null;
 		} catch (e) {
 			error = errorMessage(e);
@@ -63,18 +52,8 @@
 		error = null;
 		try {
 			await scanLibrary(libraryId);
-			requested = true;
-			if (supported) {
-				// Show "queued" at once; the next poll has the real state.
-				status = {
-					last_started: null,
-					last_finished: null,
-					last_summary: null,
-					last_error: null,
-					...status,
-					state: 'queued'
-				};
-			}
+			// Show "queued" at once; the next poll has the real state.
+			status = { ...status, state: 'queued' };
 		} catch (e) {
 			error = errorMessage(e);
 		} finally {
@@ -92,12 +71,10 @@
 			<span class="state {status.state}" role="status" data-testid="scan-state">
 				{status.state}
 			</span>
-		{:else if requested && !supported}
-			<span class="muted" role="status">Scan requested. This server does not report progress.</span>
 		{/if}
 	</div>
 
-	{#if status && !active && status.last_finished !== null}
+	{#if status && !active && typeof status.last_finished === 'number'}
 		<p class="muted detail">
 			Last scan finished {formatTimestamp(status.last_finished)}
 			{#if counts.length > 0}
@@ -105,11 +82,9 @@
 				{#each counts as [label, value], i (label)}
 					{i > 0 ? ', ' : ''}{value} {label}
 				{/each}
-			{:else if summaryText}
-				· {summaryText}
 			{/if}
 		</p>
-	{:else if status && !active && supported}
+	{:else if status && !active}
 		<p class="muted detail">Not scanned yet.</p>
 	{/if}
 	{#if status?.last_error}
