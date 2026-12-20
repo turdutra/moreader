@@ -96,10 +96,13 @@ export interface ThemeColors {
 	scheme: 'light' | 'dark';
 }
 
+// The reader themes of the brand (docs/brand/BRAND.md, tokens in docs/brand/tokens.json):
+// `light` is "paper", `dark` is "night". The stored names are older than the brand names and stay,
+// so saved preferences keep working. Text/background contrast is at least 7:1 (AAA).
 const THEMES: Record<Exclude<Theme, 'auto'>, ThemeColors> = {
-	light: { background: '#ffffff', text: '#1c1e24', link: '#2f4bb5', scheme: 'light' },
-	dark: { background: '#16171b', text: '#d6d8de', link: '#8fa5ff', scheme: 'dark' },
-	sepia: { background: '#f4ecd8', text: '#433422', link: '#7a4a1d', scheme: 'light' }
+	light: { background: '#fdfaf4', text: '#2a1f1e', link: '#a80240', scheme: 'light' },
+	dark: { background: '#141011', text: '#ddd3ce', link: '#ff8fb0', scheme: 'dark' },
+	sepia: { background: '#f4ecd8', text: '#433422', link: '#8a1b45', scheme: 'light' }
 };
 
 /** The colours of a theme; `auto` follows the system setting (`systemDark`). */

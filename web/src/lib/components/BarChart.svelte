@@ -204,7 +204,7 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		font-size: 0.8rem;
-		box-shadow: 0 2px 6px rgb(0 0 0 / 0.15);
+		box-shadow: var(--shadow-md);
 		pointer-events: none;
 	}
 

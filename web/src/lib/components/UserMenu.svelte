@@ -106,7 +106,7 @@
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
-		box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+		box-shadow: var(--shadow-lg);
 	}
 
 	li a,

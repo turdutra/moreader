@@ -305,7 +305,7 @@
 		border-radius: 50%;
 		background: var(--ok);
 		color: var(--bg);
-		box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+		box-shadow: var(--shadow-sm);
 	}
 
 	.finished svg {

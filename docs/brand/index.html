@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>moreader brand</title>
+<style>
+@font-face { font-family: 'Young Serif'; font-weight: 400; font-display: swap;
+  src: url('../../web/static/fonts/young-serif-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; font-weight: 400; font-display: swap;
+  src: url('../../web/static/fonts/atkinson-hyperlegible-next-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; font-weight: 700; font-display: swap;
+  src: url('../../web/static/fonts/atkinson-hyperlegible-next-latin-700-normal.woff2') format('woff2'); }
+:root { color-scheme: light dark; --bg:#FEF8EF; --text:#211817;
+  --muted:#6B5A57; --accent:#CF034C; }
+@media (prefers-color-scheme: dark) { :root { --bg:#171112; --text:#F6EDE7;
+  --muted:#B9A9AB; --accent:#FF6A95; } }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.55 'Atkinson Hyperlegible Next', system-ui, sans-serif; }
+main { max-width:60rem; margin:0 auto; padding:2rem 1rem 4rem; }
+h1,h2 { font-family:'Young Serif', Georgia, serif; font-weight:400; line-height:1.2; }
+h1 { font-size:2.25rem; margin:.5rem 0; } h2 { font-size:1.5rem; margin:2.5rem 0 .75rem; } h3 { margin:1.25rem 0 .5rem; }
+header { display:flex; align-items:center; gap:1.25rem; flex-wrap:wrap; }
+header img { height:96px; width:auto; }
+.lead { color:var(--muted); margin:0; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr)); gap:.5rem; }
+.sw { border-radius:12px; padding:.6rem .7rem; min-height:4.2rem; display:grid; align-content:space-between; font-size:.8125rem; border:1px solid rgb(0 0 0 / .12); }
+.sw span { font-family:ui-monospace, monospace; opacity:.9; }
+.reader { border-radius:12px; padding:1rem; flex:1 1 15rem; } .readers { display:flex; gap:.75rem; flex-wrap:wrap; }
+.reader p { font-family:Georgia, serif; font-size:1.05rem; margin:.5rem 0; }
+.logos { display:flex; gap:1rem; flex-wrap:wrap; }
+.logos div { border-radius:12px; padding:1.25rem; display:grid; place-items:center; flex:1 1 12rem; gap:.5rem; font-size:.8125rem; }
+.logos img { height:96px; }
+table { border-collapse:collapse; } td,th { text-align:left; padding:.25rem 1rem .25rem 0; }
+.specimen-serif { font-family:'Young Serif', Georgia, serif; font-size:2.25rem; line-height:1.2; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <img src="logo-transparent.png" alt="moreader logo">
+  <div><h1>moreader</h1><p class="lead">Warm, bookish, friendly. Raspberry cover, ivory pages.</p></div>
+</header>
+
+<h2>Logo</h2>
+<div class="logos">
+  <div style="background:#FEF8EF;color:#211817"><img src="logo-transparent.png" alt=""><span>on ivory</span></div>
+  <div style="background:#FFFDFA;color:#211817"><img src="logo-transparent.png" alt=""><span>on a light surface</span></div>
+  <div style="background:#171112;color:#F6EDE7"><img src="logo-transparent.png" alt=""><span>on dark</span></div>
+  <div style="background:#2C2123;color:#F6EDE7"><img src="logo-square.png" alt="" style="border-radius:22%"><span>raised dark: use the plate</span></div>
+</div>
+<p class="lead">Clear space: a quarter of the logo's height on every side. Smallest size in the interface: 24 px.
+Full rules in <a href="BRAND.md">BRAND.md</a>.</p>
+
+<h2>Palette</h2>
+<div class="grid"><div class="sw" style="background:#5C0121;color:#FFFFFF"><b>raspberry-900</b><span>#5C0121</span></div><div class="sw" style="background:#82022F;color:#FFFFFF"><b>raspberry-800</b><span>#82022F</span></div><div class="sw" style="background:#A80240;color:#FFFFFF"><b>raspberry-700</b><span>#A80240</span></div><div class="sw" style="background:#CF034C;color:#FFFFFF"><b>raspberry-600</b><span>#CF034C</span></div><div class="sw" style="background:#FF6A95;color:#211817"><b>raspberry-400</b><span>#FF6A95</span></div><div class="sw" style="background:#FF8FB0;color:#211817"><b>raspberry-300</b><span>#FF8FB0</span></div><div class="sw" style="background:#FFDCE6;color:#211817"><b>raspberry-100</b><span>#FFDCE6</span></div><div class="sw" style="background:#FFF0F4;color:#211817"><b>raspberry-50</b><span>#FFF0F4</span></div><div class="sw" style="background:#FBA1AA;color:#211817"><b>blush-300</b><span>#FBA1AA</span></div><div class="sw" style="background:#FDDDE0;color:#211817"><b>blush-100</b><span>#FDDDE0</span></div><div class="sw" style="background:#FFFDFA;color:#211817"><b>ivory-50</b><span>#FFFDFA</span></div><div class="sw" style="background:#FEF8EF;color:#211817"><b>ivory-100</b><span>#FEF8EF</span></div><div class="sw" style="background:#F8EEE0;color:#211817"><b>ivory-200</b><span>#F8EEE0</span></div><div class="sw" style="background:#EBDFD2;color:#211817"><b>ivory-300</b><span>#EBDFD2</span></div><div class="sw" style="background:#120D0C;color:#FFFFFF"><b>ink-950</b><span>#120D0C</span></div><div class="sw" style="background:#211817;color:#FFFFFF"><b>ink-900</b><span>#211817</span></div><div class="sw" style="background:#2C2220;color:#FFFFFF"><b>ink-850</b><span>#2C2220</span></div><div class="sw" style="background:#382B29;color:#FFFFFF"><b>ink-800</b><span>#382B29</span></div><div class="sw" style="background:#50413F;color:#FFFFFF"><b>ink-700</b><span>#50413F</span></div><div class="sw" style="background:#6B5A57;color:#FFFFFF"><b>ink-600</b><span>#6B5A57</span></div><div class="sw" style="background:#877673;color:#FFFFFF"><b>ink-500</b><span>#877673</span></div><div class="sw" style="background:#AB9E9C;color:#211817"><b>ink-400</b><span>#AB9E9C</span></div><div class="sw" style="background:#D1C9C7;color:#211817"><b>ink-300</b><span>#D1C9C7</span></div><div class="sw" style="background:#E8E3E3;color:#211817"><b>ink-200</b><span>#E8E3E3</span></div><div class="sw" style="background:#F3F0EF;color:#211817"><b>ink-100</b><span>#F3F0EF</span></div></div>
+
+<h2>Themes</h2>
+<section class="theme" data-theme-demo="light"><h3>light</h3><div class="grid"><div class="sw" style="background:#FEF8EF;color:#211817"><b>bg</b><span>#FEF8EF</span></div><div class="sw" style="background:#FFFDFA;color:#211817"><b>surface</b><span>#FFFDFA</span></div><div class="sw" style="background:#FFFFFF;color:#211817"><b>surface-raised</b><span>#FFFFFF</span></div><div class="sw" style="background:#211817;color:#FFFFFF"><b>text</b><span>#211817</span></div><div class="sw" style="background:#6B5A57;color:#FFFFFF"><b>muted</b><span>#6B5A57</span></div><div class="sw" style="background:#EBDFD2;color:#211817"><b>border</b><span>#EBDFD2</span></div><div class="sw" style="background:#877673;color:#FFFFFF"><b>border-strong</b><span>#877673</span></div><div class="sw" style="background:#CF034C;color:#FFFFFF"><b>accent</b><span>#CF034C</span></div><div class="sw" style="background:#A80240;color:#FFFFFF"><b>accent-hover</b><span>#A80240</span></div><div class="sw" style="background:#FFFFFF;color:#211817"><b>accent-text</b><span>#FFFFFF</span></div><div class="sw" style="background:#CF034C;color:#FFFFFF"><b>focus</b><span>#CF034C</span></div><div class="sw" style="background:#2B7A4B;color:#FFFFFF"><b>ok</b><span>#2B7A4B</span></div><div class="sw" style="background:#8A5300;color:#FFFFFF"><b>warning</b><span>#8A5300</span></div><div class="sw" style="background:#B42318;color:#FFFFFF"><b>danger</b><span>#B42318</span></div><div class="sw" style="background:#FFFFFF;color:#211817"><b>danger-text</b><span>#FFFFFF</span></div><div class="sw" style="background:#1F6A9E;color:#FFFFFF"><b>info</b><span>#1F6A9E</span></div><div class="sw" style="background:#B87100;color:#211817"><b>star</b><span>#B87100</span></div></div></section>
+<section class="theme" data-theme-demo="dark"><h3>dark</h3><div class="grid"><div class="sw" style="background:#171112;color:#FFFFFF"><b>bg</b><span>#171112</span></div><div class="sw" style="background:#211819;color:#FFFFFF"><b>surface</b><span>#211819</span></div><div class="sw" style="background:#2C2123;color:#FFFFFF"><b>surface-raised</b><span>#2C2123</span></div><div class="sw" style="background:#F6EDE7;color:#211817"><b>text</b><span>#F6EDE7</span></div><div class="sw" style="background:#B9A9AB;color:#211817"><b>muted</b><span>#B9A9AB</span></div><div class="sw" style="background:#3A2E31;color:#FFFFFF"><b>border</b><span>#3A2E31</span></div><div class="sw" style="background:#8A7A7D;color:#211817"><b>border-strong</b><span>#8A7A7D</span></div><div class="sw" style="background:#FF6A95;color:#211817"><b>accent</b><span>#FF6A95</span></div><div class="sw" style="background:#FF8FB0;color:#211817"><b>accent-hover</b><span>#FF8FB0</span></div><div class="sw" style="background:#2B0612;color:#FFFFFF"><b>accent-text</b><span>#2B0612</span></div><div class="sw" style="background:#FF8FB0;color:#211817"><b>focus</b><span>#FF8FB0</span></div><div class="sw" style="background:#6CCB8E;color:#211817"><b>ok</b><span>#6CCB8E</span></div><div class="sw" style="background:#F0B34A;color:#211817"><b>warning</b><span>#F0B34A</span></div><div class="sw" style="background:#FF8A7A;color:#211817"><b>danger</b><span>#FF8A7A</span></div><div class="sw" style="background:#2D0A06;color:#FFFFFF"><b>danger-text</b><span>#2D0A06</span></div><div class="sw" style="background:#7CC0EE;color:#211817"><b>info</b><span>#7CC0EE</span></div><div class="sw" style="background:#F2B01E;color:#211817"><b>star</b><span>#F2B01E</span></div></div></section>
+
+<h2>Reader themes</h2>
+<div class="readers"><div class="reader" style="background:#FDFAF4;color:#2A1F1E"><b>paper</b><p>It was a bright cold day in April, and the clocks were striking thirteen. <a style="color:#A80240" href="#">A link</a>.</p><small>text on background 15.3:1</small></div><div class="reader" style="background:#F4ECD8;color:#433422"><b>sepia</b><p>It was a bright cold day in April, and the clocks were striking thirteen. <a style="color:#8A1B45" href="#">A link</a>.</p><small>text on background 10.2:1</small></div><div class="reader" style="background:#141011;color:#DDD3CE"><b>night</b><p>It was a bright cold day in April, and the clocks were striking thirteen. <a style="color:#FF8FB0" href="#">A link</a>.</p><small>text on background 12.8:1</small></div></div>
+
+<h2>Type</h2>
+<p class="specimen-serif">Young Serif for headings and the wordmark</p>
+<p><b>Atkinson Hyperlegible Next</b> for the interface and body text: Il1 O0 rn m. The quick brown fox jumps over the lazy dog.</p>
+<p class="lead">Both SIL Open Font License 1.1, self-hosted from web/static/fonts.</p>
+</main>
+</body>
+</html>

@@ -58,16 +58,10 @@
 		width: 100%;
 		border-radius: 6px;
 		overflow: hidden;
-		background: hsl(var(--hue) 35% 88%);
-		color: hsl(var(--hue) 40% 22%);
-		box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
-	}
-
-	@media (prefers-color-scheme: dark) {
-		.cover {
-			background: hsl(var(--hue) 25% 22%);
-			color: hsl(var(--hue) 40% 88%);
-		}
+		/* The lightness and saturation come from the theme tokens (styles/tokens.css). */
+		background: hsl(var(--hue) var(--cover-bg-s) var(--cover-bg-l));
+		color: hsl(var(--hue) var(--cover-fg-s) var(--cover-fg-l));
+		box-shadow: var(--shadow-sm);
 	}
 
 	img {
@@ -91,8 +85,8 @@
 	}
 
 	.t {
-		font-family: Georgia, 'Times New Roman', serif;
-		font-weight: 700;
+		font-family: var(--font-heading);
+		font-weight: 400;
 		line-height: 1.2;
 		font-size: clamp(0.8rem, 1.1vw + 0.5rem, 1.15rem);
 		display: -webkit-box;

@@ -52,6 +52,12 @@ Content-Security-Policy violations. It is **not** part of `just test`; CI runs i
   redirects (`guardRedirect` in `src/lib/url.ts`): no users -> `/setup`, not signed in -> `/login`
   (with `?next=`), `/admin` only for admins. A 401 anywhere clears the user, so the layout sends
   the visitor to `/login`.
+- `src/styles/`: the design tokens (`tokens.css`: colours for light and dark, type, radii, spacing,
+  shadows, motion) and `fonts.css` (self-hosted fonts in `static/fonts`). `src/app.css` has the base
+  styles. Components use the tokens, never raw colours (a test enforces it). The identity, the
+  contrast checks and how to change a colour are in `../docs/brand/BRAND.md`.
+- `src/lib/theme.ts` and `theme.svelte.ts`: the light/dark/system choice (localStorage, `data-theme`
+  on `<html>`, no inline script); the picker is in Settings.
 - `src/lib/components/`: small shared components. `src/lib/format.ts`, `src/lib/url.ts`: pure helpers.
   `MiniPlayer.svelte` is mounted once in the root layout (see below); `EpubReader.svelte` and
   `PdfReader.svelte` fill the screen on `/read/[itemId]`.

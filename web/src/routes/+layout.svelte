@@ -10,8 +10,12 @@
 	import { guardRedirect } from '../lib/url';
 	import { inbox, refreshInboxCount } from '../lib/inbox.svelte';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
+	import { initTheme } from '../lib/theme.svelte';
 
 	let { children } = $props();
+
+	// Apply the saved light/dark choice before anything is drawn (no inline script: ADR 0009).
+	initTheme();
 
 	onMount(startSession);
 
@@ -71,7 +75,10 @@
 	<p class="status" role="status">Redirecting…</p>
 {:else}
 	<header>
-		<a class="brand" href={resolve('/')}>moreader</a>
+		<a class="brand" href={resolve('/')}>
+			<img src="/logo.png" alt="" width="30" height="30" />
+			<span class="wordmark">moreader</span>
+		</a>
 		{#if !bare && session.user}
 			<nav aria-label="Main">
 				<a href={resolve('/')} aria-current={page.url.pathname === '/' ? 'page' : undefined}>
@@ -134,11 +141,23 @@
 	}
 
 	.brand {
-		font-size: 1.25rem;
-		font-weight: 700;
-		letter-spacing: -0.01em;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
 		color: var(--text);
 		text-decoration: none;
+	}
+
+	.brand img {
+		display: block;
+		height: 30px;
+		width: auto;
+	}
+
+	.wordmark {
+		font-family: var(--font-heading);
+		font-size: 1.375rem;
+		line-height: 1;
 	}
 
 	nav {
@@ -149,7 +168,6 @@
 
 	nav a {
 		text-decoration: none;
-		font-weight: 500;
 		color: var(--muted);
 		padding: 0.25rem 0;
 		border-bottom: 2px solid transparent;
