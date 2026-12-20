@@ -17,6 +17,11 @@
 //! - `MOREADER_TRUST_PROXY` (default off): set to `1`/`true` when a reverse proxy (e.g.
 //!   `tailscale serve`) is in front, so `X-Forwarded-For` is used as the client address for the
 //!   login rate limit. Leave it off when clients connect directly.
+//! - `MOREADER_LIBRARIES` (optional): library folders to create at startup, as comma-separated
+//!   `Name=/path` entries, each optionally followed by `|ebooks`, `|audiobooks` or `|mixed`, e.g.
+//!   `Books=/books,Audiobooks=/audiobooks`. A folder that is already a library is left alone, so
+//!   it is safe to keep set. A folder that does not exist stops the server with a clear error.
+//!   Admins can also manage libraries through `/api/v1/libraries`.
 //! - `RUST_LOG` (default `info`).
 
 use std::path::PathBuf;
@@ -61,13 +66,25 @@ async fn main() -> anyhow::Result<()> {
         ),
         api::Bootstrap::UsersExist | api::Bootstrap::NotConfigured => {}
     }
+    if let Some(text) = non_empty_env("MOREADER_LIBRARIES") {
+        let specs = api::parse_library_specs(&text)
+            .map_err(|e| anyhow::anyhow!("MOREADER_LIBRARIES: {e}"))?;
+        let created = api::ensure_libraries(&db, &specs)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e.message()))?;
+        for library in &created {
+            tracing::info!(name = %library.name, root = %library.root, "created library");
+        }
+    }
+    // The scanner is not connected yet: scan requests are only logged (`api::ScanTrigger`).
     let state = api::AppState::with_config(
         db.clone(),
         api::AuthConfig {
             trust_proxy: env_flag("MOREADER_TRUST_PROXY"),
             ..api::AuthConfig::default()
         },
-    );
+    )
+    .with_config_dir(&config_dir);
 
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)

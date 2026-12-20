@@ -103,6 +103,28 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/files/{id}/content': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The bytes of a file.
+		 * @description Supports `Range` (one range: `206` with `Content-Range`; `416` when it
+		 *     does not fit), `If-Range`, `ETag` / `If-None-Match` and `Last-Modified` /
+		 *     `If-Modified-Since`. Works as `<audio src>` with the session cookie.
+		 */
+		get: operations['get_file_content'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/info': {
 		parameters: {
 			query?: never;
@@ -113,6 +135,85 @@ export interface paths {
 		get: operations['info'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/files': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The files of an item in play order. */
+		get: operations['list_item_files'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/libraries': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** All libraries. */
+		get: operations['list_libraries'];
+		put?: never;
+		/** Add a library folder. The folder must exist and be readable. */
+		post: operations['create_library'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/libraries/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Delete a library that has no items.
+		 * @description A library with books is never deleted (its books, their
+		 *     progress and reviews would go with it): change its folder instead, or remove it from the
+		 *     database by hand.
+		 */
+		delete: operations['delete_library'];
+		options?: never;
+		head?: never;
+		/** Rename a library, change its folder or its kind hint. */
+		patch: operations['update_library'];
+		trace?: never;
+	};
+	'/api/v1/libraries/{id}/scan': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Ask for a scan of the library.
+		 * @description The scan runs in the background; this only records the request
+		 *     (202). While no scanner is connected to the server, the request is only logged.
+		 */
+		post: operations['scan_library'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -171,6 +272,61 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The works, ordered by title. */
+		get: operations['list_works'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One work with its authors and items. */
+		get: operations['get_work'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/cover': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The cover of a work.
+		 * @description Cache validators (`ETag`, `Last-Modified`) are sent, so browsers
+		 *     revalidate with `If-None-Match` and get 304. Works as `<img src>` with the session cookie.
+		 */
+		get: operations['get_cover'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/healthz': {
 		parameters: {
 			query?: never;
@@ -191,10 +347,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/**
+		 * Format: binary
+		 * @description Placeholder schema for responses that are raw bytes.
+		 */
+		Binary: string;
 		ChangePasswordRequest: {
 			current: string;
 			/** @description At least 8 characters. */
 			new: string;
+		};
+		/** @description A person credited on a work. */
+		ContributorInfo: {
+			/** Format: int64 */
+			id: number;
+			name: string;
+			role: components['schemas']['ContributorRole'];
+		};
+		/**
+		 * @description What a person did on a work.
+		 * @enum {string}
+		 */
+		ContributorRole: 'author' | 'narrator' | 'translator';
+		/** @enum {string} */
+		CoverSize: 'thumb' | 'full';
+		CreateLibraryRequest: {
+			kind_hint?: components['schemas']['LibraryKind'] | null;
+			/** @description 1 to 100 characters. */
+			name: string;
+			/** @description Absolute path of an existing directory, as the server sees it. */
+			root: string;
 		};
 		CreateUserRequest: {
 			/** @description At least 8 characters. */
@@ -228,10 +410,98 @@ export interface components {
 			/** @description Human-readable explanation. */
 			message: string;
 		};
+		/** @description One file of an item. */
+		FileInfo: {
+			/** @description The type `content_url` answers with, e.g. `audio/mpeg`. */
+			content_type: string;
+			/** @description `/api/v1/files/{id}/content` */
+			content_url: string;
+			/**
+			 * Format: double
+			 * @description Length in seconds (audio).
+			 */
+			duration_s?: number | null;
+			/** Format: int64 */
+			id: number;
+			/** @description The file is not on disk (moved or deleted); it may come back. */
+			missing: boolean;
+			/** @description Relative to the library folder, e.g. `Dune/01.mp3`. */
+			path: string;
+			/**
+			 * Format: int64
+			 * @description Bytes.
+			 */
+			size: number;
+			/**
+			 * Format: int64
+			 * @description Position of the track in an audiobook that has several files.
+			 */
+			track_no?: number | null;
+		};
 		/** @description Liveness check, used by Docker/TrueNAS. */
 		Health: {
 			status: string;
 		};
+		/** @description One format of a work. */
+		ItemInfo: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			added_at: number;
+			/**
+			 * Format: double
+			 * @description Total length in seconds (audiobooks).
+			 */
+			duration_s?: number | null;
+			/**
+			 * Format: int64
+			 * @description How many files it has (`GET /api/v1/items/{id}/files`).
+			 */
+			files_count: number;
+			/** Format: int64 */
+			id: number;
+			kind: components['schemas']['ItemKind'];
+			/** Format: int64 */
+			library_id: number;
+			/** @description The item's files are gone from the disk (they may come back, or be removed after 30 days). */
+			missing: boolean;
+			/**
+			 * Format: int64
+			 * @description Page count (PDF and EPUB, when known).
+			 */
+			pages?: number | null;
+		};
+		/**
+		 * @description The format of an item.
+		 * @enum {string}
+		 */
+		ItemKind: 'epub' | 'pdf' | 'audio';
+		/** @description A library folder. */
+		LibraryInfo: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** Format: int64 */
+			id: number;
+			/**
+			 * Format: int64
+			 * @description Items (books in one format) found in it, missing ones included. A library can be deleted
+			 *     only when this is 0.
+			 */
+			item_count: number;
+			kind_hint?: components['schemas']['LibraryKind'] | null;
+			name: string;
+			/** @description Absolute path of the folder inside the server's container, e.g. `/books`. */
+			root: string;
+		};
+		/**
+		 * @description What a library folder mostly holds. Only a hint for the scanner (ADR 0004).
+		 * @enum {string}
+		 */
+		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed';
 		LoginRequest: {
 			/**
 			 * @description Shown in the list of sessions, e.g. "Pixel 8". Web clients may leave it out: the name is
@@ -255,6 +525,24 @@ export interface components {
 		 * @enum {string}
 		 */
 		Role: 'admin' | 'user';
+		/** @description The answer to a scan request. */
+		ScanAccepted: {
+			/** Format: int64 */
+			library_id: number;
+			/** @description Always `requested`: the scan runs in the background and this call does not wait for it. */
+			status: string;
+		};
+		/** @description The series a work belongs to. */
+		SeriesRef: {
+			/** Format: int64 */
+			id: number;
+			/**
+			 * Format: double
+			 * @description Position in the series (can be fractional, e.g. 2.5), if known.
+			 */
+			index?: number | null;
+			name: string;
+		};
 		/** @description Basic facts about the running server. */
 		ServerInfo: {
 			name: string;
@@ -271,6 +559,16 @@ export interface components {
 			password: string;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. */
 			username: string;
+		};
+		/** @description Fields that are left out stay as they are. */
+		UpdateLibraryRequest: {
+			kind_hint?: components['schemas']['LibraryKind'] | null;
+			name?: string | null;
+			/**
+			 * @description The mount point moved: the books keep their (relative) paths and are found under the new
+			 *     folder. Same rules as when creating.
+			 */
+			root?: string | null;
 		};
 		/** @description A user as admins see them. */
 		UserDetail: {
@@ -290,6 +588,61 @@ export interface components {
 			id: number;
 			role: components['schemas']['Role'];
 			username: string;
+		};
+		/** @description A work with everything the detail page needs. */
+		WorkDetail: {
+			asin?: string | null;
+			authors: components['schemas']['ContributorInfo'][];
+			cover_url?: string | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			description?: string | null;
+			/** Format: int64 */
+			id: number;
+			isbn?: string | null;
+			items: components['schemas']['ItemInfo'][];
+			/** @description Language code, e.g. `en`. */
+			language?: string | null;
+			series?: components['schemas']['SeriesRef'] | null;
+			subtitle?: string | null;
+			title: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+		};
+		/** @description One page of the list of works. */
+		WorkPage: {
+			items: components['schemas']['WorkSummary'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many works match in all, not only on this page.
+			 */
+			total: number;
+		};
+		/** @description A work as the list shows it. */
+		WorkSummary: {
+			/** @description Everyone credited (authors, narrators, translators), in credit order. */
+			authors: components['schemas']['ContributorInfo'][];
+			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
+			cover_url?: string | null;
+			/** Format: int64 */
+			id: number;
+			/** @description The formats this work is available in, without repeats. */
+			kinds: components['schemas']['ItemKind'][];
+			/** @description True if none of its files is on disk now (they went missing or were never found). */
+			missing: boolean;
+			series?: components['schemas']['SeriesRef'] | null;
+			subtitle?: string | null;
+			title: string;
 		};
 	};
 	responses: never;
@@ -551,6 +904,87 @@ export interface operations {
 			};
 		};
 	};
+	get_file_content: {
+		parameters: {
+			query?: {
+				/**
+				 * @description `1` to ask for a download (`Content-Disposition: attachment`). Without it, audio and PDF
+				 *     are shown inline, and so is EPUB for the web reader.
+				 */
+				download?: string;
+			};
+			header?: never;
+			path: {
+				/** @description File id (from `GET /api/v1/items/{id}/files`) */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The whole file */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/octet-stream': components['schemas']['Binary'];
+				};
+			};
+			/** @description The requested byte range */
+			206: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/octet-stream': components['schemas']['Binary'];
+				};
+			};
+			/** @description Unchanged since `If-None-Match` / `If-Modified-Since` */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The stored path leads outside the library folder (`path_outside_library`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such file, or it is not on disk (`file_missing`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The range does not fit the file (`range_not_satisfiable`); `Content-Range: bytes *\/size` */
+			416: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	info: {
 		parameters: {
 			query?: never;
@@ -569,6 +1003,319 @@ export interface operations {
 				};
 			};
 			500: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_item_files: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id (from `GET /api/v1/works/{id}`) */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FileInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_libraries: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LibraryInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_library: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateLibraryRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LibraryInfo'];
+				};
+			};
+			/** @description Bad name (`invalid_name`) or folder (`invalid_root`, `root_not_found`, `root_not_a_directory`, `root_not_readable`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_library: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Library id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such library */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The library still has items (`library_not_empty`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_library: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Library id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateLibraryRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LibraryInfo'];
+				};
+			};
+			/** @description Bad name or folder (see `POST /api/v1/libraries`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such library */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	scan_library: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Library id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ScanAccepted'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such library */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -766,6 +1513,157 @@ export interface operations {
 			};
 			/** @description It is you (`cannot_delete_self`) or the last admin (`last_admin`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_works: {
+		parameters: {
+			query?: {
+				/** @description Page size, 1 to 200 (default 50; larger values are lowered to 200). */
+				limit?: number;
+				/** @description How many works to skip (default 0). */
+				offset?: number;
+				/**
+				 * @description Search: every word must appear in the title, subtitle or a credited person's name,
+				 *     ignoring case (letters beyond ASCII are case-folded in names only).
+				 */
+				q?: string;
+				/** @description Only works that have an item in this library. */
+				library_id?: number;
+				/** @description Only works that have an item in this format. */
+				kind?: components['schemas']['ItemKind'];
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_work: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkDetail'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_cover: {
+		parameters: {
+			query?: {
+				/** @description `thumb` (about 300 px wide, JPEG) or `full` (default). */
+				size?: components['schemas']['CoverSize'];
+			};
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The image (`image/jpeg`, `image/png`, `image/webp` or `image/gif`) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'image/*': components['schemas']['Binary'];
+				};
+			};
+			/** @description Unchanged since `If-None-Match` / `If-Modified-Since` */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Bad `size` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work, or it has no cover (`no_cover`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

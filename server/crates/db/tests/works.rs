@@ -312,3 +312,246 @@ async fn list_attaches_the_right_credits_to_every_work_of_a_page() {
     }
     assert!(works::list(&db, 0, 0).await.unwrap().is_empty());
 }
+
+mod search {
+    use db::items::{self, NewItem};
+    use db::works::{self, NewContributor, NewWork, WorkFilter};
+    use db::{ContributorRole::*, Db, ItemKind, libraries};
+
+    struct Fixture {
+        db: Db,
+        books: i64,
+        audio: i64,
+    }
+
+    async fn add(f: &Fixture, title: &str, author: &str, items: &[(i64, ItemKind, &str)]) -> i64 {
+        let id = works::insert(
+            &f.db,
+            &NewWork {
+                title: title.into(),
+                authors: vec![NewContributor::new(author, Author)],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        for (library_id, kind, path) in items {
+            items::insert(
+                &f.db,
+                &NewItem {
+                    library_id: *library_id,
+                    work_id: id,
+                    kind: *kind,
+                    root_path: (*path).into(),
+                    duration_s: None,
+                    pages: None,
+                    files: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        }
+        id
+    }
+
+    async fn fixture() -> Fixture {
+        let db = Db::open_in_memory().await.unwrap();
+        let books = libraries::create(&db, "Books", "/books", None)
+            .await
+            .unwrap()
+            .id;
+        let audio = libraries::create(&db, "Audio", "/audio", None)
+            .await
+            .unwrap()
+            .id;
+        Fixture { db, books, audio }
+    }
+
+    fn titles(page: &works::WorkPage) -> Vec<&str> {
+        page.works.iter().map(|w| w.work.title.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn pages_are_ordered_by_title_and_report_the_total() {
+        let f = fixture().await;
+        for t in ["banana", "Cherry", "apple", "Date", "elder"] {
+            add(&f, t, "Someone", &[(f.books, ItemKind::Epub, t)]).await;
+        }
+        let all = works::search(&f.db, &WorkFilter::default(), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(all.total, 5);
+        assert_eq!(titles(&all), ["apple", "banana", "Cherry", "Date", "elder"]);
+        let page = works::search(&f.db, &WorkFilter::default(), 2, 2)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 5, "total counts all matches, not the page");
+        assert_eq!(titles(&page), ["Cherry", "Date"]);
+        let past = works::search(&f.db, &WorkFilter::default(), 2, 10)
+            .await
+            .unwrap();
+        assert_eq!((past.total, past.works.len()), (5, 0));
+    }
+
+    #[tokio::test]
+    async fn q_matches_title_subtitle_and_author_words_in_any_case() {
+        let f = fixture().await;
+        add(&f, "The Hobbit", "J. R. R. Tolkien", &[]).await;
+        add(&f, "Dune", "Frank Herbert", &[]).await;
+        add(&f, "Émile", "Rousseau", &[]).await;
+        add(&f, "Émigré", "Zoé Éluard", &[]).await;
+        let q = |q: &str| WorkFilter {
+            q: Some(q.into()),
+            ..Default::default()
+        };
+        let s = |q_: &str| {
+            let filter = q(q_);
+            let db = f.db.clone();
+            async move { works::search(&db, &filter, 50, 0).await.unwrap() }
+        };
+        assert_eq!(titles(&s("hobb").await), ["The Hobbit"]);
+        assert_eq!(titles(&s("HOBBIT").await), ["The Hobbit"]);
+        assert_eq!(titles(&s("tolkien").await), ["The Hobbit"]);
+        assert_eq!(
+            titles(&s("tolkien hobbit").await),
+            ["The Hobbit"],
+            "every word must match"
+        );
+        assert_eq!(s("tolkien dune").await.total, 0);
+        assert_eq!(s("   ").await.total, 4, "blank q does not filter");
+        assert_eq!(s("%").await.total, 0, "wildcards are literal");
+        assert_eq!(s("_une").await.total, 0);
+        // Author names fold non-ASCII case; titles fold ASCII case only (documented).
+        assert_eq!(titles(&s("éLUARD").await), ["Émigré"]);
+        assert_eq!(s("frank").await.total, 1);
+    }
+
+    #[tokio::test]
+    async fn library_and_kind_filters_use_the_items() {
+        let f = fixture().await;
+        let both = add(
+            &f,
+            "Both",
+            "A",
+            &[
+                (f.books, ItemKind::Epub, "both.epub"),
+                (f.audio, ItemKind::Audio, "both"),
+            ],
+        )
+        .await;
+        let only_epub = add(&f, "OnlyEpub", "A", &[(f.books, ItemKind::Epub, "e.epub")]).await;
+        let only_audio = add(&f, "OnlyAudio", "A", &[(f.audio, ItemKind::Audio, "a")]).await;
+        add(&f, "NoItems", "A", &[]).await;
+        let ids = |p: &works::WorkPage| p.works.iter().map(|w| w.work.id).collect::<Vec<_>>();
+
+        let by_library = WorkFilter {
+            library_id: Some(f.books),
+            ..Default::default()
+        };
+        let p = works::search(&f.db, &by_library, 50, 0).await.unwrap();
+        assert_eq!((p.total, ids(&p)), (2, vec![both, only_epub]));
+
+        let by_kind = WorkFilter {
+            kind: Some(ItemKind::Audio),
+            ..Default::default()
+        };
+        let p = works::search(&f.db, &by_kind, 50, 0).await.unwrap();
+        assert_eq!(ids(&p), vec![both, only_audio]);
+
+        // Same item must match both: Both has an epub in `books` and an audio in `audio`.
+        let mixed = WorkFilter {
+            library_id: Some(f.books),
+            kind: Some(ItemKind::Audio),
+            ..Default::default()
+        };
+        assert_eq!(works::search(&f.db, &mixed, 50, 0).await.unwrap().total, 0);
+    }
+
+    #[tokio::test]
+    async fn summaries_carry_series_credits_formats_cover_and_missing() {
+        let f = fixture().await;
+        let series = works::series_get_or_create(&f.db, "Discworld")
+            .await
+            .unwrap();
+        let id = works::insert(
+            &f.db,
+            &NewWork {
+                title: "Guards".into(),
+                series_id: Some(series),
+                series_index: Some(8.0),
+                authors: vec![
+                    NewContributor::new("Terry Pratchett", Author),
+                    NewContributor::new("Nigel Planer", Narrator),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mk = |kind, path: &str| NewItem {
+            library_id: f.books,
+            work_id: id,
+            kind,
+            root_path: path.into(),
+            duration_s: None,
+            pages: None,
+            files: vec![],
+        };
+        let epub = items::insert(&f.db, &mk(ItemKind::Epub, "g.epub"))
+            .await
+            .unwrap();
+        let audio = items::insert(&f.db, &mk(ItemKind::Audio, "g"))
+            .await
+            .unwrap();
+        items::insert(&f.db, &mk(ItemKind::Epub, "g2.epub"))
+            .await
+            .unwrap();
+
+        let page = works::search(&f.db, &WorkFilter::default(), 10, 0)
+            .await
+            .unwrap();
+        let s = &page.works[0];
+        assert_eq!(s.series_name.as_deref(), Some("Discworld"));
+        assert_eq!(s.work.series_index, Some(8.0));
+        assert_eq!(
+            s.authors
+                .iter()
+                .map(|a| (a.name.as_str(), a.role))
+                .collect::<Vec<_>>(),
+            [("Terry Pratchett", Author), ("Nigel Planer", Narrator)]
+        );
+        assert_eq!(
+            s.kinds,
+            [ItemKind::Audio, ItemKind::Epub],
+            "distinct, sorted"
+        );
+        assert!(!s.has_cover);
+        assert!(!s.missing);
+
+        let dir = tempfile::tempdir().unwrap();
+        db::covers::store_cover(&f.db, dir.path(), id, b"x", "image/png", "t", None)
+            .await
+            .unwrap();
+        // Missing only when every item is missing.
+        items::mark_item_missing(&f.db, epub, 1).await.unwrap();
+        items::mark_item_missing(&f.db, audio, 1).await.unwrap();
+        let s = &works::search(&f.db, &WorkFilter::default(), 10, 0)
+            .await
+            .unwrap()
+            .works[0];
+        assert!(s.has_cover);
+        assert!(!s.missing, "one item is still present");
+        let third = items::for_work(&f.db, id).await.unwrap()[2].id;
+        items::mark_item_missing(&f.db, third, 1).await.unwrap();
+        let s = &works::search(&f.db, &WorkFilter::default(), 10, 0)
+            .await
+            .unwrap()
+            .works[0];
+        assert!(s.missing);
+        assert_eq!(
+            works::series_name(&f.db, series).await.unwrap().as_deref(),
+            Some("Discworld")
+        );
+        assert_eq!(works::series_name(&f.db, 999).await.unwrap(), None);
+    }
+}

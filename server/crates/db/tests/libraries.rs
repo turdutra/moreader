@@ -131,3 +131,120 @@ async fn a_library_with_items_cannot_be_deleted() {
         .unwrap_err();
     assert!(err.to_string().contains("FOREIGN KEY"), "{err}");
 }
+
+#[tokio::test]
+async fn get_by_root_finds_exact_roots_only() {
+    let db = Db::open_in_memory().await.unwrap();
+    let lib = libraries::create(&db, "Books", "/books", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        libraries::get_by_root(&db, "/books").await.unwrap(),
+        Some(lib)
+    );
+    assert_eq!(libraries::get_by_root(&db, "/books/").await.unwrap(), None);
+    assert_eq!(libraries::get_by_root(&db, "/other").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn update_changes_only_the_given_fields() {
+    let db = Db::open_in_memory().await.unwrap();
+    let a = libraries::create(&db, "A", "/a", Some(LibraryKind::Ebooks))
+        .await
+        .unwrap();
+    libraries::create(&db, "B", "/b", None).await.unwrap();
+
+    let renamed = libraries::update(
+        &db,
+        a.id,
+        &libraries::LibraryUpdate {
+            name: Some("Renamed".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(renamed.name, "Renamed");
+    assert_eq!(renamed.root, "/a");
+    assert_eq!(renamed.kind_hint, Some(LibraryKind::Ebooks));
+
+    let moved = libraries::update(
+        &db,
+        a.id,
+        &libraries::LibraryUpdate {
+            root: Some("/a2".into()),
+            kind_hint: Some(LibraryKind::Mixed),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (moved.name.as_str(), moved.root.as_str(), moved.kind_hint),
+        ("Renamed", "/a2", Some(LibraryKind::Mixed))
+    );
+
+    let clash = libraries::update(
+        &db,
+        a.id,
+        &libraries::LibraryUpdate {
+            root: Some("/b".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(clash, Error::Conflict), "{clash:?}");
+
+    let none = libraries::update(&db, 999, &libraries::LibraryUpdate::default())
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+}
+
+#[tokio::test]
+async fn delete_only_removes_empty_libraries() {
+    use db::items::{self, NewItem};
+    use db::works::{self, NewWork};
+
+    let db = Db::open_in_memory().await.unwrap();
+    let empty = libraries::create(&db, "Empty", "/e", None).await.unwrap();
+    let full = libraries::create(&db, "Full", "/f", None).await.unwrap();
+    let work_id = works::insert(
+        &db,
+        &NewWork {
+            title: "W".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let item_id = items::insert(
+        &db,
+        &NewItem {
+            library_id: full.id,
+            work_id,
+            kind: db::ItemKind::Epub,
+            root_path: "w.epub".into(),
+            duration_s: None,
+            pages: None,
+            files: vec![],
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(libraries::item_count(&db, empty.id).await.unwrap(), 0);
+    assert_eq!(libraries::item_count(&db, full.id).await.unwrap(), 1);
+    use libraries::DeleteOutcome::*;
+    assert_eq!(libraries::delete(&db, full.id).await.unwrap(), NotEmpty);
+    assert_eq!(libraries::delete(&db, empty.id).await.unwrap(), Deleted);
+    assert_eq!(libraries::delete(&db, empty.id).await.unwrap(), NotFound);
+    assert!(libraries::get(&db, full.id).await.unwrap().is_some());
+
+    // Missing items still count: the library is kept until they are gone.
+    items::mark_item_missing(&db, item_id, 5).await.unwrap();
+    assert_eq!(libraries::delete(&db, full.id).await.unwrap(), NotEmpty);
+}

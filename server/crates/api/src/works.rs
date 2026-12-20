@@ -1,0 +1,310 @@
+//! Browsing the library: the list of works (paged, searchable) and one work in detail.
+
+use axum::Json;
+use axum::extract::State;
+use db::works::{self, Contributor, WorkFilter};
+use db::{covers, items};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::session::AuthUser;
+use crate::state::AppState;
+
+/// What a person did on a work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContributorRole {
+    Author,
+    Narrator,
+    Translator,
+}
+
+impl From<db::ContributorRole> for ContributorRole {
+    fn from(r: db::ContributorRole) -> Self {
+        match r {
+            db::ContributorRole::Author => Self::Author,
+            db::ContributorRole::Narrator => Self::Narrator,
+            db::ContributorRole::Translator => Self::Translator,
+        }
+    }
+}
+
+/// The format of an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    Epub,
+    Pdf,
+    Audio,
+}
+
+impl From<db::ItemKind> for ItemKind {
+    fn from(k: db::ItemKind) -> Self {
+        match k {
+            db::ItemKind::Epub => Self::Epub,
+            db::ItemKind::Pdf => Self::Pdf,
+            db::ItemKind::Audio => Self::Audio,
+        }
+    }
+}
+
+impl From<ItemKind> for db::ItemKind {
+    fn from(k: ItemKind) -> Self {
+        match k {
+            ItemKind::Epub => Self::Epub,
+            ItemKind::Pdf => Self::Pdf,
+            ItemKind::Audio => Self::Audio,
+        }
+    }
+}
+
+/// A person credited on a work.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ContributorInfo {
+    pub id: i64,
+    pub name: String,
+    pub role: ContributorRole,
+}
+
+impl From<Contributor> for ContributorInfo {
+    fn from(c: Contributor) -> Self {
+        Self {
+            id: c.author_id,
+            name: c.name,
+            role: c.role.into(),
+        }
+    }
+}
+
+/// The series a work belongs to.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeriesRef {
+    pub id: i64,
+    pub name: String,
+    /// Position in the series (can be fractional, e.g. 2.5), if known.
+    pub index: Option<f64>,
+}
+
+/// A work as the list shows it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WorkSummary {
+    pub id: i64,
+    pub title: String,
+    pub subtitle: Option<String>,
+    /// Everyone credited (authors, narrators, translators), in credit order.
+    pub authors: Vec<ContributorInfo>,
+    pub series: Option<SeriesRef>,
+    /// The formats this work is available in, without repeats.
+    pub kinds: Vec<ItemKind>,
+    /// `/api/v1/works/{id}/cover` when the work has a cover, else null.
+    pub cover_url: Option<String>,
+    /// True if none of its files is on disk now (they went missing or were never found).
+    pub missing: bool,
+}
+
+/// One page of the list of works.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WorkPage {
+    /// How many works match in all, not only on this page.
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+    pub items: Vec<WorkSummary>,
+}
+
+/// One format of a work.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ItemInfo {
+    pub id: i64,
+    pub library_id: i64,
+    pub kind: ItemKind,
+    /// Total length in seconds (audiobooks).
+    pub duration_s: Option<f64>,
+    /// Page count (PDF and EPUB, when known).
+    pub pages: Option<i64>,
+    /// How many files it has (`GET /api/v1/items/{id}/files`).
+    pub files_count: i64,
+    /// The item's files are gone from the disk (they may come back, or be removed after 30 days).
+    pub missing: bool,
+    /// Unix seconds.
+    pub added_at: i64,
+}
+
+/// A work with everything the detail page needs.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WorkDetail {
+    pub id: i64,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub description: Option<String>,
+    pub series: Option<SeriesRef>,
+    /// Language code, e.g. `en`.
+    pub language: Option<String>,
+    pub isbn: Option<String>,
+    pub asin: Option<String>,
+    pub authors: Vec<ContributorInfo>,
+    pub items: Vec<ItemInfo>,
+    pub cover_url: Option<String>,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Unix seconds.
+    pub updated_at: i64,
+}
+
+fn cover_url(work_id: i64, has_cover: bool) -> Option<String> {
+    has_cover.then(|| format!("/api/v1/works/{work_id}/cover"))
+}
+
+const DEFAULT_LIMIT: i64 = 50;
+const MAX_LIMIT: i64 = 200;
+const MAX_QUERY_CHARS: usize = 200;
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListWorksQuery {
+    /// Page size, 1 to 200 (default 50; larger values are lowered to 200).
+    limit: Option<i64>,
+    /// How many works to skip (default 0).
+    offset: Option<i64>,
+    /// Search: every word must appear in the title, subtitle or a credited person's name,
+    /// ignoring case (letters beyond ASCII are case-folded in names only).
+    q: Option<String>,
+    /// Only works that have an item in this library.
+    library_id: Option<i64>,
+    /// Only works that have an item in this format.
+    kind: Option<ItemKind>,
+}
+
+/// The works, ordered by title.
+#[utoipa::path(
+    get, path = "/api/v1/works", operation_id = "list_works", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    params(ListWorksQuery),
+    responses(
+        (status = 200, body = WorkPage),
+        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(query): ApiQuery<ListWorksQuery>,
+) -> Result<Json<WorkPage>, ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+    let offset = query.offset.unwrap_or(0);
+    if limit < 1 || offset < 0 {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "limit must be at least 1 and offset at least 0.",
+        ));
+    }
+    if query
+        .q
+        .as_deref()
+        .is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS)
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("q can have at most {MAX_QUERY_CHARS} characters."),
+        ));
+    }
+    let limit = limit.min(MAX_LIMIT);
+    let filter = WorkFilter {
+        q: query.q,
+        library_id: query.library_id,
+        kind: query.kind.map(Into::into),
+    };
+    let page = works::search(&state.db, &filter, limit, offset).await?;
+    let items = page
+        .works
+        .into_iter()
+        .map(|s| WorkSummary {
+            series: s
+                .work
+                .series_id
+                .zip(s.series_name)
+                .map(|(id, name)| SeriesRef {
+                    id,
+                    name,
+                    index: s.work.series_index,
+                }),
+            id: s.work.id,
+            title: s.work.title,
+            subtitle: s.work.subtitle,
+            authors: s.authors.into_iter().map(Into::into).collect(),
+            kinds: s.kinds.into_iter().map(Into::into).collect(),
+            cover_url: cover_url(s.work.id, s.has_cover),
+            missing: s.missing,
+        })
+        .collect();
+    Ok(Json(WorkPage {
+        total: page.total,
+        limit,
+        offset,
+        items,
+    }))
+}
+
+/// One work with its authors and items.
+#[utoipa::path(
+    get, path = "/api/v1/works/{id}", operation_id = "get_work", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Work id")),
+    responses(
+        (status = 200, body = WorkDetail),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such work", body = ErrorBody),
+    )
+)]
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiPath(id): ApiPath<i64>,
+) -> Result<Json<WorkDetail>, ApiError> {
+    let db = &state.db;
+    let found = works::get(db, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such work."))?;
+    let work = found.work;
+    let series = match work.series_id {
+        Some(series_id) => works::series_name(db, series_id)
+            .await?
+            .map(|name| SeriesRef {
+                id: series_id,
+                name,
+                index: work.series_index,
+            }),
+        None => None,
+    };
+    let mut item_infos = Vec::new();
+    for item in items::for_work(db, id).await? {
+        item_infos.push(ItemInfo {
+            files_count: items::file_count(db, item.id).await?,
+            id: item.id,
+            library_id: item.library_id,
+            kind: item.kind.into(),
+            duration_s: item.duration_s,
+            pages: item.pages,
+            missing: item.missing_since.is_some(),
+            added_at: item.added_at,
+        });
+    }
+    let has_cover = covers::get(db, id).await?.is_some();
+    Ok(Json(WorkDetail {
+        id: work.id,
+        title: work.title,
+        subtitle: work.subtitle,
+        description: work.description,
+        series,
+        language: work.language,
+        isbn: work.isbn,
+        asin: work.asin,
+        authors: found.authors.into_iter().map(Into::into).collect(),
+        items: item_infos,
+        cover_url: cover_url(id, has_cover),
+        created_at: work.created_at,
+        updated_at: work.updated_at,
+    }))
+}

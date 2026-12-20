@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use sqlx::FromRow;
 
-use crate::{ContributorRole, Db, Result};
+use crate::{ContributorRole, Db, ItemKind, Result};
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct Work {
@@ -251,4 +251,174 @@ pub async fn series_get_or_create(db: &Db, name: &str) -> Result<i64> {
     };
     tx.commit().await?;
     Ok(id)
+}
+
+/// Which works [`search`] returns. Empty fields do not filter.
+#[derive(Debug, Clone, Default)]
+pub struct WorkFilter {
+    /// Words that must each appear (case-insensitive substring) in the title, the subtitle or the
+    /// name of a credited person. Case is folded for ASCII letters in titles, and for all
+    /// Unicode letters in names ([`domain::normalize_name`]).
+    pub q: Option<String>,
+    /// Only works that have an item in this library.
+    pub library_id: Option<i64>,
+    /// Only works that have an item of this kind. Together with `library_id`, the same item must
+    /// match both.
+    pub kind: Option<ItemKind>,
+}
+
+/// A work as the list shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkSummary {
+    pub work: Work,
+    pub series_name: Option<String>,
+    /// All credits, in credit order.
+    pub authors: Vec<Contributor>,
+    /// The formats the work has, without repeats (`audio`, `epub`, `pdf` order).
+    pub kinds: Vec<ItemKind>,
+    pub has_cover: bool,
+    /// True if no item of the work is present: it has none, or all are missing.
+    pub missing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkPage {
+    /// How many works match the filter in total (not only on this page).
+    pub total: i64,
+    pub works: Vec<WorkSummary>,
+}
+
+#[derive(FromRow)]
+struct SummaryRow {
+    #[sqlx(flatten)]
+    work: Work,
+    series_name: Option<String>,
+    kinds: Option<String>,
+    has_cover: bool,
+    missing: bool,
+}
+
+/// `%text%` for a `LIKE ... ESCAPE '\'`, with the wildcards in `text` made literal.
+fn like_contains(text: &str) -> String {
+    let mut pattern = String::from("%");
+    for c in text.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
+fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, filter: &WorkFilter) {
+    qb.push(" WHERE 1 = 1");
+    if filter.library_id.is_some() || filter.kind.is_some() {
+        qb.push(" AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id");
+        if let Some(library_id) = filter.library_id {
+            qb.push(" AND i.library_id = ").push_bind(library_id);
+        }
+        if let Some(kind) = filter.kind {
+            qb.push(" AND i.kind = ").push_bind(kind.as_str());
+        }
+        qb.push(")");
+    }
+    for term in filter.q.as_deref().unwrap_or("").split_whitespace() {
+        qb.push(" AND (w.title LIKE ")
+            .push_bind(like_contains(term))
+            .push(" ESCAPE '\\' OR w.subtitle LIKE ")
+            .push_bind(like_contains(term))
+            .push(
+                " ESCAPE '\\' OR EXISTS (SELECT 1 FROM work_authors wa \
+                 JOIN authors a ON a.id = wa.author_id \
+                 WHERE wa.work_id = w.id AND a.name_key LIKE ",
+            )
+            .push_bind(like_contains(&domain::normalize_name(term)))
+            .push(" ESCAPE '\\'))");
+    }
+}
+
+/// One page of the works that match `filter`, ordered by title (ignoring ASCII case), then id,
+/// with the total number of matches. The page and the total come from one snapshot.
+pub async fn search(db: &Db, filter: &WorkFilter, limit: i64, offset: i64) -> Result<WorkPage> {
+    let mut tx = db.pool().begin().await?;
+
+    let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM works w");
+    push_filters(&mut count, filter);
+    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
+
+    let mut page = sqlx::QueryBuilder::new(
+        "SELECT w.*, s.name AS series_name,
+                EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
+                NOT EXISTS (SELECT 1 FROM items i
+                            WHERE i.work_id = w.id AND i.missing_since IS NULL) AS missing,
+                (SELECT group_concat(kind) FROM
+                    (SELECT DISTINCT kind FROM items WHERE work_id = w.id ORDER BY kind)) AS kinds
+         FROM works w LEFT JOIN series s ON s.id = w.series_id",
+    );
+    push_filters(&mut page, filter);
+    page.push(" ORDER BY w.title COLLATE NOCASE, w.id LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
+    let rows: Vec<SummaryRow> = page.build_query_as().fetch_all(&mut *tx).await?;
+
+    let ids = format!(
+        "[{}]",
+        rows.iter()
+            .map(|r| r.work.id.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    #[derive(FromRow)]
+    struct Credit {
+        work_id: i64,
+        #[sqlx(flatten)]
+        contributor: Contributor,
+    }
+    let credits = sqlx::query_as::<_, Credit>(
+        "SELECT wa.work_id, a.id AS author_id, a.name, wa.role, wa.position
+         FROM work_authors wa JOIN authors a ON a.id = wa.author_id
+         WHERE wa.work_id IN (SELECT value FROM json_each(?))
+         ORDER BY wa.work_id, wa.position",
+    )
+    .bind(ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut by_work: HashMap<i64, Vec<Contributor>> = HashMap::new();
+    for credit in credits {
+        by_work
+            .entry(credit.work_id)
+            .or_default()
+            .push(credit.contributor);
+    }
+    let works = rows
+        .into_iter()
+        .map(|row| WorkSummary {
+            authors: by_work.remove(&row.work.id).unwrap_or_default(),
+            kinds: row
+                .kinds
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|k| k.parse().ok())
+                .collect(),
+            series_name: row.series_name,
+            has_cover: row.has_cover,
+            missing: row.missing,
+            work: row.work,
+        })
+        .collect();
+    Ok(WorkPage { total, works })
+}
+
+/// The name of a series.
+pub async fn series_name(db: &Db, id: i64) -> Result<Option<String>> {
+    let name = sqlx::query_scalar("SELECT name FROM series WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(name)
 }

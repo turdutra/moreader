@@ -336,6 +336,110 @@
         ]
       }
     },
+    "/api/v1/files/{id}/content": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The bytes of a file.",
+        "description": "Supports `Range` (one range: `206` with `Content-Range`; `416` when it\ndoes not fit), `If-Range`, `ETag` / `If-None-Match` and `Last-Modified` /\n`If-Modified-Since`. Works as `<audio src>` with the session cookie.",
+        "operationId": "get_file_content",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id (from `GET /api/v1/items/{id}/files`)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "`1` to ask for a download (`Content-Disposition: attachment`). Without it, audio and PDF\nare shown inline, and so is EPUB for the web reader.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The whole file",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "The requested byte range",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since `If-None-Match` / `If-Modified-Since`"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The stored path leads outside the library folder (`path_outside_library`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file, or it is not on disk (`file_missing`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range does not fit the file (`range_not_satisfiable`); `Content-Range: bytes */size`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/info": {
       "get": {
         "tags": [],
@@ -360,6 +464,440 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/items/{id}/files": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The files of an item in play order.",
+        "operationId": "list_item_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id (from `GET /api/v1/works/{id}`)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FileInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/libraries": {
+      "get": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "All libraries.",
+        "operationId": "list_libraries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Add a library folder. The folder must exist and be readable.",
+        "operationId": "create_library",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLibraryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name (`invalid_name`) or folder (`invalid_root`, `root_not_found`, `root_not_a_directory`, `root_not_readable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/libraries/{id}": {
+      "delete": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Delete a library that has no items.",
+        "description": "A library with books is never deleted (its books, their\nprogress and reviews would go with it): change its folder instead, or remove it from the\ndatabase by hand.",
+        "operationId": "delete_library",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The library still has items (`library_not_empty`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Rename a library, change its folder or its kind hint.",
+        "operationId": "update_library",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLibraryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name or folder (see `POST /api/v1/libraries`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/libraries/{id}/scan": {
+      "post": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Ask for a scan of the library.",
+        "description": "The scan runs in the background; this only records the request\n(202). While no scanner is connected to the server, the request is only logged.",
+        "operationId": "scan_library",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
       }
     },
     "/api/v1/setup": {
@@ -622,6 +1160,248 @@
         ]
       }
     },
+    "/api/v1/works": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The works, ordered by title.",
+        "operationId": "list_works",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50; larger values are lowered to 200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many works to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search: every word must appear in the title, subtitle or a credited person's name,\nignoring case (letters beyond ASCII are case-folded in names only).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Only works that have an item in this library.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only works that have an item in this format.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "One work with its authors and items.",
+        "operationId": "get_work",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/cover": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The cover of a work.",
+        "description": "Cache validators (`ETag`, `Last-Modified`) are sent, so browsers\nrevalidate with `If-None-Match` and get 304. Works as `<img src>` with the session cookie.",
+        "operationId": "get_cover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "`thumb` (about 300 px wide, JPEG) or `full` (default).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CoverSize"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image (`image/jpeg`, `image/png`, `image/webp` or `image/gif`)",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since `If-None-Match` / `If-Modified-Since`"
+          },
+          "400": {
+            "description": "Bad `size` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work, or it has no cover (`no_cover`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [],
@@ -642,6 +1422,11 @@
   },
   "components": {
     "schemas": {
+      "Binary": {
+        "type": "string",
+        "format": "binary",
+        "description": "Placeholder schema for responses that are raw bytes."
+      },
       "ChangePasswordRequest": {
         "type": "object",
         "required": [
@@ -655,6 +1440,70 @@
           "new": {
             "type": "string",
             "description": "At least 8 characters."
+          }
+        }
+      },
+      "ContributorInfo": {
+        "type": "object",
+        "description": "A person credited on a work.",
+        "required": [
+          "id",
+          "name",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ContributorRole"
+          }
+        }
+      },
+      "ContributorRole": {
+        "type": "string",
+        "description": "What a person did on a work.",
+        "enum": [
+          "author",
+          "narrator",
+          "translator"
+        ]
+      },
+      "CoverSize": {
+        "type": "string",
+        "enum": [
+          "thumb",
+          "full"
+        ]
+      },
+      "CreateLibraryRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "root"
+        ],
+        "properties": {
+          "kind_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
+          },
+          "root": {
+            "type": "string",
+            "description": "Absolute path of an existing directory, as the server sees it."
           }
         }
       },
@@ -738,6 +1587,61 @@
           }
         }
       },
+      "FileInfo": {
+        "type": "object",
+        "description": "One file of an item.",
+        "required": [
+          "id",
+          "path",
+          "size",
+          "missing",
+          "content_type",
+          "content_url"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "The type `content_url` answers with, e.g. `audio/mpeg`."
+          },
+          "content_url": {
+            "type": "string",
+            "description": "`/api/v1/files/{id}/content`"
+          },
+          "duration_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Length in seconds (audio)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "The file is not on disk (moved or deleted); it may come back."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative to the library folder, e.g. `Dune/01.mp3`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes."
+          },
+          "track_no": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Position of the track in an audiobook that has several files."
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "description": "Liveness check, used by Docker/TrueNAS.",
@@ -749,6 +1653,123 @@
             "type": "string"
           }
         }
+      },
+      "ItemInfo": {
+        "type": "object",
+        "description": "One format of a work.",
+        "required": [
+          "id",
+          "library_id",
+          "kind",
+          "files_count",
+          "missing",
+          "added_at"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "duration_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Total length in seconds (audiobooks)."
+          },
+          "files_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many files it has (`GET /api/v1/items/{id}/files`)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "The item's files are gone from the disk (they may come back, or be removed after 30 days)."
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Page count (PDF and EPUB, when known)."
+          }
+        }
+      },
+      "ItemKind": {
+        "type": "string",
+        "description": "The format of an item.",
+        "enum": [
+          "epub",
+          "pdf",
+          "audio"
+        ]
+      },
+      "LibraryInfo": {
+        "type": "object",
+        "description": "A library folder.",
+        "required": [
+          "id",
+          "name",
+          "root",
+          "item_count",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items (books in one format) found in it, missing ones included. A library can be deleted\nonly when this is 0."
+          },
+          "kind_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string",
+            "description": "Absolute path of the folder inside the server's container, e.g. `/books`."
+          }
+        }
+      },
+      "LibraryKind": {
+        "type": "string",
+        "description": "What a library folder mostly holds. Only a hint for the scanner (ADR 0004).",
+        "enum": [
+          "ebooks",
+          "audiobooks",
+          "mixed"
+        ]
       },
       "LoginRequest": {
         "type": "object",
@@ -797,6 +1818,49 @@
           "user"
         ]
       },
+      "ScanAccepted": {
+        "type": "object",
+        "description": "The answer to a scan request.",
+        "required": [
+          "library_id",
+          "status"
+        ],
+        "properties": {
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "Always `requested`: the scan runs in the background and this call does not wait for it."
+          }
+        }
+      },
+      "SeriesRef": {
+        "type": "object",
+        "description": "The series a work belongs to.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "index": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Position in the series (can be fractional, e.g. 2.5), if known."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ServerInfo": {
         "type": "object",
         "description": "Basic facts about the running server.",
@@ -838,6 +1902,36 @@
           "username": {
             "type": "string",
             "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters."
+          }
+        }
+      },
+      "UpdateLibraryRequest": {
+        "type": "object",
+        "description": "Fields that are left out stay as they are.",
+        "properties": {
+          "kind_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryKind",
+                "description": "The hint can be changed but not removed (use `mixed`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mount point moved: the books keep their (relative) paths and are found under the new\nfolder. Same rules as when creating."
           }
         }
       },
@@ -888,6 +1982,188 @@
             "type": "string"
           }
         }
+      },
+      "WorkDetail": {
+        "type": "object",
+        "description": "A work with everything the detail page needs.",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "items",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "asin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            }
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemInfo"
+            }
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language code, e.g. `en`."
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          }
+        }
+      },
+      "WorkPage": {
+        "type": "object",
+        "description": "One page of the list of works.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkSummary"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many works match in all, not only on this page."
+          }
+        }
+      },
+      "WorkSummary": {
+        "type": "object",
+        "description": "A work as the list shows it.",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "kinds",
+          "missing"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            },
+            "description": "Everyone credited (authors, narrators, translators), in credit order."
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            },
+            "description": "The formats this work is available in, without repeats."
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "True if none of its files is on disk now (they went missing or were never found)."
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -911,6 +2187,18 @@
     {
       "name": "users",
       "description": "User management (admin only)"
+    },
+    {
+      "name": "libraries",
+      "description": "Library folders and scan requests (admin only)"
+    },
+    {
+      "name": "works",
+      "description": "Browse books and their covers"
+    },
+    {
+      "name": "items",
+      "description": "The files of a book and their content"
     }
   ]
 }
