@@ -1,7 +1,7 @@
 # moreader server image. Build from the repository root: `just docker` (or CI).
 # Stage 1 builds the web client; stage 2 embeds web/build in the Rust binary (crates/webui).
 
-FROM node:22-alpine AS web
+FROM node:24-alpine AS web
 WORKDIR /src/web
 # Dependencies first, so source changes do not reinstall them.
 COPY web/package.json web/package-lock.json ./

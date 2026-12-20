@@ -16,7 +16,7 @@
 		"gen:api:check": "node scripts/gen-api.mjs --check"
 	},
 	"engines": {
-		"node": ">=22"
+		"node": ">=24"
 	},
 	"dependencies": {
 		"openapi-fetch": "^0.17.0"
