@@ -85,7 +85,8 @@ async fn data_written_under_0001_survives_the_migration() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 2);
+    // Later migrations add to the count; 0001 and 0002 are what this file is about.
+    assert!(applied >= 2, "{applied} migrations applied");
 
     // Nothing dangles, and foreign keys are enforced again on the connections that are used.
     let broken: Vec<(String, i64, String, i64)> = sqlx::query_as("PRAGMA foreign_key_check")

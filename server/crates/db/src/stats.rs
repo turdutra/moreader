@@ -86,16 +86,20 @@ pub struct Stats {
     pub all_time: ScopeStats,
 }
 
-/// Seconds the user listened between `from` (inclusive) and `to` (exclusive), unix seconds.
-///
-/// **TODO (needs migration 0003, `listening_sessions`):** this returns 0 until that table is
-/// merged. Then replace the body with
-/// `SELECT COALESCE(SUM(seconds), 0) FROM listening_sessions
-///  WHERE user_id = ? AND started_at >= ? AND started_at < ?`
-/// (PLAN.md: `listening_sessions(user_id, item_id, started_at, seconds, device_id)`), and extend
-/// `tests/stats.rs` with a seeded session. Callers pass `i64::MIN..i64::MAX` for all time.
-pub async fn listening_seconds(_db: &Db, _user_id: i64, _from: i64, _to: i64) -> Result<f64> {
-    Ok(0.0)
+/// Seconds the user listened between `from` (inclusive) and `to` (exclusive), unix seconds,
+/// summed from `listening_sessions` (migration 0003). Callers pass `i64::MIN..i64::MAX` for all
+/// time.
+pub async fn listening_seconds(db: &Db, user_id: i64, from: i64, to: i64) -> Result<f64> {
+    let (seconds,): (i64,) = sqlx::query_as(
+        "SELECT COALESCE(SUM(seconds), 0) FROM listening_sessions
+         WHERE user_id = ? AND started_at >= ? AND started_at < ?",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(seconds as f64)
 }
 
 /// The format of a read, as SQL over `reads r`: its hint, else what the work has.

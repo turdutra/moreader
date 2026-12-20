@@ -11,7 +11,10 @@ export default ts.config(
 			'node_modules/',
 			'test-results/',
 			'playwright-report/',
-			'src/lib/api/schema.d.ts'
+			'src/lib/api/schema.d.ts',
+			'src/lib/api/schema.d.ts',
+			'src/vendor/',
+			'static/pdfjs/'
 		]
 	},
 	js.configs.recommended,

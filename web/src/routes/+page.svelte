@@ -5,6 +5,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
 	import { listWorks, type ItemKind, type WorkSummary } from '../lib/api/works';
+	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import Cover from '../lib/components/Cover.svelte';
 	import Stars from '../lib/components/Stars.svelte';
 	import KindBadge from '../lib/components/KindBadge.svelte';
@@ -151,6 +152,8 @@
 </svelte:head>
 
 <h1 class="visually-hidden">Library</h1>
+
+{#if !filtered}<ContinueRow />{/if}
 
 <form class="toolbar" role="search" onsubmit={(e) => e.preventDefault()}>
 	<label class="visually-hidden" for="search">Search title, author or series</label>

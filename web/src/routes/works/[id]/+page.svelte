@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { ApiError } from '../../../lib/api/client';
+	import { getProgress, type ProgressInfo } from '../../../lib/api/progress';
 	import {
 		fileContentUrl,
 		getWork,
@@ -10,23 +11,26 @@
 		type ItemInfo,
 		type WorkDetail
 	} from '../../../lib/api/works';
-	import AudioPlayer from '../../../lib/components/AudioPlayer.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import ReviewPanel from '../../../lib/components/ReviewPanel.svelte';
 	import {
 		basename,
 		errorMessage,
 		formatBytes,
+		formatClock,
 		formatDuration,
 		groupCredits,
 		joinNames,
 		seriesLabel
 	} from '../../../lib/format';
+	import { openAudio, player, togglePlay } from '../../../lib/player/player.svelte';
 
 	interface LoadedItem {
 		item: ItemInfo;
 		files: FileInfo[];
 		error: string | null;
+		/** My position in this item, if I started it. */
+		progress: ProgressInfo | null;
 	}
 
 	let work = $state<WorkDetail | null>(null);
@@ -38,10 +42,11 @@
 	const KIND_LABELS = { epub: 'EPUB', pdf: 'PDF', audio: 'Audiobook' } as const;
 
 	async function loadFiles(item: ItemInfo): Promise<LoadedItem> {
+		const progress = await getProgress(item.id).catch(() => null);
 		try {
-			return { item, files: await listItemFiles(item.id), error: null };
+			return { item, files: await listItemFiles(item.id), error: null, progress };
 		} catch (e) {
-			return { item, files: [], error: errorMessage(e) };
+			return { item, files: [], error: errorMessage(e), progress };
 		}
 	}
 
@@ -77,6 +82,12 @@
 			current = false;
 		};
 	});
+
+	/** Same threshold as the server's Continue row (db::progress::FINISHED_PERCENT). */
+	const FINISHED = 99;
+	function inProgress(progress: ProgressInfo | null): boolean {
+		return progress !== null && progress.percent > 0 && progress.percent < FINISHED;
+	}
 
 	const groups = $derived(work ? groupCredits(work.authors) : null);
 	const byline = $derived(
@@ -155,7 +166,7 @@
 	</article>
 
 	<h2>Formats</h2>
-	{#each items as { item, files, error: filesError } (item.id)}
+	{#each items as { item, files, error: filesError, progress } (item.id)}
 		<section class="card item" aria-label={KIND_LABELS[item.kind]}>
 			<div class="item-head">
 				<h3>{KIND_LABELS[item.kind]}</h3>
@@ -172,8 +183,36 @@
 				<p class="alert" role="alert">{filesError}</p>
 			{/if}
 
-			{#if item.kind === 'audio'}
-				<AudioPlayer {files} label={work.title} />
+			{#if !item.missing}
+				<div class="actions">
+					{#if item.kind === 'audio'}
+						{#if player.itemId === item.id && player.status === 'ready'}
+							<button class="btn" onclick={() => togglePlay()}>
+								{player.playing ? 'Pause' : 'Resume'}
+							</button>
+						{:else}
+							<button class="btn" onclick={() => openAudio(item.id, { autoplay: true })}>
+								{#if inProgress(progress)}
+									Continue at {Math.round(progress?.percent ?? 0)}%{#if progress?.position_s}
+										({formatClock(progress.position_s)}){/if}
+								{:else}
+									Listen
+								{/if}
+							</button>
+						{/if}
+					{:else}
+						<a class="btn" href={resolve('/read/[itemId]', { itemId: String(item.id) })}>
+							{#if inProgress(progress)}
+								Continue at {Math.round(progress?.percent ?? 0)}%
+							{:else}
+								Read
+							{/if}
+						</a>
+					{/if}
+					{#if progress && progress.percent >= FINISHED}
+						<span class="muted">Finished</span>
+					{/if}
+				</div>
 			{/if}
 
 			<ul class="files">
@@ -281,6 +320,13 @@
 		font-size: 0.75rem;
 		font-weight: 600;
 		text-transform: uppercase;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 0.75rem;
+		align-items: center;
 	}
 
 	.files {

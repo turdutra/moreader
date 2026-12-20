@@ -5,7 +5,9 @@
 	"type": "module",
 	"scripts": {
 		"prepare": "svelte-kit sync || true",
+		"predev": "node scripts/copy-pdfjs.mjs",
 		"dev": "vite dev",
+		"prebuild": "node scripts/copy-pdfjs.mjs",
 		"build": "vite build",
 		"preview": "vite preview",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
@@ -19,7 +21,8 @@
 		"node": ">=24"
 	},
 	"dependencies": {
-		"openapi-fetch": "^0.17.0"
+		"openapi-fetch": "^0.17.0",
+		"pdfjs-dist": "^6.5.438"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

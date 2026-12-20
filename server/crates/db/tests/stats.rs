@@ -166,10 +166,7 @@ async fn a_year_of_numbers() {
         .map(|a| (a.name.as_str(), a.books))
         .collect();
     assert_eq!(top, [("Author X", 3), ("Author Y", 2), ("Author Z", 1)]);
-    assert_eq!(
-        y.hours_listened, 0.0,
-        "listening_sessions does not exist yet"
-    );
+    assert_eq!(y.hours_listened, 0.0, "the seed has no listening sessions");
 }
 
 #[tokio::test]
@@ -265,16 +262,56 @@ async fn years_without_reads_between_the_first_and_the_last_are_listed() {
 }
 
 #[tokio::test]
-async fn the_listening_hook_returns_nothing_until_the_sessions_table_exists() {
+async fn hours_listened_sum_the_users_listening_sessions_in_the_range() {
     let db = Db::open_in_memory().await.unwrap();
+    libraries::create(&db, "L", "/l", None).await.unwrap();
     let u = users::create(&db, "u", "h", UserRole::User)
         .await
         .unwrap()
         .id;
+    let other = users::create(&db, "other", "h", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let w = work(&db, "Heard", "A", &[(ItemKind::Audio, None)]).await;
+    let item = items::for_work(&db, w).await.unwrap()[0].id;
+    // 2024-03-01 and 2024-03-02 (two half hours), 2023-06-01 (ten minutes), and another user.
+    let sessions = [
+        (u, 1_709_251_200, 1800),
+        (u, 1_709_337_600, 1800),
+        (u, 1_685_577_600, 600),
+        (other, 1_709_251_200, 3600),
+    ];
+    for (user, started_at, seconds) in sessions {
+        sqlx::query(
+            "INSERT INTO listening_sessions (user_id, item_id, started_at, seconds)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(user)
+        .bind(item)
+        .bind(started_at)
+        .bind(seconds)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    }
+    let year_2024 = (1_704_067_200, 1_735_689_600);
+    assert_eq!(
+        stats::listening_seconds(&db, u, year_2024.0, year_2024.1)
+            .await
+            .unwrap(),
+        3600.0
+    );
     assert_eq!(
         stats::listening_seconds(&db, u, i64::MIN, i64::MAX)
             .await
             .unwrap(),
-        0.0
+        4200.0
+    );
+    assert_eq!(
+        stats::listening_seconds(&db, other, i64::MIN, i64::MAX)
+            .await
+            .unwrap(),
+        3600.0
     );
 }

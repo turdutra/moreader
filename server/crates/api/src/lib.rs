@@ -12,10 +12,12 @@ mod bootstrap;
 mod covers;
 mod error;
 mod files;
+mod item;
 mod libraries;
 mod limiter;
 mod me;
 mod password;
+mod progress;
 mod reviews;
 mod scan;
 mod serve;
@@ -38,6 +40,7 @@ pub use auth::{
 pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
+pub use item::ItemDetail;
 pub use libraries::{
     CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, LibrarySummary, ScanAccepted,
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
@@ -46,6 +49,10 @@ pub use limiter::LimiterConfig;
 pub use me::{
     ChangesInfo, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
     StatsInfo, TopAuthor, YearCount,
+};
+pub use progress::{
+    ChapterInfo, ContinueEntry, ListeningInfo, ListeningRequest, ProgressConflict, ProgressInfo,
+    ProgressSync, PutProgressRequest,
 };
 pub use reviews::{
     CreateReadRequest, PublicReviewInfo, ReadFormat, ReadInfo, ReadStatus, ReviewInfo,
@@ -161,6 +168,13 @@ impl Modify for SecurityAddon {
         me::history,
         me::my_stats,
         me::changes,
+        item::get,
+        progress::get,
+        progress::put,
+        progress::list,
+        progress::add_listening,
+        progress::continue_list,
+        progress::chapters,
     ),
     components(schemas(
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
@@ -171,7 +185,10 @@ impl Modify for SecurityAddon {
         FileInfo, covers::CoverSize, ReadStatus, ReadFormat, ReviewInfo, ReviewRequest,
         PublicReviewInfo, ReadInfo, CreateReadRequest, UpdateReadRequest, ReadWork, ReadEntry,
         ReadPage, MonthCount, YearCount, TopAuthor, ScopeInfo, StatsInfo, ReviewChange,
-        ReadChange, ChangesInfo
+        ReadChange, ChangesInfo,
+        FileInfo, covers::CoverSize, ProgressInfo, PutProgressRequest, ProgressConflict,
+        ProgressSync, ListeningRequest, ListeningInfo, ContinueEntry, ChapterInfo,
+        ItemDetail
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -180,7 +197,8 @@ impl Modify for SecurityAddon {
         (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content"),
-        (name = "reviews", description = "Your ratings, reviews, reads and statistics")
+        (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
+        (name = "progress", description = "Reading and listening position, sync and the Continue row")
     )
 )]
 pub struct ApiDoc;
@@ -216,6 +234,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/works", get(works::list))
         .route("/api/v1/works/{id}", get(works::get))
         .route("/api/v1/works/{id}/cover", get(covers::get))
+        .route("/api/v1/items/{id}", get(item::get))
         .route("/api/v1/items/{id}/files", get(files::list))
         .route("/api/v1/files/{id}/content", get(files::content))
         .route(
@@ -236,6 +255,17 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/me/reads", get(me::history))
         .route("/api/v1/me/stats", get(me::my_stats))
         .route("/api/v1/me/changes", get(me::changes))
+        .route(
+            "/api/v1/items/{id}/progress",
+            get(progress::get).put(progress::put),
+        )
+        .route(
+            "/api/v1/items/{id}/listening",
+            post(progress::add_listening),
+        )
+        .route("/api/v1/items/{id}/chapters", get(progress::chapters))
+        .route("/api/v1/progress", get(progress::list))
+        .route("/api/v1/continue", get(progress::continue_list))
 }
 
 /// The server, ready to serve. To see client addresses (rate limiting), serve it with

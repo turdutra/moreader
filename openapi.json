@@ -356,6 +356,69 @@
         ]
       }
     },
+    "/api/v1/continue": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Items the signed-in user has started and not finished, most recently read first.",
+        "operationId": "list_continue",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries, 1 to 50 (default 12).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContinueEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad `limit` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/files/{id}/content": {
       "get": {
         "tags": [
@@ -486,6 +549,129 @@
         }
       }
     },
+    "/api/v1/items/{id}": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "One item with its work's title, credits and cover.",
+        "operationId": "get_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/chapters": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The chapters of an item, in order (empty when the file has none).",
+        "operationId": "list_item_chapters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChapterInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/files": {
       "get": {
         "tags": [
@@ -534,6 +720,254 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/listening": {
+      "post": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Add a chunk of listening time (for the hours-listened stats).",
+        "operationId": "add_listening",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListeningRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already stored (same `client_id`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeningInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeningInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`seconds` outside 1..3600 or a bad `client_id` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/progress": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "The signed-in user's position in an item, or `null` if they have not started it.",
+        "operationId": "get_progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The position, or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProgressInfo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Save the signed-in user's position in an item. Last write wins by `updated_at`.",
+        "operationId": "put_progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Stored; the row as saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid locator, percent or position (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The stored position is newer (`stale_progress`); `current` is the stored row",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressConflict"
                 }
               }
             }
@@ -1211,6 +1645,66 @@
           },
           "400": {
             "description": "Bad year (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/progress": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "All of the signed-in user's progress rows stored at or after `since`.",
+        "operationId": "list_progress",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only rows the server stored at or after this time (unix seconds; default 0 = all). Use the\n`server_time` of the previous answer. A row stored in the same second is sent again:\nmerge by `updated_at`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressSync"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad `since` (`invalid_request`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2427,6 +2921,112 @@
           }
         }
       },
+      "ChapterInfo": {
+        "type": "object",
+        "description": "A chapter of an audiobook, or a table of contents entry of an EPUB.",
+        "required": [
+          "position",
+          "title"
+        ],
+        "properties": {
+          "href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "EPUB: the target inside the book."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Audiobooks: seconds from the start of the whole audiobook (the first file)."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ContinueEntry": {
+        "type": "object",
+        "description": "One entry of the Continue row.",
+        "required": [
+          "item_id",
+          "work_id",
+          "kind",
+          "title",
+          "authors",
+          "percent",
+          "updated_at"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            }
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`/api/v1/works/{id}/cover` when the work has a cover."
+          },
+          "duration_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Audio: total length in seconds."
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "percent": {
+            "type": "number",
+            "format": "double",
+            "description": "0 to 100."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Audio: seconds from the start."
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the position was last updated (unix seconds)."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ContributorInfo": {
         "type": "object",
         "description": "A person credited on a work.",
@@ -2674,6 +3274,77 @@
           }
         }
       },
+      "ItemDetail": {
+        "type": "object",
+        "description": "An item (one format of a work) with its work's title, credits and cover.",
+        "required": [
+          "id",
+          "work_id",
+          "work_title",
+          "authors",
+          "library_id",
+          "kind",
+          "files_count",
+          "missing"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            }
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`/api/v1/works/{id}/cover` when the work has a cover."
+          },
+          "duration_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Total length in seconds (audiobooks)."
+          },
+          "files_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "All of its files are gone from the disk."
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Page count (PDF and EPUB, when known)."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "work_title": {
+            "type": "string"
+          }
+        }
+      },
       "ItemInfo": {
         "type": "object",
         "description": "One format of a work.",
@@ -2824,6 +3495,62 @@
           }
         }
       },
+      "ListeningInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "item_id",
+          "started_at",
+          "seconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ListeningRequest": {
+        "type": "object",
+        "description": "A chunk of listening time.",
+        "required": [
+          "seconds"
+        ],
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chosen by the client, at most 64 characters. Sending the same chunk again (a retry after\na timeout) with the same `client_id` does not count it twice."
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the chunk lasted, 1 to 3600 seconds."
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the chunk started, unix seconds (default: `seconds` before now). A time in the\nfuture is stored as now."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -2893,6 +3620,105 @@
           }
         }
       },
+      "ProgressConflict": {
+        "type": "object",
+        "description": "The `409` body of `PUT /api/v1/items/{id}/progress`: the stored position is newer.",
+        "required": [
+          "error",
+          "message",
+          "current"
+        ],
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/ProgressInfo",
+            "description": "The row the server keeps."
+          },
+          "error": {
+            "type": "string",
+            "description": "Always `stale_progress`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ProgressInfo": {
+        "type": "object",
+        "description": "Where a user is in one item.",
+        "required": [
+          "item_id",
+          "locator",
+          "percent",
+          "updated_at",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the server stored it (unix seconds). `GET /api/v1/progress?since=` filters on this."
+          },
+          "device_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The session (device) that wrote it, if it still exists."
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "locator": {
+            "type": "object",
+            "description": "A Readium Locator: `href`, `type`, `title`, `locations` (`progression` in the chapter,\n`totalProgression`, `position`, `fragments`, and `cfi`, an EPUB CFI) and `text`. For a PDF\n`locations.position` is the 1-based page. For audio: `{\"file_id\", \"position_s\" (whole\nbook), \"offset_s\" (in that file), \"total_s\"}`.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "percent": {
+            "type": "number",
+            "format": "double",
+            "description": "0 to 100 over the whole item."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Audio only: seconds from the start of the whole audiobook."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The client's time of this position (unix seconds): the newer one wins."
+          }
+        }
+      },
+      "ProgressSync": {
+        "type": "object",
+        "description": "The positions the server stored since a time: how a device syncs.",
+        "required": [
+          "server_time",
+          "progress"
+        ],
+        "properties": {
+          "progress": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgressInfo"
+            }
+          },
+          "server_time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The server's clock when it answered (unix seconds): pass it as `since` next time."
+          }
+        }
+      },
       "PublicReviewInfo": {
         "type": "object",
         "description": "Someone else's public review.",
@@ -2926,6 +3752,43 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "PutProgressRequest": {
+        "type": "object",
+        "description": "A position to store.",
+        "required": [
+          "locator",
+          "percent",
+          "updated_at"
+        ],
+        "properties": {
+          "locator": {
+            "type": "object",
+            "description": "A JSON object, at most 16 KiB (see [`ProgressInfo::locator`]).",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "percent": {
+            "type": "number",
+            "format": "double",
+            "description": "0 to 100 over the whole item. Send 100 when the end is reached."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Audio items only (required there): seconds from the start of the whole audiobook."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the reader was at this position, unix seconds."
           }
         }
       },
@@ -3981,6 +4844,10 @@
     {
       "name": "reviews",
       "description": "Your ratings, reviews, reads and statistics"
+    },
+    {
+      "name": "progress",
+      "description": "Reading and listening position, sync and the Continue row"
     }
   ]
 }

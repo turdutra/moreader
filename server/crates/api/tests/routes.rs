@@ -69,6 +69,8 @@ fn openapi_marks_every_library_route_as_authenticated() {
         "/api/v1/works",
         "/api/v1/items",
         "/api/v1/files",
+        "/api/v1/progress",
+        "/api/v1/continue",
     ];
     let mut checked = 0;
     for (path, item) in doc["paths"].as_object().unwrap() {
@@ -88,10 +90,13 @@ fn openapi_marks_every_library_route_as_authenticated() {
             for (status, response) in op["responses"].as_object().unwrap() {
                 if status.starts_with('4') {
                     let schema = &response["content"]["application/json"]["schema"]["$ref"];
-                    assert_eq!(
-                        schema, "#/components/schemas/ErrorBody",
-                        "{method} {path} {status} uses ErrorBody"
-                    );
+                    // The one answer with more than an error: the stored position of a stale PUT.
+                    let expected = if status == "409" && path.ends_with("/progress") {
+                        "#/components/schemas/ProgressConflict"
+                    } else {
+                        "#/components/schemas/ErrorBody"
+                    };
+                    assert_eq!(schema, expected, "{method} {path} {status} uses {expected}");
                 }
             }
         }

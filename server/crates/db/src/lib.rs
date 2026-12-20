@@ -2,9 +2,9 @@
 //!
 //! Queries are checked at run time (`sqlx::query` + `FromRow`), not by the compile-time macros
 //! (ADR 0008), so every query has a test in `tests/`. One module per area: [`users`], [`devices`],
-//! [`libraries`], [`works`] (works, authors, series), [`items`] (items and their files) and
-//! [`covers`] (cover rows and the cover files under the config folder). Each
-//! function takes a [`Db`]; the ones that write several rows do it in one transaction.
+//! [`libraries`], [`works`] (works, authors, series), [`items`] (items, their files and chapters),
+//! [`progress`] (reading/listening positions and listening sessions) and [`covers`] (cover rows
+//! and the cover files under the config folder). Each function takes a [`Db`]; the ones that write several rows do it in one transaction.
 //!
 //! Timestamps are unix seconds. Functions whose result depends on the clock take `now` as an
 //! argument (every function that changes a work, item or file stores it in `updated_at`, which
@@ -21,6 +21,7 @@ pub mod dates;
 pub mod devices;
 pub mod items;
 pub mod libraries;
+pub mod progress;
 pub mod reads;
 pub mod reviews;
 pub mod stats;

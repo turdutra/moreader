@@ -171,7 +171,7 @@
 		<div class="card">
 			<dt>Hours listened</dt>
 			<dd>{shown.hours_listened > 0 ? hours(shown.hours_listened) : '—'}</dd>
-			{#if shown.hours_listened <= 0}<dd class="sub muted">not recorded yet</dd>{/if}
+			{#if shown.hours_listened <= 0}<dd class="sub muted">no listening yet</dd>{/if}
 		</div>
 		<div class="card">
 			<dt>Average rating</dt>

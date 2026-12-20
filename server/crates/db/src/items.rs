@@ -523,6 +523,27 @@ pub async fn insert_chapters(db: &Db, item_id: i64, chapters: &[(String, f64)]) 
     Ok(())
 }
 
+/// One chapter of an audiobook (start time) or one table of contents entry of an EPUB (href).
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct Chapter {
+    pub position: i64,
+    pub title: String,
+    /// Audiobooks: seconds from the start of the first file.
+    pub start_s: Option<f64>,
+    pub href: Option<String>,
+}
+
+/// The chapters of an item in order.
+pub async fn chapters(db: &Db, item_id: i64) -> Result<Vec<Chapter>> {
+    let rows = sqlx::query_as(
+        "SELECT position, title, start_s, href FROM chapters WHERE item_id = ? ORDER BY position",
+    )
+    .bind(item_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
+
 /// What [`purge_missing`] deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Purged {

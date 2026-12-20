@@ -299,7 +299,9 @@ async fn html_gets_a_csp_and_other_responses_do_not() {
             "default-src 'self'",
             "img-src 'self' data: blob:",
             "media-src 'self' blob:",
-            "style-src 'self' 'unsafe-inline'",
+            "frame-src blob:",
+            "font-src 'self' data: blob:",
+            "style-src 'self' 'unsafe-inline' blob:",
             "script-src 'self'",
             "object-src 'none'",
             "base-uri 'self'",
@@ -308,6 +310,8 @@ async fn html_gets_a_csp_and_other_responses_do_not() {
             assert!(csp.contains(directive), "{directive} missing in {csp}");
         }
         assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+        // Scripts: only our own files. Never blob: (a book's chapters are blob: documents).
+        assert!(!csp.contains("script-src 'self' blob:"), "{csp}");
     }
     for uri in ["/favicon.svg", "/api/v1/info", "/api/v1/nope"] {
         let (response, _) = get(uri).await;
