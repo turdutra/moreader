@@ -6,83 +6,93 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /*
- * Every colour of the app is defined in this file. docs/brand/BRAND.md (the brand guide) is
- * written in parallel: when it lands, swap the tokens here and nothing else changes.
+ * Every colour of the app is defined in this file, taken from the brand guide
+ * (docs/brand/BRAND.md, values in docs/brand/tokens.json, contrast checked by
+ * docs/brand/contrast.py). Change them there first, then here.
  */
 
-// Brand
-val Raspberry = Color(0xFFD6034D)
-val Ivory = Color(0xFFFEF8EF)
-val Blush = Color(0xFFF6A0B5)
+// Palette (BRAND.md "Palette")
+val Raspberry = Color(0xFFCF034C) // raspberry-600, the logo
+private val Raspberry700 = Color(0xFFA80240)
+private val Raspberry800 = Color(0xFF82022F)
+private val Raspberry900 = Color(0xFF5C0121)
+private val Raspberry400 = Color(0xFFFF6A95) // dark-theme accent (the logo fails on dark)
+private val Raspberry300 = Color(0xFFFF8FB0)
+private val Raspberry100 = Color(0xFFFFDCE6)
+val Ivory = Color(0xFFFEF8EF) // ivory-100, the logo's pages
+private val Ivory50 = Color(0xFFFFFDFA)
+private val Ivory200 = Color(0xFFF8EEE0)
+private val Ivory300 = Color(0xFFEBDFD2)
+val Blush = Color(0xFFFBA1AA) // blush-300, the logo's page lines
+private val Blush100 = Color(0xFFFDDDE0)
+private val Ink900 = Color(0xFF211817)
+private val Ink600 = Color(0xFF6B5A57)
+private val Ink500 = Color(0xFF877673)
 
-// Warm neutrals
-private val Ink = Color(0xFF2A1D20)
-private val InkMuted = Color(0xFF65545A)
-private val Cream = Color(0xFFF8EEE2)
-private val CreamDim = Color(0xFFF0E3D6)
-private val Outline = Color(0xFF8A767C)
-private val OutlineSoft = Color(0xFFDCCBC4)
-private val RaspberryDeep = Color(0xFF8E0034)
-private val BlushSoft = Color(0xFFFFD9E1)
-private val Night = Color(0xFF1B1416)
-private val NightRaised = Color(0xFF261C1F)
-private val NightHigh = Color(0xFF32262A)
-private val ErrorRed = Color(0xFFBA1A1A)
+// Semantic tokens (BRAND.md "Tokens")
+private val DarkBg = Color(0xFF171112)
+private val DarkSurface = Color(0xFF211819)
+private val DarkRaised = Color(0xFF2C2123)
+private val DarkHigh = Color(0xFF382B2E)
+private val DarkText = Color(0xFFF6EDE7)
+private val DarkMuted = Color(0xFFB9A9AB)
+private val DarkBorder = Color(0xFF3A2E31)
+private val DarkBorderStrong = Color(0xFF8A7A7D)
 
 val MoreaderLightColors: ColorScheme =
     lightColorScheme(
         primary = Raspberry,
         onPrimary = Color.White,
-        primaryContainer = BlushSoft,
-        onPrimaryContainer = Color(0xFF3F0017),
-        secondary = RaspberryDeep,
+        primaryContainer = Raspberry100,
+        onPrimaryContainer = Raspberry900,
+        secondary = Raspberry700,
         onSecondary = Color.White,
-        secondaryContainer = Cream,
-        onSecondaryContainer = Ink,
-        tertiary = InkMuted,
+        secondaryContainer = Blush100,
+        onSecondaryContainer = Raspberry900,
+        tertiary = Ink600,
         onTertiary = Color.White,
         background = Ivory,
-        onBackground = Ink,
+        onBackground = Ink900,
         surface = Ivory,
-        onSurface = Ink,
-        surfaceVariant = CreamDim,
-        onSurfaceVariant = InkMuted,
+        onSurface = Ink900,
+        surfaceVariant = Ivory200,
+        onSurfaceVariant = Ink600,
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFFBF2E6),
-        surfaceContainer = Cream,
-        surfaceContainerHigh = CreamDim,
-        surfaceContainerHighest = Color(0xFFE9DACD),
-        outline = Outline,
-        outlineVariant = OutlineSoft,
-        error = ErrorRed,
+        surfaceContainerLow = Ivory50,
+        surfaceContainer = Ivory50,
+        surfaceContainerHigh = Ivory200,
+        surfaceContainerHighest = Ivory300,
+        outline = Ink500,
+        outlineVariant = Ivory300,
+        error = Color(0xFFB42318),
         onError = Color.White,
     )
 
 val MoreaderDarkColors: ColorScheme =
     darkColorScheme(
-        primary = Blush,
-        onPrimary = Color(0xFF5C0023),
-        primaryContainer = Color(0xFF8E0034),
-        onPrimaryContainer = BlushSoft,
-        secondary = Color(0xFFFFB1C4),
-        onSecondary = Color(0xFF5C0023),
-        secondaryContainer = NightHigh,
-        onSecondaryContainer = Color(0xFFF0DDE0),
-        tertiary = Color(0xFFCDBAC0),
-        onTertiary = Color(0xFF352A2E),
-        background = Night,
-        onBackground = Color(0xFFEFE0E3),
-        surface = Night,
-        onSurface = Color(0xFFEFE0E3),
-        surfaceVariant = NightHigh,
-        onSurfaceVariant = Color(0xFFCDBAC0),
-        surfaceContainerLowest = Color(0xFF150F11),
-        surfaceContainerLow = Color(0xFF21181B),
-        surfaceContainer = NightRaised,
-        surfaceContainerHigh = NightHigh,
-        surfaceContainerHighest = Color(0xFF3D3034),
-        outline = Color(0xFF9E8A90),
-        outlineVariant = Color(0xFF4F4044),
-        error = Color(0xFFFFB4AB),
-        onError = Color(0xFF690005),
+        primary = Raspberry400,
+        onPrimary = Color(0xFF2B0612),
+        primaryContainer = Raspberry800,
+        onPrimaryContainer = Raspberry100,
+        secondary = Raspberry300,
+        onSecondary = Color(0xFF2B0612),
+        secondaryContainer = DarkHigh,
+        onSecondaryContainer = DarkText,
+        tertiary = DarkMuted,
+        onTertiary = DarkBg,
+        background = DarkBg,
+        onBackground = DarkText,
+        surface = DarkBg,
+        onSurface = DarkText,
+        surfaceVariant = DarkRaised,
+        onSurfaceVariant = DarkMuted,
+        surfaceContainerLowest = Color(0xFF120D0C),
+        surfaceContainerLow = DarkSurface,
+        surfaceContainer = DarkSurface,
+        surfaceContainerHigh = DarkRaised,
+        surfaceContainerHighest = DarkHigh,
+        outline = DarkBorderStrong,
+        outlineVariant = DarkBorder,
+        error = Color(0xFFFF8A7A),
+        onError = Color(0xFF2D0A06),
     )

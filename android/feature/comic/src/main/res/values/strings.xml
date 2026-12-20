@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="comic_page_of">Page %1$d of %2$d</string>
+    <!-- Page numbers, not a quantity: no plural forms. -->
+    <string name="comic_pages_of" tools:ignore="PluralsCandidate">Pages %1$d and %2$d of %3$d</string>
+    <string name="comic_position">%1$d / %2$d</string>
+    <string name="comic_go_to_page">Go to page %1$d</string>
+    <string name="comic_next_page">Next page</string>
+    <string name="comic_previous_page">Previous page</string>
+    <string name="comic_page_slider">Page</string>
+    <string name="comic_thumbnails">Page thumbnails</string>
+    <string name="comic_back">Back</string>
+    <string name="comic_settings">Reader settings</string>
+    <string name="comic_close">Close</string>
+    <string name="comic_loading">Opening the comic…</string>
+    <string name="comic_load_failed">Could not load the pages.</string>
+    <string name="comic_no_pages">This comic has no pages.</string>
+    <string name="comic_page_failed">Could not load this page.</string>
+    <string name="comic_retry">Retry</string>
+    <string name="comic_end_title">You reached the end.</string>
+    <string name="comic_next_card">Next: %1$s</string>
+
+    <string name="comic_direction">Reading direction</string>
+    <string name="comic_direction_ltr">Left to right</string>
+    <string name="comic_direction_rtl">Right to left</string>
+    <string name="comic_direction_webtoon">Webtoon</string>
+    <string name="comic_layout">Pages on screen</string>
+    <string name="comic_layout_single">Single</string>
+    <string name="comic_layout_double">Double</string>
+    <string name="comic_layout_auto">Auto</string>
+    <string name="comic_fit">Fit</string>
+    <string name="comic_fit_width">Width</string>
+    <string name="comic_fit_height">Height</string>
+    <string name="comic_fit_screen">Screen</string>
+    <string name="comic_fit_original">Original</string>
+    <string name="comic_theme">Theme</string>
+    <string name="comic_theme_paper">Paper</string>
+    <string name="comic_theme_sepia">Sepia</string>
+    <string name="comic_theme_night">Night</string>
+    <string name="comic_keep_screen_on">Keep the screen on</string>
+    <string name="comic_volume_keys">Turn pages with the volume keys</string>
+    <string name="comic_cover_alone">Cover page alone in double-page mode</string>
+</resources>

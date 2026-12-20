@@ -28,3 +28,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "moreader-android"
 include(":app")
+include(":feature:comic")
