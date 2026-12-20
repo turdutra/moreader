@@ -12,7 +12,18 @@ jobs:
       # `just web-build` runs first; if web/build is missing the server build must fail, not embed
       # the placeholder page.
       MOREADER_REQUIRE_WEB: 1
+      # The debug build of every test binary outgrew the runner's disk (~14 GB free): line
+      # tables are enough for backtraces, and incremental artefacts are useless in CI.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
     steps:
+      # Free ~20 GB of preinstalled tools this job never uses.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -37,7 +48,9 @@ jobs:
           python-version: "3.x"
       - uses: actions/cache@v4
         with:
-          path: fixtures/library
+          path: |
+            fixtures/library
+            fixtures/formats
           key: fixtures-${{ hashFiles('fixtures/fetch.py') }}
       - run: just fixtures
       - run: just test
@@ -66,7 +79,9 @@ jobs:
           python-version: "3.x"
       - uses: actions/cache@v4
         with:
-          path: fixtures/library
+          path: |
+            fixtures/library
+            fixtures/formats
           key: fixtures-${{ hashFiles('fixtures/fetch.py') }}
       - run: just fixtures
       - run: just web-install
