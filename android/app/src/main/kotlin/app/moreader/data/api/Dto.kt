@@ -6,6 +6,7 @@ import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.Role
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /*
  * Wire types of the REST API, written by hand against openapi.json (see android/README.md for why
@@ -129,4 +130,53 @@ data class ContinueEntryDto(
 data class ErrorBodyDto(
     val error: String,
     val message: String,
+)
+
+@Serializable
+data class ProgressInfoDto(
+    @SerialName("item_id") val itemId: Long,
+    /** A Readium Locator for books (`BookPosition` in `:feature:reader` reads it); other shapes for audio and comics. */
+    val locator: JsonObject,
+    val percent: Double,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("changed_at") val changedAt: Long,
+    @SerialName("device_id") val deviceId: Long? = null,
+    @SerialName("position_s") val positionS: Double? = null,
+)
+
+@Serializable
+data class PutProgressRequestDto(
+    val locator: JsonObject,
+    val percent: Double,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("position_s") val positionS: Double? = null,
+)
+
+/** The `409 stale_progress` body: the position the server keeps is newer than the one sent. */
+@Serializable
+data class ProgressConflictDto(
+    val error: String,
+    val message: String,
+    val current: ProgressInfoDto,
+)
+
+@Serializable
+data class FileInfoDto(
+    val id: Long,
+    val path: String,
+    val size: Long,
+    val missing: Boolean,
+    @SerialName("content_type") val contentType: String,
+    @SerialName("content_url") val contentUrl: String,
+    @SerialName("duration_s") val durationS: Double? = null,
+    @SerialName("track_no") val trackNo: Long? = null,
+)
+
+@Serializable
+data class DeviceInfoDto(
+    val id: Long,
+    val name: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("last_seen") val lastSeen: Long,
+    val current: Boolean,
 )

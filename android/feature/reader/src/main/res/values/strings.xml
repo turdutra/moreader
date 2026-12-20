@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_back">Back</string>
+    <string name="reader_contents">Contents</string>
+    <string name="reader_contents_empty">This book has no table of contents.</string>
+    <string name="reader_settings">Reading settings</string>
+    <string name="reader_loading">Opening the book…</string>
+    <string name="reader_position">Position in the book</string>
+    <string name="reader_page_label">Page %1$s</string>
+    <string name="reader_percent">%1$d%%</string>
+    <string name="reader_error_title">This book cannot be opened</string>
+    <string name="reader_error_webview">The web view of this phone is too old to show this format. Update "Android System WebView" in the Play Store.</string>
+
+    <string name="reader_theme">Theme</string>
+    <string name="reader_theme_auto">Auto</string>
+    <string name="reader_theme_paper">Paper</string>
+    <string name="reader_theme_sepia">Sepia</string>
+    <string name="reader_theme_night">Night</string>
+    <string name="reader_font_size">Text size</string>
+    <string name="reader_font_size_value">%1$d%%</string>
+    <string name="reader_font_smaller">Smaller text</string>
+    <string name="reader_font_larger">Larger text</string>
+    <string name="reader_font">Font</string>
+    <string name="reader_font_publisher">Book\'s own</string>
+    <string name="reader_font_serif">Serif</string>
+    <string name="reader_font_sans">Sans serif</string>
+    <string name="reader_font_dyslexic">Dyslexia friendly</string>
+    <string name="reader_line_height">Line spacing</string>
+    <string name="reader_line_height_value">%1$.1f</string>
+    <string name="reader_line_height_less">Less line spacing</string>
+    <string name="reader_line_height_more">More line spacing</string>
+    <string name="reader_line_height_needs_own_styles">Turn off the book\'s own styles to change the line spacing.</string>
+    <string name="reader_margins">Margins</string>
+    <string name="reader_margins_narrow">Narrow</string>
+    <string name="reader_margins_normal">Normal</string>
+    <string name="reader_margins_wide">Wide</string>
+    <string name="reader_flow">Pages</string>
+    <string name="reader_flow_paginated">Turn pages</string>
+    <string name="reader_flow_scrolled">Scroll</string>
+    <string name="reader_publisher_styles">Use the book\'s own styles</string>
+    <string name="reader_keep_screen_on">Keep the screen on</string>
+    <string name="reader_fixed_layout_note">This book has a fixed layout: text size, fonts and margins do not apply.</string>
+    <string name="reader_pdf_note">PDF pages keep their own look. Only paging and the screen setting apply.</string>
+
+    <string name="reader_external_title">Open this link?</string>
+    <string name="reader_external_body">The book wants to open a web page in your browser:\n%1$s</string>
+    <string name="reader_external_open">Open</string>
+    <string name="reader_cancel">Cancel</string>
+
+    <string name="reader_newer_title">Newer position</string>
+    <string name="reader_newer_body">%1$s saved a newer position at %2$d%%. Jump to that place?</string>
+    <string name="reader_newer_body_unknown_device">Another device saved a newer position at %1$d%%. Jump to that place?</string>
+    <string name="reader_newer_jump">Jump there</string>
+    <string name="reader_newer_keep">Stay here</string>
+</resources>

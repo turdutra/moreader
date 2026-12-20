@@ -42,6 +42,8 @@ enum class ItemKind(
     Epub("epub"),
     Pdf("pdf"),
     Audio("audio"),
+    Mobi("mobi"),
+    Fb2("fb2"),
     Unknown("unknown"),
 }
 

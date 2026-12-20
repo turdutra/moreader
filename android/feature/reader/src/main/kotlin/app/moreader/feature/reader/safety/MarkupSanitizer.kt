@@ -1,0 +1,226 @@
+package app.moreader.feature.reader.safety
+
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.XmlDeclaration
+import org.jsoup.parser.Parser
+import java.io.ByteArrayInputStream
+
+/**
+ * Book content is untrusted. This is the Kotlin twin of `web/src/lib/reader/sanitize.ts` (same
+ * rules, same fail-closed behaviour); the WebView reader runs the JavaScript port of it
+ * (`assets/reader/sanitize.js`), [SanitizerParityTest] pins that the three agree. It strips what
+ * could run code, embed another document or submit data before a chapter is shown (ADR 0013).
+ */
+object MarkupSanitizer {
+    /** Elements that run code, embed other documents or submit data: always removed. */
+    val FORBIDDEN_ELEMENTS =
+        listOf("script", "iframe", "frame", "frameset", "embed", "object", "applet", "base", "foreignobject", "form")
+
+    /** `<link rel>` values that make the browser fetch or run another document. */
+    val FORBIDDEN_LINK_RELS =
+        listOf("import", "preload", "prefetch", "prerender", "modulepreload", "dns-prefetch", "preconnect")
+
+    /** Attributes that hold a URL. */
+    val URL_ATTRIBUTES = listOf("href", "src", "xlink:href", "action", "formaction", "data", "poster")
+
+    /** Attributes that are never kept: they submit data elsewhere or hold a whole document. */
+    val FORBIDDEN_ATTRIBUTES = listOf("formaction", "srcdoc")
+
+    /** What a chapter that cannot be cleaned is replaced with. */
+    const val PLACEHOLDER_NOTE = "This section could not be displayed safely."
+
+    enum class Kind {
+        /** `text/html`: parsed and written as HTML. */
+        Html,
+
+        /** XHTML, SVG, other XML: parsed and written as XML. */
+        Xml,
+    }
+
+    /** The markup kind of a media type, or null for anything that is not markup (images, CSS...). */
+    fun kindOfMediaType(mediaType: String?): Kind? =
+        when (mediaType?.substringBefore(';')?.trim()?.lowercase()) {
+            "text/html" -> Kind.Html
+            "application/xhtml+xml", "image/svg+xml", "application/xml", "text/xml" -> Kind.Xml
+            else -> null
+        }
+
+    /** The markup kind of a path, for resources whose media type the manifest does not give. */
+    fun kindOfPath(path: String): Kind? =
+        when (
+            path
+                .substringBefore('#')
+                .substringBefore('?')
+                .substringAfterLast('.', "")
+                .lowercase()
+        ) {
+            "html", "htm" -> Kind.Html
+            "xhtml", "xht", "xml", "svg" -> Kind.Xml
+            else -> null
+        }
+
+    fun isEventHandlerAttribute(name: String): Boolean = name.trim().startsWith("on", ignoreCase = true)
+
+    /** A URL that would run script when followed, ignoring case and whitespace tricks. */
+    fun isScriptUrl(value: String?): Boolean {
+        if (value.isNullOrEmpty()) return false
+        // Browsers drop tabs/newlines and leading control characters inside the scheme.
+        val compact = value.filter { it.code > 0x20 }.lowercase()
+        return compact.startsWith("javascript:") || compact.startsWith("vbscript:")
+    }
+
+    /**
+     * Must this element go, with everything inside it? The always-forbidden ones, and those that are
+     * harmless or dangerous depending on an attribute (meta refresh, link rel, SVG use and animate).
+     */
+    fun isForbiddenElement(el: Element): Boolean {
+        val name = localName(el)
+        if (name in FORBIDDEN_ELEMENTS) return true
+        return when (name) {
+            "meta" -> {
+                el.attr("http-equiv").trim().equals("refresh", ignoreCase = true)
+            }
+
+            "link" -> {
+                el
+                    .attr("rel")
+                    .lowercase()
+                    .split(Regex("\\s+"))
+                    .any { it in FORBIDDEN_LINK_RELS }
+            }
+
+            "use" -> {
+                val href = hrefOf(el)
+                href != null && !href.trim().startsWith("#")
+            }
+
+            "animate", "set", "animatetransform", "animatemotion" -> {
+                val target = el.attr("attributeName").trim().lowercase()
+                val bare = target.substringAfterLast(':')
+                bare == "href" || bare.startsWith("on")
+            }
+
+            else -> {
+                false
+            }
+        }
+    }
+
+    private fun hrefOf(el: Element): String? =
+        when {
+            el.hasAttr("href") -> el.attr("href")
+            el.hasAttr("xlink:href") -> el.attr("xlink:href")
+            else -> null
+        }
+
+    private fun localName(el: Element): String = el.tagName().substringAfterLast(':').lowercase()
+
+    /** Drops the attributes of [el] that run script or submit data. */
+    fun stripActiveAttributes(el: Element) {
+        for (attribute in el.attributes().asList().toList()) {
+            val name = attribute.key.lowercase()
+            if (isEventHandlerAttribute(name) || name in FORBIDDEN_ATTRIBUTES) {
+                el.removeAttr(attribute.key)
+            } else if (name in URL_ATTRIBUTES && isScriptUrl(attribute.value)) {
+                el.removeAttr(attribute.key)
+            }
+        }
+    }
+
+    /** Removes everything from a parsed chapter that could run code or load another document. */
+    fun stripActiveContent(doc: Document) {
+        // A static list: removing an element also detaches its children, which is harmless.
+        for (el in doc.getAllElements().toList()) {
+            if (el === doc) continue
+            if (isForbiddenElement(el)) el.remove() else stripActiveAttributes(el)
+        }
+    }
+
+    /**
+     * Parses, cleans and writes a chapter. Fails closed: markup that cannot be parsed is replaced by
+     * [placeholder], never passed on as it is. With [csp], a `<meta http-equiv="Content-Security-Policy">`
+     * becomes the first child of `<head>`, as a second layer if a script ever got past the cleaning.
+     */
+    fun sanitize(
+        source: String,
+        kind: Kind,
+        csp: String? = null,
+    ): String =
+        try {
+            clean(Jsoup.parse(source, "", parserFor(kind)), kind, csp)
+        } catch (_: RuntimeException) {
+            placeholder(kind)
+        }
+
+    /**
+     * Like [sanitize] for the bytes of a file: the encoding is detected (byte order mark, XML
+     * declaration, `<meta charset>`), and the result is always UTF-8 with its declaration rewritten.
+     */
+    fun sanitizeBytes(
+        bytes: ByteArray,
+        kind: Kind,
+        csp: String? = null,
+    ): ByteArray =
+        try {
+            val doc = Jsoup.parse(ByteArrayInputStream(bytes), null, "", parserFor(kind))
+            clean(doc, kind, csp).toByteArray(Charsets.UTF_8)
+        } catch (_: RuntimeException) {
+            placeholder(kind).toByteArray(Charsets.UTF_8)
+        } catch (_: java.io.IOException) {
+            placeholder(kind).toByteArray(Charsets.UTF_8)
+        }
+
+    private fun parserFor(kind: Kind): Parser = if (kind == Kind.Xml) Parser.xmlParser() else Parser.htmlParser()
+
+    private fun clean(
+        doc: Document,
+        kind: Kind,
+        csp: String?,
+    ): String {
+        val root = doc.children().firstOrNull() ?: return placeholder(kind)
+        stripActiveContent(doc)
+        if (csp != null) insertCsp(root, csp)
+        val output = doc.outputSettings().prettyPrint(false).charset(Charsets.UTF_8)
+        if (kind == Kind.Xml) {
+            output.syntax(Document.OutputSettings.Syntax.xml)
+            // The bytes are written as UTF-8 whatever the file said it was.
+            doc.childNodes().filterIsInstance<XmlDeclaration>().forEach { it.attr("encoding", "UTF-8") }
+        } else {
+            output.syntax(Document.OutputSettings.Syntax.html)
+            doc.select("meta[charset]").forEach { it.attr("charset", "UTF-8") }
+            doc.select("meta[http-equiv=content-type]").forEach { it.attr("content", "text/html; charset=UTF-8") }
+        }
+        return doc.outerHtml()
+    }
+
+    private fun insertCsp(
+        root: Element,
+        csp: String,
+    ) {
+        // SVG documents have no head; only (X)HTML pages get the policy.
+        if (localName(root) == "svg") return
+        var head = root.children().firstOrNull { localName(it) == "head" }
+        if (head == null) {
+            val prefix = root.tagName().substringBeforeLast(':', "")
+            val headName = if (prefix.isEmpty()) "head" else "$prefix:head"
+            head = root.prependElement(headName)
+        }
+        val prefix = head.tagName().substringBeforeLast(':', "")
+        val metaName = if (prefix.isEmpty()) "meta" else "$prefix:meta"
+        head.prependElement(metaName).attr("http-equiv", "Content-Security-Policy").attr("content", csp)
+    }
+
+    fun placeholder(kind: Kind): String =
+        when (kind) {
+            Kind.Html -> {
+                "<!DOCTYPE html><html><head><title>Unsafe section</title></head><body><p>$PLACEHOLDER_NOTE</p></body></html>"
+            }
+
+            Kind.Xml -> {
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\">" +
+                    "<head><title>Unsafe section</title></head><body><p>$PLACEHOLDER_NOTE</p></body></html>"
+            }
+        }
+}

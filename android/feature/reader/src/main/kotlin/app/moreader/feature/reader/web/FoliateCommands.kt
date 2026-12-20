@@ -1,0 +1,167 @@
+package app.moreader.feature.reader.web
+
+import app.moreader.feature.reader.FileHint
+import app.moreader.feature.reader.ReaderPalette
+import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.locator.RestoreTarget
+import app.moreader.feature.reader.locator.restoreTarget
+import app.moreader.feature.reader.prefs.PageMargins
+import app.moreader.feature.reader.prefs.ReaderFont
+import app.moreader.feature.reader.prefs.ReaderPrefs
+import app.moreader.feature.reader.prefs.ReadingFlow
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * The commands the app sends to the reader page (`assets/reader/reader.js`). Each is one
+ * `moreader.<name>(<json>)` call run with `evaluateJavascript` on the main frame, and the argument is
+ * always JSON built here, never a string pasted from the book.
+ */
+object FoliateCommands {
+    fun open(
+        bookPath: String,
+        hint: FileHint,
+        start: BookPosition?,
+        prefs: ReaderPrefs,
+        systemDark: Boolean,
+    ): String =
+        call(
+            "open",
+            buildJsonObject {
+                put("url", bookPath)
+                put("fileName", hint.name)
+                put("mimeType", hint.mimeType)
+                put("restore", restoreJson(start?.restoreTarget(useCfi = true)))
+                put("settings", settings(prefs, systemDark))
+            },
+        )
+
+    fun apply(
+        prefs: ReaderPrefs,
+        systemDark: Boolean,
+    ): String = call("apply", settings(prefs, systemDark))
+
+    fun next() = call("next", JsonNull)
+
+    fun prev() = call("prev", JsonNull)
+
+    fun goToHref(href: String) = call("goToHref", JsonPrimitive(href))
+
+    fun goToFraction(fraction: Double) = call("goToFraction", JsonPrimitive(fraction.coerceIn(0.0, 1.0)))
+
+    /** Jump to a position (another device's, or one picked in the slider). */
+    fun goToPosition(position: BookPosition) = call("restore", restoreJson(position.restoreTarget(useCfi = true)))
+
+    private fun call(
+        name: String,
+        argument: JsonElement,
+    ): String = "window.moreader&&window.moreader.$name($argument);"
+
+    private fun restoreJson(target: RestoreTarget?): JsonElement =
+        when (target) {
+            null -> {
+                JsonNull
+            }
+
+            is RestoreTarget.Cfi -> {
+                buildJsonObject {
+                    put("kind", "cfi")
+                    put("cfi", target.cfi)
+                }
+            }
+
+            is RestoreTarget.Chapter -> {
+                buildJsonObject {
+                    put("kind", "href")
+                    put("href", target.href)
+                    put("progression", target.progression)
+                }
+            }
+
+            is RestoreTarget.Fraction -> {
+                buildJsonObject {
+                    put("kind", "fraction")
+                    put("fraction", target.fraction)
+                }
+            }
+        }
+
+    /** The layout and the CSS the page applies to every chapter. */
+    fun settings(
+        prefs: ReaderPrefs,
+        systemDark: Boolean,
+    ): JsonObject {
+        val p = prefs.normalized()
+        return buildJsonObject {
+            put("flow", if (p.flow == ReadingFlow.Scrolled) "scrolled" else "paginated")
+            put("gap", marginGap(p.margins))
+            put("maxInline", marginMaxInline(p.margins))
+            put("css", chapterCss(p, systemDark))
+            put("background", ReaderPalette.of(p.theme, systemDark).backgroundHex())
+        }
+    }
+
+    /** The column gap (percent of the page width) of each margin choice; the web client's values. */
+    fun marginGap(margins: PageMargins): Int =
+        when (margins) {
+            PageMargins.Narrow -> 3
+            PageMargins.Normal -> 7
+            PageMargins.Wide -> 12
+        }
+
+    /** The widest text column (px); the paginator centres it on wide screens. */
+    fun marginMaxInline(margins: PageMargins): Int =
+        when (margins) {
+            PageMargins.Narrow -> 960
+            PageMargins.Normal -> 720
+            PageMargins.Wide -> 560
+        }
+
+    /**
+     * The CSS added to every chapter, as the web client's `epubCss`. `!important` is needed to win over
+     * the book's own style sheet; sizes use `rem` so they follow the root size set here. The
+     * dyslexia font is not shipped for these formats: it falls back to sans-serif.
+     */
+    fun chapterCss(
+        prefs: ReaderPrefs,
+        systemDark: Boolean,
+    ): String {
+        val c = ReaderPalette.of(prefs.theme, systemDark)
+        val family =
+            when (prefs.font) {
+                ReaderFont.Publisher -> null
+                ReaderFont.Serif -> "serif"
+                ReaderFont.SansSerif, ReaderFont.Dyslexic -> "sans-serif"
+            }
+        val fontRule = family?.let { "body, p, li, dd, dt, blockquote, td, th, pre, div { font-family: $it !important; }" }.orEmpty()
+        return """
+            @namespace epub "http://www.idpf.org/2007/ops";
+            :root {
+                color-scheme: ${if (c.dark) "dark" else "light"};
+                font-size: ${prefs.fontPercent}% !important;
+            }
+            html, body {
+                background-color: ${c.backgroundHex()} !important;
+                color: ${c.textHex()} !important;
+            }
+            a:link, a:visited { color: ${c.linkHex()} !important; }
+            body, p, li, dd, dt, blockquote, td, th, pre {
+                font-size: 1rem !important;
+            }
+            p, li, dd, dt, blockquote, div {
+                line-height: ${prefs.lineHeight} !important;
+            }
+            $fontRule
+            img, svg, video { max-width: 100%; }
+            pre { white-space: pre-wrap !important; }
+            aside[epub|type~="footnote"], aside[epub|type~="endnote"],
+            aside[epub|type~="note"], aside[epub|type~="rearnote"] {
+                display: none;
+            }
+            """.trimIndent()
+    }
+}

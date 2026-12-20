@@ -1,0 +1,339 @@
+@file:OptIn(ExperimentalReadiumApi::class, DelicateReadiumApi::class)
+
+package app.moreader.feature.reader.readium
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnAttach
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.PageAction
+import app.moreader.feature.reader.ReaderCommands
+import app.moreader.feature.reader.ReaderError
+import app.moreader.feature.reader.ReaderSession
+import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.prefs.ReaderPrefs
+import app.moreader.feature.reader.tapAction
+import app.moreader.feature.reader.web.TocEntry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
+import org.readium.r2.navigator.OverflowableNavigator
+import org.readium.r2.navigator.epub.EpubNavigatorFactory
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
+import org.readium.r2.navigator.pdf.PdfNavigatorFactory
+import org.readium.r2.navigator.preferences.Configurable
+import org.readium.r2.navigator.preferences.ReadingProgression
+import org.readium.r2.shared.DelicateReadiumApi
+import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.services.locateProgression
+import org.readium.r2.shared.util.AbsoluteUrl
+
+internal tailrec fun Context.findFragmentActivity(): FragmentActivity? =
+    when (this) {
+        is FragmentActivity -> this
+        is ContextWrapper -> baseContext.findFragmentActivity()
+        else -> null
+    }
+
+private const val FRAGMENT_TAG = "moreader.readium.navigator"
+
+/**
+ * Hosts Readium's EPUB or PDF navigator fragment in Compose. The fragment is created from Readium's
+ * own factory and added by hand (not through the activity's fragment factory), so a rotation or
+ * process death never needs to recreate it behind our back: [SafeFragmentFactory] turns that case
+ * into an empty fragment, and the composition adds a fresh navigator at the last position.
+ */
+@Composable
+internal fun ReadiumReaderHost(
+    book: ReadiumBook,
+    start: BookPosition?,
+    prefs: ReaderPrefs,
+    session: ReaderSession,
+    onPosition: (BookPosition) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+    if (activity == null) {
+        session.error = ReaderError.Message("The reader needs a FragmentActivity.")
+        return
+    }
+    val systemDark = isSystemInDarkTheme()
+    val latestPrefs by rememberUpdatedState(prefs)
+    val latestDark by rememberUpdatedState(systemDark)
+    val latestOnPosition by rememberUpdatedState(onPosition)
+    val scope = rememberCoroutineScope()
+    val containerId = remember { View.generateViewId() }
+    var container by remember { mutableStateOf<FragmentContainerView?>(null) }
+    var mounted by remember { mutableStateOf<Mount?>(null) }
+
+    // Where to open: mapped once for this book; later positions go through `commands.goTo`.
+    val initial by produceState<Initial?>(null, book) {
+        value = Initial(start?.toReadiumLocator(book.publication, book.format))
+    }
+
+    AndroidView(
+        factory = { ctx -> FragmentContainerView(ctx).apply { id = containerId }.also { container = it } },
+        modifier = modifier.fillMaxSize(),
+    )
+
+    val view = container
+    val ready = initial
+    if (view != null && ready != null) {
+        DisposableEffect(book, view) {
+            val m =
+                try {
+                    when (book.format) {
+                        BookFormat.Pdf -> pdfMount(book, ready.locator, latestPrefs, session)
+                        else -> epubMount(book, ready.locator, latestPrefs, latestDark, session)
+                    }
+                } catch (e: IllegalArgumentException) {
+                    // Readium refuses a publication its navigator cannot show (a "PDF" with several parts,
+                    // a restricted one): say so instead of crashing.
+                    session.loading = false
+                    session.error = ReaderError.Message("This book cannot be shown: ${e.message.orEmpty().substringAfter("] ")}")
+                    return@DisposableEffect onDispose {}
+                }
+            val fm: FragmentManager = activity.supportFragmentManager
+            val attached =
+                object : FragmentManager.FragmentLifecycleCallbacks() {
+                    override fun onFragmentViewCreated(
+                        fm: FragmentManager,
+                        f: Fragment,
+                        v: View,
+                        savedInstanceState: android.os.Bundle?,
+                    ) {
+                        if (f !== m.fragment) return
+                        m.onViewCreated(
+                            f,
+                            scope,
+                            { latestPrefs },
+                            { latestDark },
+                            { latestOnPosition(it) },
+                        )
+                    }
+                }
+            fm.registerFragmentLifecycleCallbacks(attached, false)
+            mounted = m
+            val add = {
+                if (!fm.isStateSaved) {
+                    val transaction = fm.beginTransaction()
+                    // Empty fragments the fragment manager restored after a rotation (see SafeFragmentFactory).
+                    fm.fragments.filter { it.tag == FRAGMENT_TAG && it !== m.fragment }.forEach { transaction.remove(it) }
+                    transaction.replace(containerId, m.fragment, FRAGMENT_TAG).commitAllowingStateLoss()
+                }
+            }
+            if (view.isAttachedToWindow) add() else view.doOnAttach { add() }
+            onDispose {
+                fm.unregisterFragmentLifecycleCallbacks(attached)
+                session.commands = null
+                // Queued behind the add, if that has not run yet: the fragment never outlives the screen.
+                if (!fm.isDestroyed) fm.beginTransaction().remove(m.fragment).commitAllowingStateLoss()
+                mounted = null
+            }
+        }
+        // Settings changed: tell the navigator (it re-renders in place, keeping the position).
+        LaunchedEffect(prefs, systemDark, mounted) { mounted?.submit(prefs, systemDark) }
+    }
+}
+
+private class Initial(
+    val locator: Locator?,
+)
+
+/** One navigator fragment and what it takes to wire it to the chrome. */
+private abstract class Mount(
+    val fragment: Fragment,
+) {
+    abstract fun onViewCreated(
+        fragment: Fragment,
+        scope: CoroutineScope,
+        prefs: () -> ReaderPrefs,
+        systemDark: () -> Boolean,
+        onPosition: (BookPosition) -> Unit,
+    )
+
+    abstract fun submit(
+        prefs: ReaderPrefs,
+        systemDark: Boolean,
+    )
+}
+
+@SuppressLint("RestrictedApi")
+private fun epubMount(
+    book: ReadiumBook,
+    locator: Locator?,
+    prefs: ReaderPrefs,
+    systemDark: Boolean,
+    session: ReaderSession,
+): Mount {
+    val factory = EpubNavigatorFactory(book.publication)
+    val listener =
+        object : EpubNavigatorFragment.Listener {
+            override fun onExternalLinkActivated(url: AbsoluteUrl) {
+                session.externalUrl = url.toString()
+            }
+        }
+    val fragmentFactory =
+        factory.createFragmentFactory(
+            initialLocator = locator,
+            initialPreferences = prefs.toEpubPreferences(systemDark),
+            listener = listener,
+        )
+    val fragment = fragmentFactory.instantiate(EpubNavigatorFragment::class.java.classLoader!!, EpubNavigatorFragment::class.java.name)
+    val navigator = fragment as EpubNavigatorFragment
+    return object : Mount(fragment) {
+        override fun onViewCreated(
+            fragment: Fragment,
+            scope: CoroutineScope,
+            prefs: () -> ReaderPrefs,
+            systemDark: () -> Boolean,
+            onPosition: (BookPosition) -> Unit,
+        ) {
+            wire(navigator, navigator, book, session, scope, fragment, onPosition)
+            submit(prefs(), systemDark())
+        }
+
+        override fun submit(
+            prefs: ReaderPrefs,
+            systemDark: Boolean,
+        ) {
+            if (fragment.isAdded) navigator.submitPreferences(prefs.toEpubPreferences(systemDark))
+        }
+    }
+}
+
+private fun pdfMount(
+    book: ReadiumBook,
+    locator: Locator?,
+    prefs: ReaderPrefs,
+    session: ReaderSession,
+): Mount {
+    val factory = PdfNavigatorFactory(book.publication, PdfiumEngineProvider())
+    val fragmentFactory = factory.createFragmentFactory(initialLocator = locator, initialPreferences = prefs.toPdfPreferences())
+    val fragment =
+        fragmentFactory.instantiate(
+            org.readium.r2.navigator.pdf.PdfNavigatorFragment::class.java.classLoader!!,
+            org.readium.r2.navigator.pdf.PdfNavigatorFragment::class.java.name,
+        )
+
+    @Suppress("UNCHECKED_CAST")
+    val navigator = fragment as org.readium.r2.navigator.pdf.PdfNavigatorFragment<*, org.readium.adapter.pdfium.navigator.PdfiumPreferences>
+    return object : Mount(fragment) {
+        override fun onViewCreated(
+            fragment: Fragment,
+            scope: CoroutineScope,
+            prefs: () -> ReaderPrefs,
+            systemDark: () -> Boolean,
+            onPosition: (BookPosition) -> Unit,
+        ) {
+            wire(navigator, navigator, book, session, scope, fragment, onPosition)
+            submit(prefs(), systemDark())
+        }
+
+        override fun submit(
+            prefs: ReaderPrefs,
+            systemDark: Boolean,
+        ) {
+            if (fragment.isAdded) navigator.submitPreferences(prefs.toPdfPreferences())
+        }
+    }
+}
+
+/** Connects a Readium navigator to the session: progress, taps, table of contents and commands. */
+private fun <N> wire(
+    navigator: N,
+    configurable: Configurable<*, *>,
+    book: ReadiumBook,
+    session: ReaderSession,
+    scope: CoroutineScope,
+    fragment: Fragment,
+    onPosition: (BookPosition) -> Unit,
+) where N : OverflowableNavigator {
+    val owner: LifecycleOwner = fragment.viewLifecycleOwner
+    session.toc = book.toc
+    session.title = book.title ?: session.title
+    session.fixedLayout = book.publication.metadata.layout == org.readium.r2.shared.publication.Layout.FIXED
+    session.loading = false
+
+    session.commands =
+        object : ReaderCommands {
+            override fun next() {
+                navigator.goForward(animated = true)
+            }
+
+            override fun previous() {
+                navigator.goBackward(animated = true)
+            }
+
+            override fun goTo(entry: TocEntry) {
+                book.linkOf(entry)?.let { navigator.go(it, animated = false) }
+            }
+
+            override fun goToFraction(fraction: Float) {
+                scope.launch { book.publication.locateProgression(fraction.toDouble().coerceIn(0.0, 1.0))?.let { navigator.go(it) } }
+            }
+
+            override fun goTo(position: BookPosition) {
+                scope.launch { position.toReadiumLocator(book.publication, book.format)?.let { navigator.go(it) } }
+            }
+        }
+
+    navigator.addInputListener(
+        object : InputListener {
+            override fun onTap(event: TapEvent): Boolean {
+                val width = navigator.publicationView.width.toFloat()
+                session.handle(tapAction(event.point.x, width, session.rtl))
+                return true
+            }
+        },
+    )
+
+    owner.lifecycleScope.launch {
+        navigator.overflow.collect { session.rtl = it.readingProgression == ReadingProgression.RTL }
+    }
+    owner.lifecycleScope.launch {
+        var first: BookPosition? = null
+        navigator.currentLocator.collect { locator ->
+            val position = locator.toBookPosition(book.format, book.positionCount)
+            session.fraction = (position.totalProgression ?: 0.0).toFloat()
+            session.chapter = locator.title?.takeIf { it.isNotBlank() }
+            if (book.format == BookFormat.Pdf) {
+                val page = locator.locations.position ?: 1
+                session.pageLabel = "$page / ${book.positionCount}"
+            }
+            // The first locator is where the book opened: nothing was read yet, nothing to save.
+            if (first == null) {
+                first = position
+            } else if (position != first) {
+                onPosition(position)
+            }
+        }
+    }
+}

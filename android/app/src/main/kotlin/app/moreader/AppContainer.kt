@@ -12,8 +12,11 @@ import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SessionManager
+import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
+import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.File
 
 /** Hand-wired dependencies of the app (no DI framework: there are few of them). */
 class AppContainer(
@@ -60,6 +64,21 @@ class AppContainer(
         appScope.launch { sessions.restore() }
     }
 
+    /** The reader's look, one set for every book on this device. */
+    val readerPrefs: ReaderPrefsStore by lazy {
+        DataStoreReaderPrefsStore(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("reader_prefs") },
+        )
+    }
+
+    /** Books are downloaded with [httpClient] into the cache, and the reader opens those local files (ADR 0013). */
+    fun bookRepository(session: ActiveSession) =
+        BookRepository(
+            api = MoreaderApi(session.baseUrl, httpClient),
+            booksDir = File(context.cacheDir, "books/${session.serverId}"),
+            onUnauthorized = sessions::onUnauthorized,
+        )
+
     fun libraryRepository(session: ActiveSession) =
         LibraryRepository(
             session = session,
@@ -70,6 +89,7 @@ class AppContainer(
 
     private suspend fun clearImageCaches() =
         withContext(Dispatchers.IO) {
+            File(context.cacheDir, "books").deleteRecursively()
             val loader = SingletonImageLoader.get(context)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()

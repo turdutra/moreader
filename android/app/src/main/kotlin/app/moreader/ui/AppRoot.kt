@@ -45,10 +45,14 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
 import app.moreader.AppContainer
 import app.moreader.R
+import app.moreader.data.model.ItemKind
+import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
+import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.detail.WorkDetailScreen
@@ -58,6 +62,8 @@ import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.reader.ReaderScreen
+import app.moreader.ui.reader.ReaderViewModel
 import kotlinx.coroutines.launch
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
@@ -81,6 +87,7 @@ fun AppRoot(container: AppContainer) {
                     session = current.session,
                     createRepository = { container.libraryRepository(current.session) },
                     onSignOut = { container.sessions.signOut() },
+                    readerDependencies = { ReaderDependencies(container.bookRepository(current.session), container.readerPrefs) },
                 )
             }
         }
@@ -139,8 +146,20 @@ fun defaultDeviceName(): String {
     }
 }
 
+/** What the reader screen needs besides the library: the books of this server and the reader's settings. */
+class ReaderDependencies(
+    val books: BookRepository,
+    val prefs: ReaderPrefsStore,
+)
+
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_WORK = "work/{id}"
+private const val ROUTE_READ = "read/{itemId}/{kind}?title={title}"
+
+private fun readRoute(
+    item: WorkItem,
+    title: String,
+) = "read/${item.id}/${item.kind.wire}?title=${android.net.Uri.encode(title)}"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,7 +167,10 @@ fun SignedInRoot(
     session: ActiveSession,
     createRepository: () -> LibraryRepository,
     onSignOut: suspend () -> Unit,
+    /** Null (tests, previews): books cannot be opened and the detail has no Read button. */
+    readerDependencies: (() -> ReaderDependencies)? = null,
 ) {
+    val reader = remember(session) { readerDependencies?.invoke() }
     val libraryViewModel: LibraryViewModel =
         viewModel(
             // One per sign-in: a cached list from before a sign-out must not come back with the next login.
@@ -166,6 +188,13 @@ fun SignedInRoot(
         if (!twoPane) navController.navigate("work/$id") { launchSingleTop = true }
     }
 
+    fun openBook(
+        item: WorkItem,
+        title: String,
+    ) {
+        if (reader != null) navController.navigate(readRoute(item, title)) { launchSingleTop = true }
+    }
+
     NavHost(navController, startDestination = ROUTE_LIBRARY) {
         composable(ROUTE_LIBRARY) {
             LibraryScaffold(
@@ -178,7 +207,7 @@ fun SignedInRoot(
                     if (id == null) {
                         MessageState(stringResource(R.string.select_book), null)
                     } else {
-                        WorkDetailRoute(session, libraryViewModel, id, onBack = null)
+                        WorkDetailRoute(session, libraryViewModel, reader?.books, id, onBack = null, onRead = ::openBook)
                     }
                 },
             )
@@ -192,7 +221,38 @@ fun SignedInRoot(
                     navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
                 }
             } else {
-                WorkDetailRoute(session, libraryViewModel, id, onBack = { navController.popBackStack() })
+                WorkDetailRoute(
+                    session,
+                    libraryViewModel,
+                    reader?.books,
+                    id,
+                    onBack = { navController.popBackStack() },
+                    onRead = ::openBook,
+                )
+            }
+        }
+        composable(
+            ROUTE_READ,
+            arguments =
+                listOf(
+                    navArgument("itemId") { type = NavType.LongType },
+                    navArgument("kind") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+        ) { entry ->
+            val itemId = entry.arguments?.getLong("itemId") ?: return@composable
+            val kind = ItemKind.entries.firstOrNull { it.wire == entry.arguments?.getString("kind") } ?: ItemKind.Unknown
+            val title = entry.arguments?.getString("title").orEmpty()
+            if (reader != null) {
+                val viewModel: ReaderViewModel =
+                    viewModel(
+                        key = "reader-${session.serverId}-${session.signedInAt}-$itemId",
+                        factory = viewModelFactory { initializer { ReaderViewModel(reader.books, itemId, kind, title, reader.prefs) } },
+                    )
+                ReaderScreen(viewModel, onExit = { navController.popBackStack() })
             }
         }
     }
@@ -202,16 +262,35 @@ fun SignedInRoot(
 private fun WorkDetailRoute(
     session: ActiveSession,
     library: LibraryViewModel,
+    books: BookRepository?,
     workId: Long,
     onBack: (() -> Unit)?,
+    onRead: (WorkItem, String) -> Unit,
 ) {
     val viewModel: WorkDetailViewModel =
         viewModel(
             key = "work-${session.serverId}-${session.signedInAt}-$workId",
-            factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId) } },
+            factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId, books) } },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    WorkDetailScreen(state, onRetry = viewModel::refresh, onBack = onBack)
+    WorkDetailScreen(
+        state,
+        onRetry = viewModel::refresh,
+        onBack = onBack,
+        onRead = if (books != null) {
+            { item ->
+                onRead(
+                    item,
+                    state.work
+                        ?.summary
+                        ?.title
+                        .orEmpty(),
+                )
+            }
+        } else {
+            null
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

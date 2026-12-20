@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>moreader reader</title>
+<!-- No inline script and no inline handlers: the page's Content-Security-Policy (sent as a header by the
+     app, see BookRequestPolicy.PAGE_CSP) allows scripts from this origin only. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fdfaf4; }
+  #host { position: fixed; inset: 0; }
+</style>
+<script type="module" src="reader.js"></script>
+</head>
+<body>
+<div id="host"></div>
+</body>
+</html>

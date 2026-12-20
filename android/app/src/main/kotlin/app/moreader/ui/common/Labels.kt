@@ -14,6 +14,8 @@ fun ItemKind.label(): String =
             ItemKind.Epub -> R.string.kind_epub
             ItemKind.Pdf -> R.string.kind_pdf
             ItemKind.Audio -> R.string.kind_audio
+            ItemKind.Mobi -> R.string.kind_mobi
+            ItemKind.Fb2 -> R.string.kind_fb2
             ItemKind.Unknown -> R.string.kind_unknown
         },
     )

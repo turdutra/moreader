@@ -83,6 +83,8 @@
     <string name="kind_epub">EPUB</string>
     <string name="kind_pdf">PDF</string>
     <string name="kind_audio">Audiobook</string>
+    <string name="kind_mobi">MOBI</string>
+    <string name="kind_fb2">FB2</string>
     <string name="kind_unknown">Other</string>
     <string name="work_missing">Files missing</string>
     <string name="select_book">Select a book to see its details.</string>
@@ -122,4 +124,11 @@
     <string name="status_abandoned">Abandoned</string>
     <string name="duration_hours_minutes">%1$d h %2$02d min</string>
     <string name="duration_minutes">%1$d min</string>
+
+    <string name="read_start">Read</string>
+    <string name="read_continue">Continue at %1$d%%</string>
+    <string name="read_again">Read again</string>
+    <string name="reader_preparing">Getting the book…</string>
+    <string name="reader_open_failed">The book did not open</string>
+    <string name="reader_no_file">The server has no file for this book right now.</string>
 </resources>

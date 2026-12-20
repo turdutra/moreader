@@ -22,7 +22,28 @@ object Endpoints {
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit"))
 
-    val all = listOf(info, login, logout, me, listWorks, getWork, getCover, listContinue)
+    val getProgress = Endpoint("get_progress", "GET", "/api/v1/items/{id}/progress")
+    val putProgress = Endpoint("put_progress", "PUT", "/api/v1/items/{id}/progress")
+    val listItemFiles = Endpoint("list_item_files", "GET", "/api/v1/items/{id}/files")
+    val getFileContent = Endpoint("get_file_content", "GET", "/api/v1/files/{id}/content")
+    val listDevices = Endpoint("list_devices", "GET", "/api/v1/auth/devices")
+
+    val all =
+        listOf(
+            info,
+            login,
+            logout,
+            me,
+            listWorks,
+            getWork,
+            getCover,
+            listContinue,
+            getProgress,
+            putProgress,
+            listItemFiles,
+            getFileContent,
+            listDevices,
+        )
 }
 
 /** The schema (components/schemas name) each wire type is decoded from or encoded to. */
@@ -41,5 +62,10 @@ object ApiSchemas {
             "WorkDetail" to WorkDetailDto.serializer().descriptor,
             "ContinueEntry" to ContinueEntryDto.serializer().descriptor,
             "ErrorBody" to ErrorBodyDto.serializer().descriptor,
+            "ProgressInfo" to ProgressInfoDto.serializer().descriptor,
+            "PutProgressRequest" to PutProgressRequestDto.serializer().descriptor,
+            "ProgressConflict" to ProgressConflictDto.serializer().descriptor,
+            "FileInfo" to FileInfoDto.serializer().descriptor,
+            "DeviceInfo" to DeviceInfoDto.serializer().descriptor,
         )
 }

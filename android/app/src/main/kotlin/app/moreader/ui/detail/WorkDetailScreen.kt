@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +37,7 @@ import app.moreader.R
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
+import app.moreader.data.repo.toBookFormat
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -49,6 +51,8 @@ import app.moreader.ui.common.ratingText
 object DetailTags {
     const val TITLE = "detail-title"
     const val DESCRIPTION = "detail-description"
+
+    fun read(itemId: Long) = "detail-read-$itemId"
 }
 
 /** The detail of a work. [onBack] is null in the tablet's detail pane, which has no back button. */
@@ -59,6 +63,8 @@ fun WorkDetailScreen(
     onRetry: () -> Unit,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** Opens a book in the reader; null hides the Read buttons. */
+    onRead: ((WorkItem) -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -89,7 +95,7 @@ fun WorkDetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
-                    DetailBody(work)
+                    DetailBody(work, state.progress, onRead)
                 }
 
                 state.error != null -> {
@@ -110,7 +116,11 @@ fun WorkDetailScreen(
 }
 
 @Composable
-private fun DetailBody(work: WorkDetail) {
+private fun DetailBody(
+    work: WorkDetail,
+    progress: Map<Long, Double>,
+    onRead: ((WorkItem) -> Unit)?,
+) {
     val summary = work.summary
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sideBySide = maxWidth >= 520.dp
@@ -147,11 +157,20 @@ private fun DetailBody(work: WorkDetail) {
                 if (work.items.isEmpty() && work.hasDetail) {
                     Text(stringResource(R.string.detail_no_items), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                work.items.forEach { ItemRow(it) }
+                work.items.forEach { ItemRow(it, progress[it.id], onRead) }
             }
         }
     }
 }
+
+/** "Read", "Continue at 42%" or "Read again" (a book that was read to the end). */
+@Composable
+private fun readLabel(percent: Double?): String =
+    when {
+        percent == null || percent < 1.0 -> stringResource(R.string.read_start)
+        percent >= 99.5 -> stringResource(R.string.read_again)
+        else -> stringResource(R.string.read_continue, percent.toInt())
+    }
 
 @Composable
 private fun Facts(work: WorkDetail) {
@@ -208,7 +227,11 @@ private fun Facts(work: WorkDetail) {
 }
 
 @Composable
-private fun ItemRow(item: WorkItem) {
+private fun ItemRow(
+    item: WorkItem,
+    percent: Double?,
+    onRead: ((WorkItem) -> Unit)?,
+) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.kind.label(), style = MaterialTheme.typography.titleSmall)
@@ -225,6 +248,11 @@ private fun ItemRow(item: WorkItem) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (item.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (onRead != null && !item.missing && item.kind.toBookFormat() != null) {
+                Button(onClick = { onRead(item) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.read(item.id))) {
+                    Text(readLabel(percent))
+                }
+            }
         }
     }
 }
