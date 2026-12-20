@@ -13,11 +13,11 @@
   HEALTHCHECK), `compose.yaml` for TrueNAS, CI (`ci.yml`: lint, test, docker build;
   `image.yml`: publish to GHCR), README. The Docker build and CI have not run yet (no Docker
   here, nothing pushed).
+- 2026-12-20: Licence: MIT (`LICENSE`).
 
 ## Next
-- Arthur: review, then first commit; create the GitHub repo and push (the image workflow then
-  publishes `ghcr.io/<owner>/moreader`); set the owner and dataset paths in `compose.yaml`.
-- Decide the licence (MIT is set as a placeholder in `server/Cargo.toml`).
+- Push to the private repo `turdutra/moreader`; check that CI and the image build pass.
+- Arthur: set the real dataset paths in `compose.yaml`.
 - Phase 1: `db` crate (sqlx + SQLite, migrations), `scanner` crate (fingerprints, EPUB/audio
   metadata, grouping), login, web list of books with covers.
 

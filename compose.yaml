@@ -2,7 +2,7 @@
 # Change the three host paths on the left to your datasets.
 services:
   moreader:
-    image: ghcr.io/OWNER/moreader:latest   # OWNER = your GitHub user (lowercase)
+    image: ghcr.io/turdutra/moreader:latest
     container_name: moreader
     restart: unless-stopped
     # TrueNAS "apps" user. It needs read access to the book datasets and write access to /config.
