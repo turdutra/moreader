@@ -86,6 +86,11 @@ export function joinNames(credits: ContributorInfo[]): string {
 	return credits.map((c) => c.name).join(', ');
 }
 
+/** `Ann, Bob`: names as one line. */
+export function joinText(names: string[]): string {
+	return names.join(', ');
+}
+
 /** `Series Name #2` (the index can be fractional). */
 export function seriesLabel(series: { name: string; index?: number | null }): string {
 	return series.index === null || series.index === undefined

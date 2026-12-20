@@ -26,6 +26,12 @@
 //!   every this many minutes; `0` turns the periodic rescan off (admins can still ask for a scan
 //!   through `POST /api/v1/libraries/{id}/scan`). Items that have been missing for more than 30
 //!   days are purged once a day.
+//! - `MOREADER_MATCH_THRESHOLD` (default `0.85`): the score (0 to 1) a metadata candidate needs to
+//!   be applied without asking; below it the book goes to the Inbox.
+//! - `MOREADER_AUTO_MATCH` (default on): set to `0`/`false`/`off` to stop the background job that
+//!   asks the metadata providers about new books after each scan (manual matching still works).
+//! - `MOREADER_HARDCOVER_TOKEN`, `MOREADER_GOOGLE_BOOKS_KEY`: keys of the metadata providers
+//!   (Hardcover is off without its token). Open Library and Audnexus need no key.
 //! - `RUST_LOG` (default `info`).
 
 mod scanning;
@@ -89,10 +95,27 @@ async fn main() -> anyhow::Result<()> {
     let rescan =
         scanning::parse_rescan_minutes(non_empty_env("MOREADER_RESCAN_MINUTES").as_deref())
             .map_err(|e| anyhow::anyhow!("MOREADER_RESCAN_MINUTES: {e}"))?;
+    // Metadata matching: its own task, started by the scan worker after each scan.
+    let threshold = non_empty_env("MOREADER_MATCH_THRESHOLD");
+    let match_config = matcher::MatcherConfig::with_threshold(threshold.as_deref())
+        .map_err(|e| anyhow::anyhow!("MOREADER_MATCH_THRESHOLD: {e}"))?;
+    let providers =
+        metadata::providers_from_env().context("cannot set up the metadata providers")?;
+    tracing::info!(
+        providers = ?providers.iter().map(|p| p.name()).collect::<Vec<_>>(),
+        threshold = match_config.threshold,
+        "metadata providers ready"
+    );
+    let matcher = Arc::new(
+        matcher::Matcher::new(db.clone(), &config_dir, providers, match_config)
+            .context("cannot set up metadata matching")?,
+    );
+    let match_trigger = matcher::job::MatchTrigger::new();
+    let auto_match = env_default_on("MOREADER_AUTO_MATCH");
     let board = Arc::new(api::ScanBoard::new());
     let (trigger, queue) = api::ChannelScanTrigger::new(board.clone());
     let busy = Arc::new(tokio::sync::Mutex::new(()));
-    let background = [
+    let mut background = vec![
         scanning::ScanWorker {
             db: db.clone(),
             covers: ingest::FsCoverSink::new(&config_dir),
@@ -100,11 +123,22 @@ async fn main() -> anyhow::Result<()> {
             trigger: trigger.clone(),
             options: ingest::ScanOptions::default(),
             busy: busy.clone(),
+            after_scan: auto_match.then(|| match_trigger.clone()),
         }
         .spawn(queue),
         scanning::spawn_schedule(db.clone(), Arc::new(trigger.clone()), rescan),
         scanning::spawn_purge(db.clone(), busy),
     ];
+    if auto_match {
+        // Resumes what a restart interrupted (works not matched yet, failed ones when due).
+        background.push(matcher::job::spawn(
+            matcher.clone(),
+            &match_trigger,
+            matcher::job::JobSettings::default(),
+        ));
+    } else {
+        tracing::info!("automatic metadata matching is off (MOREADER_AUTO_MATCH)");
+    }
     match rescan {
         Some(every) => tracing::info!(minutes = every.as_secs() / 60, "libraries are rescanned"),
         None => tracing::info!("periodic rescans are off (MOREADER_RESCAN_MINUTES=0)"),
@@ -118,6 +152,8 @@ async fn main() -> anyhow::Result<()> {
         },
     )
     .with_config_dir(&config_dir)
+    .with_matcher(matcher)
+    .with_match_trigger(match_trigger)
     .with_scan_board(board)
     .with_scan_trigger(Arc::new(trigger));
 
@@ -145,6 +181,16 @@ async fn main() -> anyhow::Result<()> {
 /// An environment variable, or `None` if it is unset or empty.
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// True unless the variable is `0`, `false`, `no` or `off` (any case): a switch that is on by default.
+fn env_default_on(name: &str) -> bool {
+    non_empty_env(name).is_none_or(|v| {
+        !matches!(
+            v.to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        )
+    })
 }
 
 /// True for `1`, `true`, `yes` or `on` (any case).

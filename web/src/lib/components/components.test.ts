@@ -1,6 +1,7 @@
 // Component tests: render on the server side (no DOM needed) and check the HTML.
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
+import CandidateCard from './CandidateCard.svelte';
 import Cover from './Cover.svelte';
 import KindBadge from './KindBadge.svelte';
 
@@ -36,5 +37,62 @@ describe('Cover', () => {
 		expect(html).not.toContain('<b>Dune'); // escaped, never HTML
 		expect(html).toContain('&lt;b>Dune&lt;/b>');
 		expect(html).toContain('Frank Herbert');
+	});
+});
+
+describe('Cover version', () => {
+	it('adds the version so a changed cover is fetched again', () => {
+		const html = render(Cover, {
+			props: { workId: 7, title: 'Dune', hasCover: true, version: 1700000000 }
+		}).body;
+		expect(html).toContain('src="/api/v1/works/7/cover?size=thumb&amp;v=1700000000"');
+	});
+});
+
+describe('CandidateCard', () => {
+	const candidate = {
+		provider: 'openlibrary',
+		external_id: 'OL1W',
+		score: 0.934,
+		title: '<script>alert(1)</script>',
+		subtitle: 'A subtitle',
+		authors: ['Frank Herbert'],
+		narrators: ['Scott Brick'],
+		series: 'Dune Chronicles',
+		series_index: 1,
+		description: '<img src=x onerror=alert(1)>',
+		language: 'en',
+		published_year: 1965,
+		isbn: '9780441172719',
+		asin: null,
+		cover_url: '/api/v1/candidates/cover?work_id=1&provider=openlibrary&external_id=OL1W'
+	};
+
+	it('shows what a person compares: title, people, series, year, score', () => {
+		const html = render(CandidateCard, { props: { candidate, onuse: () => {} } }).body;
+		expect(html).toContain('93%');
+		expect(html).toContain('Frank Herbert');
+		expect(html).toContain('Narrated by Scott Brick');
+		expect(html).toContain('Dune Chronicles #1');
+		expect(html).toContain('1965 · Open Library · en');
+		expect(html).toContain('ISBN 9780441172719');
+		expect(html).toContain('Use this');
+		// The cover comes from this server, never straight from a provider.
+		expect(html).toContain('src="/api/v1/candidates/cover?');
+	});
+
+	it('shows provider text as text, never as HTML', () => {
+		const html = render(CandidateCard, { props: { candidate, onuse: () => {} } }).body;
+		expect(html).not.toContain('<script>alert');
+		expect(html).not.toContain('<img src=x');
+		expect(html).toContain('&lt;script>alert(1)&lt;/script>');
+	});
+
+	it('says "no cover" when there is none', () => {
+		const html = render(CandidateCard, {
+			props: { candidate: { ...candidate, cover_url: null }, onuse: () => {} }
+		}).body;
+		expect(html).toContain('no cover');
+		expect(html).not.toContain('<img');
 	});
 });

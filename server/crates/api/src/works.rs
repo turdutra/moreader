@@ -148,6 +148,8 @@ pub struct WorkDetail {
     pub language: Option<String>,
     pub isbn: Option<String>,
     pub asin: Option<String>,
+    /// The year it was published, when known.
+    pub published_year: Option<i64>,
     pub authors: Vec<ContributorInfo>,
     pub items: Vec<ItemInfo>,
     pub cover_url: Option<String>,
@@ -155,6 +157,12 @@ pub struct WorkDetail {
     pub my_rating_half_stars: Option<i64>,
     /// The status of your latest read of it, if you have one.
     pub my_read_status: Option<ReadStatus>,
+    /// The fields a person edited by hand (`title`, `subtitle`, `description`, `series`,
+    /// `language`, `isbn`, `asin`, `published_year`, `authors`, `narrators`, `cover`). Matching
+    /// metadata from the providers never changes them.
+    pub locked_fields: Vec<String>,
+    /// Where the work is in metadata matching; null if it was never looked at.
+    pub match_state: Option<crate::matching::MatchState>,
     /// Unix seconds.
     pub created_at: i64,
     /// Unix seconds.
@@ -279,11 +287,20 @@ pub(crate) async fn get(
     user: AuthUser,
     ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<WorkDetail>, ApiError> {
-    let db = &state.db;
+    Ok(Json(load_detail(&state.db, id, user.id).await?))
+}
+
+/// The detail of one work as `user_id` sees it (also what the editing routes answer with).
+pub(crate) async fn load_detail(
+    db: &db::Db,
+    id: i64,
+    user_id: i64,
+) -> Result<WorkDetail, ApiError> {
     let found = works::get(db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such work."))?;
     let work = found.work;
+    let locked_fields = work.locked();
     let series = match work.series_id {
         Some(series_id) => works::series_name(db, series_id)
             .await?
@@ -308,11 +325,14 @@ pub(crate) async fn get(
         });
     }
     let has_cover = covers::get(db, id).await?.is_some();
-    let mark = reads::marks(db, user.id, &[id])
+    let match_state = db::matching::get_match(db, id)
+        .await?
+        .map(|m| m.state.into());
+    let mark = reads::marks(db, user_id, &[id])
         .await?
         .remove(&id)
         .unwrap_or_default();
-    Ok(Json(WorkDetail {
+    Ok(WorkDetail {
         my_rating_half_stars: mark.rating_half_stars,
         my_read_status: mark.read_status.map(Into::into),
         id: work.id,
@@ -323,10 +343,13 @@ pub(crate) async fn get(
         language: work.language,
         isbn: work.isbn,
         asin: work.asin,
+        published_year: work.published_year,
+        locked_fields,
+        match_state,
         authors: found.authors.into_iter().map(Into::into).collect(),
         items: item_infos,
         cover_url: cover_url(id, has_cover),
         created_at: work.created_at,
         updated_at: work.updated_at,
-    }))
+    })
 }

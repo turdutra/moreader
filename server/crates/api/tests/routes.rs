@@ -71,6 +71,8 @@ fn openapi_marks_every_library_route_as_authenticated() {
         "/api/v1/files",
         "/api/v1/progress",
         "/api/v1/continue",
+        "/api/v1/inbox",
+        "/api/v1/candidates",
     ];
     let mut checked = 0;
     for (path, item) in doc["paths"].as_object().unwrap() {
@@ -101,5 +103,5 @@ fn openapi_marks_every_library_route_as_authenticated() {
             }
         }
     }
-    assert!(checked >= 12, "{checked} operations checked");
+    assert!(checked >= 21, "only {checked} operations were checked");
 }

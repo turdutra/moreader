@@ -11,8 +11,11 @@
 		type ItemInfo,
 		type WorkDetail
 	} from '../../../lib/api/works';
+	import { splitItem } from '../../../lib/api/metadata';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import ReviewPanel from '../../../lib/components/ReviewPanel.svelte';
+	import WorkAdmin from '../../../lib/components/WorkAdmin.svelte';
+	import { session } from '../../../lib/session.svelte';
 	import {
 		basename,
 		errorMessage,
@@ -50,6 +53,12 @@
 		}
 	}
 
+	/** Load a work and the files of its items. */
+	async function fetchAll(id: number): Promise<{ detail: WorkDetail; loaded: LoadedItem[] }> {
+		const detail = await getWork(id);
+		return { detail, loaded: await Promise.all(detail.items.map(loadFiles)) };
+	}
+
 	$effect(() => {
 		const id = Number(page.params.id);
 		let current = true;
@@ -58,6 +67,7 @@
 		error = null;
 		notFound = false;
 		loading = true;
+		splitNote = null;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -65,8 +75,7 @@
 		}
 		(async () => {
 			try {
-				const detail = await getWork(id);
-				const loaded = await Promise.all(detail.items.map(loadFiles));
+				const { detail, loaded } = await fetchAll(id);
 				if (!current) return;
 				work = detail;
 				items = loaded;
@@ -87,6 +96,39 @@
 	const FINISHED = 99;
 	function inProgress(progress: ProgressInfo | null): boolean {
 		return progress !== null && progress.percent > 0 && progress.percent < FINISHED;
+	}
+
+	/** The work changed (an edit, a match, a merge): load it again without the spinner. */
+	async function reload() {
+		const id = Number(page.params.id);
+		try {
+			const { detail, loaded } = await fetchAll(id);
+			work = detail;
+			items = loaded;
+			error = null;
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) notFound = true;
+			else error = errorMessage(e);
+		}
+	}
+
+	const isAdmin = $derived(session.user?.role === 'admin');
+	let splitting = $state<number | null>(null);
+	let splitBusy = $state(false);
+	let splitNote = $state<{ text: string; workId?: number } | null>(null);
+
+	async function split(itemId: number) {
+		splitBusy = true;
+		try {
+			const done = await splitItem(itemId);
+			splitting = null;
+			splitNote = { text: 'Moved to its own book:', workId: done.work_id };
+			await reload();
+		} catch (e) {
+			splitNote = { text: errorMessage(e) };
+		} finally {
+			splitBusy = false;
+		}
 	}
 
 	const groups = $derived(work ? groupCredits(work.authors) : null);
@@ -120,6 +162,7 @@
 				hasCover={work.cover_url !== null && work.cover_url !== undefined}
 				size="full"
 				eager
+				version={work.updated_at}
 			/>
 		</div>
 
@@ -148,6 +191,10 @@
 					<dt>Language</dt>
 					<dd>{work.language}</dd>
 				{/if}
+				{#if work.published_year}
+					<dt>Published</dt>
+					<dd>{work.published_year}</dd>
+				{/if}
 				{#if work.isbn}
 					<dt>ISBN</dt>
 					<dd>{work.isbn}</dd>
@@ -165,7 +212,19 @@
 		</div>
 	</article>
 
+	{#if isAdmin}
+		<WorkAdmin {work} onchanged={reload} />
+	{/if}
+
 	<h2>Formats</h2>
+	{#if splitNote}
+		<p class="alert ok" role="status">
+			{splitNote.text}
+			{#if splitNote.workId}
+				<a href={resolve('/works/[id]', { id: String(splitNote.workId) })}>open it</a>
+			{/if}
+		</p>
+	{/if}
 	{#each items as { item, files, error: filesError, progress } (item.id)}
 		<section class="card item" aria-label={KIND_LABELS[item.kind]}>
 			<div class="item-head">
@@ -177,6 +236,20 @@
 				{/if}
 				{#if item.files_count > 1}<span class="muted">{item.files_count} files</span>{/if}
 				{#if item.missing}<span class="flag">missing</span>{/if}
+				{#if isAdmin && work.items.length > 1}
+					<span class="spacer"></span>
+					{#if splitting === item.id}
+						<span class="muted small">Move this format to a new book?</span>
+						<button class="btn small" disabled={splitBusy} onclick={() => split(item.id)}>
+							Split
+						</button>
+						<button class="btn secondary small" onclick={() => (splitting = null)}>Cancel</button>
+					{:else}
+						<button class="btn secondary small" onclick={() => (splitting = item.id)}>
+							Split into its own book
+						</button>
+					{/if}
+				{/if}
 			</div>
 
 			{#if filesError}
@@ -310,6 +383,14 @@
 		flex-wrap: wrap;
 		gap: 0.25rem 0.75rem;
 		align-items: baseline;
+	}
+
+	.spacer {
+		flex: 1;
+	}
+
+	.small {
+		font-size: 0.85rem;
 	}
 
 	.flag {

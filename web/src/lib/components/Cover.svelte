@@ -10,9 +10,19 @@
 		hasCover: boolean;
 		size?: 'thumb' | 'full';
 		eager?: boolean;
+		/** Changes when the cover does (e.g. the work's `updated_at`): refetches the image. */
+		version?: number;
 	}
 
-	let { workId, title, by = '', hasCover, size = 'thumb', eager = false }: Props = $props();
+	let {
+		workId,
+		title,
+		by = '',
+		hasCover,
+		size = 'thumb',
+		eager = false,
+		version
+	}: Props = $props();
 
 	let failed = $state(false);
 	const showImage = $derived(hasCover && !failed);
@@ -28,7 +38,7 @@
 >
 	{#if showImage}
 		<img
-			src={coverUrl(workId, size)}
+			src={coverUrl(workId, size, version)}
 			alt=""
 			loading={eager ? 'eager' : 'lazy'}
 			decoding="async"

@@ -356,6 +356,102 @@
         ]
       }
     },
+    "/api/v1/candidates/cover": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server knows from the Inbox or a recent search.",
+        "operationId": "get_candidate_cover",
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "external_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown candidate, no cover or it cannot be fetched (`no_cover`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Matching is not set up (`metadata_unavailable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/continue": {
       "get": {
         "tags": [
@@ -504,6 +600,85 @@
           },
           "416": {
             "description": "The range does not fit the file (`range_not_satisfiable`); `Content-Range: bytes */size`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/inbox": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "The works that need a person to choose: oldest first, with their candidates and where their\nfiles are.",
+        "operationId": "list_inbox",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 0 to 100 (default 20). 0 only asks for the total.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad paging (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -968,6 +1143,86 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProgressConflict"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/split": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Move an item (one format of a book) to a new work that starts as a copy of its metadata. For\nwhen a scan put two different books together. The old work keeps its other items.",
+        "operationId": "split_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the only item of its work (`only_item`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2274,6 +2529,85 @@
         ]
       }
     },
+    "/api/v1/works/merge": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Merge works: the items of the works in `from` move to `into`, and the emptied works are\ndeleted. `into` keeps its metadata (and takes the cover of a merged work if it has none).\nRatings, reviews and read dates will move with the items once they exist (ADR 0006).",
+        "operationId": "merge_works",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The merged work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`from` is empty, too long or contains `into` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A work does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/{id}": {
       "get": {
         "tags": [
@@ -2315,6 +2649,293 @@
           },
           "404": {
             "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Edit a work by hand. Every field that is set becomes locked, so metadata matching leaves it\nalone from now on (`unlock` hands fields back). Answers with the work as it is now.",
+        "operationId": "edit_work",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value is not valid (`invalid_request`, `invalid_isbn`, `invalid_asin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/apply": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the Inbox or a recent search; the provider is asked for a fresh copy when it can be.",
+        "operationId": "apply_candidate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The work as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work, or the candidate is not known any more (`candidate_gone`: search again)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Matching is not set up (`metadata_unavailable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/candidates": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Search the providers by hand, for a work. `q` and `author` replace the work's own title and\nauthor (and then its ISBN/ASIN are not used). Nothing is stored: pick a result with\n`POST /api/v1/works/{id}/apply` (soon after, results are only kept in memory).",
+        "operationId": "search_candidates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words to search for instead of the work's title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "description": "An author to search for instead of the work's.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A search text is too long (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Matching is not set up (`metadata_unavailable`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2399,6 +3020,258 @@
           },
           "404": {
             "description": "No such work, or it has no cover (`no_cover`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Upload a cover image for a work. It replaces the current cover and is locked: metadata\nmatching never replaces it (unlock `cover` to allow that).",
+        "operationId": "upload_cover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `file` part, or the image is too large in pixels (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More than 8 MiB (`cover_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not a JPEG, PNG, WebP or GIF image (`unsupported_image`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/match": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Look the work up again at the providers (ISBN/ASIN first, then title and author) and apply\nthe best candidate if it is clearly right, else put the work in the Inbox. Fields a person\nlocked are never changed. Works that were already confirmed are matched again too.",
+        "operationId": "match_work",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Matching is not set up (`metadata_unavailable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/no-match": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Say that a work has no match: it leaves the Inbox and the background job leaves it alone\n(a manual match or `POST /api/v1/works/{id}/match` still works).",
+        "operationId": "mark_no_match",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Marked"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {
@@ -2872,10 +3745,150 @@
   },
   "components": {
     "schemas": {
+      "ApplyRequest": {
+        "type": "object",
+        "description": "Which candidate to apply.",
+        "required": [
+          "provider",
+          "external_id"
+        ],
+        "properties": {
+          "external_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
       "Binary": {
         "type": "string",
         "format": "binary",
         "description": "Placeholder schema for responses that are raw bytes."
+      },
+      "CandidateInfo": {
+        "type": "object",
+        "description": "A possible identity for a book, from one provider.",
+        "required": [
+          "provider",
+          "external_id",
+          "score",
+          "title",
+          "authors",
+          "narrators"
+        ],
+        "properties": {
+          "asin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to get the cover (through this server), or null when the provider has none."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text, cut to 1000 characters."
+          },
+          "external_id": {
+            "type": "string",
+            "description": "The id at that provider."
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "narrators": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`)."
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "score": {
+            "type": "number",
+            "format": "double",
+            "description": "How well it fits the work, 0 to 1."
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series_index": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CandidateList": {
+        "type": "object",
+        "description": "The result of a manual search.",
+        "required": [
+          "candidates",
+          "errors"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateInfo"
+            },
+            "description": "Best first."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One line for each provider that failed, so an empty list can be told from an outage."
+          }
+        }
       },
       "ChangePasswordRequest": {
         "type": "object",
@@ -3063,6 +4076,20 @@
           "thumb",
           "full"
         ]
+      },
+      "CoverUpload": {
+        "type": "object",
+        "description": "What the multipart body for the cover looks like (documentation only).",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The image: JPEG, PNG, WebP or GIF, at most 8 MiB."
+          }
+        }
       },
       "CreateLibraryRequest": {
         "type": "object",
@@ -3271,6 +4298,139 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "InboxEntry": {
+        "type": "object",
+        "description": "A work that waits for a person.",
+        "required": [
+          "work_id",
+          "title",
+          "authors",
+          "state",
+          "items",
+          "candidates"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            }
+          },
+          "best_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The score of the best candidate, if there is one."
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateInfo"
+            },
+            "description": "Best first (at most 5)."
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxItem"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/MatchState"
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "InboxItem": {
+        "type": "object",
+        "description": "One file or folder of an item, as the Inbox shows where a book comes from.",
+        "required": [
+          "id",
+          "kind",
+          "library",
+          "path",
+          "files",
+          "files_count"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The first files (at most 5; audiobooks may have hundreds)."
+          },
+          "files_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "library": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "The file, or the folder of an audiobook, relative to the library folder."
+          }
+        }
+      },
+      "InboxPage": {
+        "type": "object",
+        "description": "One page of the Inbox.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxEntry"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many works wait in all (the badge in the admin menu)."
           }
         }
       },
@@ -3589,6 +4749,75 @@
             "$ref": "#/components/schemas/UserInfo"
           }
         }
+      },
+      "MatchResponse": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/works/{id}/match`.",
+        "required": [
+          "result",
+          "work"
+        ],
+        "properties": {
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong (`failed`), or which candidate was applied."
+          },
+          "result": {
+            "$ref": "#/components/schemas/MatchResult"
+          },
+          "work": {
+            "$ref": "#/components/schemas/WorkDetail",
+            "description": "The work as it is now."
+          }
+        }
+      },
+      "MatchResult": {
+        "type": "string",
+        "description": "What a re-run of the match did.",
+        "enum": [
+          "applied",
+          "needs_review",
+          "failed",
+          "no_providers"
+        ]
+      },
+      "MatchState": {
+        "type": "string",
+        "description": "Where a work is in metadata matching.",
+        "enum": [
+          "unmatched",
+          "auto_matched",
+          "needs_review",
+          "confirmed",
+          "no_match"
+        ]
+      },
+      "MergeRequest": {
+        "type": "object",
+        "description": "Which works to merge.",
+        "required": [
+          "into",
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The works that go: their items move to `into` and they are deleted. At most 50."
+          },
+          "into": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The work that stays; it keeps its own metadata."
+          }
+        },
+        "additionalProperties": false
       },
       "MonthCount": {
         "type": "object",
@@ -4301,6 +5530,27 @@
           }
         }
       },
+      "SeriesEdit": {
+        "type": "object",
+        "description": "A series and the position in it.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "index": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Position in the series (can be fractional, e.g. 2.5)."
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "SeriesRef": {
         "type": "object",
         "description": "The series a work belongs to.",
@@ -4367,6 +5617,26 @@
           "username": {
             "type": "string",
             "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters."
+          }
+        }
+      },
+      "SplitResponse": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/items/{id}/split`.",
+        "required": [
+          "work_id",
+          "old_work_id"
+        ],
+        "properties": {
+          "old_work_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The work the item came from."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The new work that now owns the item."
           }
         }
       },
@@ -4566,6 +5836,7 @@
           "title",
           "authors",
           "items",
+          "locked_fields",
           "created_at",
           "updated_at"
         ],
@@ -4622,6 +5893,24 @@
             ],
             "description": "Language code, e.g. `en`."
           },
+          "locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields a person edited by hand (`title`, `subtitle`, `description`, `series`,\n`language`, `isbn`, `asin`, `published_year`, `authors`, `narrators`, `cover`). Matching\nmetadata from the providers never changes them."
+          },
+          "match_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MatchState",
+                "description": "Where the work is in metadata matching; null if it was never looked at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "my_rating_half_stars": {
             "type": [
               "integer",
@@ -4640,6 +5929,14 @@
                 "type": "null"
               }
             ]
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The year it was published, when known."
           },
           "series": {
             "oneOf": [
@@ -4666,6 +5963,101 @@
             "description": "Unix seconds."
           }
         }
+      },
+      "WorkEdit": {
+        "type": "object",
+        "description": "What to change on a work. A field that is left out stays as it is; `null` clears the fields\nthat can be empty. Every field that is set becomes locked.",
+        "properties": {
+          "asin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Audible/Amazon ASIN (10 letters and digits)."
+          },
+          "authors": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "All the authors, in order. Replaces the list; an empty list removes them."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text."
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISBN-10 or ISBN-13 (hyphens allowed); stored as ISBN-13."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language code such as `en` or `pt-br`."
+          },
+          "narrators": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "All the narrators, in order."
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1 to 500 characters."
+          },
+          "unlock": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,\n`description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,\n`narrators`, `cover`. Wins over a lock caused by editing the same field in this request."
+          }
+        },
+        "additionalProperties": false
       },
       "WorkPage": {
         "type": "object",
@@ -4848,6 +6240,10 @@
     {
       "name": "progress",
       "description": "Reading and listening position, sync and the Continue row"
+    },
+    {
+      "name": "metadata",
+      "description": "Metadata matching, the Inbox and editing works (admin only)"
     }
   ]
 }

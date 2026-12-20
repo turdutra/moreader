@@ -74,6 +74,9 @@ pub struct ScanWorker {
     pub options: ScanOptions,
     /// Held while a scan or a purge runs: they never overlap.
     pub busy: Arc<Mutex<()>>,
+    /// Pulled after every scan that succeeds, so the metadata matcher looks at the new works.
+    /// The matcher runs in its own task: a scan never waits for it.
+    pub after_scan: Option<matcher::job::MatchTrigger>,
 }
 
 impl ScanWorker {
@@ -144,6 +147,11 @@ impl ScanWorker {
     }
 
     fn finish(&self, library_id: i64, outcome: Result<ScanCounts, String>) {
+        if outcome.is_ok()
+            && let Some(trigger) = &self.after_scan
+        {
+            trigger.trigger();
+        }
         if self.board.finish(library_id, unix_now(), outcome) {
             // Asked for again while it ran: once more, queued like any other request.
             self.trigger.request_scan(library_id);
@@ -257,6 +265,7 @@ mod tests {
                     ..ScanOptions::default()
                 },
                 busy: busy.clone(),
+                after_scan: None,
             };
             let rig = Self {
                 db,

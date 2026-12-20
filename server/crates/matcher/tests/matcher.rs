@@ -1,0 +1,954 @@
+//! The matcher with a fake provider (no network) and a local mock server for cover downloads.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use db::edit::{self, WorkPatch};
+use db::items::{NewItem, NewItemFile};
+use db::matching::{self, MatchState};
+use db::works::{self, NewContributor, NewWork};
+use db::{ContributorRole, Db, ItemKind};
+use matcher::job::{self, JobSettings, MatchTrigger};
+use matcher::{Candidate, MatchOutcome, Matcher, MatcherConfig, MetadataProvider};
+use metadata::{Error as ProviderError, Query};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+#[derive(Clone, Copy)]
+enum Failure {
+    RateLimited(u64),
+    Auth,
+}
+
+struct Fake {
+    name: &'static str,
+    by_isbn: HashMap<String, Candidate>,
+    results: Vec<Candidate>,
+    failing: Mutex<Option<Failure>>,
+    searches: AtomicUsize,
+    lookups: AtomicUsize,
+}
+
+impl Fake {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            by_isbn: HashMap::new(),
+            results: Vec::new(),
+            failing: Mutex::new(None),
+            searches: AtomicUsize::new(0),
+            lookups: AtomicUsize::new(0),
+        }
+    }
+    fn with_results(mut self, results: Vec<Candidate>) -> Self {
+        self.results = results;
+        self
+    }
+    fn with_isbn(mut self, isbn: &str, c: Candidate) -> Self {
+        self.by_isbn.insert(isbn.into(), c);
+        self
+    }
+    fn fail(&self, f: Option<Failure>) {
+        *self.failing.lock().unwrap() = f;
+    }
+    fn failure(&self) -> Option<ProviderError> {
+        self.failing.lock().unwrap().map(|f| match f {
+            Failure::RateLimited(secs) => ProviderError::RateLimited {
+                provider: self.name,
+                retry_after: Some(Duration::from_secs(secs)),
+            },
+            Failure::Auth => ProviderError::Auth {
+                provider: self.name,
+                message: "bad token".into(),
+            },
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl MetadataProvider for Fake {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+    async fn lookup_isbn(&self, isbn: &str) -> metadata::Result<Option<Candidate>> {
+        self.lookups.fetch_add(1, Ordering::SeqCst);
+        if let Some(e) = self.failure() {
+            return Err(e);
+        }
+        Ok(self.by_isbn.get(isbn).cloned())
+    }
+    async fn search(&self, _query: &Query) -> metadata::Result<Vec<Candidate>> {
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        if let Some(e) = self.failure() {
+            return Err(e);
+        }
+        Ok(self.results.clone())
+    }
+}
+
+fn candidate(provider: &str, id: &str, title: &str, authors: &[&str]) -> Candidate {
+    Candidate {
+        provider: provider.into(),
+        external_id: id.into(),
+        title: title.into(),
+        authors: authors.iter().map(|a| (*a).into()).collect(),
+        raw: serde_json::json!({"id": id}),
+        ..Default::default()
+    }
+}
+
+fn dune(provider: &str, cover: Option<String>) -> Candidate {
+    Candidate {
+        subtitle: Some("Book one".into()),
+        description: Some("A desert planet.".into()),
+        narrators: vec!["Scott Brick".into()],
+        series: Some("Dune Chronicles".into()),
+        series_index: Some(1.0),
+        language: Some("en".into()),
+        published_year: Some(1965),
+        isbn13: Some("9780441172719".into()),
+        cover_urls: cover.into_iter().collect(),
+        ..candidate(provider, "D1", "Dune", &["Frank Herbert"])
+    }
+}
+
+fn jpeg() -> Vec<u8> {
+    let mut b = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    b.resize(3000, 7);
+    b
+}
+
+struct Rig {
+    db: Db,
+    config: tempfile::TempDir,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        Self {
+            db: Db::open_in_memory().await.unwrap(),
+            config: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn matcher(&self, providers: Vec<Arc<dyn MetadataProvider>>) -> Matcher {
+        Matcher::new(
+            self.db.clone(),
+            self.config.path(),
+            providers,
+            MatcherConfig::default(),
+        )
+        .unwrap()
+    }
+
+    async fn work(&self, title: &str, author: &str, isbn: Option<&str>) -> i64 {
+        let library = match db::libraries::list(&self.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+        {
+            Some(l) => l,
+            None => db::libraries::create(&self.db, "L", "/l", None)
+                .await
+                .unwrap(),
+        };
+        let id = works::insert(
+            &self.db,
+            &NewWork {
+                title: title.into(),
+                isbn: isbn.map(Into::into),
+                authors: vec![NewContributor::new(author, ContributorRole::Author)],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        db::items::insert(
+            &self.db,
+            &NewItem {
+                library_id: library.id,
+                work_id: id,
+                kind: ItemKind::Epub,
+                root_path: format!("{id}.epub"),
+                duration_s: None,
+                pages: None,
+                files: vec![NewItemFile {
+                    path: format!("{id}.epub"),
+                    fingerprint: format!("fp{id}"),
+                    size: 1,
+                    track_no: None,
+                    duration_s: None,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn state(&self, id: i64) -> MatchState {
+        matching::get_match(&self.db, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state
+    }
+}
+
+async fn cover_server() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/cover.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jpeg()))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn a_clear_match_is_applied_with_every_field_and_the_cover() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("dune", "Frank Herbert", None).await;
+    let provider = Arc::new(Fake::new("fake").with_results(vec![dune(
+        "fake",
+        Some(format!("{}/cover.jpg", server.uri())),
+    )]));
+    let m = rig.matcher(vec![provider]);
+
+    let outcome = m.match_work(id, false, 1_000).await.unwrap();
+    assert!(
+        matches!(&outcome, MatchOutcome::Applied { provider, external_id, score } if provider == "fake" && external_id == "D1" && *score > 0.85),
+        "{outcome:?}"
+    );
+    let w = works::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(w.work.title, "Dune");
+    assert_eq!(w.work.subtitle.as_deref(), Some("Book one"));
+    assert_eq!(w.work.description.as_deref(), Some("A desert planet."));
+    assert_eq!(w.work.language.as_deref(), Some("en"));
+    assert_eq!(w.work.published_year, Some(1965));
+    assert_eq!(w.work.isbn.as_deref(), Some("9780441172719"));
+    assert_eq!(w.work.series_index, Some(1.0));
+    assert_eq!(
+        works::series_name(&rig.db, w.work.series_id.unwrap())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Dune Chronicles")
+    );
+    let roles: Vec<_> = w
+        .authors
+        .iter()
+        .map(|c| (c.name.as_str(), c.role))
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            ("Frank Herbert", ContributorRole::Author),
+            ("Scott Brick", ContributorRole::Narrator)
+        ]
+    );
+    assert!(w.work.locked().is_empty(), "matching never locks");
+
+    let cover = db::covers::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(cover.source, "fake");
+    assert!(rig.config.path().join(&cover.path).is_file());
+
+    let sources = matching::sources(&rig.db, id).await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(
+        (sources[0].provider.as_str(), sources[0].applied_at),
+        ("fake", Some(1_000))
+    );
+    let stored: Candidate = serde_json::from_str(&sources[0].raw_json).unwrap();
+    assert_eq!(stored.raw["id"], "D1", "the provider's own record is kept");
+    let state = matching::get_match(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(state.state, MatchState::AutoMatched);
+    assert!(state.score.unwrap() > 0.85);
+    assert!(matching::candidates(&rig.db, id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_isbn_lookup_settles_it_without_searching() {
+    let rig = Rig::new().await;
+    let id = rig
+        .work("Some scanned title", "Nobody", Some("9780441172719"))
+        .await;
+    let first = Arc::new(Fake::new("first").with_isbn("9780441172719", dune("first", None)));
+    let second = Arc::new(Fake::new("second").with_results(vec![dune("second", None)]));
+    let m = rig.matcher(vec![first.clone(), second.clone()]);
+
+    let outcome = m.match_work(id, false, 5).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Applied { ref provider, score, .. } if provider == "first" && score == 1.0),
+        "{outcome:?}"
+    );
+    assert_eq!(first.searches.load(Ordering::SeqCst), 0);
+    assert_eq!(second.searches.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        second.lookups.load(Ordering::SeqCst),
+        0,
+        "the first provider was enough"
+    );
+    assert_eq!(
+        works::get(&rig.db, id).await.unwrap().unwrap().work.title,
+        "Dune"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_isbn_falls_back_to_the_search() {
+    let rig = Rig::new().await;
+    let id = rig
+        .work("Dune", "Frank Herbert", Some("9780306406157"))
+        .await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    let m = rig.matcher(vec![p.clone()]);
+    let outcome = m.match_work(id, false, 5).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        (
+            p.lookups.load(Ordering::SeqCst),
+            p.searches.load(Ordering::SeqCst)
+        ),
+        (1, 1)
+    );
+}
+
+#[tokio::test]
+async fn two_close_candidates_need_a_person_and_nothing_is_changed() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![
+        candidate("fake", "A", "Dune", &["Frank Herbert"]),
+        candidate("fake", "B", "Dune", &["Frank Herbert Jr"]),
+        candidate("fake", "C", "Dune Messiah", &["Frank Herbert"]),
+    ]));
+    let m = rig.matcher(vec![p]);
+    let outcome = m.match_work(id, false, 7).await.unwrap();
+    let MatchOutcome::NeedsReview { candidates, best } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(candidates, 3);
+    assert!(best.unwrap() > 0.85, "good, but not clearly ahead");
+    assert_eq!(rig.state(id).await, MatchState::NeedsReview);
+    let stored = matching::candidates(&rig.db, id).await.unwrap();
+    assert_eq!(stored.len(), 3);
+    assert!(stored[0].score >= stored[1].score);
+    assert_eq!(
+        works::get(&rig.db, id).await.unwrap().unwrap().work.title,
+        "Dune"
+    );
+    assert!(matching::sources(&rig.db, id).await.unwrap().is_empty());
+    assert_eq!(matching::needs_review_count(&rig.db).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_weak_match_and_no_match_at_all_both_go_to_the_inbox() {
+    let rig = Rig::new().await;
+    let weak = rig.work("Dune", "Frank Herbert", None).await;
+    let nothing = rig.work("Zzzz Qqqq", "Nobody Here", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![candidate(
+        "fake",
+        "X",
+        "Dune Messiah",
+        &["Someone Else"],
+    )]));
+    let m = rig.matcher(vec![p]);
+    let outcome = m.match_work(weak, false, 7).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::NeedsReview { candidates: 1, .. }),
+        "{outcome:?}"
+    );
+
+    let empty = rig.matcher(vec![Arc::new(Fake::new("empty"))]);
+    let outcome = empty.match_work(nothing, false, 7).await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            MatchOutcome::NeedsReview {
+                candidates: 0,
+                best: None
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(rig.state(nothing).await, MatchState::NeedsReview);
+}
+
+#[tokio::test]
+async fn locked_fields_and_a_locked_cover_are_never_touched() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("My own title", "Frank Herbert", None).await;
+    // The person edited the title and the description, uploaded a cover and locked the authors.
+    let mine = WorkPatch {
+        title: Some("Dune".into()), // still matches the candidate, so it would be auto-applied
+        description: Some(Some("My description".into())),
+        ..Default::default()
+    };
+    edit::apply(
+        &rig.db,
+        id,
+        &mine,
+        &["title", "description", "authors", "cover"],
+        &[],
+        1,
+    )
+    .await
+    .unwrap();
+    db::covers::store_cover(
+        &rig.db,
+        rig.config.path(),
+        id,
+        &jpeg(),
+        "image/jpeg",
+        "upload",
+        None,
+    )
+    .await
+    .unwrap();
+    let before_cover =
+        std::fs::read(rig.config.path().join("covers").join(format!("{id}.jpg"))).unwrap();
+
+    let mut c = dune("fake", Some(format!("{}/cover.jpg", server.uri())));
+    c.title = "Dune (provider spelling)".into();
+    c.authors = vec!["F. Herbert".into()];
+    c.description = Some("Provider description".into());
+    let m = rig.matcher(vec![Arc::new(Fake::new("fake").with_results(vec![c]))]);
+    let outcome = m.match_work(id, false, 9).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+
+    let w = works::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(
+        w.work.title, "Dune",
+        "locked: the person's text stays, not the provider's"
+    );
+    assert_eq!(w.work.description.as_deref(), Some("My description"));
+    let credits: Vec<_> = w
+        .authors
+        .iter()
+        .map(|c| (c.name.as_str(), c.role))
+        .collect();
+    assert_eq!(
+        credits,
+        [
+            ("Frank Herbert", ContributorRole::Author),
+            ("Scott Brick", ContributorRole::Narrator)
+        ],
+        "the locked authors stay; the narrators were free"
+    );
+    assert_eq!(
+        w.work.subtitle.as_deref(),
+        Some("Book one"),
+        "unlocked fields are filled"
+    );
+    assert_eq!(
+        w.work.locked(),
+        ["authors", "cover", "description", "title"]
+    );
+
+    let cover = db::covers::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(cover.source, "upload", "a locked cover is not replaced");
+    let after = std::fs::read(rig.config.path().join(&cover.path)).unwrap();
+    assert_eq!(after, before_cover);
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        0,
+        "it was not even downloaded"
+    );
+}
+
+#[tokio::test]
+async fn an_unlocked_scan_cover_is_replaced_by_the_provider_cover() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let scan = {
+        let mut b = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        b.resize(2000, 1);
+        b
+    };
+    db::covers::store_cover(
+        &rig.db,
+        rig.config.path(),
+        id,
+        &scan,
+        "image/png",
+        "embedded",
+        None,
+    )
+    .await
+    .unwrap();
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune(
+        "fake",
+        Some(format!("{}/cover.jpg", server.uri())),
+    )]));
+    rig.matcher(vec![p]).match_work(id, false, 9).await.unwrap();
+    let cover = db::covers::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(
+        (cover.source.as_str(), cover.path.as_str()),
+        ("fake", format!("covers/{id}.jpg").as_str())
+    );
+    assert!(
+        !rig.config.path().join(format!("covers/{id}.png")).exists(),
+        "the old file is gone"
+    );
+}
+
+#[tokio::test]
+async fn a_cover_that_cannot_be_downloaded_does_not_stop_the_match() {
+    let rig = Rig::new().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/missing.jpg"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/page.html"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'<'; 4000]))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tiny.gif"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"GIF89a\x01".to_vec()))
+        .mount(&server)
+        .await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let mut c = dune("fake", None);
+    c.cover_urls = ["missing.jpg", "page.html", "tiny.gif", "ftp-not-http"]
+        .iter()
+        .map(|p| {
+            if p.contains("ftp") {
+                "ftp://example.com/c.jpg".to_owned()
+            } else {
+                format!("{}/{p}", server.uri())
+            }
+        })
+        .collect();
+    let m = rig.matcher(vec![Arc::new(Fake::new("fake").with_results(vec![c]))]);
+    let outcome = m.match_work(id, false, 9).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert!(
+        db::covers::get(&rig.db, id).await.unwrap().is_none(),
+        "no valid image: no cover"
+    );
+    assert_eq!(
+        works::get(&rig.db, id).await.unwrap().unwrap().work.title,
+        "Dune"
+    );
+}
+
+#[tokio::test]
+async fn a_huge_cover_is_refused() {
+    let rig = Rig::new().await;
+    let server = MockServer::start().await;
+    let mut big = jpeg();
+    big.resize(300_000, 3);
+    Mock::given(method("GET"))
+        .and(path("/big.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(big))
+        .mount(&server)
+        .await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune(
+        "fake",
+        Some(format!("{}/big.jpg", server.uri())),
+    )]));
+    let config = MatcherConfig {
+        max_cover_bytes: 100_000,
+        ..MatcherConfig::default()
+    };
+    let m = Matcher::new(rig.db.clone(), rig.config.path(), vec![p], config).unwrap();
+    m.match_work(id, false, 9).await.unwrap();
+    assert!(db::covers::get(&rig.db, id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_failing_provider_is_retried_with_a_growing_delay_and_then_goes_to_review() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    p.fail(Some(Failure::RateLimited(0)));
+    let m = rig.matcher(vec![p.clone()]);
+
+    let mut now = 10_000;
+    let first = m.match_work(id, false, now).await.unwrap();
+    assert_eq!(
+        first,
+        MatchOutcome::Deferred {
+            error: first_error(&first),
+            retry_at: now + 300,
+            attempts: 1
+        }
+    );
+    let row = matching::get_match(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.state, row.attempts, row.next_attempt_at),
+        (MatchState::Unmatched, 1, Some(now + 300))
+    );
+    assert!(row.last_error.unwrap().contains("rate limited"));
+    assert!(
+        matching::pending_works(&rig.db, now + 299, 5)
+            .await
+            .unwrap()
+            .is_empty(),
+        "waiting"
+    );
+    assert_eq!(
+        matching::pending_works(&rig.db, now + 300, 5)
+            .await
+            .unwrap(),
+        [id]
+    );
+
+    now += 300;
+    let second = m.match_work(id, false, now).await.unwrap();
+    assert!(
+        matches!(second, MatchOutcome::Deferred { retry_at, attempts: 2, .. } if retry_at == now + 600),
+        "{second:?}"
+    );
+
+    // The provider recovers: the next attempt succeeds and clears the failure.
+    p.fail(None);
+    now += 600;
+    assert!(matches!(
+        m.match_work(id, false, now).await.unwrap(),
+        MatchOutcome::Applied { .. }
+    ));
+    let row = matching::get_match(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.state, row.attempts, row.last_error),
+        (MatchState::AutoMatched, 0, None)
+    );
+
+    // A work that keeps failing is eventually left to a person.
+    let other = rig.work("Another", "Somebody", None).await;
+    p.fail(Some(Failure::RateLimited(0)));
+    let mut last = None;
+    for _ in 0..matcher::plan::MAX_ATTEMPTS {
+        now += 100_000;
+        last = Some(m.match_work(other, false, now).await.unwrap());
+    }
+    assert!(
+        matches!(last, Some(MatchOutcome::NeedsReview { .. })),
+        "{last:?}"
+    );
+    assert_eq!(rig.state(other).await, MatchState::NeedsReview);
+}
+
+fn first_error(outcome: &MatchOutcome) -> String {
+    match outcome {
+        MatchOutcome::Deferred { error, .. } => error.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn retry_after_from_the_provider_is_respected() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake"));
+    p.fail(Some(Failure::RateLimited(7_200)));
+    let m = rig.matcher(vec![p]);
+    let out = m.match_work(id, false, 0).await.unwrap();
+    assert!(
+        matches!(
+            out,
+            MatchOutcome::Deferred {
+                retry_at: 7_200,
+                ..
+            }
+        ),
+        "{out:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_always_refuses_us_does_not_hold_up_the_others() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let broken = Arc::new(Fake::new("broken"));
+    broken.fail(Some(Failure::Auth));
+    let good = Arc::new(Fake::new("good").with_results(vec![dune("good", None)]));
+    let m = rig.matcher(vec![broken, good]);
+    let out = m.match_work(id, false, 3).await.unwrap();
+    assert!(matches!(out, MatchOutcome::Applied { .. }), "{out:?}");
+
+    // Nobody answered and the failure is permanent: retried later (maybe the token is fixed).
+    let only_broken = Arc::new(Fake::new("broken"));
+    only_broken.fail(Some(Failure::Auth));
+    let id2 = rig.work("Other", "Someone", None).await;
+    let out = rig
+        .matcher(vec![only_broken])
+        .match_work(id2, false, 3)
+        .await
+        .unwrap();
+    assert!(matches!(out, MatchOutcome::Deferred { .. }), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_forced_run_reports_failures_without_touching_the_state() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    matching::set_match(&rig.db, id, MatchState::Confirmed, Some(1.0), 1)
+        .await
+        .unwrap();
+    let p = Arc::new(Fake::new("fake"));
+    p.fail(Some(Failure::RateLimited(0)));
+    let m = rig.matcher(vec![p]);
+    assert!(matches!(
+        m.match_work(id, true, 5).await.unwrap(),
+        MatchOutcome::Failed { .. }
+    ));
+    assert_eq!(rig.state(id).await, MatchState::Confirmed);
+}
+
+#[tokio::test]
+async fn settled_works_are_skipped_unless_forced() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    let m = rig.matcher(vec![p.clone()]);
+    matching::set_match(&rig.db, id, MatchState::NoMatch, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(rig.state(id).await, MatchState::NoMatch);
+    assert_eq!(
+        m.match_work(id, false, 2).await.unwrap(),
+        MatchOutcome::Skipped {
+            state: MatchState::NoMatch
+        }
+    );
+    assert_eq!(p.searches.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        m.match_work(id, true, 3).await.unwrap(),
+        MatchOutcome::Applied { .. }
+    ));
+    assert_eq!(rig.state(id).await, MatchState::AutoMatched);
+    assert!(matches!(
+        m.match_work(404, false, 3).await,
+        Err(matcher::Error::NoSuchWork)
+    ));
+}
+
+#[tokio::test]
+async fn without_providers_nothing_happens() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let m = rig.matcher(vec![]);
+    assert_eq!(
+        m.match_work(id, false, 1).await.unwrap(),
+        MatchOutcome::NoProviders
+    );
+    assert!(matching::get_match(&rig.db, id).await.unwrap().is_none());
+    assert_eq!(job::run_pending(&m, Duration::ZERO).await, 0);
+}
+
+#[tokio::test]
+async fn a_manual_search_stores_nothing_and_a_chosen_result_can_be_applied() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("scan garbage 01", "", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![
+        dune("fake", Some(format!("{}/cover.jpg", server.uri()))),
+        candidate("fake", "M", "Dune Messiah", &["Frank Herbert"]),
+    ]));
+    let m = rig.matcher(vec![p]);
+
+    let found = m
+        .search(id, Some("Dune"), Some("Frank Herbert"))
+        .await
+        .unwrap();
+    assert_eq!(found.candidates.len(), 2);
+    assert_eq!(found.candidates[0].candidate.external_id, "D1");
+    assert!(found.candidates[0].score > found.candidates[1].score);
+    assert!(
+        matching::get_match(&rig.db, id).await.unwrap().is_none(),
+        "searching changes nothing"
+    );
+    assert!(matching::candidates(&rig.db, id).await.unwrap().is_empty());
+
+    let report = m.apply(id, "fake", "D1", 50).await.unwrap();
+    assert!(
+        report.changed.contains(&"title") && report.cover_updated,
+        "{report:?}"
+    );
+    let w = works::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(w.work.title, "Dune");
+    assert_eq!(rig.state(id).await, MatchState::Confirmed);
+
+    assert!(matches!(
+        m.apply(id, "fake", "never-seen", 51).await,
+        Err(matcher::Error::CandidateGone { .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_stored_candidate_from_the_inbox_can_be_applied_and_leaves_the_inbox() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![
+        candidate("fake", "A", "Dune", &["Frank Herbert"]),
+        candidate("fake", "B", "Dune", &["Frank Herbert Jr"]),
+    ]));
+    let m = rig.matcher(vec![p]);
+    assert!(matches!(
+        m.match_work(id, false, 1).await.unwrap(),
+        MatchOutcome::NeedsReview { .. }
+    ));
+    // A fresh matcher knows nothing from memory: the stored candidates are enough.
+    let fresh = rig.matcher(vec![Arc::new(Fake::new("fake"))]);
+    fresh.apply(id, "fake", "B", 2).await.unwrap();
+    assert_eq!(rig.state(id).await, MatchState::Confirmed);
+    assert!(matching::candidates(&rig.db, id).await.unwrap().is_empty());
+    assert_eq!(matching::needs_review_count(&rig.db).await.unwrap(), 0);
+    let w = works::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(w.authors[0].name, "Frank Herbert Jr");
+}
+
+#[tokio::test]
+async fn applying_refreshes_the_candidate_from_its_provider_when_it_can() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let mut thin = candidate("fake", "D1", "Dune", &["Frank Herbert"]);
+    thin.isbn13 = Some("9780441172719".into());
+    let mut full = dune("fake", None);
+    full.description = Some("Fresh description".into());
+    let p = Arc::new(
+        Fake::new("fake")
+            .with_results(vec![thin])
+            .with_isbn("9780441172719", full),
+    );
+    let m = rig.matcher(vec![p]);
+    m.search(id, Some("Dune"), None).await.unwrap();
+    m.apply(id, "fake", "D1", 5).await.unwrap();
+    let w = works::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(w.work.description.as_deref(), Some("Fresh description"));
+    assert_eq!(w.work.published_year, Some(1965));
+}
+
+#[tokio::test]
+async fn the_job_matches_every_pending_work_once_and_skips_settled_ones() {
+    let rig = Rig::new().await;
+    let a = rig.work("Dune", "Frank Herbert", None).await;
+    let b = rig.work("Unknowable", "Nobody", None).await;
+    let settled = rig.work("Settled", "Someone", None).await;
+    matching::set_match(&rig.db, settled, MatchState::Confirmed, None, 1)
+        .await
+        .unwrap();
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    let m = rig.matcher(vec![p.clone()]);
+
+    assert_eq!(job::run_pending(&m, Duration::ZERO).await, 2);
+    assert_eq!(rig.state(a).await, MatchState::AutoMatched);
+    assert_eq!(rig.state(b).await, MatchState::NeedsReview);
+    assert_eq!(rig.state(settled).await, MatchState::Confirmed);
+    let searches = p.searches.load(Ordering::SeqCst);
+    // Resumable: a second run finds nothing left to do and asks nobody anything.
+    assert_eq!(job::run_pending(&m, Duration::ZERO).await, 0);
+    assert_eq!(p.searches.load(Ordering::SeqCst), searches);
+}
+
+#[tokio::test]
+async fn the_job_waits_for_a_failed_work_and_wakes_up_when_triggered() {
+    let rig = Rig::new().await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    let m = Arc::new(rig.matcher(vec![p]));
+    let trigger = MatchTrigger::new();
+    let handle = job::spawn(
+        m,
+        &trigger,
+        JobSettings {
+            pause: Duration::ZERO,
+            idle: Duration::from_secs(3600),
+        },
+    );
+    // The job is idle (nothing to do); a work arrives (a scan ended) and the trigger is pulled.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    trigger.trigger();
+    let mut matched = false;
+    for _ in 0..100 {
+        if matching::get_match(&rig.db, id).await.unwrap().is_some() {
+            matched = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    handle.abort();
+    assert!(matched, "the job matched the new work after the trigger");
+    assert_eq!(rig.state(id).await, MatchState::AutoMatched);
+}
+
+#[tokio::test]
+async fn candidate_covers_are_fetched_for_the_inbox_and_cached() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let mut a = candidate("fake", "A", "Dune", &["Frank Herbert"]);
+    a.cover_urls = vec![format!("{}/cover.jpg", server.uri())];
+    let b = candidate("fake", "B", "Dune", &["Frank Herbert Jr"]);
+    let m = rig.matcher(vec![Arc::new(Fake::new("fake").with_results(vec![a, b]))]);
+    m.match_work(id, false, 1).await.unwrap();
+
+    let image = m.candidate_cover(id, "fake", "A").await.unwrap();
+    assert_eq!(image.mime, "image/jpeg");
+    assert_eq!(image.bytes.len(), 3000);
+    m.candidate_cover(id, "fake", "A").await.unwrap();
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        1,
+        "the second call came from memory"
+    );
+    assert!(
+        m.candidate_cover(id, "fake", "B").await.is_none(),
+        "no cover URL"
+    );
+    assert!(m.candidate_cover(id, "fake", "nope").await.is_none());
+}
+
+#[test]
+fn the_threshold_comes_from_a_number_between_zero_and_one() {
+    assert_eq!(MatcherConfig::with_threshold(None).unwrap().threshold, 0.85);
+    assert_eq!(
+        MatcherConfig::with_threshold(Some(" ")).unwrap().threshold,
+        0.85
+    );
+    assert_eq!(
+        MatcherConfig::with_threshold(Some("0.9"))
+            .unwrap()
+            .threshold,
+        0.9
+    );
+    assert!(MatcherConfig::with_threshold(Some("1.5")).is_err());
+    assert!(MatcherConfig::with_threshold(Some("high")).is_err());
+    assert!(MatcherConfig::with_threshold(Some("-0.1")).is_err());
+}
+
+#[tokio::test]
+async fn a_stricter_threshold_sends_a_good_match_to_review() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    let config = MatcherConfig::with_threshold(Some("1.0")).unwrap();
+    let m = Matcher::new(rig.db.clone(), rig.config.path(), vec![p], config).unwrap();
+    assert!(matches!(
+        m.match_work(id, false, 1).await.unwrap(),
+        MatchOutcome::NeedsReview { .. }
+    ));
+}

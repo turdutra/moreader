@@ -35,8 +35,9 @@ async fn migrations_apply_on_a_fresh_database() {
     .await
     .unwrap();
     let tables: Vec<_> = tables.into_iter().map(|(n,)| n).collect();
-    // Later migrations add tables of their own: check that the first ones are all there.
-    let expected = [
+    // Later migrations add tables of their own: check that these are there, not that nothing
+    // else is.
+    for expected in [
         "authors",
         "chapters",
         "covers",
@@ -45,16 +46,20 @@ async fn migrations_apply_on_a_fresh_database() {
         "items",
         "libraries",
         "listening_sessions",
+        "match_candidates",
+        "metadata_sources",
         "progress",
+        "reads",
+        "reviews",
         "series",
         "users",
         "work_authors",
+        "work_match",
         "works",
-    ];
-    for table in expected {
+    ] {
         assert!(
-            tables.iter().any(|t| t == table),
-            "missing table {table}: {tables:?}"
+            tables.iter().any(|t| t == expected),
+            "{expected}: {tables:?}"
         );
     }
     let (applied,): (i64,) =
