@@ -35,28 +35,32 @@ async fn migrations_apply_on_a_fresh_database() {
     .await
     .unwrap();
     let tables: Vec<_> = tables.into_iter().map(|(n,)| n).collect();
-    assert_eq!(
-        tables,
-        [
-            "authors",
-            "chapters",
-            "covers",
-            "devices",
-            "item_files",
-            "items",
-            "libraries",
-            "series",
-            "users",
-            "work_authors",
-            "works"
-        ]
-    );
+    // Later migrations add tables of their own: check that the first ones are all there.
+    let expected = [
+        "authors",
+        "chapters",
+        "covers",
+        "devices",
+        "item_files",
+        "items",
+        "libraries",
+        "series",
+        "users",
+        "work_authors",
+        "works",
+    ];
+    for table in expected {
+        assert!(
+            tables.iter().any(|t| t == table),
+            "missing table {table}: {tables:?}"
+        );
+    }
     let (applied,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = 1")
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 2);
+    assert!(applied >= 2, "{applied} migrations applied");
 }
 
 #[tokio::test]

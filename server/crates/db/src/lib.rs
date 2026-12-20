@@ -17,9 +17,13 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub mod covers;
+pub mod dates;
 pub mod devices;
 pub mod items;
 pub mod libraries;
+pub mod reads;
+pub mod reviews;
+pub mod stats;
 pub mod users;
 pub mod works;
 
@@ -31,6 +35,10 @@ pub enum Error {
     /// A UNIQUE or PRIMARY KEY constraint failed (e.g. the username is taken).
     #[error("already exists")]
     Conflict,
+    /// A value was refused before it reached the database (a bad date, a rating out of range,
+    /// ...). The text says what is wrong, for the person who sent it.
+    #[error("{0}")]
+    Invalid(String),
     /// Any other database error, including a constraint (FOREIGN KEY, CHECK) that failed.
     #[error(transparent)]
     Sqlx(sqlx::Error),

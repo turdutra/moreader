@@ -13,6 +13,7 @@ async fn open_creates_the_file_and_reopening_keeps_the_data() {
     users::create(&db, "alice", "hash", UserRole::Admin)
         .await
         .unwrap();
+    let applied_before = applied_migrations(&db).await;
     db.close().await;
 
     let db = Db::open(&path).await.unwrap();
@@ -21,11 +22,16 @@ async fn open_creates_the_file_and_reopening_keeps_the_data() {
         1,
         "data survives, migrations are not re-run"
     );
+    assert_eq!(applied_migrations(&db).await, applied_before);
+    assert!(applied_before >= 2);
+}
+
+async fn applied_migrations(db: &Db) -> i64 {
     let (applied,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations")
         .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(applied, 2);
+    applied
 }
 
 #[tokio::test]

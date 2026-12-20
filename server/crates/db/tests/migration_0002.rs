@@ -20,7 +20,7 @@ async fn database_at_0001(path: &Path) -> SqlitePool {
         .run_to(1, &pool)
         .await
         .unwrap();
-    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations")
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations WHERE version <= 2")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -78,10 +78,10 @@ async fn data_written_under_0001_survives_the_migration() {
     let path = dir.path().join("moreader.db");
     populated_database_at_0001(&path).await;
 
-    // Db::open applies 0002 (and only that).
+    // Db::open applies 0002 (later migrations may be applied too; this test is about 0002).
     let db = Db::open(&path).await.unwrap();
     let (applied,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = 1")
+        sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = 1 AND version <= 2")
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -255,10 +255,11 @@ async fn opening_the_migrated_database_again_changes_nothing() {
     let db = Db::open(&path).await.unwrap();
     assert_eq!(count(&db, "items").await, 3);
     assert_eq!(libraries::list(&db).await.unwrap().len(), 1);
-    let (applied,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+    let (applied,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations WHERE version <= 2")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(applied, 2);
 }
 

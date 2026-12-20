@@ -12,6 +12,7 @@
 	} from '../../../lib/api/works';
 	import AudioPlayer from '../../../lib/components/AudioPlayer.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
+	import ReviewPanel from '../../../lib/components/ReviewPanel.svelte';
 	import {
 		basename,
 		errorMessage,
@@ -199,6 +200,8 @@
 			</ul>
 		</section>
 	{/each}
+
+	<ReviewPanel workId={work.id} title={work.title} />
 {/if}
 
 <style>

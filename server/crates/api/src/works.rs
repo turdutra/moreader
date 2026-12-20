@@ -3,11 +3,12 @@
 use axum::Json;
 use axum::extract::State;
 use db::works::{self, Contributor, WorkFilter};
-use db::{covers, items};
+use db::{covers, items, reads};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::reviews::ReadStatus;
 use crate::session::AuthUser;
 use crate::state::AppState;
 
@@ -101,6 +102,10 @@ pub struct WorkSummary {
     pub cover_url: Option<String>,
     /// True if none of its files is on disk now (they went missing or were never found).
     pub missing: bool,
+    /// Your rating in half stars (1 to 10), if you gave one.
+    pub my_rating_half_stars: Option<i64>,
+    /// The status of your latest read of it, if you have one.
+    pub my_read_status: Option<ReadStatus>,
 }
 
 /// One page of the list of works.
@@ -146,6 +151,10 @@ pub struct WorkDetail {
     pub authors: Vec<ContributorInfo>,
     pub items: Vec<ItemInfo>,
     pub cover_url: Option<String>,
+    /// Your rating in half stars (1 to 10), if you gave one.
+    pub my_rating_half_stars: Option<i64>,
+    /// The status of your latest read of it, if you have one.
+    pub my_read_status: Option<ReadStatus>,
     /// Unix seconds.
     pub created_at: i64,
     /// Unix seconds.
@@ -189,7 +198,7 @@ pub struct ListWorksQuery {
 )]
 pub(crate) async fn list(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiQuery(query): ApiQuery<ListWorksQuery>,
 ) -> Result<Json<WorkPage>, ApiError> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
@@ -217,10 +226,17 @@ pub(crate) async fn list(
         kind: query.kind.map(Into::into),
     };
     let page = works::search(&state.db, &filter, limit, offset).await?;
+    let ids: Vec<i64> = page.works.iter().map(|s| s.work.id).collect();
+    let marks = reads::marks(&state.db, user.id, &ids).await?;
     let items = page
         .works
         .into_iter()
         .map(|s| WorkSummary {
+            my_rating_half_stars: marks.get(&s.work.id).and_then(|m| m.rating_half_stars),
+            my_read_status: marks
+                .get(&s.work.id)
+                .and_then(|m| m.read_status)
+                .map(Into::into),
             series: s
                 .work
                 .series_id
@@ -260,7 +276,7 @@ pub(crate) async fn list(
 )]
 pub(crate) async fn get(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<WorkDetail>, ApiError> {
     let db = &state.db;
@@ -292,7 +308,13 @@ pub(crate) async fn get(
         });
     }
     let has_cover = covers::get(db, id).await?.is_some();
+    let mark = reads::marks(db, user.id, &[id])
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
     Ok(Json(WorkDetail {
+        my_rating_half_stars: mark.rating_half_stars,
+        my_read_status: mark.read_status.map(Into::into),
         id: work.id,
         title: work.title,
         subtitle: work.subtitle,

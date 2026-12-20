@@ -1,0 +1,369 @@
+//! The signed-in user's own data across books: reading history, statistics and the changes feed.
+
+use axum::Json;
+use axum::extract::State;
+use db::reads::{ReadFilter, ReadWithWork};
+use db::stats::{self, FormatCounts, ScopeStats};
+use db::{dates, reads, reviews};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::{ApiError, ApiQuery, ErrorBody};
+use crate::reviews::{ReadInfo, ReadStatus, ReviewInfo};
+use crate::session::AuthUser;
+use crate::state::{AppState, unix_now};
+use crate::works::ContributorInfo;
+
+const DEFAULT_LIMIT: i64 = 200;
+const MAX_LIMIT: i64 = 1000;
+
+/// The work a read is about, as the history shows it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadWork {
+    pub id: i64,
+    pub title: String,
+    /// `/api/v1/works/{id}/cover` when the work has a cover, else null.
+    pub cover_url: Option<String>,
+    /// Everyone credited (authors, narrators, translators), in credit order.
+    pub authors: Vec<ContributorInfo>,
+}
+
+/// A read and its work.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadEntry {
+    pub read: ReadInfo,
+    pub work: ReadWork,
+}
+
+impl From<ReadWithWork> for ReadEntry {
+    fn from(r: ReadWithWork) -> Self {
+        Self {
+            work: ReadWork {
+                id: r.read.work_id,
+                title: r.title,
+                cover_url: r
+                    .has_cover
+                    .then(|| format!("/api/v1/works/{}/cover", r.read.work_id)),
+                authors: r.authors.into_iter().map(Into::into).collect(),
+            },
+            read: r.read.into(),
+        }
+    }
+}
+
+/// One page of the reading history.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadPage {
+    /// How many reads match in all, not only on this page.
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+    pub items: Vec<ReadEntry>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HistoryQuery {
+    /// Only reads with this status.
+    status: Option<ReadStatus>,
+    /// Only reads of this year: the year they ended, else started, else were added.
+    year: Option<i32>,
+    /// Page size, 1 to 1000 (default 200).
+    limit: Option<i64>,
+    /// How many reads to skip (default 0).
+    offset: Option<i64>,
+}
+
+fn check_year(year: i32) -> Result<i32, ApiError> {
+    if (1000..=9999).contains(&year) {
+        Ok(year)
+    } else {
+        Err(ApiError::bad_request(
+            "invalid_request",
+            "year must be from 1000 to 9999.",
+        ))
+    }
+}
+
+/// Your reads, newest first (by the day they ended, else started, else were added).
+#[utoipa::path(
+    get, path = "/api/v1/me/reads", operation_id = "list_my_reads", tag = "reviews",
+    security(("bearer" = []), ("cookie" = [])),
+    params(HistoryQuery),
+    responses(
+        (status = 200, body = ReadPage),
+        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn history(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<HistoryQuery>,
+) -> Result<Json<ReadPage>, ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+    let offset = query.offset.unwrap_or(0);
+    if limit < 1 || offset < 0 {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "limit must be at least 1 and offset at least 0.",
+        ));
+    }
+    let limit = limit.min(MAX_LIMIT);
+    let filter = ReadFilter {
+        status: query.status.map(Into::into),
+        year: query.year.map(check_year).transpose()?,
+    };
+    let page = reads::list(&state.db, user.id, &filter, limit, offset).await?;
+    Ok(Json(ReadPage {
+        total: page.total,
+        limit,
+        offset,
+        items: page.reads.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// Finished reads in a period, by format. A read's format is its `format_hint`, else what the
+/// book has (only audio: audiobook, only EPUB/PDF: ebook), else `unknown`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MonthCount {
+    /// 1 (January) to 12.
+    pub month: u8,
+    pub ebook: i64,
+    pub audiobook: i64,
+    pub unknown: i64,
+}
+
+/// Finished reads in a year, by format.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct YearCount {
+    pub year: i32,
+    pub ebook: i64,
+    pub audiobook: i64,
+    pub unknown: i64,
+}
+
+/// An author and how many of their books you finished.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TopAuthor {
+    pub id: i64,
+    pub name: String,
+    /// Finished reads of their books (a re-read counts again).
+    pub books: i64,
+}
+
+/// The numbers of one scope (the chosen year, or all time).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScopeInfo {
+    /// Finished reads (a re-read counts again).
+    pub books_finished: i64,
+    /// Different books among them.
+    pub distinct_works: i64,
+    /// Pages of the ebooks finished (the page count of the book's EPUB/PDF, where known).
+    pub pages_read: i64,
+    /// Hours listened. Always 0 until listening sessions are recorded.
+    pub hours_listened: f64,
+    /// Mean of your ratings in stars (0.5 to 5), null without ratings. For a year: the ratings
+    /// of the books you finished that year. For all time: every rating you gave.
+    pub average_rating: Option<f64>,
+    /// How many ratings the average and the distribution cover.
+    pub rating_count: i64,
+    /// Ratings by half star: 10 numbers, the first counts half stars, the last five stars.
+    pub rating_distribution: Vec<i64>,
+    /// Up to 10 authors, most finished reads first.
+    pub top_authors: Vec<TopAuthor>,
+}
+
+impl From<ScopeStats> for ScopeInfo {
+    fn from(s: ScopeStats) -> Self {
+        Self {
+            books_finished: s.books_finished,
+            distinct_works: s.distinct_works,
+            pages_read: s.pages_read,
+            hours_listened: s.hours_listened,
+            average_rating: s.average_rating,
+            rating_count: s.rating_count,
+            rating_distribution: s.rating_distribution.to_vec(),
+            top_authors: s
+                .top_authors
+                .into_iter()
+                .map(|a| TopAuthor {
+                    id: a.author_id,
+                    name: a.name,
+                    books: a.books,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Your reading statistics. Only `finished` reads count, in the year of their `finished_on`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StatsInfo {
+    /// The year `months` and `selected` are about.
+    pub year: i32,
+    /// Years in which you finished something, ascending.
+    pub available_years: Vec<i32>,
+    /// The 12 months of `year`.
+    pub months: Vec<MonthCount>,
+    /// Every year from your first to your last finished read, also those with none.
+    pub years: Vec<YearCount>,
+    /// The numbers for `year`.
+    pub selected: ScopeInfo,
+    pub all_time: ScopeInfo,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct StatsQuery {
+    /// The year for the monthly numbers (default: the current year, UTC).
+    year: Option<i32>,
+}
+
+fn counts(c: FormatCounts) -> (i64, i64, i64) {
+    (c.ebook, c.audiobook, c.unknown)
+}
+
+/// Your reading statistics for a year and for all time.
+#[utoipa::path(
+    get, path = "/api/v1/me/stats", operation_id = "get_my_stats", tag = "reviews",
+    security(("bearer" = []), ("cookie" = [])),
+    params(StatsQuery),
+    responses(
+        (status = 200, body = StatsInfo),
+        (status = 400, description = "Bad year (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn my_stats(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<StatsQuery>,
+) -> Result<Json<StatsInfo>, ApiError> {
+    let year = match query.year {
+        Some(year) => check_year(year)?,
+        None => dates::year_of_unix(unix_now()).clamp(1000, 9999),
+    };
+    let s = stats::compute(&state.db, user.id, year).await?;
+    Ok(Json(StatsInfo {
+        year: s.year,
+        available_years: s.available_years,
+        months: (1_u8..)
+            .zip(s.months)
+            .map(|(month, c)| {
+                let (ebook, audiobook, unknown) = counts(c);
+                MonthCount {
+                    month,
+                    ebook,
+                    audiobook,
+                    unknown,
+                }
+            })
+            .collect(),
+        years: s
+            .years
+            .into_iter()
+            .map(|(year, c)| {
+                let (ebook, audiobook, unknown) = counts(c);
+                YearCount {
+                    year,
+                    ebook,
+                    audiobook,
+                    unknown,
+                }
+            })
+            .collect(),
+        selected: s.selected.into(),
+        all_time: s.all_time.into(),
+    }))
+}
+
+/// A review in the changes feed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReviewChange {
+    #[serde(flatten)]
+    pub review: ReviewInfo,
+    /// True: it was deleted. The other fields are then empty.
+    pub deleted: bool,
+}
+
+/// A read in the changes feed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadChange {
+    #[serde(flatten)]
+    pub read: ReadInfo,
+    /// True: it was deleted.
+    pub deleted: bool,
+}
+
+/// Your reviews and reads that changed, for syncing a device.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChangesInfo {
+    /// The server's clock, unix seconds. Use it as `since` of the next call (see the endpoint).
+    pub server_time: i64,
+    pub reviews: Vec<ReviewChange>,
+    pub reads: Vec<ReadChange>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ChangesQuery {
+    /// Unix seconds; changes at or after it are returned (default 0: everything).
+    since: Option<i64>,
+}
+
+/// Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as
+/// tombstones, oldest change first.
+///
+/// To sync, remember `server_time` of an answer and send it, minus a few seconds, as `since` the
+/// next time: `since` is inclusive and a row that comes again is harmless (apply it by `work_id`
+/// for reviews and by `id` for reads; the newest `updated_at` wins).
+#[utoipa::path(
+    get, path = "/api/v1/me/changes", operation_id = "get_my_changes", tag = "reviews",
+    security(("bearer" = []), ("cookie" = [])),
+    params(ChangesQuery),
+    responses(
+        (status = 200, body = ChangesInfo),
+        (status = 400, description = "Bad `since` (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn changes(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<ChangesQuery>,
+) -> Result<Json<ChangesInfo>, ApiError> {
+    let since = query.since.unwrap_or(0);
+    if since < 0 {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "since must be 0 or more.",
+        ));
+    }
+    let server_time = unix_now();
+    let review_rows = reviews::changed_since(&state.db, user.id, since).await?;
+    let read_rows = reads::changed_since(&state.db, user.id, since).await?;
+    Ok(Json(ChangesInfo {
+        server_time,
+        reviews: review_rows
+            .into_iter()
+            .map(|r| {
+                let deleted = r.deleted_at.is_some();
+                ReviewChange {
+                    review: r.into(),
+                    deleted,
+                }
+            })
+            .collect(),
+        reads: read_rows
+            .into_iter()
+            .map(|r| {
+                let deleted = r.deleted_at.is_some();
+                ReadChange {
+                    read: r.into(),
+                    deleted,
+                }
+            })
+            .collect(),
+    }))
+}
