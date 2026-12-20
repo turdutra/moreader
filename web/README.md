@@ -23,7 +23,8 @@ Run them from this folder, or use the `just` recipes from the repository root.
 
 ## Structure
 
-- `src/routes/`: `/` library, `/works/[id]`, `/settings`, `/admin`, `/login`, `/setup`.
+- `src/routes/`: `/` library (with the Continue row), `/works/[id]`, `/read/[itemId]` (EPUB and PDF
+  reader), `/settings`, `/admin`, `/login`, `/setup`.
 - `src/lib/api/`: the API layer. `client.ts` builds the one typed client (openapi-fetch with the
   generated schema): it always sends the session cookie and `X-Requested-With: moreader`, turns
   errors into `ApiError` (`status`, `code`, `message`, `retryAfter`) and calls the unauthorized
@@ -33,6 +34,17 @@ Run them from this folder, or use the `just` recipes from the repository root.
   (with `?next=`), `/admin` only for admins. A 401 anywhere clears the user, so the layout sends
   the visitor to `/login`.
 - `src/lib/components/`: small shared components. `src/lib/format.ts`, `src/lib/url.ts`: pure helpers.
+  `MiniPlayer.svelte` is mounted once in the root layout (see below); `EpubReader.svelte` and
+  `PdfReader.svelte` fill the screen on `/read/[itemId]`.
+- `src/lib/reader/`: reading. `locator.ts` (Readium Locators), `saveQueue.ts` + `progressSaver.ts`
+  (debounced, retried, flushed on `pagehide`), `settings.ts`, `pageActions.ts`, `pdfMath.ts` are
+  pure and tested. `epub.ts` (the only importer of foliate-js) and `pdf.ts` (the only importer of
+  pdfjs-dist) are thin engines behind small interfaces.
+- `src/lib/player/`: the audio player. `timeline.ts`, `sleepTimer.ts`, `listening.ts` are pure and
+  tested; `player.svelte.ts` owns the one `<audio>` element, the Media Session and the saving.
+- `src/vendor/foliate-js/`: vendored EPUB renderer at a pinned commit, not edited by hand (its
+  README says how to update it). Ignored by eslint, prettier and svelte-check.
+- `static/pdfjs/` (git-ignored) is filled by `scripts/copy-pdfjs.mjs` before `dev` and `build`.
 - Never use `{@html}` (book text is untrusted); the CSP forbids inline scripts and handlers.
 - Component tests render with `svelte/server` (no DOM needed), see `components.test.ts`.
 
@@ -57,4 +69,6 @@ comment, so the reason is here.
 `vite.config.ts` sets `kit.csp` (mode `hash`): the build writes the policy into `build/index.html`
 as a `<meta>` tag with the hash of SvelteKit's inline bootstrap script, so no `'unsafe-inline'` is
 needed for scripts. The server adds the other security headers. See ADR 0009. Do not add other
-inline scripts; load code from files.
+inline scripts; load code from files. The EPUB reader needs `frame-src blob:`, `font-src` and
+`style-src` with `blob:` (ADR 0009, amendment): never add `blob:` to `script-src`, that is what
+keeps scripts inside books from running.

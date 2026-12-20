@@ -4,7 +4,9 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import MiniPlayer from '../lib/components/MiniPlayer.svelte';
 	import UserMenu from '../lib/components/UserMenu.svelte';
+	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
 
@@ -38,6 +40,13 @@
 	});
 
 	const bare = $derived(session.user === null);
+
+	// Signing out (or an expired session) stops the audio: the next person must not hear it.
+	$effect(() => {
+		if (session.phase === 'ready' && session.user === null && player.itemId !== null) {
+			void closePlayer();
+		}
+	});
 </script>
 
 <svelte:head>
@@ -77,6 +86,10 @@
 	<main>
 		{@render children()}
 	</main>
+
+	{#if session.user && player.itemId !== null}
+		<MiniPlayer />
+	{/if}
 {/if}
 
 <style>
@@ -126,7 +139,9 @@
 	main {
 		max-width: 72rem;
 		margin: 0 auto;
+		/* Room for the player bar, when there is one. */
 		padding: clamp(1rem, 4vw, 2rem);
+		padding-bottom: calc(clamp(1rem, 4vw, 2rem) + var(--miniplayer-h, 0px));
 	}
 
 	.status {

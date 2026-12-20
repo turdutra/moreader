@@ -21,7 +21,11 @@ export default defineConfig({
 					'default-src': ['self'],
 					'img-src': ['self', 'data:', 'blob:'],
 					'media-src': ['self', 'blob:'],
-					'style-src': ['self', 'unsafe-inline'],
+					// The EPUB reader (ADR 0009, note of 2026-12-20): each chapter is a blob: iframe
+					// that loads its fonts and style sheets from blob: URLs. Scripts stay 'self' only.
+					'frame-src': ['blob:'],
+					'font-src': ['self', 'data:', 'blob:'],
+					'style-src': ['self', 'unsafe-inline', 'blob:'],
 					'script-src': ['self'],
 					'object-src': ['none'],
 					'base-uri': ['self']

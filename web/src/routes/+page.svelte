@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { listWorks, type ItemKind, type WorkSummary } from '../lib/api/works';
+	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import Cover from '../lib/components/Cover.svelte';
 	import KindBadge from '../lib/components/KindBadge.svelte';
 	import { errorMessage, groupCredits, joinNames, seriesLabel } from '../lib/format';
@@ -121,6 +122,8 @@
 </svelte:head>
 
 <h1 class="visually-hidden">Library</h1>
+
+{#if !filtered}<ContinueRow />{/if}
 
 <form class="toolbar" role="search" onsubmit={(e) => e.preventDefault()}>
 	<label class="visually-hidden" for="search">Search title, author or series</label>

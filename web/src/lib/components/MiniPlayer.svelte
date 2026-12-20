@@ -1,0 +1,426 @@
+<script lang="ts">
+	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
+	import { formatClock } from '../format';
+	import {
+		FORWARD_S,
+		REWIND_S,
+		SPEEDS,
+		closePlayer,
+		forward,
+		goToChapter,
+		nextChapter,
+		openAudio,
+		player,
+		previousChapter,
+		rewind,
+		seek,
+		setRate,
+		setSleep,
+		togglePlay
+	} from '../player/player.svelte';
+	import { SLEEP_MINUTES, sleepLabel } from '../player/sleepTimer';
+	import Cover from './Cover.svelte';
+
+	let expanded = $state(false);
+	let bar: HTMLElement | undefined = $state();
+	// While the thumb is dragged the slider shows the drag, not the playback position.
+	let dragging = $state<number | null>(null);
+
+	const shown = $derived(dragging ?? player.position);
+	const sleepText = $derived(sleepLabel(player.sleep, player.clock));
+	const chapter = $derived(player.chapters[player.chapterIndex]?.title ?? '');
+	const remaining = $derived(
+		player.total > 0 ? Math.max(0, player.total - shown) / player.rate : 0
+	);
+
+	// The page leaves room for the bar (the reader pages do too).
+	onMount(() => {
+		if (!bar || typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => {
+			document.documentElement.style.setProperty('--miniplayer-h', `${bar?.offsetHeight ?? 0}px`);
+		});
+		observer.observe(bar);
+		return () => {
+			observer.disconnect();
+			document.documentElement.style.removeProperty('--miniplayer-h');
+		};
+	});
+
+	function commitSeek(event: Event) {
+		const value = Number((event.currentTarget as HTMLInputElement).value);
+		dragging = null;
+		seek(value);
+	}
+
+	function onSpeed(event: Event) {
+		setRate(Number((event.currentTarget as HTMLSelectElement).value));
+	}
+
+	function sleepOff() {
+		setSleep(null);
+	}
+</script>
+
+<section class="player" aria-label="Audio player" bind:this={bar} data-testid="mini-player">
+	{#if expanded}
+		<div class="panel">
+			<div class="row">
+				<label class="field">
+					<span>Speed</span>
+					<select value={player.rate} onchange={onSpeed}>
+						{#each SPEEDS as speed (speed)}
+							<option value={speed}>{speed}×</option>
+						{/each}
+					</select>
+				</label>
+				<div class="field">
+					<span>Sleep timer{player.sleep ? ` · ${sleepText}` : ''}</span>
+					<div class="sleep">
+						{#each SLEEP_MINUTES as minutes (minutes)}
+							<button class="chip" onclick={() => setSleep({ kind: 'minutes', minutes })}>
+								{minutes} min
+							</button>
+						{/each}
+						<button class="chip" onclick={() => setSleep({ kind: 'chapter' })}>
+							End of chapter
+						</button>
+						{#if player.sleep}
+							<button class="chip off" onclick={sleepOff}>Off</button>
+						{/if}
+					</div>
+				</div>
+			</div>
+
+			{#if player.chapters.length > 0}
+				<ol class="chapters" aria-label="Chapters">
+					{#each player.chapters as c, i (i)}
+						<li>
+							<button
+								class={{ active: i === player.chapterIndex }}
+								aria-current={i === player.chapterIndex ? 'true' : undefined}
+								onclick={() => goToChapter(i)}
+							>
+								<span class="n">{i + 1}</span>
+								<span class="name">{c.title}</span>
+								<span class="len">{formatClock(c.start_s)}</span>
+							</button>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</div>
+	{/if}
+
+	<div class="bar">
+		{#if player.workId !== null}
+			<a class="art" href={resolve('/works/[id]', { id: String(player.workId) })} tabindex="-1">
+				<Cover
+					workId={player.workId}
+					title={player.title}
+					hasCover={player.coverUrl !== null}
+					eager
+				/>
+			</a>
+		{/if}
+
+		<div class="meta">
+			{#if player.workId !== null}
+				<a class="title" href={resolve('/works/[id]', { id: String(player.workId) })}>
+					{player.title || 'Loading…'}
+				</a>
+			{:else}
+				<span class="title">Loading…</span>
+			{/if}
+			<span class="sub muted">
+				{#if player.status === 'error'}
+					<span class="error" role="alert">{player.error}</span>
+				{:else if chapter}
+					{chapter}
+				{:else}
+					{player.authors}
+				{/if}
+			</span>
+		</div>
+
+		<div class="controls">
+			<button class="icon" aria-label="Previous chapter" onclick={previousChapter}>⏮</button>
+			<button class="icon" aria-label={`Back ${REWIND_S} seconds`} onclick={rewind}>
+				−{REWIND_S}
+			</button>
+			<button
+				class="icon play"
+				aria-label={player.playing ? 'Pause' : 'Play'}
+				disabled={player.status === 'loading'}
+				onclick={() =>
+					player.status === 'error' && player.itemId !== null
+						? openAudio(player.itemId, { autoplay: true })
+						: togglePlay()}
+			>
+				{player.status === 'loading' || player.buffering ? '…' : player.playing ? '⏸' : '▶'}
+			</button>
+			<button class="icon" aria-label={`Forward ${FORWARD_S} seconds`} onclick={forward}>
+				+{FORWARD_S}
+			</button>
+			<button class="icon" aria-label="Next chapter" onclick={nextChapter}>⏭</button>
+		</div>
+
+		<div class="seek">
+			<span class="time">{formatClock(shown)}</span>
+			<input
+				type="range"
+				aria-label="Position"
+				min="0"
+				max={Math.max(1, Math.floor(player.total))}
+				step="1"
+				value={Math.floor(shown)}
+				disabled={player.status !== 'ready' || player.total <= 0}
+				oninput={(e) => (dragging = Number((e.currentTarget as HTMLInputElement).value))}
+				onchange={commitSeek}
+			/>
+			<span class="time" title="Time left at this speed">−{formatClock(remaining)}</span>
+		</div>
+
+		<div class="side">
+			<button
+				class="icon"
+				aria-expanded={expanded}
+				aria-label={expanded ? 'Hide chapters and settings' : 'Show chapters and settings'}
+				onclick={() => (expanded = !expanded)}
+			>
+				{expanded ? '▾' : '▴'}
+			</button>
+			<button class="icon" aria-label="Close player" onclick={() => closePlayer()}>✕</button>
+		</div>
+	</div>
+</section>
+
+<style>
+	.player {
+		position: fixed;
+		inset: auto 0 0 0;
+		z-index: 40;
+		background: var(--surface);
+		border-top: 1px solid var(--border);
+		box-shadow: 0 -4px 16px rgb(0 0 0 / 0.12);
+		padding-bottom: env(safe-area-inset-bottom, 0px);
+	}
+
+	.bar {
+		display: grid;
+		grid-template-columns: 3rem minmax(0, 1fr) auto auto;
+		grid-template-areas:
+			'art meta controls side'
+			'seek seek seek seek';
+		align-items: center;
+		gap: 0.25rem 0.75rem;
+		padding: 0.5rem clamp(0.75rem, 3vw, 1.5rem);
+		max-width: 72rem;
+		margin: 0 auto;
+	}
+
+	.art {
+		grid-area: art;
+		display: block;
+	}
+
+	.meta {
+		grid-area: meta;
+		display: grid;
+		min-width: 0;
+		line-height: 1.25;
+	}
+
+	.title {
+		font-weight: 600;
+		color: var(--text);
+		text-decoration: none;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.sub {
+		font-size: 0.82rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.error {
+		color: var(--danger);
+	}
+
+	.controls {
+		grid-area: controls;
+		display: flex;
+		gap: 0.15rem;
+		align-items: center;
+	}
+
+	.side {
+		grid-area: side;
+		display: flex;
+		gap: 0.15rem;
+	}
+
+	.seek {
+		grid-area: seek;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: 0.6rem;
+		align-items: center;
+	}
+
+	.seek input {
+		width: 100%;
+		margin: 0;
+		accent-color: var(--accent);
+	}
+
+	.time {
+		font-variant-numeric: tabular-nums;
+		font-size: 0.8rem;
+		color: var(--muted);
+		min-width: 3.2rem;
+	}
+
+	.time:last-child {
+		text-align: right;
+	}
+
+	.icon {
+		min-width: 2.4rem;
+		height: 2.4rem;
+		border: 0;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--text);
+		font-size: 0.95rem;
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+	}
+
+	.icon:hover:not(:disabled) {
+		background: var(--bg);
+	}
+
+	.icon:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	.icon.play {
+		background: var(--accent);
+		color: var(--accent-text);
+		width: 2.8rem;
+		height: 2.8rem;
+		font-size: 1.1rem;
+	}
+
+	.panel {
+		max-width: 72rem;
+		margin: 0 auto;
+		padding: 0.75rem clamp(0.75rem, 3vw, 1.5rem) 0;
+		display: grid;
+		gap: 0.75rem;
+		max-height: 55vh;
+		overflow-y: auto;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1rem 2rem;
+	}
+
+	.field {
+		display: grid;
+		gap: 0.3rem;
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+
+	.sleep {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+
+	.chip {
+		border: 1px solid var(--border);
+		background: var(--bg);
+		color: var(--text);
+		border-radius: 999px;
+		padding: 0.25rem 0.7rem;
+		font-size: 0.85rem;
+		cursor: pointer;
+	}
+
+	.chip.off {
+		color: var(--danger);
+	}
+
+	.chapters {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		margin-bottom: 0.75rem;
+	}
+
+	.chapters li + li {
+		border-top: 1px solid var(--border);
+	}
+
+	.chapters button {
+		display: grid;
+		grid-template-columns: 2rem 1fr auto;
+		gap: 0.5rem;
+		width: 100%;
+		padding: 0.45rem 0.7rem;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.chapters button:hover,
+	.chapters button.active {
+		background: var(--bg);
+	}
+
+	.chapters button.active {
+		font-weight: 600;
+		box-shadow: inset 3px 0 var(--accent);
+	}
+
+	.n,
+	.len {
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	@media (max-width: 38rem) {
+		.bar {
+			grid-template-columns: 2.6rem minmax(0, 1fr) auto;
+			grid-template-areas:
+				'art meta side'
+				'controls controls controls'
+				'seek seek seek';
+		}
+
+		.controls {
+			justify-content: space-between;
+		}
+	}
+</style>

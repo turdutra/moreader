@@ -37,7 +37,40 @@ Book content is untrusted HTML/JS. The reader (foliate-js or Readium) will proba
 chapter in a sandboxed iframe fed from a `blob:` or `srcdoc` URL, which needs `frame-src blob:`
 (or `child-src`), possibly `worker-src blob:` and a separate, stricter policy for the book frame.
 That work must revisit this ADR: write a new ADR for the reader's policy instead of loosening
-`default-src` for the whole app.
+`default-src` for the whole app. (Done: see the amendment below and ADR 0010.)
+
+## Amendment 2026-12-20: what the web reader loosened (see ADR 0010)
+The EPUB reader (foliate-js) shows each chapter in an `<iframe sandbox="allow-same-origin allow-scripts">`
+whose `src` is a `blob:` URL, and gives the chapter its images, style sheets and fonts as `blob:`
+URLs too. A `blob:` document inherits the CSP of the page that created it, so the page's policy is
+also the book's policy. Exactly three directives changed, in `kit.csp` (`web/vite.config.ts`) and
+`DEFAULT_CSP` (`webui` crate), and nothing else:
+
+| Directive | Before | Now | Why |
+|-----------|--------|-----|-----|
+| `frame-src` | (fell back to `default-src 'self'`) | `blob:` | the chapter iframes |
+| `font-src` | (fell back to `'self'`) | `'self' data: blob:` | fonts inside the book's CSS (`blob:`) or embedded in it (`data:`) |
+| `style-src` | `'self' 'unsafe-inline'` | `'self' 'unsafe-inline' blob:` | the book's style sheets, rewritten to `blob:` URLs |
+
+`script-src` is **unchanged** (`'self'` plus the bootstrap hash): `blob:` is not allowed there, so a
+script inside a book (inline, `javascript:` URL, event handler, or a `<script src>` that foliate
+turned into a `blob:` URL) is blocked by the browser. This is what foliate-js's own README demands
+("use a CSP to block all scripts except `'self'`"): its iframe sandbox cannot do it, because
+`allow-scripts` is needed for a WebKit bug and `allow-same-origin` for reading the chapter.
+`img-src` and `media-src` already had `blob:` and `data:`. `connect-src`, `worker-src` and the
+others still fall back to `default-src 'self'`: the PDF.js worker and its data files are our own
+static files (`/_app/immutable/assets/pdf.worker.min.*.mjs`, `/pdfjs/`), and the book is fetched
+from `/api/v1/files/{id}/content`; a book cannot make network requests (no remote images, fonts,
+style sheets, frames).
+
+Second layer, in code (`web/src/lib/reader/epub.ts`, `sanitize.ts`): script resources of the EPUB
+are refused when the book is loaded, and every chapter is stripped of `<script>`, `<iframe>`,
+`<embed>`, `<object>`, `<base>`, `meta refresh`, `on*` attributes and `javascript:` URLs before it
+is shown. If the CSP were ever weakened by mistake, books still could not run scripts (until both
+layers fail), and a test pins that `script-src` never contains `blob:`.
+
+Not decided here: a stricter policy for the book frame alone (the iframe shares the page's origin,
+so it cannot have its own CSP header; a `<meta>` CSP injected into each chapter is possible later).
 
 ## Rejected
 - `script-src 'self' 'unsafe-inline'`: makes the CSP useless against injected scripts.

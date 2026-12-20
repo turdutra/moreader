@@ -45,6 +45,8 @@ async fn migrations_apply_on_a_fresh_database() {
             "item_files",
             "items",
             "libraries",
+            "listening_sessions",
+            "progress",
             "series",
             "users",
             "work_authors",
@@ -56,7 +58,7 @@ async fn migrations_apply_on_a_fresh_database() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 2);
+    assert!(applied >= 3, "{applied} migrations applied");
 }
 
 #[tokio::test]

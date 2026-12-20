@@ -103,6 +103,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/continue': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Items the signed-in user has started and not finished, most recently read first. */
+		get: operations['list_continue'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/files/{id}/content': {
 		parameters: {
 			query?: never;
@@ -141,6 +158,40 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One item with its work's title, credits and cover. */
+		get: operations['get_item'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/chapters': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The chapters of an item, in order (empty when the file has none). */
+		get: operations['list_item_chapters'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}/files': {
 		parameters: {
 			query?: never;
@@ -151,6 +202,41 @@ export interface paths {
 		/** The files of an item in play order. */
 		get: operations['list_item_files'];
 		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/listening': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Add a chunk of listening time (for the hours-listened stats). */
+		post: operations['add_listening'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/progress': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The signed-in user's position in an item, or `null` if they have not started it. */
+		get: operations['get_progress'];
+		/** Save the signed-in user's position in an item. Last write wins by `updated_at`. */
+		put: operations['put_progress'];
 		post?: never;
 		delete?: never;
 		options?: never;
@@ -219,6 +305,23 @@ export interface paths {
 		 *     being scanned makes it scan once more afterwards. Follow it with `GET .../scan`.
 		 */
 		post: operations['scan_library'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/progress': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** All of the signed-in user's progress rows stored at or after `since`. */
+		get: operations['list_progress'];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -362,6 +465,52 @@ export interface components {
 			/** @description At least 8 characters. */
 			new: string;
 		};
+		/** @description A chapter of an audiobook, or a table of contents entry of an EPUB. */
+		ChapterInfo: {
+			/** @description EPUB: the target inside the book. */
+			href?: string | null;
+			/** Format: int64 */
+			position: number;
+			/**
+			 * Format: double
+			 * @description Audiobooks: seconds from the start of the whole audiobook (the first file).
+			 */
+			start_s?: number | null;
+			title: string;
+		};
+		/** @description One entry of the Continue row. */
+		ContinueEntry: {
+			authors: components['schemas']['ContributorInfo'][];
+			/** @description `/api/v1/works/{id}/cover` when the work has a cover. */
+			cover_url?: string | null;
+			/**
+			 * Format: double
+			 * @description Audio: total length in seconds.
+			 */
+			duration_s?: number | null;
+			/** Format: int64 */
+			item_id: number;
+			kind: components['schemas']['ItemKind'];
+			/**
+			 * Format: double
+			 * @description 0 to 100.
+			 */
+			percent: number;
+			/**
+			 * Format: double
+			 * @description Audio: seconds from the start.
+			 */
+			position_s?: number | null;
+			subtitle?: string | null;
+			title: string;
+			/**
+			 * Format: int64
+			 * @description When the position was last updated (unix seconds).
+			 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id: number;
+		};
 		/** @description A person credited on a work. */
 		ContributorInfo: {
 			/** Format: int64 */
@@ -447,6 +596,34 @@ export interface components {
 		Health: {
 			status: string;
 		};
+		/** @description An item (one format of a work) with its work's title, credits and cover. */
+		ItemDetail: {
+			authors: components['schemas']['ContributorInfo'][];
+			/** @description `/api/v1/works/{id}/cover` when the work has a cover. */
+			cover_url?: string | null;
+			/**
+			 * Format: double
+			 * @description Total length in seconds (audiobooks).
+			 */
+			duration_s?: number | null;
+			/** Format: int64 */
+			files_count: number;
+			/** Format: int64 */
+			id: number;
+			kind: components['schemas']['ItemKind'];
+			/** Format: int64 */
+			library_id: number;
+			/** @description All of its files are gone from the disk. */
+			missing: boolean;
+			/**
+			 * Format: int64
+			 * @description Page count (PDF and EPUB, when known).
+			 */
+			pages?: number | null;
+			/** Format: int64 */
+			work_id: number;
+			work_title: string;
+		};
 		/** @description One format of a work. */
 		ItemInfo: {
 			/**
@@ -507,6 +684,35 @@ export interface components {
 		 * @enum {string}
 		 */
 		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed';
+		ListeningInfo: {
+			/** Format: int64 */
+			id: number;
+			/** Format: int64 */
+			item_id: number;
+			/** Format: int64 */
+			seconds: number;
+			/** Format: int64 */
+			started_at: number;
+		};
+		/** @description A chunk of listening time. */
+		ListeningRequest: {
+			/**
+			 * @description Chosen by the client, at most 64 characters. Sending the same chunk again (a retry after
+			 *     a timeout) with the same `client_id` does not count it twice.
+			 */
+			client_id?: string | null;
+			/**
+			 * Format: int64
+			 * @description How long the chunk lasted, 1 to 3600 seconds.
+			 */
+			seconds: number;
+			/**
+			 * Format: int64
+			 * @description When the chunk started, unix seconds (default: `seconds` before now). A time in the
+			 *     future is stored as now.
+			 */
+			started_at?: number | null;
+		};
 		LoginRequest: {
 			/**
 			 * @description Shown in the list of sessions, e.g. "Pixel 8". Web clients may leave it out: the name is
@@ -524,6 +730,84 @@ export interface components {
 			 */
 			token: string;
 			user: components['schemas']['UserInfo'];
+		};
+		/** @description The `409` body of `PUT /api/v1/items/{id}/progress`: the stored position is newer. */
+		ProgressConflict: {
+			/** @description The row the server keeps. */
+			current: components['schemas']['ProgressInfo'];
+			/** @description Always `stale_progress`. */
+			error: string;
+			message: string;
+		};
+		/** @description Where a user is in one item. */
+		ProgressInfo: {
+			/**
+			 * Format: int64
+			 * @description When the server stored it (unix seconds). `GET /api/v1/progress?since=` filters on this.
+			 */
+			changed_at: number;
+			/**
+			 * Format: int64
+			 * @description The session (device) that wrote it, if it still exists.
+			 */
+			device_id?: number | null;
+			/** Format: int64 */
+			item_id: number;
+			/**
+			 * @description A Readium Locator: `href`, `type`, `title`, `locations` (`progression` in the chapter,
+			 *     `totalProgression`, `position`, `fragments`, and `cfi`, an EPUB CFI) and `text`. For a PDF
+			 *     `locations.position` is the 1-based page. For audio: `{"file_id", "position_s" (whole
+			 *     book), "offset_s" (in that file), "total_s"}`.
+			 */
+			locator: {
+				[key: string]: unknown;
+			};
+			/**
+			 * Format: double
+			 * @description 0 to 100 over the whole item.
+			 */
+			percent: number;
+			/**
+			 * Format: double
+			 * @description Audio only: seconds from the start of the whole audiobook.
+			 */
+			position_s?: number | null;
+			/**
+			 * Format: int64
+			 * @description The client's time of this position (unix seconds): the newer one wins.
+			 */
+			updated_at: number;
+		};
+		/** @description The positions the server stored since a time: how a device syncs. */
+		ProgressSync: {
+			progress: components['schemas']['ProgressInfo'][];
+			/**
+			 * Format: int64
+			 * @description The server's clock when it answered (unix seconds): pass it as `since` next time.
+			 */
+			server_time: number;
+		};
+		/** @description A position to store. */
+		PutProgressRequest: {
+			/** @description A JSON object, at most 16 KiB (see [`ProgressInfo::locator`]). */
+			locator: {
+				[key: string]: unknown;
+			};
+			/**
+			 * Format: double
+			 * @description 0 to 100 over the whole item. Send 100 when the end is reached.
+			 */
+			percent: number;
+			/**
+			 * Format: double
+			 * @description Audio items only (required there): seconds from the start of the whole audiobook.
+			 */
+			position_s?: number | null;
+			/**
+			 * Format: int64
+			 * @description When the reader was at this position, unix seconds.
+			 */
+			updated_at: number;
 		};
 		/**
 		 * @description What a user may do.
@@ -1020,6 +1304,46 @@ export interface operations {
 			};
 		};
 	};
+	list_continue: {
+		parameters: {
+			query?: {
+				/** @description How many entries, 1 to 50 (default 12). */
+				limit?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ContinueEntry'][];
+				};
+			};
+			/** @description Bad `limit` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_file_content: {
 		parameters: {
 			query?: {
@@ -1128,6 +1452,86 @@ export interface operations {
 			};
 		};
 	};
+	get_item: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ItemDetail'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_item_chapters: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ChapterInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_item_files: {
 		parameters: {
 			query?: never;
@@ -1164,6 +1568,173 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	add_listening: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ListeningRequest'];
+			};
+		};
+		responses: {
+			/** @description Already stored (same `client_id`) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ListeningInfo'];
+				};
+			};
+			/** @description Stored */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ListeningInfo'];
+				};
+			};
+			/** @description `seconds` outside 1..3600 or a bad `client_id` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_progress: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The position, or null */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ProgressInfo'] | null;
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	put_progress: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['PutProgressRequest'];
+			};
+		};
+		responses: {
+			/** @description Stored; the row as saved */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ProgressInfo'];
+				};
+			};
+			/** @description Invalid locator, percent or position (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The stored position is newer (`stale_progress`); `current` is the stored row */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ProgressConflict'];
 				};
 			};
 		};
@@ -1481,6 +2052,50 @@ export interface operations {
 			};
 			/** @description No such library */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_progress: {
+		parameters: {
+			query?: {
+				/**
+				 * @description Only rows the server stored at or after this time (unix seconds; default 0 = all). Use the
+				 *     `server_time` of the previous answer. A row stored in the same second is sent again:
+				 *     merge by `updated_at`.
+				 */
+				since?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ProgressSync'];
+				};
+			};
+			/** @description Bad `since` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};

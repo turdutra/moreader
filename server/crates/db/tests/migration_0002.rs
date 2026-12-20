@@ -78,14 +78,15 @@ async fn data_written_under_0001_survives_the_migration() {
     let path = dir.path().join("moreader.db");
     populated_database_at_0001(&path).await;
 
-    // Db::open applies 0002 (and only that).
+    // Db::open applies 0002 (and any later migration).
     let db = Db::open(&path).await.unwrap();
     let (applied,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = 1")
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!(applied, 2);
+    // Later migrations add to the count; 0001 and 0002 are what this file is about.
+    assert!(applied >= 2, "{applied} migrations applied");
 
     // Nothing dangles, and foreign keys are enforced again on the connections that are used.
     let broken: Vec<(String, i64, String, i64)> = sqlx::query_as("PRAGMA foreign_key_check")
@@ -259,7 +260,8 @@ async fn opening_the_migrated_database_again_changes_nothing() {
         .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(applied, 2);
+    // Later migrations add to the count; 0001 and 0002 are what this file is about.
+    assert!(applied >= 2, "{applied} migrations applied");
 }
 
 #[tokio::test]

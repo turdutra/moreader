@@ -1,0 +1,635 @@
+// The audio player: one `<audio>` element for the whole app, so playback survives navigation (the
+// mini player in the root layout shows `player`). A multi-file audiobook is ONE timeline
+// (timeline.ts); the element just swaps files. Lock-screen controls come from the Media Session API.
+//
+// Position, sleep timer and listening time are plain logic in timeline.ts / sleepTimer.ts /
+// listening.ts (tested). This file glues them to the element, the API and the browser.
+import {
+	addListening,
+	addListeningKeepalive,
+	getItem,
+	getProgress,
+	listChapters,
+	type ListeningRequest
+} from '../api/progress';
+import { fileContentUrl, listItemFiles } from '../api/works';
+import { basename, errorMessage, sortTracks } from '../format';
+import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
+import { audioLocator, audioPercent } from '../reader/locator';
+import { ListeningTracker, type ListeningChunk } from './listening';
+import { sleepDue, startSleep, type SleepSpec, type SleepTimer } from './sleepTimer';
+import {
+	buildTimeline,
+	chapterIndexAt,
+	clampPosition,
+	currentSectionEnd,
+	locate,
+	resumePosition,
+	skip,
+	toChapters,
+	toPosition,
+	tracksAsChapters,
+	withDuration,
+	type Chapter,
+	type Timeline
+} from './timeline';
+
+export const REWIND_S = 15;
+export const FORWARD_S = 30;
+export const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5] as const;
+const RATE_KEY = 'moreader.player.rate';
+
+export type PlayerStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+interface TrackInfo {
+	fileId: number;
+	title: string;
+}
+
+/** What the UI shows. Everything is updated by the functions below; do not write to it elsewhere. */
+export const player = $state({
+	status: 'idle' as PlayerStatus,
+	error: null as string | null,
+	itemId: null as number | null,
+	workId: null as number | null,
+	title: '',
+	authors: '',
+	coverUrl: null as string | null,
+	playing: false,
+	buffering: false,
+	/** Seconds from the start of the whole audiobook. */
+	position: 0,
+	/** Length of the whole audiobook in seconds (0 until known). */
+	total: 0,
+	rate: 1,
+	/** The chapter list: the book's own, or one entry per file when it has none. */
+	chapters: [] as Chapter[],
+	chapterIndex: -1,
+	trackCount: 0,
+	sleep: null as SleepTimer | null,
+	/** Ticks every second while a sleep timer runs, so its label counts down. */
+	clock: Date.now()
+});
+
+// ---- module state (not reactive) ----
+let audio: HTMLAudioElement | null = null;
+let timeline: Timeline = buildTimeline([]);
+let tracks: TrackInfo[] = [];
+let realChapters: Chapter[] = [];
+let trackIndex = 0;
+let pendingOffset: number | null = null;
+let autoplayAfterLoad = false;
+let saver: ProgressSaver | null = null;
+let tracker: ListeningTracker | null = null;
+let outbox: { itemId: number; body: ListeningRequest }[] = [];
+let draining = false;
+let openToken = 0;
+let sleepInterval: ReturnType<typeof setInterval> | undefined;
+let lastPositionStateAt = 0;
+const deviceKey = randomKey();
+
+function randomKey(): string {
+	try {
+		return crypto.randomUUID();
+	} catch {
+		return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+	}
+}
+
+function loadRate(): number {
+	try {
+		const v = Number(localStorage.getItem(RATE_KEY));
+		return SPEEDS.includes(v as (typeof SPEEDS)[number]) ? v : 1;
+	} catch {
+		return 1;
+	}
+}
+
+function storeRate(rate: number): void {
+	try {
+		localStorage.setItem(RATE_KEY, String(rate));
+	} catch {
+		// ignore: the speed just resets next time
+	}
+}
+
+function el(): HTMLAudioElement {
+	if (audio) return audio;
+	audio = new Audio();
+	audio.preload = 'metadata';
+	audio.preservesPitch = true;
+	player.rate = loadRate();
+	audio.playbackRate = player.rate;
+	wire(audio);
+	if (typeof window !== 'undefined') {
+		window.addEventListener('pagehide', onPageHide);
+		window.addEventListener('online', () => void drainOutbox());
+	}
+	return audio;
+}
+
+// ---- opening an audiobook ----
+
+/**
+ * Load an audiobook into the player (resuming where the server says) and, with `autoplay`, start it.
+ * Opening the one that is already loaded just plays it.
+ */
+export async function openAudio(
+	itemId: number,
+	options: { autoplay?: boolean } = {}
+): Promise<void> {
+	const a = el();
+	if (player.itemId === itemId && player.status === 'ready') {
+		if (options.autoplay) await play();
+		return;
+	}
+	const token = (openToken += 1);
+	await closeCurrent();
+	player.status = 'loading';
+	player.error = null;
+	player.itemId = itemId;
+	try {
+		const [item, files, chapterRows, saved] = await Promise.all([
+			getItem(itemId),
+			listItemFiles(itemId),
+			listChapters(itemId).catch(() => []),
+			getProgress(itemId).catch(() => null)
+		]);
+		if (token !== openToken) return;
+		const playable = sortTracks(files.filter((f) => !f.missing));
+		if (playable.length === 0) throw new Error('No audio file is on disk right now.');
+
+		tracks = playable.map((f) => ({
+			fileId: f.id,
+			title: basename(f.path).replace(/\.[^.]+$/, '')
+		}));
+		timeline = buildTimeline(playable.map((f) => ({ id: f.id, duration_s: f.duration_s ?? null })));
+		if (timeline.total === 0 && item.duration_s) {
+			// No per-file lengths: trust the item's total for a one-file book.
+			timeline = buildTimeline([{ id: playable[0].id, duration_s: item.duration_s }]);
+		}
+		realChapters = toChapters(chapterRows, timeline.total);
+
+		player.workId = item.work_id;
+		player.title = item.work_title;
+		player.authors = item.authors
+			.filter((c) => c.role === 'author')
+			.map((c) => c.name)
+			.join(', ');
+		player.coverUrl = item.cover_url ?? null;
+		player.trackCount = playable.length;
+
+		const start = resumePosition(
+			timeline,
+			saved ? { position_s: saved.position_s, percent: saved.percent } : null
+		);
+		player.position = start;
+		refreshTimelineState();
+		saver = createProgressSaver(itemId, { delayMs: 15_000, maxWaitMs: 15_000 });
+		tracker = new ListeningTracker({
+			newClientId: () => `${deviceKey}-${(clientSeq += 1)}`
+		});
+		const where = locate(timeline, start);
+		loadTrack(where.index, where.offset, false);
+		player.status = 'ready';
+		a.playbackRate = player.rate;
+		setupMediaSession();
+		updateMediaPosition(true);
+		if (options.autoplay) await play();
+	} catch (e) {
+		if (token !== openToken) return;
+		player.status = 'error';
+		player.error = errorMessage(e);
+	}
+}
+
+let clientSeq = 0;
+
+function refreshTimelineState(): void {
+	player.total = timeline.total;
+	player.chapters =
+		realChapters.length > 0
+			? realChapters
+			: tracksAsChapters(
+					timeline,
+					tracks.map((t) => t.title)
+				);
+	player.chapterIndex = chapterIndexAt(player.chapters, player.position);
+}
+
+/** Point the element at track `index`; `offset` seconds in is applied when its metadata arrives. */
+function loadTrack(index: number, offset: number, autoplay: boolean): void {
+	const a = el();
+	trackIndex = index;
+	pendingOffset = offset;
+	autoplayAfterLoad = autoplay;
+	a.src = fileContentUrl(tracks[index].fileId);
+	a.load();
+}
+
+async function closeCurrent(): Promise<void> {
+	// Save the position first: stopping the element resets its clock.
+	if (player.status === 'ready') {
+		audio?.pause();
+		flushListening();
+		await finishSaving();
+	}
+	const a = audio;
+	if (a) {
+		a.removeAttribute('src');
+		a.load();
+	}
+	saver = null;
+	tracker = null;
+	clearSleep();
+	player.playing = false;
+	player.buffering = false;
+	player.position = 0;
+	player.total = 0;
+	player.chapters = [];
+	player.chapterIndex = -1;
+	player.trackCount = 0;
+	pendingOffset = null;
+}
+
+/** Stop and hide the player (sign-out, or the user closed it). */
+export async function closePlayer(): Promise<void> {
+	openToken += 1;
+	await closeCurrent();
+	player.status = 'idle';
+	player.error = null;
+	player.itemId = null;
+	player.workId = null;
+	player.title = '';
+	player.authors = '';
+	player.coverUrl = null;
+	clearMediaSession();
+}
+
+async function finishSaving(): Promise<void> {
+	if (!saver) return;
+	saveNow();
+	const s = saver;
+	await s.flush();
+	s.dispose();
+}
+
+// ---- controls ----
+
+export async function play(): Promise<void> {
+	const a = audio;
+	if (!a || player.status !== 'ready') return;
+	if (player.total > 0 && player.position >= player.total - 0.5) seek(0);
+	try {
+		await a.play();
+	} catch (e) {
+		// Autoplay was blocked, or the file cannot be decoded: the play button stays available.
+		if ((e as { name?: string } | null)?.name !== 'AbortError') {
+			player.playing = false;
+		}
+	}
+}
+
+export function pause(): void {
+	audio?.pause();
+}
+
+export async function togglePlay(): Promise<void> {
+	if (player.playing) pause();
+	else await play();
+}
+
+/** Go to `position` seconds on the whole-book timeline (changes file when needed). */
+export function seek(position: number): void {
+	const a = audio;
+	if (!a || player.status !== 'ready') return;
+	const target = clampPosition(timeline, position);
+	const { index, offset } = locate(timeline, target);
+	player.position = target;
+	player.chapterIndex = chapterIndexAt(player.chapters, target);
+	tracker?.reset();
+	if (index === trackIndex && a.readyState > 0) {
+		a.currentTime = offset;
+	} else if (index === trackIndex) {
+		pendingOffset = offset;
+	} else {
+		loadTrack(index, offset, player.playing);
+	}
+	saveSoon();
+	updateMediaPosition(true);
+}
+
+export function skipBy(delta: number): void {
+	seek(skip(timeline, player.position, delta));
+}
+
+export function rewind(): void {
+	skipBy(-REWIND_S);
+}
+
+export function forward(): void {
+	skipBy(FORWARD_S);
+}
+
+export function goToChapter(index: number): void {
+	const c = player.chapters[index];
+	if (c) seek(c.start_s);
+}
+
+/** "Previous chapter": the start of this one, or of the one before when it just began. */
+export function previousChapter(): void {
+	const i = player.chapterIndex;
+	if (i < 0) return seek(0);
+	if (player.position - player.chapters[i].start_s > 3 || i === 0) return goToChapter(i);
+	goToChapter(i - 1);
+}
+
+export function nextChapter(): void {
+	const next = player.chapterIndex + 1;
+	if (next < player.chapters.length) goToChapter(next);
+}
+
+export function setRate(rate: number): void {
+	if (!SPEEDS.includes(rate as (typeof SPEEDS)[number])) return;
+	player.rate = rate;
+	if (audio) audio.playbackRate = rate;
+	storeRate(rate);
+	updateMediaPosition(true);
+}
+
+// ---- sleep timer ----
+
+export function setSleep(spec: SleepSpec | null): void {
+	clearSleep();
+	if (!spec) return;
+	const end = currentSectionEnd(timeline, player.chapters, player.position);
+	const timer = startSleep(spec, Date.now(), end);
+	if (!timer) return;
+	player.sleep = timer;
+	player.clock = Date.now();
+	if (timer.kind === 'minutes') {
+		sleepInterval = setInterval(() => {
+			player.clock = Date.now();
+			checkSleep();
+		}, 1000);
+	}
+}
+
+function clearSleep(): void {
+	player.sleep = null;
+	if (sleepInterval !== undefined) clearInterval(sleepInterval);
+	sleepInterval = undefined;
+}
+
+function checkSleep(): boolean {
+	if (!sleepDue(player.sleep, Date.now(), player.position)) return false;
+	clearSleep();
+	pause();
+	return true;
+}
+
+// ---- the audio element ----
+
+function wire(a: HTMLAudioElement): void {
+	a.addEventListener('loadedmetadata', () => {
+		const known = a.duration;
+		if (Number.isFinite(known) && known > 0) {
+			const learned = withDuration(timeline, trackIndex, known);
+			// Only believe a clearly different length (the scanner's value is usually exact).
+			if (learned !== timeline && Math.abs(known - (timeline.durations[trackIndex] ?? 0)) > 1) {
+				timeline = learned;
+				refreshTimelineState();
+			}
+		}
+		if (pendingOffset !== null) {
+			a.currentTime = pendingOffset;
+			pendingOffset = null;
+		}
+		if (autoplayAfterLoad) {
+			autoplayAfterLoad = false;
+			void a.play().catch(() => undefined);
+		}
+	});
+	a.addEventListener('play', () => (player.playing = true));
+	a.addEventListener('playing', () => {
+		player.playing = true;
+		player.buffering = false;
+		tracker?.reset();
+		updateMediaPosition(true);
+		setMediaPlaybackState();
+	});
+	a.addEventListener('waiting', () => (player.buffering = true));
+	a.addEventListener('canplay', () => (player.buffering = false));
+	a.addEventListener('pause', () => {
+		player.playing = false;
+		player.buffering = false;
+		flushListening();
+		saveNow();
+		updateMediaPosition(true);
+		setMediaPlaybackState();
+	});
+	a.addEventListener('seeked', () => onTime());
+	a.addEventListener('timeupdate', onTime);
+	a.addEventListener('ratechange', () => updateMediaPosition(true));
+	a.addEventListener('ended', onEnded);
+	a.addEventListener('error', () => {
+		if (!a.getAttribute('src')) return;
+		player.playing = false;
+		player.buffering = false;
+		player.error = 'This track cannot be played.';
+	});
+}
+
+function onTime(): void {
+	const a = audio;
+	if (!a || player.status !== 'ready' || pendingOffset !== null) return;
+	const position = toPosition(timeline, trackIndex, a.currentTime);
+	player.position = position;
+	player.chapterIndex = chapterIndexAt(player.chapters, position);
+	if (player.playing) {
+		const chunk = tracker?.tick(Date.now()) ?? null;
+		if (chunk) queueListening(chunk);
+		if (checkSleep()) return;
+		saveSoon();
+	}
+	updateMediaPosition(false);
+}
+
+function onEnded(): void {
+	const a = audio;
+	if (!a) return;
+	const endOfTrack =
+		(timeline.offsets[trackIndex] ?? 0) + (timeline.durations[trackIndex] ?? a.duration);
+	player.position = Math.max(player.position, endOfTrack);
+	if (trackIndex + 1 < tracks.length) {
+		if (sleepDue(player.sleep, Date.now(), player.position)) {
+			clearSleep();
+			// Park at the start of the next file so "play" continues from here.
+			loadTrack(trackIndex + 1, 0, false);
+			player.playing = false;
+			saveNow();
+			return;
+		}
+		loadTrack(trackIndex + 1, 0, true);
+		return;
+	}
+	// The end of the book.
+	player.playing = false;
+	player.position = timeline.total;
+	flushListening();
+	saveNow(true);
+	clearSleep();
+}
+
+// ---- saving the position ----
+
+function currentBody(finished = false) {
+	const fileId = tracks[trackIndex]?.fileId ?? 0;
+	const total = player.total > 0 ? player.total : null;
+	const offset = audio && !Number.isNaN(audio.currentTime) ? audio.currentTime : 0;
+	const position = finished && total !== null ? total : player.position;
+	return {
+		locator: audioLocator(fileId, position, offset, total),
+		percent: finished ? 100 : audioPercent(position, total),
+		position_s: position,
+		updated_at: nowSeconds()
+	};
+}
+
+/** Queue the position for a save (the saver sends it every ~15 seconds at most). */
+function saveSoon(): void {
+	if (!saver || player.status !== 'ready') return;
+	saver.save(currentBody());
+}
+
+function saveNow(finished = false): void {
+	if (!saver || player.status !== 'ready') return;
+	saver.save(currentBody(finished));
+	void saver.flush();
+}
+
+// ---- listening sessions ----
+
+function queueListening(chunk: ListeningChunk): void {
+	if (player.itemId === null) return;
+	outbox.push({
+		itemId: player.itemId,
+		body: { seconds: chunk.seconds, started_at: chunk.started_at, client_id: chunk.client_id }
+	});
+	void drainOutbox();
+}
+
+function flushListening(): void {
+	const chunk = tracker?.flush(Date.now()) ?? null;
+	if (chunk) queueListening(chunk);
+}
+
+async function drainOutbox(): Promise<void> {
+	if (draining) return;
+	draining = true;
+	try {
+		while (outbox.length > 0) {
+			const next = outbox[0];
+			try {
+				await addListening(next.itemId, next.body);
+			} catch (e) {
+				// A rejected chunk (4xx other than a timeout) can never succeed: drop it.
+				const status = (e as { status?: number } | null)?.status ?? 0;
+				if (status >= 400 && status < 500 && status !== 408 && status !== 429) outbox.shift();
+				else break;
+				continue;
+			}
+			outbox.shift();
+		}
+	} finally {
+		draining = false;
+	}
+	// Do not grow without bound while the server is away for days.
+	if (outbox.length > 200) outbox = outbox.slice(-200);
+}
+
+function onPageHide(): void {
+	flushListening();
+	if (saver && player.status === 'ready') saver.save(currentBody());
+	for (const { itemId, body } of outbox.splice(0)) addListeningKeepalive(itemId, body);
+}
+
+// ---- Media Session (lock screen, notification, headset buttons) ----
+
+function setupMediaSession(): void {
+	if (!('mediaSession' in navigator)) return;
+	const ms = navigator.mediaSession;
+	const artwork: MediaImage[] = player.coverUrl
+		? [
+				{ src: `${player.coverUrl}?size=full`, sizes: '512x768' },
+				{ src: `${player.coverUrl}?size=thumb`, sizes: '256x384' }
+			]
+		: [];
+	ms.metadata = new MediaMetadata({
+		title: player.title,
+		artist: player.authors,
+		album: 'Audiobook',
+		artwork
+	});
+	const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+		try {
+			ms.setActionHandler(action, handler);
+		} catch {
+			// this browser does not support the action
+		}
+	};
+	set('play', () => void play());
+	set('pause', () => pause());
+	set('seekbackward', (d) => skipBy(-(d.seekOffset ?? REWIND_S)));
+	set('seekforward', (d) => skipBy(d.seekOffset ?? FORWARD_S));
+	set('seekto', (d) => {
+		if (typeof d.seekTime === 'number') seek(d.seekTime);
+	});
+	set('previoustrack', () => previousChapter());
+	set('nexttrack', () => nextChapter());
+	set('stop', () => pause());
+}
+
+function setMediaPlaybackState(): void {
+	if (!('mediaSession' in navigator)) return;
+	navigator.mediaSession.playbackState = player.playing ? 'playing' : 'paused';
+}
+
+/** Tell the OS where we are on the whole book (not only in the current file). */
+function updateMediaPosition(force: boolean): void {
+	if (!('mediaSession' in navigator) || !(player.total > 0)) return;
+	const now = Date.now();
+	if (!force && now - lastPositionStateAt < 1000) return;
+	lastPositionStateAt = now;
+	try {
+		navigator.mediaSession.setPositionState({
+			duration: player.total,
+			playbackRate: player.rate,
+			position: Math.min(Math.max(0, player.position), player.total)
+		});
+	} catch {
+		// some browsers reject odd values (zero duration): the OS then shows no seek bar
+	}
+}
+
+function clearMediaSession(): void {
+	if (!('mediaSession' in navigator)) return;
+	navigator.mediaSession.metadata = null;
+	navigator.mediaSession.playbackState = 'none';
+	for (const action of [
+		'play',
+		'pause',
+		'seekbackward',
+		'seekforward',
+		'seekto',
+		'previoustrack',
+		'nexttrack',
+		'stop'
+	] as MediaSessionAction[]) {
+		try {
+			navigator.mediaSession.setActionHandler(action, null);
+		} catch {
+			// unsupported action
+		}
+	}
+}

@@ -220,7 +220,8 @@ struct PageProvidesCsp;
 /// The CSP for HTML pages that do not bring their own. Keep in sync with `kit.csp` in
 /// `web/vite.config.ts` (ADR 0009).
 pub const DEFAULT_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; \
-     media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; \
+     media-src 'self' blob:; frame-src blob:; font-src 'self' data: blob:; \
+     style-src 'self' 'unsafe-inline' blob:; script-src 'self'; \
      object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
 
 /// Sent with a page that has its own `<meta>` CSP: browsers ignore `frame-ancestors` in a
