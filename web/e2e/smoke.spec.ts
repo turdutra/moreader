@@ -436,6 +436,13 @@ test('settings: create and revoke an app password, and use it on /opds', async (
 	}
 });
 
+// TODO(after the ADR 0014 server merge): add steps for the organisation features, against the real
+// server: hide a book from its card menu and see it come back with "Show hidden"; select two books in
+// the library and add them to a new folder; open /folders/{id} and reorder a reading list; build a
+// filter, see the live count, save it as a smart folder; bookmark a comic page; set a user's library
+// access in /admin. They need the new endpoints, so they cannot pass before the server part is merged
+// (the pages above are written not to call them on a server without `features` in /api/v1/info).
+
 test('admin, then log out', async () => {
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toBeVisible();

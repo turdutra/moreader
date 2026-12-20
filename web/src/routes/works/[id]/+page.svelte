@@ -19,7 +19,11 @@
 	import { formatNumber } from '../../../lib/series';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import ReviewPanel from '../../../lib/components/ReviewPanel.svelte';
+	import SendToEreader from '../../../lib/components/SendToEreader.svelte';
 	import WorkAdmin from '../../../lib/components/WorkAdmin.svelte';
+	import WorkOrganise from '../../../lib/components/WorkOrganise.svelte';
+	import { canSend, sendToEreaderEnabled } from '../../../lib/api/organise';
+	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { session } from '../../../lib/session.svelte';
 	import {
 		basename,
@@ -115,6 +119,8 @@
 	}
 
 	const isAdmin = $derived(session.user?.role === 'admin');
+	const organise = $derived(organisationOn());
+	const sendEnabled = $derived(organise && sendToEreaderEnabled(session.info));
 	let splitting = $state<number | null>(null);
 	let splitBusy = $state(false);
 	let splitNote = $state<{ text: string; workId?: number } | null>(null);
@@ -242,6 +248,8 @@
 				<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
 				<p class="description">{work.description}</p>
 			{/if}
+
+			{#if organise}<WorkOrganise {work} />{/if}
 		</div>
 	</article>
 
@@ -317,6 +325,9 @@
 					{/if}
 					{#if progress && progress.percent >= FINISHED}
 						<span class="muted">Finished</span>
+					{/if}
+					{#if sendEnabled && canSend(item.kind)}
+						<SendToEreader {files} />
 					{/if}
 				</div>
 			{/if}

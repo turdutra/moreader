@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import AppPasswords from '../../lib/components/AppPasswords.svelte';
+	import EreadersSettings from '../../lib/components/EreadersSettings.svelte';
+	import HiddenBooks from '../../lib/components/HiddenBooks.svelte';
+	import { sendToEreaderEnabled } from '../../lib/api/organise';
+	import { organisationOn } from '../../lib/organise/folders.svelte';
 	import ThemePicker from '../../lib/components/ThemePicker.svelte';
 	import { changePassword, deleteDevice, listDevices, type DeviceInfo } from '../../lib/api/auth';
 	import { errorMessage, formatTimestamp, passwordErrorMessage } from '../../lib/format';
@@ -17,6 +21,9 @@
 	let devicesError = $state<string | null>(null);
 	let devicesLoading = $state(true);
 	let removing = $state<number | null>(null);
+
+	const organise = $derived(organisationOn());
+	const sendEnabled = $derived(organise && sendToEreaderEnabled(session.info));
 
 	const mismatch = $derived(confirm !== '' && confirm !== next);
 
@@ -146,6 +153,10 @@
 		</ul>
 	{/if}
 </section>
+
+{#if organise}<HiddenBooks />{/if}
+
+{#if sendEnabled}<EreadersSettings />{/if}
 
 <AppPasswords />
 

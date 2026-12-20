@@ -4,7 +4,21 @@
 	// images served one at a time by the server. The logic is in lib/reader/comic.ts (tested).
 	import { onMount, tick, untrack } from 'svelte';
 	import { getPages, pageUrl, type ComicPage, type ReadingDirection } from '../api/comics';
+	import {
+		createBookmark,
+		deleteBookmark,
+		listBookmarks,
+		updateBookmark,
+		type Bookmark
+	} from '../api/organise';
 	import type { ProgressInfo } from '../api/progress';
+	import {
+		bookmarkOnPage,
+		sortBookmarks,
+		withBookmark,
+		withoutBookmark
+	} from '../organise/bookmarks';
+	import { organisationOn } from '../organise/folders.svelte';
 	import { errorMessage } from '../format';
 	import {
 		aspectRatioOf,
@@ -85,7 +99,7 @@
 	let pos = $state(0);
 	let zoom = $state(1);
 	let chrome = $state(true);
-	let panel = $state<'none' | 'pages' | 'settings'>('none');
+	let panel = $state<'none' | 'pages' | 'settings' | 'bookmarks'>('none');
 	let ended = $state(false);
 	let conflict = $state<ProgressInfo | null>(null);
 	let reducedMotion = $state(false);
@@ -94,6 +108,10 @@
 	let failedPages = $state<Record<number, true>>({});
 	let retryTick = $state(0);
 	let natural = $state<Record<number, number>>({});
+	// Bookmarks (ADR 0014): only on a server that has them.
+	let bookmarks = $state<Bookmark[]>([]);
+	let bookmarkBusy = $state(false);
+	let bookmarkError = $state<string | null>(null);
 
 	let pager: HTMLElement | undefined = $state();
 	let panelEl: HTMLElement | undefined = $state();
@@ -105,6 +123,7 @@
 	let tracking = false;
 	let suppressClick = false;
 
+	const bookmarksOn = $derived(organisationOn());
 	const count = $derived(pages.length);
 	const mode = $derived(effectiveMode(settings.mode, workDirection, stageW, stageH));
 	const dir = $derived(effectiveDirection(settings.direction, workDirection));
@@ -121,6 +140,7 @@
 	const shownOrdered = $derived(screenOrder(shown, dir));
 	/** The page number (1-based) saved and shown: the last page on screen. */
 	const shownPage = $derived((shown[shown.length - 1] ?? pos) + 1);
+	const currentMark = $derived(bookmarkOnPage(bookmarks, shownPage));
 	const dpr = $derived(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
 	const imgWidth = $derived(
 		requestWidth({
@@ -225,6 +245,11 @@
 			return;
 		}
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if ((event.key === 'b' || event.key === 'B') && bookmarksOn && phase === 'ready') {
+			event.preventDefault();
+			void toggleBookmark();
+			return;
+		}
 		if (mode !== 'webtoon' && phase === 'ready') {
 			if (event.key === '+' || event.key === '=') return void (zoom = stepZoom(zoom, 1));
 			if (event.key === '-') return void (zoom = stepZoom(zoom, -1));
@@ -312,7 +337,7 @@
 	});
 
 	// --- panels and focus ---
-	function togglePanel(name: 'pages' | 'settings', event: Event) {
+	function togglePanel(name: 'pages' | 'settings' | 'bookmarks', event: Event) {
 		if (panel === name) return closePanel();
 		panelTrigger = event.currentTarget as HTMLElement;
 		panel = name;
@@ -342,6 +367,53 @@
 		setTimeout(() => (tracking = true), 400);
 	}
 
+	async function toggleBookmark() {
+		if (bookmarkBusy || phase !== 'ready') return;
+		bookmarkBusy = true;
+		bookmarkError = null;
+		try {
+			const existing = currentMark;
+			if (existing) {
+				await deleteBookmark(existing.id);
+				bookmarks = withoutBookmark(bookmarks, existing.id);
+			} else {
+				const made = await createBookmark(itemId, { page: shownPage });
+				bookmarks = withBookmark(bookmarks, made);
+			}
+		} catch (e) {
+			bookmarkError = errorMessage(e);
+		} finally {
+			bookmarkBusy = false;
+		}
+	}
+
+	async function removeBookmark(mark: Bookmark) {
+		bookmarkError = null;
+		try {
+			await deleteBookmark(mark.id);
+			bookmarks = withoutBookmark(bookmarks, mark.id);
+		} catch (e) {
+			bookmarkError = errorMessage(e);
+		}
+	}
+
+	async function saveNote(mark: Bookmark, text: string) {
+		const note = text.trim();
+		if (note === (mark.note ?? '')) return;
+		bookmarkError = null;
+		try {
+			const updated = await updateBookmark(mark.id, { note: note === '' ? null : note });
+			bookmarks = bookmarks.map((b) => (b.id === mark.id ? { ...b, ...updated } : b));
+		} catch (e) {
+			bookmarkError = errorMessage(e);
+		}
+	}
+
+	function jumpToBookmark(mark: Bookmark) {
+		if (typeof mark.page === 'number') goTo(mark.page - 1);
+		closePanel();
+	}
+
 	onMount(() => {
 		const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 		reducedMotion = motion.matches;
@@ -350,6 +422,17 @@
 
 		saver = createProgressSaver(itemId, { onStale: (current) => (conflict = current) });
 		let current = true;
+		if (organisationOn()) {
+			// A convenience: when it fails the reader still works, the button just says so.
+			listBookmarks(itemId).then(
+				(list) => {
+					if (current) bookmarks = sortBookmarks(list);
+				},
+				(e) => {
+					if (current) bookmarkError = errorMessage(e);
+				}
+			);
+		}
 		void (async () => {
 			try {
 				const list = await getPages(itemId);
@@ -406,6 +489,30 @@
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
 		<a class="back" href={backHref} aria-label="Back to the book">←</a>
 		<h1 class="title">{title}</h1>
+		{#if bookmarksOn}
+			<button
+				class="btn mark"
+				aria-pressed={currentMark !== null}
+				aria-label={currentMark ? 'Remove the bookmark on this page' : 'Bookmark this page'}
+				title="Bookmark this page (B)"
+				disabled={phase !== 'ready' || bookmarkBusy}
+				onclick={toggleBookmark}
+				data-testid="bookmark-toggle"
+			>
+				<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+					<path d="M4 2h8v12l-4-3-4 3z" fill={currentMark ? 'currentColor' : 'none'} />
+				</svg>
+			</button>
+			<button
+				class="btn"
+				aria-expanded={panel === 'bookmarks'}
+				aria-controls="comic-panel"
+				disabled={phase !== 'ready'}
+				onclick={(e) => togglePanel('bookmarks', e)}
+			>
+				Bookmarks{bookmarks.length > 0 ? ` (${bookmarks.length})` : ''}
+			</button>
+		{/if}
 		<button
 			class="btn"
 			aria-expanded={panel === 'pages'}
@@ -517,7 +624,50 @@
 			</div>
 		{/if}
 
-		{#if panel === 'settings'}
+		{#if panel === 'bookmarks'}
+			<aside
+				class="panel settings"
+				id="comic-panel"
+				aria-label="Bookmarks"
+				bind:this={panelEl}
+				data-testid="bookmarks-panel"
+			>
+				{#if bookmarkError}<p class="alert" role="alert">{bookmarkError}</p>{/if}
+				{#if bookmarks.length === 0}
+					<p class="muted small">
+						No bookmarks yet. Use the bookmark button (or B) to mark the page you are on.
+					</p>
+				{:else}
+					<ul class="marks">
+						{#each bookmarks as mark (mark.id)}
+							<li>
+								<div class="markrow">
+									<button class="btn small" onclick={() => jumpToBookmark(mark)}>
+										Page {mark.page ?? '?'}
+									</button>
+									<button
+										class="btn small secondary"
+										aria-label="Remove the bookmark on page {mark.page ?? ''}"
+										onclick={() => removeBookmark(mark)}
+									>
+										Remove
+									</button>
+								</div>
+								<label class="note">
+									<span class="visually-hidden">Note for page {mark.page ?? ''}</span>
+									<input
+										value={mark.note ?? ''}
+										placeholder="Add a note"
+										maxlength="2000"
+										onchange={(e) => saveNote(mark, e.currentTarget.value)}
+									/>
+								</label>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</aside>
+		{:else if panel === 'settings'}
 			<aside
 				class="panel settings"
 				id="comic-panel"
@@ -732,6 +882,43 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.mark {
+		display: inline-grid;
+		place-items: center;
+		padding: 0.35rem 0.55rem;
+	}
+
+	.mark svg {
+		width: 1.1rem;
+		height: 1.1rem;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linejoin: round;
+	}
+
+	.marks {
+		display: grid;
+		gap: 0.75rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.marks li {
+		display: grid;
+		gap: 0.4rem;
+	}
+
+	.markrow {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: space-between;
+	}
+
+	.note input {
+		width: 100%;
 	}
 
 	.stage {
