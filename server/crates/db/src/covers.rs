@@ -1,0 +1,193 @@
+//! Cover images: one per work (`covers` table). The image file lives under the config folder
+//! (`<config>/covers/<work_id>.<ext>`); the row stores its path *relative to the config folder*,
+//! so moving the folder breaks nothing.
+//!
+//! The scanner and (later) the metadata providers call [`store_cover`]. The API serves the file
+//! and caches a thumbnail next to it (`<work_id>.thumb.jpg`, see [`thumbnail_path`]).
+
+use std::path::{Path, PathBuf};
+
+use sqlx::FromRow;
+
+use crate::{Db, Result};
+
+/// The folder inside the config folder that holds covers.
+pub const COVERS_DIR: &str = "covers";
+
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct Cover {
+    pub work_id: i64,
+    /// Relative to the config folder, e.g. `covers/7.jpg`.
+    pub path: String,
+    /// Where the image came from, e.g. `epub`, `audio-tag`, `folder`, `openlibrary`.
+    pub source: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+}
+
+/// What can go wrong in [`store_cover`].
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("unsupported image type {0:?} (use image/jpeg, image/png, image/webp or image/gif)")]
+    UnsupportedMime(String),
+    #[error("cannot write the cover file: {0}")]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Db(#[from] crate::Error),
+}
+
+/// The file extension for an image MIME type (parameters such as `; charset` are ignored).
+pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.split(';').next()?.trim().to_ascii_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        _ => None,
+    }
+}
+
+/// The MIME type of a stored cover, from its extension.
+pub fn mime_for_path(path: &str) -> &'static str {
+    match Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/jpeg",
+    }
+}
+
+/// Where the cached thumbnail of a work's cover goes (a JPEG next to the original).
+pub fn thumbnail_path(config_dir: &Path, work_id: i64) -> PathBuf {
+    config_dir
+        .join(COVERS_DIR)
+        .join(format!("{work_id}.thumb.jpg"))
+}
+
+/// Write `bytes` to `dest` atomically: a temp file in the same folder, then a rename. A reader
+/// sees either the old file or the new one, never half of it. Creates the folder if needed.
+pub fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("cover");
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, dest)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Store the cover of a work: write the image to `<config_dir>/covers/<work_id>.<ext>`
+/// (atomically), replace any older cover of the work (other extensions, the cached thumbnail) and
+/// upsert the `covers` row. `mime` is the image type (`image/jpeg`, `image/png`, `image/webp`,
+/// `image/gif`); the bytes are not decoded here. `source` says where the image came from.
+/// `dimensions` is `(width, height)` if the caller already knows them.
+///
+/// A work that does not exist is an error ([`crate::Error::Sqlx`], foreign key), checked before
+/// anything is written.
+pub async fn store_cover(
+    db: &Db,
+    config_dir: &Path,
+    work_id: i64,
+    bytes: &[u8],
+    mime: &str,
+    source: &str,
+    dimensions: Option<(u32, u32)>,
+) -> std::result::Result<Cover, StoreError> {
+    let ext = extension_for_mime(mime).ok_or_else(|| StoreError::UnsupportedMime(mime.into()))?;
+    let (exists,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM works WHERE id = ?)")
+        .bind(work_id)
+        .fetch_one(db.pool())
+        .await
+        .map_err(crate::Error::from)?;
+    if !exists {
+        return Err(crate::Error::Sqlx(sqlx::Error::RowNotFound).into());
+    }
+
+    let relative = format!("{COVERS_DIR}/{work_id}.{ext}");
+    let dest = config_dir.join(&relative);
+    let config_dir = config_dir.to_owned();
+    let bytes = bytes.to_owned();
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        write_atomic(&dest, &bytes)?;
+        // Other formats of an older cover, and the thumbnail made from it, are now stale.
+        for other in ["jpg", "png", "webp", "gif"] {
+            if other != ext {
+                let _ = std::fs::remove_file(
+                    config_dir.join(format!("{COVERS_DIR}/{work_id}.{other}")),
+                );
+            }
+        }
+        let _ = std::fs::remove_file(thumbnail_path(&config_dir, work_id));
+        Ok(())
+    })
+    .await
+    .map_err(|e| std::io::Error::other(e.to_string()))??;
+
+    let cover = set(
+        db,
+        &Cover {
+            work_id,
+            path: relative,
+            source: source.to_owned(),
+            width: dimensions.map(|d| i64::from(d.0)),
+            height: dimensions.map(|d| i64::from(d.1)),
+        },
+    )
+    .await?;
+    Ok(cover)
+}
+
+/// Insert or replace the `covers` row of a work (no file is touched). [`store_cover`] is what
+/// callers normally want.
+pub async fn set(db: &Db, cover: &Cover) -> Result<Cover> {
+    let cover = sqlx::query_as(
+        "INSERT INTO covers (work_id, path, source, width, height) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (work_id) DO UPDATE
+         SET path = excluded.path, source = excluded.source,
+             width = excluded.width, height = excluded.height
+         RETURNING *",
+    )
+    .bind(cover.work_id)
+    .bind(&cover.path)
+    .bind(&cover.source)
+    .bind(cover.width)
+    .bind(cover.height)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(cover)
+}
+
+/// The cover row of a work, if it has one.
+pub async fn get(db: &Db, work_id: i64) -> Result<Option<Cover>> {
+    let cover = sqlx::query_as("SELECT * FROM covers WHERE work_id = ?")
+        .bind(work_id)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(cover)
+}
+
+/// Forget the cover row of a work. The files stay (the caller owns the folder). Returns false if
+/// the work had no cover.
+pub async fn delete(db: &Db, work_id: i64) -> Result<bool> {
+    let done = sqlx::query("DELETE FROM covers WHERE work_id = ?")
+        .bind(work_id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}

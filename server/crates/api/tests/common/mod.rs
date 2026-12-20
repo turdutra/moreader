@@ -5,6 +5,9 @@ use api::{AppState, AuthConfig};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use db::items::{NewItem, NewItemFile};
+use db::works::{NewContributor, NewWork};
+use db::{ContributorRole, ItemKind};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -14,13 +17,17 @@ pub const PASSWORD: &str = "correct horse battery";
 pub struct App {
     pub router: Router,
     pub state: AppState,
+    /// The config folder (`covers/` goes here). Deleted when the `App` is dropped.
+    pub config: tempfile::TempDir,
 }
 
 pub struct Res {
     pub status: StatusCode,
     pub headers: HeaderMap,
-    /// The JSON body, or `Null` if there is none.
+    /// The JSON body, or `Null` if there is none (or it is not JSON).
     pub json: Value,
+    /// The raw body.
+    pub body: Vec<u8>,
 }
 
 impl Res {
@@ -105,11 +112,21 @@ impl App {
 
     pub async fn with_config(config: AuthConfig) -> Self {
         let db = db::Db::open_in_memory().await.unwrap();
-        let state = AppState::with_config(db, config);
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::with_config(db, config).with_config_dir(dir.path());
+        Self::from_state(state, dir)
+    }
+
+    pub fn from_state(state: AppState, config: tempfile::TempDir) -> Self {
         Self {
             router: api::router(state.clone()),
             state,
+            config,
         }
+    }
+
+    pub fn db(&self) -> &db::Db {
+        &self.state.db
     }
 
     pub async fn send(&self, req: Req) -> Res {
@@ -118,16 +135,12 @@ impl App {
         let status = response.status();
         let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let json = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes)
-                .unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(&bytes)))
-        };
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         Res {
             status,
             headers,
             json,
+            body: bytes.to_vec(),
         }
     }
 
@@ -184,5 +197,112 @@ pub fn test_config() -> AuthConfig {
     AuthConfig {
         trust_proxy: true,
         ..AuthConfig::default()
+    }
+}
+
+impl Res {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name} header in {:?}", self.headers))
+            .to_str()
+            .unwrap()
+    }
+}
+
+/// An app with an admin, a plain user, a library folder on disk and the library row for it.
+pub struct Library {
+    pub app: App,
+    pub admin: String,
+    pub user: String,
+    pub dir: tempfile::TempDir,
+    pub library_id: i64,
+}
+
+impl Library {
+    pub async fn new() -> Self {
+        let app = App::new().await;
+        let admin = app.setup_admin().await;
+        app.create_user(&admin, "reader", "user").await;
+        let user = app.token("reader", "test").await;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let library = db::libraries::create(app.db(), "Books", root, None)
+            .await
+            .unwrap();
+        Self {
+            app,
+            admin,
+            user,
+            dir,
+            library_id: library.id,
+        }
+    }
+
+    /// Write a file under the library folder.
+    pub fn write(&self, relative: &str, bytes: &[u8]) {
+        let path = self.dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Add a work with one author.
+    pub async fn work(&self, title: &str, author: &str) -> i64 {
+        db::works::insert(
+            self.app.db(),
+            &NewWork {
+                title: title.into(),
+                authors: vec![NewContributor::new(author, ContributorRole::Author)],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Add an item with files `(relative path, size)` and return `(item id, file ids)`.
+    pub async fn item(
+        &self,
+        work_id: i64,
+        kind: ItemKind,
+        root_path: &str,
+        files: &[(&str, i64)],
+    ) -> (i64, Vec<i64>) {
+        let item_id = db::items::insert(
+            self.app.db(),
+            &NewItem {
+                library_id: self.library_id,
+                work_id,
+                kind,
+                root_path: root_path.into(),
+                duration_s: None,
+                pages: None,
+                files: files
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (path, size))| NewItemFile {
+                        path: (*path).into(),
+                        fingerprint: format!("fp-{root_path}-{i}"),
+                        size: *size,
+                        track_no: Some(i as i64 + 1),
+                        duration_s: Some(60.0),
+                    })
+                    .collect(),
+            },
+        )
+        .await
+        .unwrap();
+        let ids = db::items::files(self.app.db(), item_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        (item_id, ids)
+    }
+
+    /// A GET as the plain user.
+    pub async fn get(&self, uri: &str) -> Res {
+        self.app.send(Req::get(uri).bearer(&self.user)).await
     }
 }

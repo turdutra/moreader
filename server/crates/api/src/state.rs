@@ -1,12 +1,15 @@
 //! Shared state handed to the router: [`AppState`].
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use db::Db;
+use tokio::sync::Semaphore;
 
 use crate::limiter::{LimiterConfig, LoginLimiter};
 use crate::password::HashPool;
+use crate::scan::{LoggingScanTrigger, ScanTrigger};
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
 #[derive(Debug, Clone)]
@@ -52,7 +55,14 @@ pub(crate) struct AuthShared {
 pub struct AppState {
     pub db: Db,
     pub(crate) auth: Arc<AuthShared>,
+    config_dir: Arc<PathBuf>,
+    scan: Arc<dyn ScanTrigger>,
+    /// Limits how many cover thumbnails are generated at once (decoding is memory-hungry).
+    pub(crate) thumbnail_gate: Arc<Semaphore>,
 }
+
+/// How many cover thumbnails may be generated at the same time.
+const THUMBNAIL_JOBS: usize = 2;
 
 impl AppState {
     pub fn new(db: Db) -> Self {
@@ -69,7 +79,32 @@ impl AppState {
                 limiter,
                 hasher,
             }),
+            config_dir: Arc::new(PathBuf::from("/config")),
+            scan: Arc::new(LoggingScanTrigger),
+            thumbnail_gate: Arc::new(Semaphore::new(THUMBNAIL_JOBS)),
         }
+    }
+
+    /// The writable state folder (holds the database and `covers/`). Defaults to `/config`.
+    #[must_use]
+    pub fn with_config_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.config_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// Where `POST /api/v1/libraries/{id}/scan` sends its requests. The default only logs.
+    #[must_use]
+    pub fn with_scan_trigger(mut self, trigger: Arc<dyn ScanTrigger>) -> Self {
+        self.scan = trigger;
+        self
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    pub(crate) fn scan_trigger(&self) -> &dyn ScanTrigger {
+        &*self.scan
     }
 
     pub fn auth_config(&self) -> &AuthConfig {

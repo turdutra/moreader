@@ -43,6 +43,7 @@ Reach it from phones over Tailscale (ADR 0005).
 | `MOREADER_CONFIG_DIR` | `/config` | Writable state folder, created if missing. Holds the SQLite database `moreader.db` (back it up; ZFS snapshots work). `just dev` uses `./dev-config`. |
 | `MOREADER_ADMIN_USER`, `MOREADER_ADMIN_PASSWORD` | unset | Create the first admin at startup. Used only while there are no users; ignored (and can be removed) afterwards. Set both or neither. |
 | `MOREADER_TRUST_PROXY` | off | Set to `1` when a reverse proxy such as `tailscale serve` is in front: `X-Forwarded-For` is then used as the client address for the login rate limit. Leave it off when clients connect directly. |
+| `MOREADER_LIBRARIES` | unset | Library folders to create at startup, e.g. `Books=/books,Audiobooks=/audiobooks`. See [Libraries](#libraries). |
 | `RUST_LOG` | `info` | Log level |
 
 ## Accounts and first start
@@ -77,6 +78,48 @@ How clients sign in (details in `openapi.json`):
   `429` with `Retry-After` (30 s, doubling per extra failure, at most 15 min), even with the right
   password. The counters live in memory and reset on restart.
 - Errors are always `{"error": "<code>", "message": "<text>"}`.
+
+## Libraries
+
+A *library* is a folder the server reads (a mounted dataset such as `/books`). The server never
+writes to it. Add libraries in one of two ways:
+
+1. **Environment:** `MOREADER_LIBRARIES` is a comma-separated list of `Name=/path` entries, each
+   optionally followed by `|ebooks`, `|audiobooks` or `|mixed` (only a hint for the scanner):
+   `MOREADER_LIBRARIES="Books=/books|ebooks,Audiobooks=/audiobooks"`. Entries whose folder is
+   already a library are skipped, so the variable can stay set. A folder that does not exist, is
+   not a directory or nests inside another library stops the server with a message naming it
+   (names and paths cannot contain commas). A library you delete (see below) comes back at the
+   next start while its entry is still there.
+2. **API (admin):** `POST /api/v1/libraries` with `{"name", "root", "kind_hint"?}`; `GET` lists them
+   with their item counts, `PATCH /api/v1/libraries/{id}` renames one or points it at a new folder
+   (when the mount moved, the books keep their relative paths), and `DELETE` removes a library
+   that has no items (one with books is refused with `409 library_not_empty`: deleting it would
+   drop the books, and later their progress and reviews).
+
+A root must be an absolute path of an existing, readable directory. Two libraries cannot share a
+root or be nested (`409 root_in_use` / `root_overlaps`), because the same book would be found twice.
+`POST /api/v1/libraries/{id}/scan` (admin) asks for a scan and answers `202`. **The scanner is not
+connected yet**: the request is only logged (`api::ScanTrigger`).
+
+## API overview
+
+All routes are in `openapi.json` (the contract); every one below needs a session (bearer token or
+cookie) and answers errors as `{"error", "message"}`.
+
+| Route | What |
+|-------|------|
+| `GET /api/v1/works?limit&offset&q&library_id&kind` | One page of works ordered by title, with `total`. `q`: every word must appear (case-insensitive) in the title, subtitle or a credited name. `kind`: `epub`, `pdf` or `audio`. |
+| `GET /api/v1/works/{id}` | One work: titles, series, authors/narrators, ISBN/ASIN, its items (kind, duration, pages, files count, missing) and `cover_url`. |
+| `GET /api/v1/works/{id}/cover?size=thumb\|full` | The cover image (`thumb` is a cached JPEG about 300 px wide). `ETag` + `Cache-Control: private, max-age=3600`; `404 no_cover` if there is none. |
+| `GET /api/v1/items/{id}/files` | The files of an item in play order: relative path, size, track, duration. |
+| `GET /api/v1/files/{id}/content[?download=1]` | The file itself, with one `Range` (`206`, `416`), `ETag`, `Last-Modified`. `404 file_missing` if it is gone from the disk. |
+| `/api/v1/libraries…` | Library configuration and scan requests (admin). |
+
+The two media routes also work as `<img src>` and `<audio src>`: the session cookie is enough for
+GET requests. Stored paths are relative to the library root and are resolved safely: `..`, absolute
+paths and symlinks leading outside the library are refused (`403 path_outside_library`).
+Covers live in `<config>/covers/`.
 
 ## Layout
 

@@ -83,3 +83,76 @@ pub async fn set_root(db: &Db, id: i64, root: &str) -> Result<bool> {
         .await?;
     Ok(done.rows_affected() > 0)
 }
+
+/// The library whose root is exactly `root`, if any.
+pub async fn get_by_root(db: &Db, root: &str) -> Result<Option<Library>> {
+    let library = sqlx::query_as("SELECT * FROM libraries WHERE root = ?")
+        .bind(root)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(library)
+}
+
+/// How many items (missing ones included) the library holds.
+pub async fn item_count(db: &Db, id: i64) -> Result<i64> {
+    let (n,) = sqlx::query_as("SELECT COUNT(*) FROM items WHERE library_id = ?")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(n)
+}
+
+/// What [`update`] changes. A field that is `None` is left as it is.
+#[derive(Debug, Clone, Default)]
+pub struct LibraryUpdate {
+    pub name: Option<String>,
+    /// Stored exactly as given, like in [`create`].
+    pub root: Option<String>,
+    pub kind_hint: Option<LibraryKind>,
+}
+
+/// Change a library and return it, or `None` if there is no such library. A root that another
+/// library uses gives [`crate::Error::Conflict`].
+pub async fn update(db: &Db, id: i64, change: &LibraryUpdate) -> Result<Option<Library>> {
+    let library = sqlx::query_as(
+        "UPDATE libraries
+         SET name = COALESCE(?1, name), root = COALESCE(?2, root), kind_hint = COALESCE(?3, kind_hint)
+         WHERE id = ?4 RETURNING *",
+    )
+    .bind(change.name.as_deref())
+    .bind(change.root.as_deref())
+    .bind(change.kind_hint.map(LibraryKind::as_str))
+    .bind(id)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(library)
+}
+
+/// What [`delete`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteOutcome {
+    Deleted,
+    NotFound,
+    /// The library still has items (missing ones count), so it was kept.
+    NotEmpty,
+}
+
+/// Delete a library that has no items. Items are never deleted with it (the database refuses:
+/// `items.library_id` is `ON DELETE RESTRICT`).
+pub async fn delete(db: &Db, id: i64) -> Result<DeleteOutcome> {
+    let done = sqlx::query(
+        "DELETE FROM libraries
+         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM items WHERE library_id = libraries.id)",
+    )
+    .bind(id)
+    .execute(db.pool())
+    .await?;
+    if done.rows_affected() > 0 {
+        return Ok(DeleteOutcome::Deleted);
+    }
+    Ok(if get(db, id).await?.is_some() {
+        DeleteOutcome::NotEmpty
+    } else {
+        DeleteOutcome::NotFound
+    })
+}

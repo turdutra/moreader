@@ -35,6 +35,14 @@ fn openapi_lists_every_route() {
         "/api/v1/auth/password",
         "/api/v1/users",
         "/api/v1/users/{id}",
+        "/api/v1/libraries",
+        "/api/v1/libraries/{id}",
+        "/api/v1/libraries/{id}/scan",
+        "/api/v1/works",
+        "/api/v1/works/{id}",
+        "/api/v1/works/{id}/cover",
+        "/api/v1/items/{id}/files",
+        "/api/v1/files/{id}/content",
     ] {
         assert!(doc["paths"][path].is_object(), "{path} is not documented");
     }
@@ -48,4 +56,44 @@ fn openapi_lists_every_route() {
     // Library routes of later slices rely on this: authenticated routes name both schemes.
     let security = &doc["paths"]["/api/v1/auth/me"]["get"]["security"];
     assert_eq!(security.as_array().unwrap().len(), 2, "{security}");
+}
+
+/// The library routes must declare both ways to sign in (so generated clients send credentials),
+/// document 401, and use the shared error body for every 4xx.
+#[test]
+fn openapi_marks_every_library_route_as_authenticated() {
+    let doc: serde_json::Value = serde_json::from_str(&api::openapi_json()).unwrap();
+    let prefixes = [
+        "/api/v1/libraries",
+        "/api/v1/works",
+        "/api/v1/items",
+        "/api/v1/files",
+    ];
+    let mut checked = 0;
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        if !prefixes.iter().any(|p| path.starts_with(p)) {
+            continue;
+        }
+        for (method, op) in item.as_object().unwrap() {
+            checked += 1;
+            let security = op["security"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{method} {path} has no security requirement"));
+            assert_eq!(security.len(), 2, "{method} {path}: bearer and cookie");
+            assert!(
+                op["responses"]["401"].is_object(),
+                "{method} {path} documents 401"
+            );
+            for (status, response) in op["responses"].as_object().unwrap() {
+                if status.starts_with('4') {
+                    let schema = &response["content"]["application/json"]["schema"]["$ref"];
+                    assert_eq!(
+                        schema, "#/components/schemas/ErrorBody",
+                        "{method} {path} {status} uses ErrorBody"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 10);
 }

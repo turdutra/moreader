@@ -367,3 +367,21 @@ pub async fn move_all_to_work(db: &Db, from: i64, to: i64, now: i64) -> Result<u
     tx.commit().await?;
     Ok(done.rows_affected())
 }
+
+/// One file by id, or `None`.
+pub async fn get_file(db: &Db, id: i64) -> Result<Option<ItemFile>> {
+    let file = sqlx::query_as("SELECT * FROM item_files WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(file)
+}
+
+/// How many files an item has (missing ones included).
+pub async fn file_count(db: &Db, item_id: i64) -> Result<i64> {
+    let (n,) = sqlx::query_as("SELECT COUNT(*) FROM item_files WHERE item_id = ?")
+        .bind(item_id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(n)
+}

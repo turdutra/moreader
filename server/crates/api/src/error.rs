@@ -27,6 +27,7 @@ pub struct ApiError {
     message: String,
     retry_after: Option<u64>,
     www_authenticate: bool,
+    content_range: Option<String>,
 }
 
 impl ApiError {
@@ -37,6 +38,7 @@ impl ApiError {
             message: message.into(),
             retry_after: None,
             www_authenticate: false,
+            content_range: None,
         }
     }
 
@@ -87,6 +89,17 @@ impl ApiError {
 
     pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, code, message)
+    }
+
+    /// 416 for a `Range` that starts past the end of a file of `len` bytes.
+    pub fn range_not_satisfiable(len: u64) -> Self {
+        let mut e = Self::new(
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "range_not_satisfiable",
+            format!("The requested byte range does not fit the file ({len} bytes)."),
+        );
+        e.content_range = Some(format!("bytes */{len}"));
+        e
     }
 
     pub fn too_many_attempts(retry_after_secs: u64) -> Self {
@@ -141,6 +154,11 @@ impl IntoResponse for ApiError {
         if let Some(secs) = self.retry_after {
             headers.insert(header::RETRY_AFTER, HeaderValue::from(secs));
         }
+        if let Some(range) = self.content_range
+            && let Ok(value) = HeaderValue::from_str(&range)
+        {
+            headers.insert(header::CONTENT_RANGE, value);
+        }
         if self.www_authenticate {
             headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
@@ -188,6 +206,29 @@ where
         axum::extract::Path::<T>::from_request_parts(parts, state)
             .await
             .map(|axum::extract::Path(value)| Self(value))
+            .map_err(|rejection| {
+                ApiError::new(rejection.status(), "invalid_request", rejection.body_text())
+            })
+    }
+}
+
+/// `axum::extract::Query` whose rejection (e.g. `limit=abc`) uses [`ApiError`].
+pub struct ApiQuery<T>(pub T);
+
+impl<S, T> axum::extract::FromRequestParts<S> for ApiQuery<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        axum::extract::Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Query(value)| Self(value))
             .map_err(|rejection| {
                 ApiError::new(rejection.status(), "invalid_request", rejection.body_text())
             })

@@ -9,16 +9,22 @@
 
 mod auth;
 mod bootstrap;
+mod covers;
 mod error;
+mod files;
+mod libraries;
 mod limiter;
 mod password;
+mod scan;
+mod serve;
 mod session;
 mod state;
 mod token;
 mod users;
+mod works;
 
 use axum::extract::State;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
@@ -28,11 +34,21 @@ pub use auth::{
     ChangePasswordRequest, DeviceInfo, LoginRequest, LoginResponse, Role, SetupRequest, UserInfo,
 };
 pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
-pub use error::{ApiError, ApiJson, ApiPath, ErrorBody};
+pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
+pub use files::{Binary, FileInfo};
+pub use libraries::{
+    CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, ScanAccepted,
+    UpdateLibraryRequest, ensure_libraries, parse_library_specs,
+};
 pub use limiter::LimiterConfig;
+pub use scan::{ChannelScanTrigger, LoggingScanTrigger, ScanTrigger};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
 pub use state::{AppState, AuthConfig};
 pub use users::{CreateUserRequest, UserDetail};
+pub use works::{
+    ContributorInfo, ContributorRole, ItemInfo, ItemKind, SeriesRef, WorkDetail, WorkPage,
+    WorkSummary,
+};
 
 /// Liveness check, used by Docker/TrueNAS.
 #[derive(Serialize, ToSchema)]
@@ -109,15 +125,31 @@ impl Modify for SecurityAddon {
         users::list,
         users::create,
         users::delete,
+        libraries::list,
+        libraries::create,
+        libraries::update,
+        libraries::delete,
+        libraries::scan,
+        works::list,
+        works::get,
+        covers::get,
+        files::list,
+        files::content,
     ),
     components(schemas(
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
-        SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest
+        SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest, LibraryKind,
+        LibraryInfo, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ContributorRole,
+        ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
+        FileInfo, covers::CoverSize
     )),
     modifiers(&SecurityAddon),
     tags(
         (name = "auth", description = "First-run setup, sign-in and sessions"),
-        (name = "users", description = "User management (admin only)")
+        (name = "users", description = "User management (admin only)"),
+        (name = "libraries", description = "Library folders and scan requests (admin only)"),
+        (name = "works", description = "Browse books and their covers"),
+        (name = "items", description = "The files of a book and their content")
     )
 )]
 pub struct ApiDoc;
@@ -137,6 +169,20 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/auth/password", put(auth::change_password))
         .route("/api/v1/users", get(users::list).post(users::create))
         .route("/api/v1/users/{id}", delete(users::delete))
+        .route(
+            "/api/v1/libraries",
+            get(libraries::list).post(libraries::create),
+        )
+        .route(
+            "/api/v1/libraries/{id}",
+            patch(libraries::update).delete(libraries::delete),
+        )
+        .route("/api/v1/libraries/{id}/scan", post(libraries::scan))
+        .route("/api/v1/works", get(works::list))
+        .route("/api/v1/works/{id}", get(works::get))
+        .route("/api/v1/works/{id}/cover", get(covers::get))
+        .route("/api/v1/items/{id}/files", get(files::list))
+        .route("/api/v1/files/{id}/content", get(files::content))
 }
 
 /// The server, ready to serve. To see client addresses (rate limiting), serve it with

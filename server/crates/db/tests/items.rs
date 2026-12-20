@@ -1028,3 +1028,37 @@ async fn every_change_to_an_item_or_file_sets_updated_at() {
     items::set_root_path(&db, item_id, "d2", 60).await.unwrap();
     assert_eq!(times(&db, item_id).await.0, 60, "set_root_path");
 }
+
+#[tokio::test]
+async fn get_file_and_file_count() {
+    let db = new_db().await;
+    let work_id = new_work(&db).await;
+    let item_id = items::insert(
+        &db,
+        &item(
+            work_id,
+            ItemKind::Audio,
+            "a",
+            vec![
+                file("a/1.mp3", "f1", Some(1)),
+                file("a/2.mp3", "f2", Some(2)),
+            ],
+        ),
+    )
+    .await
+    .unwrap();
+    let files = items::files(&db, item_id).await.unwrap();
+    assert_eq!(
+        items::get_file(&db, files[1].id).await.unwrap(),
+        Some(files[1].clone())
+    );
+    assert_eq!(items::get_file(&db, 9999).await.unwrap(), None);
+    assert_eq!(items::file_count(&db, item_id).await.unwrap(), 2);
+    items::mark_item_missing(&db, item_id, 3).await.unwrap();
+    assert_eq!(
+        items::file_count(&db, item_id).await.unwrap(),
+        2,
+        "missing files count"
+    );
+    assert_eq!(items::file_count(&db, 9999).await.unwrap(), 0);
+}

@@ -16,6 +16,11 @@ services:
       # afterwards). Or leave both unset and create it through POST /api/v1/setup.
       # MOREADER_ADMIN_USER: admin
       # MOREADER_ADMIN_PASSWORD: change-me-please
+      # Library folders, created at startup if they are not libraries yet (safe to keep set):
+      # comma-separated Name=/path, optionally Name=/path|ebooks (or audiobooks, mixed). The paths
+      # are the container paths of the volumes below. The server stops if one does not exist.
+      # You can also manage libraries in the web UI / API (admin) instead.
+      MOREADER_LIBRARIES: "Books=/books|ebooks,Audiobooks=/audiobooks|audiobooks"
       # Set to "1" if a reverse proxy (e.g. `tailscale serve`) is in front of the container, so the
       # login rate limit sees real client addresses.
       # MOREADER_TRUST_PROXY: "1"
