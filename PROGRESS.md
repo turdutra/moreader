@@ -79,6 +79,10 @@
   `compose.yaml` and ghcr.io access (registry login or public package).
 - Not browser-tested by a human yet: reader, PDF, audio player on a phone lock screen.
 
+- Final step (Arthur, 2026-12-20): after phases 6b and 7 are merged, a Claude Fable 5.2 agent
+  reviews the whole codebase (server, web, Android, Docker/CI) for security and memory
+  efficiency and PROPOSES changes (no edits); the orchestrator brings the list to Arthur.
+
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
 - Agents share one CARGO_TARGET_DIR (low RAM); the orchestrator verifies merges with its own
