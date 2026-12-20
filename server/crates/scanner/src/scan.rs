@@ -4,35 +4,75 @@ use crate::audio::{self, AudioInfo};
 use crate::clues::{self, Clue};
 use crate::companion;
 use crate::epub;
-use crate::fingerprint::fingerprint;
-use crate::group::{AudioCandidate, group_audio};
+use crate::fingerprint::fingerprint_sized;
+use crate::group::{AudioCandidate, group_audio, playing_order};
+use crate::limits::{MAX_DEPTH, MIN_FILE_AGE};
 use crate::model::*;
 use crate::pdf;
 use crate::util::{natural_cmp, push_unique_identifier};
 use domain::MediaKind;
+use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::LazyLock;
+use std::time::{Duration, SystemTime};
 
-/// Scans the library roots and returns the candidate items.
+/// Knobs of a scan. The defaults are what the server uses; tests and tools may change them.
+#[derive(Debug, Clone)]
+pub struct ScanOptions {
+    /// Media files modified less than this long ago are skipped as "still being written".
+    /// Default [`MIN_FILE_AGE`] (60 s). `Duration::ZERO` reads everything.
+    pub min_file_age: Duration,
+    /// Folders nested deeper than this below a library root are not entered. Default
+    /// [`MAX_DEPTH`] (32).
+    pub max_depth: usize,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            min_file_age: MIN_FILE_AGE,
+            max_depth: MAX_DEPTH,
+        }
+    }
+}
+
+/// Scans the library roots with the default [`ScanOptions`] and returns the candidate items.
 ///
 /// Synchronous and blocking: call it from `spawn_blocking`. It only reads (the library is
 /// mounted read-only) and never panics on a broken file: the problem goes to
 /// [`ScanReport::errors`] and the scan continues.
+///
+/// * Symlinks to files are followed. **Symlinks to folders are not** (they could loop, or lead
+///   outside the library): each one is reported in `errors` and `skipped` as "symlinked folder
+///   skipped". A library root may itself be a symlink.
+/// * Files modified in the last minute are skipped, see [`ScanOptions::min_file_age`].
+/// * File and folder names need not be UTF-8: paths are kept as they are and only the
+///   hints derived from names use a lossy conversion.
 pub fn scan(roots: &[PathBuf]) -> ScanReport {
-    let mut report = ScanReport::default();
+    scan_with(roots, &ScanOptions::default())
+}
+
+/// [`scan`] with explicit options.
+pub fn scan_with(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
+    let mut scanner = Scanner {
+        options,
+        report: ScanReport::default(),
+    };
     for root in roots {
         match fs::metadata(root) {
-            Ok(m) if m.is_dir() => scan_dir(root, root, &mut report),
-            Ok(_) => report
+            Ok(m) if m.is_dir() => scanner.scan_dir(root, root, 0),
+            Ok(_) => scanner
+                .report
                 .errors
                 .push((root.clone(), "library root is not a folder".into())),
-            Err(e) => report
+            Err(e) => scanner
+                .report
                 .errors
                 .push((root.clone(), format!("cannot open library root: {e}"))),
         }
     }
-    report
+    scanner.report
 }
 
 /// Names the scanner never enters: hidden entries and NAS housekeeping folders.
@@ -44,72 +84,527 @@ fn is_ignored_name(name: &str) -> bool {
         )
 }
 
-fn scan_dir(root: &Path, dir: &Path, report: &mut ScanReport) {
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) => {
-            report
-                .errors
-                .push((dir.to_path_buf(), format!("cannot read folder: {e}")));
-            return;
-        }
-    };
-    let mut files: Vec<PathBuf> = Vec::new();
-    let mut subdirs: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let entry = match entry {
+/// `CD1`, `Disc 2`, `disk_03`, `Part 1`, `Vol. 2`, `Volume 1`, `Disc 1 of 2`.
+static DISC_FOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:cd|dis[ck]|part|vol(?:ume)?)[\s._-]*(\d+)(?:\s*of\s*\d+)?$").unwrap()
+});
+
+/// The disc number written in a folder name, when the name is a disc folder.
+fn disc_number(name: &str) -> Option<u32> {
+    DISC_FOLDER_RE.captures(name.trim())?[1].parse().ok()
+}
+
+struct Listing {
+    files: Vec<PathBuf>,
+    subdirs: Vec<PathBuf>,
+}
+
+fn media_kind(path: &Path) -> Option<MediaKind> {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(MediaKind::from_extension)
+}
+
+fn name_lossy(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
+    natural_cmp(&name_lossy(a), &name_lossy(b))
+}
+
+struct Scanner<'a> {
+    options: &'a ScanOptions,
+    report: ScanReport,
+}
+
+impl Scanner<'_> {
+    fn skip(&mut self, path: &Path, why: &str) {
+        self.report
+            .errors
+            .push((path.to_path_buf(), why.to_string()));
+        self.report.skipped.push(path.to_path_buf());
+    }
+
+    fn list_dir(&mut self, dir: &Path) -> Option<Listing> {
+        let entries = match fs::read_dir(dir) {
             Ok(e) => e,
             Err(e) => {
-                report
+                self.report
                     .errors
-                    .push((dir.to_path_buf(), format!("cannot read folder entry: {e}")));
-                continue;
+                    .push((dir.to_path_buf(), format!("cannot read folder: {e}")));
+                return None;
             }
         };
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            // Non-UTF-8 names cannot be shown or stored as text; report instead of guessing.
-            report
-                .errors
-                .push((entry.path(), "file name is not valid UTF-8".into()));
-            continue;
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut subdirs: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    self.report
+                        .errors
+                        .push((dir.to_path_buf(), format!("cannot read folder entry: {e}")));
+                    continue;
+                }
+            };
+            // Names are not required to be UTF-8; only this ignore check looks at the text.
+            if is_ignored_name(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                subdirs.push(path);
+            } else if ft.is_file() {
+                files.push(path);
+            } else if ft.is_symlink() {
+                // Follow symlinks to files, but not to folders (loops, leaving the library).
+                match fs::metadata(&path) {
+                    Ok(m) if m.is_file() => files.push(path),
+                    Ok(m) if m.is_dir() => self.skip(&path, "symlinked folder skipped"),
+                    _ => {}
+                }
+            }
+        }
+        files.sort_by(|a, b| by_name(a, b));
+        subdirs.sort_by(|a, b| by_name(a, b));
+        Some(Listing { files, subdirs })
+    }
+
+    fn scan_dir(&mut self, root: &Path, dir: &Path, depth: usize) {
+        let Some(listing) = self.list_dir(dir) else {
+            return;
         };
-        if is_ignored_name(name) {
-            continue;
-        }
-        let path = entry.path();
-        // Follow symlinks to files, but not to folders (loops).
-        let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_dir() {
-            subdirs.push(path);
-        } else if ft.is_file()
-            || (ft.is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_file()))
+
+        if dir != root
+            && depth < self.options.max_depth
+            && let Some(discs) = disc_layout(&listing)
+            && self.scan_multi_disc(root, dir, &listing, &discs, depth)
         {
-            files.push(path);
+            return;
+        }
+
+        let mut items = self.items_in_folder(root, dir, &listing.files);
+        self.attach_companion_if_alone(&mut items, &listing.files);
+        self.report.items.extend(items);
+
+        for sub in &listing.subdirs {
+            self.descend(root, sub, depth + 1);
         }
     }
-    let by_name = |a: &PathBuf, b: &PathBuf| {
-        natural_cmp(
-            a.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-            b.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-        )
-    };
-    files.sort_by(by_name);
-    subdirs.sort_by(by_name);
 
-    let mut items = items_in_folder(root, dir, &files, report);
-    if items.len() == 1 {
-        // Companion files only mean something when the folder holds a single book. In a folder
-        // full of loose books a `cover.jpg` could belong to any of them.
-        let (companion, errors) = companion::find(&files);
-        report.errors.extend(errors);
-        attach_companion(&mut items[0], companion);
+    /// Enters `sub` (at `depth`), unless it is deeper than the limit.
+    fn descend(&mut self, root: &Path, sub: &Path, depth: usize) {
+        if depth > self.options.max_depth {
+            let why = format!(
+                "folder nested deeper than {} levels skipped",
+                self.options.max_depth
+            );
+            self.skip(sub, &why);
+        } else {
+            self.scan_dir(root, sub, depth);
+        }
     }
-    report.items.extend(items);
 
-    for sub in subdirs {
-        scan_dir(root, &sub, report);
+    /// Companion files only mean something when the folder holds a single book. In a folder
+    /// full of loose books a `cover.jpg` could belong to any of them.
+    fn attach_companion_if_alone(&mut self, items: &mut [ScannedItem], files: &[PathBuf]) {
+        if let [item] = items {
+            let (companion, errors) = companion::find(files);
+            self.report.errors.extend(errors);
+            attach_companion(item, companion);
+        }
     }
+
+    /// A folder whose subfolders are all discs (`CD1`, `CD2`...) and which has no audio of its
+    /// own is one audiobook. Returns false (nothing scanned) when the discs hold no audio, so the
+    /// caller scans the folder the ordinary way.
+    fn scan_multi_disc(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        listing: &Listing,
+        discs: &[(u32, PathBuf)],
+        depth: usize,
+    ) -> bool {
+        let mut disc_listings = Vec::new();
+        for (number, path) in discs {
+            if let Some(l) = self.list_dir(path) {
+                disc_listings.push((*number, path, l));
+            }
+        }
+        let audio_count: usize = disc_listings
+            .iter()
+            .map(|(_, _, l)| {
+                l.files
+                    .iter()
+                    .filter(|f| media_kind(f) == Some(MediaKind::Audio))
+                    .count()
+            })
+            .sum();
+        if audio_count == 0 {
+            // Nothing to join. The disc listings are read again by the ordinary scan.
+            return false;
+        }
+
+        // Ebooks beside the discs (or inside them) are ordinary items.
+        let mut items = self.items_in_folder(root, dir, &listing.files);
+        let mut audio: Vec<(PathBuf, u32)> = Vec::new();
+        for (number, path, l) in &disc_listings {
+            let (other, disc_audio): (Vec<&PathBuf>, Vec<&PathBuf>) = l
+                .files
+                .iter()
+                .partition(|f| media_kind(f) != Some(MediaKind::Audio));
+            for f in other {
+                if let Some(kind @ (MediaKind::Epub | MediaKind::Pdf)) = media_kind(f)
+                    && let Some(item) = self.ebook_item(root, path, f, kind)
+                {
+                    self.report.items.push(item);
+                }
+            }
+            audio.extend(disc_audio.into_iter().map(|f| (f.clone(), *number)));
+        }
+        if let Some(book) = self.disc_audiobook(root, dir, &audio) {
+            items.push(book);
+        }
+        self.attach_companion_if_alone(&mut items, &listing.files);
+        self.report.items.extend(items);
+
+        // Folders inside a disc folder are not part of the book: scan them as usual.
+        for (_, _, l) in &disc_listings {
+            for sub in &l.subdirs {
+                self.descend(root, sub, depth + 2);
+            }
+        }
+        true
+    }
+
+    /// Everything one folder contributes: one item per EPUB/PDF, one per audiobook group.
+    fn items_in_folder(&mut self, root: &Path, dir: &Path, files: &[PathBuf]) -> Vec<ScannedItem> {
+        let mut items = Vec::new();
+        let mut audio_files = Vec::new();
+        for path in files {
+            match media_kind(path) {
+                Some(kind @ (MediaKind::Epub | MediaKind::Pdf)) => {
+                    if let Some(item) = self.ebook_item(root, dir, path, kind) {
+                        items.push(item);
+                    }
+                }
+                Some(MediaKind::Audio) => audio_files.push(path.clone()),
+                None => {}
+            }
+        }
+        items.extend(self.audiobook_items(root, dir, &audio_files));
+        items
+    }
+
+    /// Size, modification time and fingerprint of one media file. `None` (with an entry in the
+    /// report) when the file cannot be read or is still being written.
+    fn scanned_file(&mut self, path: &Path) -> Option<ScannedFile> {
+        let meta = match fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) => {
+                self.report
+                    .errors
+                    .push((path.to_path_buf(), format!("cannot read file: {e}")));
+                return None;
+            }
+        };
+        if let Ok(modified) = meta.modified()
+            && is_too_recent(modified, self.options.min_file_age)
+        {
+            self.skip(path, "file is still being written");
+            return None;
+        }
+        // The size is read once, here, and used for the fingerprint and for `ScannedFile::size`.
+        let size = meta.len();
+        match fingerprint_sized(path, size) {
+            Ok(fp) => Some(ScannedFile {
+                path: path.to_path_buf(),
+                size,
+                fingerprint: fp,
+                track: None,
+                disc: None,
+                duration: None,
+            }),
+            Err(e) => {
+                self.report
+                    .errors
+                    .push((path.to_path_buf(), format!("cannot fingerprint file: {e}")));
+                None
+            }
+        }
+    }
+
+    fn ebook_item(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        path: &Path,
+        kind: MediaKind,
+    ) -> Option<ScannedItem> {
+        let file = self.scanned_file(path)?;
+        let mut clues = vec![clues::clue_from_file_name(&file_stem(path))];
+        clues.extend(folder_clues(root, dir, false));
+        sort_clues(&mut clues);
+
+        let mut item = ScannedItem {
+            kind,
+            root_path: root.to_path_buf(),
+            path: path.to_path_buf(),
+            files: vec![file],
+            metadata: Metadata::default(),
+            clues,
+            cover: None,
+            companion: Companion::default(),
+            needs_review: false,
+            review_reasons: Vec::new(),
+        };
+
+        let extracted = match kind {
+            MediaKind::Epub => epub::read(path).map(|i| (i.metadata, i.cover)),
+            MediaKind::Pdf => pdf::read(path).map(|m| (m, None)),
+            MediaKind::Audio => unreachable!("audio is handled by audiobook_items"),
+        };
+        match extracted {
+            Ok((metadata, cover)) => {
+                item.metadata = metadata;
+                item.cover = cover;
+            }
+            Err(e) => {
+                self.report.errors.push((path.to_path_buf(), e));
+                item.needs_review = true;
+                item.review_reasons.push(ReviewReason::UnreadableMetadata);
+            }
+        }
+        Some(item)
+    }
+
+    /// Reads the tags of each file. Pictures are not read here (see [`ReadAudio::cover_read`]),
+    /// except when the folder has a single audio file, which is read once, cover included.
+    fn read_audio(&mut self, audio_paths: &[PathBuf]) -> Vec<ReadAudio> {
+        let with_cover = audio_paths.len() == 1;
+        let mut read = Vec::new();
+        for path in audio_paths {
+            let Some(file) = self.scanned_file(path) else {
+                continue;
+            };
+            let info = match audio::read_with(path, with_cover) {
+                Ok(i) => Some(i),
+                Err(e) => {
+                    self.report.errors.push((path.clone(), e));
+                    None
+                }
+            };
+            read.push(ReadAudio {
+                path: path.clone(),
+                file,
+                info,
+                cover_read: with_cover,
+            });
+        }
+        read
+    }
+
+    fn audiobook_items(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        audio_paths: &[PathBuf],
+    ) -> Vec<ScannedItem> {
+        let read = self.read_audio(audio_paths);
+        let candidates: Vec<AudioCandidate> = read.iter().map(ReadAudio::candidate).collect();
+        group_audio(&candidates)
+            .into_iter()
+            .map(|g| {
+                self.build_audiobook(
+                    root,
+                    dir,
+                    &read,
+                    &g.members,
+                    BuildFlags {
+                        needs_review: g.needs_review,
+                        untagged_attached: g.untagged_attached,
+                        folder_item: false,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// One audiobook from the files of several disc folders: ordered by the disc number in the
+    /// folder name, then by track. The item is the parent folder.
+    fn disc_audiobook(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        audio: &[(PathBuf, u32)],
+    ) -> Option<ScannedItem> {
+        let paths: Vec<PathBuf> = audio.iter().map(|(p, _)| p.clone()).collect();
+        let mut read = Vec::new();
+        let mut folder_discs = Vec::new();
+        // Read file by file so a file that cannot be read drops out together with its disc number.
+        for (path, number) in audio {
+            let one = self.read_audio_one(path, paths.len() == 1);
+            if let Some(r) = one {
+                read.push(r);
+                folder_discs.push(Some(*number));
+            }
+        }
+        if read.is_empty() {
+            return None;
+        }
+        let candidates: Vec<AudioCandidate> = read.iter().map(ReadAudio::candidate).collect();
+        let members = playing_order(&candidates, &folder_discs);
+        Some(self.build_audiobook(
+            root,
+            dir,
+            &read,
+            &members,
+            BuildFlags {
+                needs_review: false,
+                untagged_attached: false,
+                folder_item: true,
+            },
+        ))
+    }
+
+    fn read_audio_one(&mut self, path: &Path, with_cover: bool) -> Option<ReadAudio> {
+        let file = self.scanned_file(path)?;
+        let info = match audio::read_with(path, with_cover) {
+            Ok(i) => Some(i),
+            Err(e) => {
+                self.report.errors.push((path.to_path_buf(), e));
+                None
+            }
+        };
+        Some(ReadAudio {
+            path: path.to_path_buf(),
+            file,
+            info,
+            cover_read: with_cover,
+        })
+    }
+
+    fn build_audiobook(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        read: &[ReadAudio],
+        members: &[usize],
+        flags: BuildFlags,
+    ) -> ScannedItem {
+        let multi = members.len() > 1;
+        let mut files = Vec::new();
+        let mut metadata = Metadata::default();
+        let mut total = Duration::ZERO;
+        let mut have_duration = false;
+        let mut any_unreadable = false;
+
+        for &i in members {
+            let r = &read[i];
+            let mut file = r.file.clone();
+            match &r.info {
+                Some(info) => {
+                    file.track = info.track;
+                    file.disc = info.disc;
+                    file.duration = info.duration;
+                    if let Some(d) = info.duration {
+                        total += d;
+                        have_duration = true;
+                    }
+                    merge_audio_metadata(&mut metadata, info, multi);
+                }
+                None => any_unreadable = true,
+            }
+            files.push(file);
+        }
+        if have_duration {
+            metadata.duration = Some(total);
+        }
+        if multi {
+            // Chapters of a multi-file book are the files; embedded chapter lists would be partial.
+            metadata.chapters.clear();
+        }
+
+        // The cover comes from the first file of the book only.
+        let first = &read[members[0]];
+        let cover = match &first.info {
+            Some(info) if first.cover_read => info.cover.clone(),
+            Some(_) => match audio::read_cover(&first.path) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.report.errors.push((first.path.clone(), e));
+                    None
+                }
+            },
+            None => None,
+        };
+
+        let (path, mut clues) = if multi || flags.folder_item {
+            (dir.to_path_buf(), folder_clues(root, dir, true))
+        } else {
+            let mut c = vec![clues::clue_from_file_name(&file_stem(&first.path))];
+            c.extend(folder_clues(root, dir, false));
+            (first.path.clone(), c)
+        };
+        sort_clues(&mut clues);
+
+        let mut review_reasons = Vec::new();
+        if flags.needs_review {
+            review_reasons.push(ReviewReason::AmbiguousAudio);
+        }
+        if flags.untagged_attached {
+            review_reasons.push(ReviewReason::UntaggedFilesAttached);
+        }
+        if any_unreadable {
+            review_reasons.push(ReviewReason::UnreadableMetadata);
+        }
+        ScannedItem {
+            kind: MediaKind::Audio,
+            root_path: root.to_path_buf(),
+            path,
+            files,
+            metadata,
+            clues,
+            cover,
+            companion: Companion::default(),
+            needs_review: !review_reasons.is_empty(),
+            review_reasons,
+        }
+    }
+}
+
+/// True when a file modified at `modified` is younger than `min_age`. A modification time
+/// slightly in the future (clock offset between the NAS and this server) counts as young; one
+/// further ahead than `min_age` is a wrong clock on the file, not a download in progress.
+fn is_too_recent(modified: SystemTime, min_age: Duration) -> bool {
+    match SystemTime::now().duration_since(modified) {
+        Ok(age) => age < min_age,
+        Err(ahead) => ahead.duration() < min_age,
+    }
+}
+
+/// The disc folders of a folder that is a multi-disc audiobook, ordered by disc number: every
+/// subfolder is a disc folder and the folder has no audio file of its own.
+fn disc_layout(listing: &Listing) -> Option<Vec<(u32, PathBuf)>> {
+    if listing.subdirs.is_empty()
+        || listing
+            .files
+            .iter()
+            .any(|f| media_kind(f) == Some(MediaKind::Audio))
+    {
+        return None;
+    }
+    let mut discs = Vec::new();
+    for sub in &listing.subdirs {
+        discs.push((disc_number(&name_lossy(sub))?, sub.clone()));
+    }
+    discs.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| by_name(&a.1, &b.1)));
+    Some(discs)
 }
 
 fn attach_companion(item: &mut ScannedItem, companion: Companion) {
@@ -126,74 +621,46 @@ fn attach_companion(item: &mut ScannedItem, companion: Companion) {
     item.companion = companion;
 }
 
-/// Everything one folder contributes: one item per EPUB/PDF, one per audiobook group.
-fn items_in_folder(
-    root: &Path,
-    dir: &Path,
-    files: &[PathBuf],
-    report: &mut ScanReport,
-) -> Vec<ScannedItem> {
-    let mut items = Vec::new();
-    let mut audio_files = Vec::new();
-    for path in files {
-        let kind = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .and_then(MediaKind::from_extension);
-        match kind {
-            Some(MediaKind::Epub | MediaKind::Pdf) => {
-                if let Some(item) = ebook_item(root, dir, path, kind.unwrap(), report) {
-                    items.push(item);
-                }
-            }
-            Some(MediaKind::Audio) => audio_files.push(path.clone()),
-            None => {}
-        }
-    }
-    items.extend(audiobook_items(root, dir, &audio_files, report));
-    items
+struct ReadAudio {
+    path: PathBuf,
+    file: ScannedFile,
+    info: Option<AudioInfo>,
+    /// True when `info.cover` was read with the file. Otherwise the cover is read later, for the
+    /// first file of the book only.
+    cover_read: bool,
 }
 
-fn scanned_file(path: &Path, report: &mut ScanReport) -> Option<ScannedFile> {
-    let size = match fs::metadata(path) {
-        Ok(m) => m.len(),
-        Err(e) => {
-            report
-                .errors
-                .push((path.to_path_buf(), format!("cannot read file: {e}")));
-            return None;
-        }
-    };
-    match fingerprint(path) {
-        Ok(fp) => Some(ScannedFile {
-            path: path.to_path_buf(),
-            size,
-            fingerprint: fp,
-            track: None,
-            disc: None,
-            duration: None,
-        }),
-        Err(e) => {
-            report
-                .errors
-                .push((path.to_path_buf(), format!("cannot fingerprint file: {e}")));
-            None
+impl ReadAudio {
+    fn candidate(&self) -> AudioCandidate {
+        AudioCandidate {
+            path: self.path.clone(),
+            album: self.info.as_ref().and_then(|i| i.album.clone()),
+            track: self.info.as_ref().and_then(|i| i.track),
+            disc: self.info.as_ref().and_then(|i| i.disc),
+            is_m4b: self
+                .path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("m4b")),
         }
     }
+}
+
+struct BuildFlags {
+    needs_review: bool,
+    untagged_attached: bool,
+    /// The item is the folder even when it has a single file (multi-disc layout).
+    folder_item: bool,
 }
 
 fn file_stem(path: &Path) -> String {
     path.file_stem()
-        .and_then(|s| s.to_str())
+        .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
-        .to_string()
 }
 
 fn dir_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_string()
+    name_lossy(path)
 }
 
 /// Folder clues for the folders between `dir` and the library root (the root is skipped).
@@ -222,177 +689,6 @@ fn folder_clues(root: &Path, dir: &Path, first_is_item_name: bool) -> Vec<Clue> 
 
 fn sort_clues(clues: &mut [Clue]) {
     clues.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
-}
-
-fn ebook_item(
-    root: &Path,
-    dir: &Path,
-    path: &Path,
-    kind: MediaKind,
-    report: &mut ScanReport,
-) -> Option<ScannedItem> {
-    let file = scanned_file(path, report)?;
-    let mut clues = vec![clues::clue_from_file_name(&file_stem(path))];
-    clues.extend(folder_clues(root, dir, false));
-    sort_clues(&mut clues);
-
-    let mut item = ScannedItem {
-        kind,
-        root_path: root.to_path_buf(),
-        path: path.to_path_buf(),
-        files: vec![file],
-        metadata: Metadata::default(),
-        clues,
-        cover: None,
-        companion: Companion::default(),
-        needs_review: false,
-        review_reasons: Vec::new(),
-    };
-
-    let extracted = match kind {
-        MediaKind::Epub => epub::read(path).map(|i| (i.metadata, i.cover)),
-        MediaKind::Pdf => pdf::read(path).map(|m| (m, None)),
-        MediaKind::Audio => unreachable!("audio is handled by audiobook_items"),
-    };
-    match extracted {
-        Ok((metadata, cover)) => {
-            item.metadata = metadata;
-            item.cover = cover;
-        }
-        Err(e) => {
-            report.errors.push((path.to_path_buf(), e));
-            item.needs_review = true;
-            item.review_reasons.push(ReviewReason::UnreadableMetadata);
-        }
-    }
-    Some(item)
-}
-
-struct ReadAudio {
-    path: PathBuf,
-    file: ScannedFile,
-    info: Option<AudioInfo>,
-}
-
-fn audiobook_items(
-    root: &Path,
-    dir: &Path,
-    audio_paths: &[PathBuf],
-    report: &mut ScanReport,
-) -> Vec<ScannedItem> {
-    let mut read: Vec<ReadAudio> = Vec::new();
-    for path in audio_paths {
-        let Some(file) = scanned_file(path, report) else {
-            continue;
-        };
-        let info = match audio::read(path) {
-            Ok(i) => Some(i),
-            Err(e) => {
-                report.errors.push((path.clone(), e));
-                None
-            }
-        };
-        read.push(ReadAudio {
-            path: path.clone(),
-            file,
-            info,
-        });
-    }
-
-    let candidates: Vec<AudioCandidate> = read
-        .iter()
-        .map(|r| AudioCandidate {
-            path: r.path.clone(),
-            album: r.info.as_ref().and_then(|i| i.album.clone()),
-            track: r.info.as_ref().and_then(|i| i.track),
-            disc: r.info.as_ref().and_then(|i| i.disc),
-            is_m4b: r
-                .path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("m4b")),
-        })
-        .collect();
-
-    group_audio(&candidates)
-        .into_iter()
-        .map(|g| build_audiobook(root, dir, &read, &g.members, g.needs_review))
-        .collect()
-}
-
-fn build_audiobook(
-    root: &Path,
-    dir: &Path,
-    read: &[ReadAudio],
-    members: &[usize],
-    needs_review: bool,
-) -> ScannedItem {
-    let multi = members.len() > 1;
-    let mut files = Vec::new();
-    let mut metadata = Metadata::default();
-    let mut cover = None;
-    let mut total = Duration::ZERO;
-    let mut have_duration = false;
-    let mut any_unreadable = false;
-
-    for &i in members {
-        let r = &read[i];
-        let mut file = r.file.clone();
-        match &r.info {
-            Some(info) => {
-                file.track = info.track;
-                file.disc = info.disc;
-                file.duration = info.duration;
-                if let Some(d) = info.duration {
-                    total += d;
-                    have_duration = true;
-                }
-                merge_audio_metadata(&mut metadata, info, multi);
-                if cover.is_none() {
-                    cover = info.cover.clone();
-                }
-            }
-            None => any_unreadable = true,
-        }
-        files.push(file);
-    }
-    if have_duration {
-        metadata.duration = Some(total);
-    }
-    if multi {
-        // Chapters of a multi-file book are the files; embedded chapter lists would be partial.
-        metadata.chapters.clear();
-    }
-
-    let first = &read[members[0]];
-    let (path, mut clues) = if multi {
-        (dir.to_path_buf(), folder_clues(root, dir, true))
-    } else {
-        let mut c = vec![clues::clue_from_file_name(&file_stem(&first.path))];
-        c.extend(folder_clues(root, dir, false));
-        (first.path.clone(), c)
-    };
-    sort_clues(&mut clues);
-
-    let mut review_reasons = Vec::new();
-    if needs_review {
-        review_reasons.push(ReviewReason::AmbiguousAudio);
-    }
-    if any_unreadable {
-        review_reasons.push(ReviewReason::UnreadableMetadata);
-    }
-    ScannedItem {
-        kind: MediaKind::Audio,
-        root_path: root.to_path_buf(),
-        path,
-        files,
-        metadata,
-        clues,
-        cover,
-        companion: Companion::default(),
-        needs_review: needs_review || any_unreadable,
-        review_reasons,
-    }
 }
 
 /// Folds one file's tags into the book's metadata. The first file that has a value wins.
@@ -441,7 +737,20 @@ fn merge_audio_metadata(into: &mut Metadata, info: &AudioInfo, multi: bool) {
 mod tests {
     use super::*;
     use crate::clues::ClueSource;
-    use crate::testutil::{make_pdf, write_epub, write_mp3};
+    use crate::testutil::{make_pdf, write_epub, write_mp3, write_mp3_with_picture, write_zip};
+
+    /// The scan the tests use: files written a moment ago are read (the real default skips
+    /// anything younger than a minute).
+    fn scan(roots: &[PathBuf]) -> ScanReport {
+        scan_with(roots, &no_age_limit())
+    }
+
+    fn no_age_limit() -> ScanOptions {
+        ScanOptions {
+            min_file_age: Duration::ZERO,
+            ..ScanOptions::default()
+        }
+    }
 
     fn epub(path: &Path, title: &str, author: &str) {
         write_epub(
@@ -521,7 +830,7 @@ mod tests {
         assert!(
             alice.files[0]
                 .fingerprint
-                .starts_with(&format!("{}-", alice.files[0].size))
+                .starts_with(&format!("v2:{}-", alice.files[0].size))
         );
         // Loose book at the root: no folder clues, a file-name clue only.
         assert_eq!(alice.clues.len(), 1);
@@ -727,5 +1036,570 @@ mod tests {
         let opf = item.companion.opf_metadata.as_ref().unwrap();
         assert_eq!(opf.title.as_deref(), Some("OPF Title"));
         assert_eq!(opf.series.as_ref().unwrap().name, "Discworld");
+    }
+
+    fn names(item: &ScannedItem) -> Vec<String> {
+        item.files.iter().map(|f| name_lossy(&f.path)).collect()
+    }
+
+    fn disc_book(root: &Path, book: &str, disc_dirs: &[&str]) {
+        // Every disc has tracks 1 and 2 of the same album; the track numbers restart per disc.
+        for dir in disc_dirs {
+            for t in [2u32, 1] {
+                write_mp3(
+                    &root.join(book).join(dir).join(format!("{t:02}.mp3")),
+                    Some("Great Book"),
+                    Some(t),
+                    None,
+                    Some("Some Author"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cd_folders_make_one_audiobook_in_disc_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // CD10 sorts before CD2 as text, but not as a number.
+        disc_book(root, "Some Author/Great Book", &["CD2", "CD10", "CD1"]);
+        let report = scan(&[root.to_path_buf()]);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.items.len(), 1, "{:#?}", report.items);
+        let item = &report.items[0];
+        assert_eq!(item.path, root.join("Some Author/Great Book"));
+        assert_eq!(item.files.len(), 6);
+        let order: Vec<String> = item
+            .files
+            .iter()
+            .map(|f| {
+                let p = &f.path;
+                format!("{}/{}", name_lossy(p.parent().unwrap()), name_lossy(p))
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "CD1/01.mp3",
+                "CD1/02.mp3",
+                "CD2/01.mp3",
+                "CD2/02.mp3",
+                "CD10/01.mp3",
+                "CD10/02.mp3"
+            ]
+        );
+        assert!(!item.needs_review);
+        assert_eq!(item.display_title().as_deref(), Some("Great Book"));
+        // The folder clue is the book folder, not "CD1".
+        assert!(
+            item.clues
+                .iter()
+                .any(|c| c.title.as_deref() == Some("Great Book")),
+            "{:#?}",
+            item.clues
+        );
+        assert!(item.clues.iter().all(|c| c.raw != "CD1" && c.raw != "CD2"));
+    }
+
+    #[test]
+    fn disc_n_of_m_folders_and_untagged_files_make_one_audiobook() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let book = root.join("Untagged Book");
+        // No tags at all: file names carry the numbers.
+        for (d, t) in [
+            ("Disc 2 of 2", "01"),
+            ("Disc 1 of 2", "02"),
+            ("Disc 1 of 2", "01"),
+        ] {
+            write_mp3(
+                &book.join(d).join(format!("{t} - x.mp3")),
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        let report = scan(&[root.to_path_buf()]);
+        assert_eq!(report.items.len(), 1, "{:#?}", report.items);
+        let item = &report.items[0];
+        assert_eq!(item.path, book);
+        assert_eq!(item.files.len(), 3);
+        let discs: Vec<String> = item
+            .files
+            .iter()
+            .map(|f| name_lossy(f.path.parent().unwrap()))
+            .collect();
+        assert_eq!(discs, ["Disc 1 of 2", "Disc 1 of 2", "Disc 2 of 2"]);
+        assert_eq!(name_lossy(&item.files[0].path), "01 - x.mp3");
+        assert!(!item.needs_review);
+
+        // "Disc 1" / "Disc 2" with the book at the library root level of a second root.
+        let other = tempfile::tempdir().unwrap();
+        disc_book(other.path(), "Book", &["Disc 1", "Disc 2"]);
+        let report = scan(&[other.path().to_path_buf()]);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].path, other.path().join("Book"));
+        assert_eq!(report.items[0].files.len(), 4);
+    }
+
+    #[test]
+    fn folders_that_are_not_all_discs_are_not_merged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        disc_book(root, "Mixed", &["CD1", "CD2"]);
+        // A non-disc subfolder: the layout is not a disc layout, folders are scanned on their own.
+        write_mp3(&root.join("Mixed/Bonus/b.mp3"), None, None, None, None);
+        let report = scan(&[root.to_path_buf()]);
+        assert_eq!(report.items.len(), 3, "{:#?}", report.items);
+
+        // Audio in the parent folder itself: the discs are not merged into it.
+        let dir2 = tempfile::tempdir().unwrap();
+        disc_book(dir2.path(), "Own Audio", &["CD1", "CD2"]);
+        write_mp3(
+            &dir2.path().join("Own Audio/intro.mp3"),
+            None,
+            None,
+            None,
+            None,
+        );
+        let report = scan(&[dir2.path().to_path_buf()]);
+        assert_eq!(report.items.len(), 3, "{:#?}", report.items);
+
+        // A library root that directly holds CD1/CD2 is not turned into one book.
+        let dir3 = tempfile::tempdir().unwrap();
+        disc_book(dir3.path(), "", &["CD1", "CD2"]);
+        let report = scan(&[dir3.path().to_path_buf()]);
+        assert_eq!(report.items.len(), 2, "{:#?}", report.items);
+
+        // Disc folders without any audio change nothing.
+        let dir4 = tempfile::tempdir().unwrap();
+        epub(&dir4.path().join("B/CD1/book.epub"), "T", "A");
+        let report = scan(&[dir4.path().to_path_buf()]);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].kind, MediaKind::Epub);
+    }
+
+    #[test]
+    fn a_disc_book_takes_the_companion_files_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        disc_book(dir.path(), "Book", &["CD1", "CD2"]);
+        fs::write(dir.path().join("Book/cover.jpg"), b"x").unwrap();
+        fs::write(dir.path().join("Book/desc.txt"), "About it.").unwrap();
+        let report = scan(&[dir.path().to_path_buf()]);
+        assert_eq!(report.items.len(), 1);
+        let item = &report.items[0];
+        assert_eq!(
+            item.cover.as_ref().unwrap().source,
+            CoverSource::Path(dir.path().join("Book/cover.jpg"))
+        );
+        assert_eq!(item.metadata.description.as_deref(), Some("About it."));
+    }
+
+    #[test]
+    fn broken_files_of_every_kind_are_errors_and_the_scan_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Garbage with the right extension, and real files cut short at several places.
+        fs::write(root.join("a garbage.epub"), vec![0xffu8; 4096]).unwrap();
+        fs::write(root.join("b garbage.mp3"), vec![0xffu8; 4096]).unwrap();
+        fs::write(root.join("c garbage.pdf"), b"%PDF-1.4\n1 0 obj\n<<").unwrap();
+        fs::write(
+            root.join("d garbage.m4b"),
+            b"\0\0\0\x18ftypM4B \0\0\0\0M4B mp42isom\0\0\0\x08moov\xff\xff\xff\xffmeta",
+        )
+        .unwrap();
+        // A zip that is an EPUB on the outside and has a bogus OPF inside.
+        write_zip(
+            &root.join("e bogus opf.epub"),
+            &[
+                ("mimetype", b"application/epub+zip".as_slice()),
+                (
+                    "META-INF/container.xml",
+                    br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="x.opf"/></rootfiles></container>"#,
+                ),
+                ("x.opf", b"\xff\xfe<<<>>>not xml"),
+            ],
+        );
+        // Truncated copies of valid files.
+        let good = root.join("good");
+        write_epub(&good.join("g.epub"), r#"<dc:title>T</dc:title>"#, true);
+        write_mp3(
+            &good.join("g.mp3"),
+            Some("A"),
+            Some(1),
+            Some("t"),
+            Some("x"),
+        );
+        make_pdf(&good.join("g.pdf"), 2, Some("T"), Some("A"));
+        for (i, name) in ["g.epub", "g.mp3", "g.pdf"].iter().enumerate() {
+            let bytes = fs::read(good.join(name)).unwrap();
+            let ext = Path::new(name).extension().unwrap().to_str().unwrap();
+            for (j, cut) in [3, bytes.len() / 3, bytes.len() / 2, bytes.len() - 5]
+                .into_iter()
+                .enumerate()
+            {
+                fs::write(root.join(format!("cut{i}{j}.{ext}")), &bytes[..cut]).unwrap();
+            }
+        }
+
+        let report = scan(&[root.to_path_buf()]);
+        for name in [
+            "a garbage.epub",
+            "b garbage.mp3",
+            "c garbage.pdf",
+            "d garbage.m4b",
+            "e bogus opf.epub",
+        ] {
+            assert!(
+                report.errors.iter().any(|(p, _)| name_lossy(p) == name),
+                "no error for {name}: {:?}",
+                report.errors
+            );
+            let item = find(&report, name);
+            assert!(item.needs_review, "{name}");
+            assert!(
+                item.review_reasons
+                    .contains(&ReviewReason::UnreadableMetadata),
+                "{name}"
+            );
+        }
+        // Every file is still part of some item: nothing was dropped and nothing panicked.
+        let in_items: Vec<&PathBuf> = report
+            .items
+            .iter()
+            .flat_map(|i| i.files.iter().map(|f| &f.path))
+            .collect();
+        let mut all = Vec::new();
+        for d in [root.to_path_buf(), good] {
+            for e in fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_file() {
+                    all.push(p);
+                }
+            }
+        }
+        assert_eq!(all.len(), 5 + 12 + 3);
+        for p in &all {
+            assert!(in_items.contains(&p), "{p:?} is in no item");
+        }
+    }
+
+    #[test]
+    fn audio_covers_come_from_the_first_file_and_not_from_oversized_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let book = root.join("Book");
+        for (n, pic) in [
+            (1u32, &b"first-cover"[..]),
+            (2, b"second-cover"),
+            (3, b"third-cover"),
+        ] {
+            write_mp3_with_picture(
+                &book.join(format!("{n}.mp3")),
+                Some("Album"),
+                Some(n),
+                None,
+                None,
+                Some(pic),
+            );
+        }
+        let report = scan(&[root.to_path_buf()]);
+        let cover = report.items[0].cover.as_ref().unwrap();
+        assert_eq!(cover.source, CoverSource::Bytes(b"first-cover".to_vec()));
+        assert_eq!(cover.mime, "image/png");
+
+        // A single file is read once with its cover.
+        let single = tempfile::tempdir().unwrap();
+        write_mp3_with_picture(
+            &single.path().join("one.mp3"),
+            Some("Solo"),
+            None,
+            None,
+            None,
+            Some(b"solo-cover"),
+        );
+        let report = scan(&[single.path().to_path_buf()]);
+        assert_eq!(
+            report.items[0].cover.as_ref().unwrap().source,
+            CoverSource::Bytes(b"solo-cover".to_vec())
+        );
+
+        // A picture over the cap is ignored; the book is still scanned.
+        let big = tempfile::tempdir().unwrap();
+        let huge = vec![7u8; crate::limits::MAX_COVER_BYTES as usize + 1];
+        write_mp3_with_picture(
+            &big.path().join("big.mp3"),
+            Some("Heavy"),
+            None,
+            None,
+            None,
+            Some(&huge),
+        );
+        let report = scan(&[big.path().to_path_buf()]);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].display_title().as_deref(), Some("Heavy"));
+        assert!(report.items[0].cover.is_none());
+    }
+
+    #[test]
+    fn retagging_an_mp3_keeps_the_scanned_fingerprint() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::{Accessor, Tag, TagExt, TagType};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.mp3");
+        write_mp3(
+            &path,
+            Some("Old Album"),
+            Some(1),
+            Some("Old"),
+            Some("Old Artist"),
+        );
+        let before = scan(&[dir.path().to_path_buf()]).items[0].files[0].clone();
+
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_album("A much longer new album title for a longer tag".into());
+        tag.set_title("New".into());
+        tag.set_comment("x".repeat(3000));
+        tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        let after = scan(&[dir.path().to_path_buf()]).items[0].files[0].clone();
+        assert_ne!(before.size, after.size);
+        assert_eq!(before.fingerprint, after.fingerprint);
+        assert!(after.fingerprint.starts_with("v2:mp3:"));
+    }
+
+    #[test]
+    fn scanned_size_and_fingerprint_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        epub(&dir.path().join("a.epub"), "A", "B");
+        let report = scan(&[dir.path().to_path_buf()]);
+        let f = &report.items[0].files[0];
+        assert_eq!(
+            f.size,
+            fs::metadata(dir.path().join("a.epub")).unwrap().len()
+        );
+        assert!(f.fingerprint.starts_with(&format!("v2:{}-", f.size)));
+    }
+
+    #[test]
+    fn files_modified_a_moment_ago_are_skipped_as_still_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        epub(&root.join("new.epub"), "New", "A");
+        epub(&root.join("old.epub"), "Old", "A");
+        write_mp3(&root.join("fresh.mp3"), Some("X"), None, None, None);
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(root.join("old.epub"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let report = super::scan(&[root.to_path_buf()]); // the real default: 60 s
+        assert_eq!(report.items.len(), 1, "{:#?}", report.items);
+        assert_eq!(name_lossy(&report.items[0].path), "old.epub");
+        for name in ["new.epub", "fresh.mp3"] {
+            assert!(
+                report
+                    .errors
+                    .iter()
+                    .any(|(p, e)| name_lossy(p) == name && e == "file is still being written"),
+                "{name}: {:?}",
+                report.errors
+            );
+            assert!(report.skipped.iter().any(|p| name_lossy(p) == name));
+        }
+
+        // Once they have rested, they are picked up.
+        for name in ["new.epub", "fresh.mp3"] {
+            fs::File::options()
+                .write(true)
+                .open(root.join(name))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let report = super::scan(&[root.to_path_buf()]);
+        assert_eq!(report.items.len(), 3);
+        assert!(report.skipped.is_empty());
+
+        // A modification time far in the future is a wrong clock, not a download in progress.
+        let future = SystemTime::now() + Duration::from_secs(86_400);
+        assert!(!is_too_recent(future, MIN_FILE_AGE));
+        assert!(is_too_recent(SystemTime::now(), MIN_FILE_AGE));
+        assert!(is_too_recent(
+            SystemTime::now() + Duration::from_secs(5),
+            MIN_FILE_AGE
+        ));
+    }
+
+    #[test]
+    fn middle_numbers_in_names_do_not_join_unrelated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_mp3(
+            &root.join("Harry Potter 2 - Chamber.mp3"),
+            None,
+            None,
+            None,
+            None,
+        );
+        write_mp3(&root.join("Dune 3 - Children.mp3"), None, None, None, None);
+        let report = scan(&[root.to_path_buf()]);
+        assert_eq!(report.items.len(), 2, "{:#?}", report.items);
+        assert!(
+            report
+                .items
+                .iter()
+                .all(|i| i.files.len() == 1 && i.needs_review)
+        );
+    }
+
+    #[test]
+    fn an_untagged_file_attached_to_an_album_needs_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_mp3(&root.join("a.mp3"), Some("Album"), Some(1), None, None);
+        write_mp3(&root.join("b.mp3"), Some("Album"), Some(2), None, None);
+        write_mp3(&root.join("03 - stray.mp3"), None, None, None, None);
+        let report = scan(&[root.to_path_buf()]);
+        assert_eq!(report.items.len(), 1);
+        let item = &report.items[0];
+        assert_eq!(item.files.len(), 3);
+        assert!(item.needs_review);
+        assert_eq!(
+            item.review_reasons,
+            vec![ReviewReason::UntaggedFilesAttached]
+        );
+        assert_eq!(names(item), ["a.mp3", "b.mp3", "03 - stray.mp3"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_that_are_not_utf8_are_scanned_with_lossy_clues() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let epub_name = OsString::from_vec(b"Caf\xe9 Author - Le Livre.epub".to_vec());
+        let epub_path = root.join(&epub_name);
+        let folder = root.join(OsString::from_vec(b"L\xe9on Audio".to_vec()));
+        // Some file systems (ZFS with utf8only) refuse such names: nothing to test there.
+        if fs::File::create(&epub_path).is_err() {
+            eprintln!("skipped: this file system rejects non-UTF-8 names");
+            return;
+        }
+        write_epub(&epub_path, r#"<dc:title>Le Livre</dc:title>"#, false);
+        write_mp3(&folder.join("1.mp3"), Some("Album"), Some(1), None, None);
+        write_mp3(&folder.join("2.mp3"), Some("Album"), Some(2), None, None);
+        write_mp3(
+            &folder.join("sub").join("3.mp3"),
+            Some("Other"),
+            None,
+            None,
+            None,
+        );
+
+        let report = scan(&[root.to_path_buf()]);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.items.len(), 3, "{:#?}", report.items);
+        let book = report
+            .items
+            .iter()
+            .find(|i| i.kind == MediaKind::Epub)
+            .unwrap();
+        assert_eq!(
+            book.path.as_os_str().as_bytes(),
+            epub_path.as_os_str().as_bytes()
+        );
+        assert_eq!(book.display_title().as_deref(), Some("Le Livre"));
+        let clue = book.clues.iter().find(|c| c.raw.contains("Livre")).unwrap();
+        assert!(clue.raw.contains('\u{fffd}'), "lossy clue: {:?}", clue.raw);
+        let audio = report
+            .items
+            .iter()
+            .find(|i| i.files.len() == 2)
+            .expect("the two tracks form one audiobook");
+        assert_eq!(
+            audio.path.as_os_str().as_bytes(),
+            folder.as_os_str().as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_folders_are_reported_not_followed_but_file_links_work() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        epub(&outside.path().join("elsewhere.epub"), "Elsewhere", "X");
+        epub(&root.join("real.epub"), "Real", "Y");
+        symlink(outside.path(), root.join("linked folder")).unwrap();
+        // A loop back to the root.
+        symlink(root, root.join("loop")).unwrap();
+        // A link to a file is followed.
+        symlink(
+            outside.path().join("elsewhere.epub"),
+            root.join("link.epub"),
+        )
+        .unwrap();
+
+        let report = scan(&[root.to_path_buf()]);
+        let mut found: Vec<String> = report.items.iter().map(|i| name_lossy(&i.path)).collect();
+        found.sort();
+        assert_eq!(found, ["link.epub", "real.epub"]);
+        for name in ["linked folder", "loop"] {
+            assert!(
+                report
+                    .errors
+                    .iter()
+                    .any(|(p, e)| name_lossy(p) == name && e == "symlinked folder skipped"),
+                "{name}: {:?}",
+                report.errors
+            );
+            assert!(report.skipped.iter().any(|p| name_lossy(p) == name));
+        }
+    }
+
+    #[test]
+    fn folders_nested_too_deep_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut deep = root.to_path_buf();
+        for i in 1..=6 {
+            deep = deep.join(format!("d{i}"));
+            epub(&deep.join(format!("b{i}.epub")), "T", "A");
+        }
+        let options = ScanOptions {
+            max_depth: 3,
+            ..no_age_limit()
+        };
+        let report = scan_with(&[root.to_path_buf()], &options);
+        // Root is depth 0; d1..d3 are entered, d4 is not.
+        let mut found: Vec<String> = report.items.iter().map(|i| name_lossy(&i.path)).collect();
+        found.sort();
+        assert_eq!(found, ["b1.epub", "b2.epub", "b3.epub"]);
+        let skipped: Vec<_> = report.skipped.iter().map(|p| name_lossy(p)).collect();
+        assert_eq!(skipped, ["d4"]);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|(_, e)| e == "folder nested deeper than 3 levels skipped")
+        );
+
+        // The default limit is generous: 20 levels are fine.
+        let dir2 = tempfile::tempdir().unwrap();
+        let mut p = dir2.path().to_path_buf();
+        for i in 0..20 {
+            p = p.join(format!("l{i}"));
+        }
+        epub(&p.join("x.epub"), "T", "A");
+        let report = scan(&[dir2.path().to_path_buf()]);
+        assert_eq!(report.items.len(), 1);
+        assert!(report.skipped.is_empty());
     }
 }

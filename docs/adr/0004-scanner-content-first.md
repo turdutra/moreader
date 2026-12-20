@@ -14,6 +14,17 @@ The library is not organised consistently: loose PDFs/EPUBs in the root, some bo
 - Files are recognised by a fingerprint (size + hash of first/last 64 KB), so moving or renaming
   keeps ratings, progress and highlights. Missing files are kept for 30 days.
 - The library stays read-only. An optional drop folder + organiser may come in v2.
+- *Amendment (2026-12-20), fingerprints:* the fingerprint is `v2:{size}-{blake3}` where the hash
+  covers the size and the first and last 64 KB of the file. For files named `.mp3` it is
+  `v2:mp3:{size}-{blake3}`: the ID3v2 tag at the start (header size, plus footer if flagged) and
+  the ID3v1 / APEv2 tags at the end are left out, so `size` is the size of the audio payload and
+  the 64 KB ends are those of the payload. Re-tagging an MP3, or tagging an untagged one, keeps
+  its identity, and with it ratings, progress and highlights. Re-muxing an M4B (tag editors that
+  rewrite the container, chapter tools) or re-encoding any file changes the content, so it gets a
+  new fingerprint and needs a manual merge in the Inbox. The `v2:` prefix names the scheme, so a
+  future change is detectable instead of silently never matching. A file modified less than 60
+  seconds ago is skipped for that scan ("file is still being written"), so a copy in progress is
+  never fingerprinted half done.
 
 See PLAN.md, "Scanner for a messy library".
 
