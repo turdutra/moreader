@@ -1,0 +1,235 @@
+<script lang="ts">
+	// Continuous vertical scroll (webtoon mode of the comic reader). Images load lazily; the page
+	// "in view" (lib/reader/comic.ts `visiblePage`) is reported to the reader, which saves it.
+	import { onMount, untrack, type Snippet } from 'svelte';
+	import { pageUrl, type ComicPage } from '../api/comics';
+	import { aspectRatioOf, requestWidth, visiblePage } from '../reader/comic';
+
+	interface Props {
+		itemId: number;
+		pages: ComicPage[];
+		/** The page (0-based) to open on; read once, when the view is created. */
+		startIndex: number;
+		/** The page in view changed. */
+		onpage: (index: number) => void;
+		/** The reader did something themselves (scrolled, pressed a key): positions count now. */
+		onuser: () => void;
+		/** A tap in the middle toggles the bars. */
+		ontoggle: () => void;
+		reducedMotion?: boolean;
+		/** What follows the last page (the "next chapter" card). */
+		end?: Snippet;
+	}
+
+	let {
+		itemId,
+		pages,
+		startIndex,
+		onpage,
+		onuser,
+		ontoggle,
+		reducedMotion = false,
+		end
+	}: Props = $props();
+
+	/** The page the view opened on: read once, the prop follows the scroll afterwards. */
+	const start = untrack(() => startIndex);
+
+	/** The widest a strip is shown (CSS px): webtoons are made for a phone-width column. */
+	const MAX_WIDTH = 900;
+
+	let scroller: HTMLElement | undefined = $state();
+	let viewW = $state(0);
+	let viewH = $state(0);
+	let loaded = $state<Record<number, true>>({});
+	let failed = $state<Record<number, true>>({});
+	let retryTick = $state(0);
+	let restoring = true;
+	let frame = 0;
+
+	const dpr = $derived(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
+	const width = $derived(
+		requestWidth({
+			fit: 'width',
+			viewportWidth: Math.max(viewW, 320),
+			viewportHeight: viewH,
+			dpr,
+			across: 1,
+			zoom: 1,
+			maxCssWidth: MAX_WIDTH
+		})
+	);
+
+	function items(): HTMLElement[] {
+		return scroller ? Array.from(scroller.querySelectorAll<HTMLElement>('li[data-page]')) : [];
+	}
+
+	function report() {
+		frame = 0;
+		if (!scroller) return;
+		if (restoring) return onpage(start); // still settling on the opened page
+		const list = items();
+		const tops = list.map((li) => li.offsetTop);
+		const heights = list.map((li) => li.offsetHeight);
+		onpage(visiblePage(tops, heights, scroller.scrollTop, scroller.clientHeight));
+	}
+
+	function onScroll() {
+		if (frame === 0) frame = requestAnimationFrame(report);
+	}
+
+	function stopRestoring() {
+		restoring = false;
+	}
+
+	function userInput() {
+		stopRestoring();
+		onuser();
+	}
+
+	function jump(index: number, smooth = false) {
+		const li = items()[Math.min(Math.max(0, index), pages.length - 1)];
+		if (!li || !scroller) return;
+		scroller.scrollTo({
+			top: li.offsetTop,
+			behavior: smooth && !reducedMotion ? 'smooth' : 'instant'
+		});
+	}
+
+	/** Scroll so that page `index` is at the top. */
+	export function scrollToPage(index: number, smooth = false) {
+		stopRestoring();
+		jump(index, smooth);
+	}
+
+	/** Scroll by most of a viewport (tap zones): `1` forward, `-1` back. */
+	export function scrollScreen(direction: 1 | -1) {
+		scroller?.scrollBy({
+			top: direction * (scroller.clientHeight * 0.85),
+			behavior: reducedMotion ? 'instant' : 'smooth'
+		});
+	}
+
+	function onImageLoad(index: number) {
+		loaded[index] = true;
+		// Pages above the one we opened on change size as they load: keep the opened page in place.
+		if (restoring && index <= start) jump(start);
+	}
+
+	function onClick(event: MouseEvent) {
+		if ((event.target as HTMLElement).closest('a, button')) return;
+		if (!scroller) return;
+		const rect = scroller.getBoundingClientRect();
+		const f = (event.clientX - rect.left) / Math.max(1, rect.width);
+		if (f < 0.25) scrollScreen(-1);
+		else if (f > 0.75) scrollScreen(1);
+		else ontoggle();
+	}
+
+	onMount(() => {
+		jump(start);
+		report();
+		// The arrow, Space and Page keys scroll the focused scroller.
+		scroller?.focus({ preventScroll: true });
+		const timer = setTimeout(stopRestoring, 2500);
+		return () => {
+			clearTimeout(timer);
+			if (frame !== 0) cancelAnimationFrame(frame);
+		};
+	});
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+	class="webtoon"
+	bind:this={scroller}
+	bind:clientWidth={viewW}
+	bind:clientHeight={viewH}
+	onscroll={onScroll}
+	onwheel={userInput}
+	ontouchstart={userInput}
+	onpointerdown={userInput}
+	onkeydown={userInput}
+	onclick={onClick}
+	role="region"
+	aria-label="Comic pages, vertical scroll"
+	tabindex="-1"
+	data-testid="comic-webtoon"
+>
+	{#key retryTick}
+		<ol class="strip">
+			{#each pages as page, i (page.index)}
+				<li
+					data-page={i}
+					class={{ pending: !loaded[i] && aspectRatioOf(page) === null }}
+					style:aspect-ratio={loaded[i] ? null : aspectRatioOf(page)}
+				>
+					{#if failed[i]}
+						<p class="fail" role="alert">
+							Page {i + 1} did not load.
+							<button
+								class="btn small"
+								onclick={() => {
+									delete failed[i];
+									retryTick += 1;
+								}}
+							>
+								Try again
+							</button>
+						</p>
+					{:else}
+						<img
+							src={pageUrl(itemId, page.index, width)}
+							alt="Page {i + 1}"
+							loading={Math.abs(i - start) <= 1 ? 'eager' : 'lazy'}
+							decoding="async"
+							onload={() => onImageLoad(i)}
+							onerror={() => (failed[i] = true)}
+						/>
+					{/if}
+				</li>
+			{/each}
+		</ol>
+	{/key}
+	{@render end?.()}
+</div>
+
+<style>
+	.webtoon {
+		position: absolute;
+		inset: 0;
+		overflow-y: auto;
+		overflow-x: hidden;
+		overscroll-behavior: contain;
+		outline: none;
+	}
+
+	.strip {
+		list-style: none;
+		margin: 0 auto;
+		padding: 0;
+		max-width: 900px;
+	}
+
+	li {
+		display: block;
+		line-height: 0;
+	}
+
+	li.pending {
+		min-height: 40vh;
+	}
+
+	img {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.fail {
+		line-height: 1.4;
+		padding: 2rem 1rem;
+		text-align: center;
+		margin: 0;
+	}
+</style>

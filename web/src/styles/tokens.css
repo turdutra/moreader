@@ -29,6 +29,10 @@
 	--chart-audiobook: #c2410c;
 	--chart-other: #877673;
 	--logo: #cf034c;
+	/* The comic reader sits on ink-950 in every theme (BRAND.md: artwork is judged against black). */
+	--comic-bg: #120d0c;
+	--comic-fg: #f6ede7;
+	--comic-link: #ff8fb0;
 	--shadow-color: 33 24 23;
 	--cover-bg-s: 35%;
 	--cover-bg-l: 88%;

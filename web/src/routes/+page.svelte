@@ -7,9 +7,12 @@
 	import { listWorks, type ItemKind, type WorkSummary } from '../lib/api/works';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import Cover from '../lib/components/Cover.svelte';
+	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
 	import Stars from '../lib/components/Stars.svelte';
 	import KindBadge from '../lib/components/KindBadge.svelte';
-	import { errorMessage, groupCredits, joinNames, seriesLabel } from '../lib/format';
+	import type { ComicWorkSummary } from '../lib/api/comics';
+	import { errorMessage, groupCredits, joinNames } from '../lib/format';
+	import { seriesCardLabel } from '../lib/series';
 	import { session } from '../lib/session.svelte';
 	import { libraryHref, parseLibraryFilter } from '../lib/url';
 
@@ -155,6 +158,8 @@
 
 {#if !filtered}<ContinueRow />{/if}
 
+<LibraryTabs active="books" q={filter.q} library={filter.library} />
+
 <form class="toolbar" role="search" onsubmit={(e) => e.preventDefault()}>
 	<label class="visually-hidden" for="search">Search title, author or series</label>
 	<input
@@ -181,6 +186,9 @@
 		<option value="epub">EPUB</option>
 		<option value="pdf">PDF</option>
 		<option value="audio">Audiobooks</option>
+		<option value="comic">Comics and manga</option>
+		<option value="mobi">MOBI / AZW3</option>
+		<option value="fb2">FB2</option>
 	</select>
 	{#if !loading && !error}
 		<span class="count muted" role="status">
@@ -233,7 +241,11 @@
 					</span>
 					<span class="title">{work.title}</span>
 					{#if creditLine(work)}<span class="by muted">{creditLine(work)}</span>{/if}
-					{#if work.series}<span class="by muted">{seriesLabel(work.series)}</span>{/if}
+					{#if seriesCardLabel(work as ComicWorkSummary)}
+						<span class="by muted" data-testid="series-label">
+							{seriesCardLabel(work as ComicWorkSummary)}
+						</span>
+					{/if}
 					{#if work.my_rating_half_stars}
 						<Stars halfStars={work.my_rating_half_stars} size="0.9rem" />
 					{/if}

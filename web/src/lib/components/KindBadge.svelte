@@ -3,10 +3,21 @@
 
 	let { kinds, missing = false }: { kinds: ItemKind[]; missing?: boolean } = $props();
 
-	const hasAudio = $derived(kinds.includes('audio'));
-	const hasText = $derived(kinds.some((k) => k !== 'audio'));
-	// "ebook" covers EPUB and PDF; the format itself shows on the work page.
-	const label = $derived(hasAudio && hasText ? 'both' : hasAudio ? 'audiobook' : 'ebook');
+	// The server also sends comic, mobi and fb2 (ADR 0012); the generated type will say so after the merge.
+	const all = $derived(kinds as string[]);
+	const hasAudio = $derived(all.includes('audio'));
+	const text = $derived(all.filter((k) => k !== 'audio'));
+	const hasText = $derived(text.length > 0);
+	// "ebook" covers EPUB, PDF, MOBI and FB2; the format itself shows on the work page.
+	const label = $derived(
+		hasAudio && hasText
+			? 'both'
+			: hasAudio
+				? 'audiobook'
+				: hasText && text.every((k) => k === 'comic')
+					? 'comic'
+					: 'ebook'
+	);
 </script>
 
 <span class="badges">
@@ -35,6 +46,11 @@
 	}
 
 	.audiobook {
+		color: var(--accent);
+		border-color: var(--accent);
+	}
+
+	.comic {
 		color: var(--accent);
 		border-color: var(--accent);
 	}

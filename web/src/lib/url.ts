@@ -21,7 +21,7 @@ export interface LibraryFilter {
 	library: number | null;
 }
 
-const KINDS: readonly string[] = ['epub', 'pdf', 'audio'];
+const KINDS: readonly string[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
 
 /** Read the search text, the kind and the library filter from the library page URL. */
 export function parseLibraryFilter(search: { get(name: string): string | null }): LibraryFilter {
