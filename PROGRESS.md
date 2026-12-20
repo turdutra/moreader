@@ -47,20 +47,32 @@
 - 2026-12-20: Phase 1 complete: scan worker (startup scan, MOREADER_RESCAN_MINUTES, daily purge
   of items missing > 30 days, scan status endpoint), end-to-end test, web pages (setup, login,
   library grid, work page with audio, settings, admin). CI green.
+- 2026-12-20: Phase 1 polish: TOCTOU-safe file opening (/proc/self/fd check), canonical library
+  roots (no config dir), thumbnail race + failure marker, library filter for users, Playwright
+  browser smoke test (`just web-e2e`, CI job `e2e`).
+- 2026-12-20: Phase 4: reviews (half stars, private), reads (want/reading/finished/abandoned,
+  re-reads), history and stats pages (SVG charts), changes feed (migration 0005).
+- 2026-12-20: Phase 2: EPUB reader (foliate-js vendored, ADR 0010), PDF reader (pdfjs-dist),
+  persistent audio player (speed, sleep timer, chapters, Media Session), progress + listening
+  sessions with last-write-wins sync (migration 0003). Hours listened in stats use it.
+- 2026-12-20: Phase 3: metadata matching (background matcher, auto-apply threshold, Inbox, edit
+  with field locks, cover upload, merge/split; migration 0004, `MOREADER_AUTO_MATCH`,
+  `MOREADER_MATCH_THRESHOLD`).
+- 2026-12-20: Phase 5: app passwords, OPDS 1.2 catalogue (/opds, HTTP Basic), KOReader kosync
+  (/koreader, partial MD5 mapping to files; migration 0006, ADR 0011).
+- 2026-12-20: Fix from the CI browser test: GET my review answers 200 null instead of 404.
 
 
 ## Next
-- In progress (agents, migrations reserved): phase 2 web reader + audio player + progress (0003);
-  phase 3 metadata matching + inbox + editing (0004); phase 4 ratings/reviews/reads/stats (0005);
-  phase 5 OPDS + KOReader sync with app passwords (0006); phase 1 polish (file-serving TOCTOU,
-  canonical roots, thumbnail race, library filter, Playwright browser smoke test).
-- After merging: link phase 4 stats to listening_sessions (phase 2), merge endpoint must move
-  reviews/reads (phase 3 + 4), link KOReader progress to web progress (phase 2 + 5).
-- Then: Android app (phases 6-7; needs JDK + Android SDK in the dev container, ask Arthur).
+- In progress: cross-phase integration (merge moves reviews/reads, KOReader <-> web progress,
+  Playwright test over reader/player/stats/inbox/OPDS pages); Opus reviews of phases 2+4 and 3+5.
+- Then: Android app (phases 6-7). Needs a JDK and the Android SDK in the dev container.
 - Deploy test on TrueNAS deferred to the end (Arthur's choice): needs real dataset paths in
   `compose.yaml` and ghcr.io access (registry login or public package).
+- Not browser-tested by a human yet: reader, PDF, audio player on a phone lock screen.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
-- Agents share one CARGO_TARGET_DIR (low RAM). Stale-build symptom: impossible unresolved
+- Agents share one CARGO_TARGET_DIR (low RAM); the orchestrator verifies merges with its own
+  `server/target-orch` to avoid half-rebuilt crates from parallel agents. Stale-build symptom: impossible unresolved
   imports of workspace crates; fix with `touch server/crates/*/src/lib.rs`.
