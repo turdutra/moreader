@@ -1,0 +1,47 @@
+{
+ "asin": "B00FQRCM9O",
+ "brandIntroDurationMs": 3970,
+ "brandOutroDurationMs": 4945,
+ "chapters": [
+  {
+   "lengthMs": 25920,
+   "startOffsetMs": 0,
+   "startOffsetSec": 0,
+   "title": "Opening Credits"
+  },
+  {
+   "lengthMs": 17281,
+   "startOffsetMs": 25920,
+   "startOffsetSec": 25,
+   "title": "Epigraph"
+  },
+  {
+   "lengthMs": 2997,
+   "startOffsetMs": 43201,
+   "startOffsetSec": 43,
+   "title": "Volume I"
+  },
+  {
+   "lengthMs": 440772,
+   "startOffsetMs": 46198,
+   "startOffsetSec": 46,
+   "title": "Letter 1"
+  },
+  {
+   "lengthMs": 462000,
+   "startOffsetMs": 486970,
+   "startOffsetSec": 486,
+   "title": "Letter 2"
+  },
+  {
+   "lengthMs": 112000,
+   "startOffsetMs": 948970,
+   "startOffsetSec": 948,
+   "title": "Letter 3"
+  }
+ ],
+ "isAccurate": true,
+ "region": "us",
+ "runtimeLengthMs": 30914591,
+ "runtimeLengthSec": 30914
+}

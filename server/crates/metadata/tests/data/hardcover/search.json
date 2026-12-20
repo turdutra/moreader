@@ -1,0 +1,56 @@
+{
+ "data": {
+  "search": {
+   "results": {
+    "found": 2,
+    "hits": [
+     {
+      "document": {
+       "id": "10001",
+       "title": "Frankenstein",
+       "subtitle": "Or, The Modern Prometheus",
+       "author_names": [
+        "Mary Shelley"
+       ],
+       "isbns": [
+        "9780141439471",
+        "0141439475"
+       ],
+       "series_names": [],
+       "release_year": 1818,
+       "pages": 273,
+       "description": "A young scientist builds a living creature and abandons it.",
+       "image": {
+        "url": "https://assets.hardcover.app/books/10001/fixture.jpg"
+       },
+       "audio_seconds": 30900,
+       "slug": "frankenstein"
+      },
+      "highlights": [],
+      "text_match": 1
+     },
+     {
+      "document": {
+       "id": "10003",
+       "title": "Fixture Saga: Part Two",
+       "author_names": [
+        "Jane Writer"
+       ],
+       "isbns": [],
+       "series_names": [
+        "Fixture Saga"
+       ],
+       "featured_series_position": 2,
+       "release_year": 2012,
+       "slug": "fixture-saga-part-two"
+      }
+     }
+    ],
+    "page": 1,
+    "request_params": {
+     "q": "frankenstein"
+    }
+   }
+  }
+ }
+}

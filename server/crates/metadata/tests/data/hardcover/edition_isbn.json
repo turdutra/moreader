@@ -1,0 +1,58 @@
+{
+ "data": {
+  "editions": [
+   {
+    "id": 30000001,
+    "title": "Frankenstein",
+    "subtitle": null,
+    "isbn_10": "0141439475",
+    "isbn_13": "9780141439471",
+    "asin": null,
+    "pages": 273,
+    "audio_seconds": null,
+    "release_date": "2003-12-30",
+    "language": {
+     "language": "English",
+     "code2": "en"
+    },
+    "image": {
+     "url": "https://assets.hardcover.app/editions/30000001/fixture.jpg"
+    },
+    "contributions": [
+     {
+      "contribution": null,
+      "author": {
+       "name": "Mary Shelley"
+      }
+     },
+     {
+      "contribution": "Editor",
+      "author": {
+       "name": "Maurice Hindle"
+      }
+     }
+    ],
+    "book": {
+     "id": 10001,
+     "slug": "frankenstein",
+     "title": "Frankenstein",
+     "subtitle": "Or, The Modern Prometheus",
+     "description": "A young scientist builds a living creature and abandons it.",
+     "release_year": 1818,
+     "image": {
+      "url": "https://assets.hardcover.app/books/10001/fixture.jpg"
+     },
+     "contributions": [
+      {
+       "contribution": null,
+       "author": {
+        "name": "Mary Shelley"
+       }
+      }
+     ],
+     "book_series": []
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,63 @@
+{
+ "kind": "books#volumes",
+ "totalItems": 2,
+ "items": [
+  {
+   "kind": "books#volume",
+   "id": "fixture-search-1",
+   "etag": "fixture",
+   "selfLink": "https://www.googleapis.com/books/v1/volumes/fixture-frankenstein",
+   "volumeInfo": {
+    "title": "Frankenstein",
+    "subtitle": "Or, The Modern Prometheus",
+    "authors": [
+     "Mary Wollstonecraft Shelley"
+    ],
+    "publisher": "Penguin",
+    "publishedDate": "2003-12-30",
+    "description": "<p>Mary Shelley&#39;s <b>Gothic novel</b> of a scientist and the creature he made.</p><p>This edition includes an introduction &amp; notes.</p>",
+    "industryIdentifiers": [
+     {
+      "type": "ISBN_13",
+      "identifier": "9780141439471"
+     },
+     {
+      "type": "ISBN_10",
+      "identifier": "0141439475"
+     }
+    ],
+    "readingModes": {
+     "text": false,
+     "image": false
+    },
+    "pageCount": 273,
+    "printType": "BOOK",
+    "categories": [
+     "Fiction"
+    ],
+    "maturityRating": "NOT_MATURE",
+    "language": "en",
+    "imageLinks": {
+     "smallThumbnail": "http://books.google.com/books/content?id=fixture-frankenstein&printsec=frontcover&img=1&zoom=5&edge=curl&source=gbs_api",
+     "thumbnail": "http://books.google.com/books/content?id=fixture-frankenstein&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"
+    },
+    "previewLink": "http://books.google.com/books?id=fixture-frankenstein&dq=isbn:9780141439471&hl=&cd=1&source=gbs_api",
+    "infoLink": "http://books.google.com/books?id=fixture-frankenstein&dq=isbn:9780141439471&hl=&source=gbs_api"
+   }
+  },
+  {
+   "kind": "books#volume",
+   "id": "fixture-search-2",
+   "volumeInfo": {
+    "title": "Frankenstein",
+    "authors": [
+     "Mary Shelley",
+     "Maurice Hindle"
+    ],
+    "publishedDate": "1818",
+    "language": "fr",
+    "pageCount": 0
+   }
+  }
+ ]
+}
