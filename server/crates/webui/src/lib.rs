@@ -5,7 +5,7 @@
 //! without Node. [`router`] is the fallback of the whole server: it handles every path the API
 //! routes did not match.
 //!
-//! - `/api/...` that is not a route: `404` with a JSON body (never the HTML page).
+//! - `/api/...`, `/opds/...` and `/koreader/...` that are not routes: `404` with a JSON body (never the HTML page).
 //! - a file that exists: served with its content type. Hashed files under `_app/immutable/`
 //!   are cached for a year; everything else (including `index.html`) must be revalidated.
 //! - `/_app/...` that does not exist: plain `404` (a stale client must not receive HTML as JS).
@@ -108,7 +108,14 @@ async fn handle<A: Assets>(
     let Some(path) = decode_path(uri.path()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if path == "/api" || path.starts_with("/api/") {
+    // /opds and /koreader are protocol routes of the api crate: what they do not match is an error,
+    // not the web page.
+    if ["/api", "/opds", "/koreader"].iter().any(|p| {
+        path == *p
+            || path
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }) {
         return (
             StatusCode::NOT_FOUND,
             [(header::CACHE_CONTROL, "no-store")],

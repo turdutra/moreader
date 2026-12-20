@@ -489,7 +489,8 @@ pub async fn update_file_content(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE item_files
-         SET fingerprint = ?, size = ?, track_no = ?, duration_s = ?, updated_at = ?
+         SET fingerprint = ?, size = ?, track_no = ?, duration_s = ?, updated_at = ?,
+             koreader_md5 = NULL
          WHERE id = ?",
     )
     .bind(&file.fingerprint)

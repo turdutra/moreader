@@ -121,7 +121,13 @@ async fn unknown_paths_fall_back_to_index_for_the_spa() {
 
 #[tokio::test]
 async fn unknown_api_path_is_a_json_404_not_the_spa() {
-    for uri in ["/api", "/api/v1/nope", "/api/v2/info"] {
+    for uri in [
+        "/api",
+        "/api/v1/nope",
+        "/api/v2/info",
+        "/opds/nope",
+        "/koreader/syncs/nope",
+    ] {
         let (response, body) = get(uri).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
         assert_eq!(

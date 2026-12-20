@@ -26,7 +26,7 @@ pub struct ApiError {
     code: &'static str,
     message: String,
     retry_after: Option<u64>,
-    www_authenticate: bool,
+    www_authenticate: Option<&'static str>,
     content_range: Option<String>,
 }
 
@@ -37,7 +37,7 @@ impl ApiError {
             code,
             message: message.into(),
             retry_after: None,
-            www_authenticate: false,
+            www_authenticate: None,
             content_range: None,
         }
     }
@@ -65,7 +65,19 @@ impl ApiError {
             "unauthorized",
             "Sign in to use this endpoint.",
         );
-        e.www_authenticate = true;
+        e.www_authenticate = Some("Bearer");
+        e
+    }
+
+    /// 401 for the protocols that use HTTP Basic (OPDS): the challenge makes apps ask for the
+    /// username and app password.
+    pub fn unauthorized_basic() -> Self {
+        let mut e = Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Wrong or missing username or app password.",
+        );
+        e.www_authenticate = Some("Basic realm=\"moreader\", charset=\"UTF-8\"");
         e
     }
 
@@ -75,7 +87,7 @@ impl ApiError {
             "invalid_credentials",
             "Wrong username or password.",
         );
-        e.www_authenticate = true;
+        e.www_authenticate = Some("Bearer");
         e
     }
 
@@ -160,8 +172,11 @@ impl IntoResponse for ApiError {
         {
             headers.insert(header::CONTENT_RANGE, value);
         }
-        if self.www_authenticate {
-            headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        if let Some(challenge) = self.www_authenticate {
+            headers.insert(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_static(challenge),
+            );
         }
         response
     }

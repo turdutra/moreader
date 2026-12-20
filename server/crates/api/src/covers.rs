@@ -43,7 +43,7 @@ pub enum CoverSize {
 #[into_params(parameter_in = Query)]
 pub struct CoverQuery {
     /// `thumb` (about 300 px wide, JPEG) or `full` (default).
-    size: Option<CoverSize>,
+    pub(crate) size: Option<CoverSize>,
 }
 
 /// Decode the image in `original`, scale it down and encode it as a JPEG. Blocking.
@@ -221,6 +221,16 @@ pub(crate) async fn get(
     ApiQuery(query): ApiQuery<CoverQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    serve_cover(&state, work_id, query.size.unwrap_or_default(), &headers).await
+}
+
+/// The cover of a work (full or thumbnail). Shared by the REST route and the OPDS cover route.
+pub(crate) async fn serve_cover(
+    state: &AppState,
+    work_id: i64,
+    size: CoverSize,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let no_cover = || ApiError::new(StatusCode::NOT_FOUND, "no_cover", "This work has no cover.");
     let cover = covers::get(&state.db, work_id)
         .await?
@@ -231,7 +241,7 @@ pub(crate) async fn get(
         ResolveError::Missing => no_cover(),
         other => other.into(),
     };
-    let request_headers = &headers;
+    let request_headers = headers;
     let serve = |file: tokio::fs::File, content_type: &'static str| async move {
         serve_file(
             file,
@@ -245,9 +255,9 @@ pub(crate) async fn get(
         .await
     };
 
-    if matches!(query.size.unwrap_or_default(), CoverSize::Thumb) {
+    if matches!(size, CoverSize::Thumb) {
         let original = open(cover.path.clone()).await.map_err(original_error)?;
-        if ensure_thumbnail(&state, &cover, original).await {
+        if ensure_thumbnail(state, &cover, original).await {
             match open(covers::thumbnail_relative(work_id)).await {
                 Ok(thumb) => return serve(thumb, "image/jpeg").await,
                 // Deleted meanwhile: the original will do.

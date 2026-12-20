@@ -158,6 +158,48 @@ keep that from happening on its own.
   long each time, at most a day) and goes to the Inbox after 6 failures. What is left to do is in
   the database, so a restart resumes where it stopped.
 
+## Reading apps: OPDS and KOReader
+
+Apps that cannot do the token login (KOReader, Moon+ Reader, Librera, ...) use **app passwords**:
+open *Settings → Apps and devices* in the web client, give the app a name, choose what it is for
+and copy the password (20 letters and digits, **shown once**). Each app gets its own, and *Revoke*
+ends it at once. An app password never works for the web or REST API, and the account password is
+never accepted by the protocols below. Failed attempts are rate limited like logins (separate
+counters, so a misconfigured app cannot lock you out of the website).
+
+Use the address you reach moreader at (`http://truenas:8080`, or the `tailscale serve` name):
+
+| App | Setting | Value |
+|-----|---------|-------|
+| any OPDS app | catalogue URL | `<server>/opds` |
+| any OPDS app | login | your username and an app password (HTTP Basic) |
+| KOReader, browse | *Search → OPDS catalog → add* | `<server>/opds`, your username, an app password |
+| KOReader, sync | *Tools → Progress sync → Custom sync server* | `<server>/koreader` |
+| KOReader, sync | *Register / Login* | your username and an app password, then press **Login** |
+
+**OPDS 1.2** (Atom) feeds: `/opds` (start), `/opds/new` (recently added), `/opds/all` (by title),
+`/opds/authors[/{id}]`, `/opds/series[/{id}]`, `/opds/search?q=` with its OpenSearch description
+`/opds/opensearch.xml`. Long lists are paged 50 at a time (`?page=N`, with `first`/`previous`/
+`next`/`last` links). Entries carry title, authors, language, ISBN, description (with the series),
+cover and thumbnail, and one acquisition link per file with its MIME type (`application/epub+zip`,
+`application/pdf`). Audiobooks are offered as one link per audio file (`audio/mpeg`, `audio/mp4`,
+...), titled with the file name: few OPDS apps play them, but they can download them. Covers and
+downloads are served under `/opds/works/{id}/cover` and `/opds/files/{id}/content` (same `Range`
+support as the REST file route), because apps cannot use `/api`. OPDS 2.0 (JSON) is not offered.
+
+**KOReader sync** implements KOReader's `kosync` protocol: `GET /koreader/users/auth`,
+`PUT /koreader/syncs/progress`, `GET /koreader/syncs/progress/{document}`. KOReader sends the
+username and the MD5 of the password in `x-auth-user`/`x-auth-key`; the server stores a hash of
+that for each app password. *Register* is refused (403, with a hint): accounts are made in
+moreader. KOReader names a book by a hash of the file; with the default *Binary* matching
+method that is its partial MD5, which moreader computes for EPUB and PDF files (lazily, when
+`GET /api/v1/koreader/progress` asks) so each position can be linked to the book it belongs to.
+Linking it to the web reader's own progress is not done yet. The *Filename* matching method
+works for syncing between KOReader devices but cannot be linked to a book.
+
+The OPDS and KOReader routes are protocols of their own and not part of `openapi.json`; the app
+password routes (`/api/v1/auth/app-passwords`) and `GET /api/v1/koreader/progress` are.
+
 ## API overview
 
 All routes are in `openapi.json` (the contract); every one below needs a session (bearer token or
@@ -181,6 +223,8 @@ cookie) and answers errors as `{"error", "message"}`.
 | `POST /api/v1/works/merge` | Admin. `{into, from: [...]}`: move the items of the other books into one and delete the others. |
 | `POST /api/v1/items/{id}/split` | Admin. Move an item into a new book that copies the metadata. |
 | `GET /api/v1/candidates/cover` | Admin. A candidate's cover, fetched by the server (the browser never contacts a provider). |
+| `/api/v1/auth/app-passwords` | List, create (`POST`, the secret is in the answer only) and revoke (`DELETE /{id}`) your app passwords. |
+| `GET /api/v1/koreader/progress` | Your KOReader sync positions, each linked to its file, item and work when known. |
 
 The two media routes also work as `<img src>` and `<audio src>`: the session cookie is enough for
 GET requests. Stored paths are relative to the library root and are resolved safely: `..`, absolute

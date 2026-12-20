@@ -1,6 +1,44 @@
 // GENERATED from openapi.json by `npm run gen:api` (`just openapi`). DO NOT EDIT BY HAND.
 
 export interface paths {
+	'/api/v1/auth/app-passwords': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The signed-in user's app passwords, newest first. */
+		get: operations['list_app_passwords'];
+		put?: never;
+		/**
+		 * Create an app password for OPDS or KOReader sync. The secret is in the answer and nowhere else:
+		 *     it cannot be shown again.
+		 */
+		post: operations['create_app_password'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/auth/app-passwords/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Revoke an app password: the app that used it is signed out at its next request. */
+		delete: operations['delete_app_password'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/auth/devices': {
 		parameters: {
 			query?: never;
@@ -298,6 +336,27 @@ export interface paths {
 		 *     when a scan put two different books together. The old work keeps its other items.
 		 */
 		post: operations['split_item'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/koreader/progress': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The KOReader sync positions of the signed-in user, most recent first, each linked to the item
+		 *     it belongs to when the file's hash is known. Hashes of new files are computed on demand (up to
+		 *     300 files per request, so the first call after a big scan may need repeating).
+		 */
+		get: operations['list_koreader_progress'];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -783,6 +842,29 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/** @description An app password as listed (the secret itself is never shown again). */
+		AppPasswordInfo: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** Format: int64 */
+			id: number;
+			/**
+			 * Format: int64
+			 * @description Unix seconds; updated at most once a minute. `null` if never used.
+			 */
+			last_used?: number | null;
+			/** @description What the user called it, e.g. "Kobo". */
+			name: string;
+			purpose: components['schemas']['AppPurpose'];
+		};
+		/**
+		 * @description What an app password may be used for.
+		 * @enum {string}
+		 */
+		AppPurpose: 'opds' | 'kosync' | 'any';
 		/** @description Which candidate to apply. */
 		ApplyRequest: {
 			external_id: string;
@@ -911,6 +993,11 @@ export interface components {
 			 */
 			file: string;
 		};
+		CreateAppPasswordRequest: {
+			/** @description 1 to 100 characters, e.g. "Kobo" or "Moon+ Reader". */
+			name: string;
+			purpose: components['schemas']['AppPurpose'];
+		};
 		CreateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
 			/** @description 1 to 100 characters. */
@@ -935,6 +1022,13 @@ export interface components {
 			password: string;
 			role?: components['schemas']['Role'] | null;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case. */
+			username: string;
+		};
+		/** @description A new app password. */
+		CreatedAppPassword: components['schemas']['AppPasswordInfo'] & {
+			/** @description The password to enter in the app. Shown only once: the server keeps a hash. */
+			secret: string;
+			/** @description The username to enter in the app (the same as the account's). */
 			username: string;
 		};
 		/** @description A signed-in device (session) of the current user. */
@@ -1101,6 +1195,35 @@ export interface components {
 		 * @enum {string}
 		 */
 		ItemKind: 'epub' | 'pdf' | 'audio';
+		/** @description A KOReader reading position and the book it belongs to, if known. */
+		KoreaderProgress: {
+			device: string;
+			device_id: string;
+			/** @description KOReader's name for the book: the hash of the file. */
+			document: string;
+			/**
+			 * Format: int64
+			 * @description The library file whose KOReader partial MD5 is `document`. `null` if no file of the library
+			 *     has this hash (another book, or KOReader's "filename" matching method).
+			 */
+			file_id?: number | null;
+			/** Format: int64 */
+			item_id?: number | null;
+			/**
+			 * Format: double
+			 * @description 0 to 1.
+			 */
+			percentage: number;
+			/** @description KOReader's own position (an xpointer for EPUB, a page number for PDF). */
+			progress: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id?: number | null;
+		};
 		/** @description A library folder. */
 		LibraryInfo: {
 			/**
@@ -1823,6 +1946,132 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+	list_app_passwords: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AppPasswordInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_app_password: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateAppPasswordRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CreatedAppPassword'];
+				};
+			};
+			/** @description Bad name (`invalid_name`) or too many app passwords (`too_many_app_passwords`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Cookie request without X-Requested-With (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_app_password: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description App password id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Revoked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Cookie request without X-Requested-With (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such app password among yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_devices: {
 		parameters: {
 			query?: never;
@@ -2686,6 +2935,34 @@ export interface operations {
 			};
 			/** @description It is the only item of its work (`only_item`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_koreader_progress: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['KoreaderProgress'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};

@@ -10,6 +10,177 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/auth/app-passwords": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The signed-in user's app passwords, newest first.",
+        "operationId": "list_app_passwords",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppPasswordInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Create an app password for OPDS or KOReader sync. The secret is in the answer and nowhere else:\nit cannot be shown again.",
+        "operationId": "create_app_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAppPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAppPassword"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name (`invalid_name`) or too many app passwords (`too_many_app_passwords`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie request without X-Requested-With (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/app-passwords/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Revoke an app password: the app that used it is signed out at its next request.",
+        "operationId": "delete_app_password",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "App password id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie request without X-Requested-With (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such app password among yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/devices": {
       "get": {
         "tags": [
@@ -1219,6 +1390,47 @@
           },
           "409": {
             "description": "It is the only item of its work (`only_item`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/koreader/progress": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The KOReader sync positions of the signed-in user, most recent first, each linked to the item\nit belongs to when the file's hash is known. Hashes of new files are computed on demand (up to\n300 files per request, so the first call after a big scan may need repeating).",
+        "operationId": "list_koreader_progress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KoreaderProgress"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
             "content": {
               "application/json": {
                 "schema": {
@@ -3753,6 +3965,51 @@
   },
   "components": {
     "schemas": {
+      "AppPasswordInfo": {
+        "type": "object",
+        "description": "An app password as listed (the secret itself is never shown again).",
+        "required": [
+          "id",
+          "name",
+          "purpose",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds; updated at most once a minute. `null` if never used."
+          },
+          "name": {
+            "type": "string",
+            "description": "What the user called it, e.g. \"Kobo\"."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/AppPurpose"
+          }
+        }
+      },
+      "AppPurpose": {
+        "type": "string",
+        "description": "What an app password may be used for.",
+        "enum": [
+          "opds",
+          "kosync",
+          "any"
+        ]
+      },
       "ApplyRequest": {
         "type": "object",
         "description": "Which candidate to apply.",
@@ -4099,6 +4356,22 @@
           }
         }
       },
+      "CreateAppPasswordRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "purpose"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters, e.g. \"Kobo\" or \"Moon+ Reader\"."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/AppPurpose"
+          }
+        }
+      },
       "CreateLibraryRequest": {
         "type": "object",
         "required": [
@@ -4189,6 +4462,31 @@
             "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case."
           }
         }
+      },
+      "CreatedAppPassword": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppPasswordInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "username",
+              "secret"
+            ],
+            "properties": {
+              "secret": {
+                "type": "string",
+                "description": "The password to enter in the app. Shown only once: the server keeps a hash."
+              },
+              "username": {
+                "type": "string",
+                "description": "The username to enter in the app (the same as the account's)."
+              }
+            }
+          }
+        ],
+        "description": "A new app password."
       },
       "DeviceInfo": {
         "type": "object",
@@ -4576,6 +4874,66 @@
           "pdf",
           "audio"
         ]
+      },
+      "KoreaderProgress": {
+        "type": "object",
+        "description": "A KOReader reading position and the book it belongs to, if known.",
+        "required": [
+          "document",
+          "progress",
+          "percentage",
+          "device",
+          "device_id",
+          "updated_at"
+        ],
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string",
+            "description": "KOReader's name for the book: the hash of the file."
+          },
+          "file_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The library file whose KOReader partial MD5 is `document`. `null` if no file of the library\nhas this hash (another book, or KOReader's \"filename\" matching method)."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "percentage": {
+            "type": "number",
+            "format": "double",
+            "description": "0 to 1."
+          },
+          "progress": {
+            "type": "string",
+            "description": "KOReader's own position (an xpointer for EPUB, a page number for PDF)."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "LibraryInfo": {
         "type": "object",

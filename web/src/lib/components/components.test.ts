@@ -2,6 +2,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import CandidateCard from './CandidateCard.svelte';
+import AppPasswords from './AppPasswords.svelte';
 import Cover from './Cover.svelte';
 import KindBadge from './KindBadge.svelte';
 
@@ -94,5 +95,17 @@ describe('CandidateCard', () => {
 		}).body;
 		expect(html).toContain('no cover');
 		expect(html).not.toContain('<img');
+	});
+});
+
+describe('AppPasswords', () => {
+	it('explains the addresses of the OPDS catalogue and the sync server', () => {
+		const html = render(AppPasswords, {}).body;
+		expect(html).toContain('Apps and devices');
+		expect(html).toContain('Custom sync');
+		expect(html).toContain('OPDS');
+		expect(html).toContain('Create app password');
+		// Nothing is shown before a password is made.
+		expect(html).not.toContain('shown only once');
 	});
 });

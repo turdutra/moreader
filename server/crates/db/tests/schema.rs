@@ -38,12 +38,14 @@ async fn migrations_apply_on_a_fresh_database() {
     // Later migrations add tables of their own: check that these are there, not that nothing
     // else is.
     for expected in [
+        "app_passwords",
         "authors",
         "chapters",
         "covers",
         "devices",
         "item_files",
         "items",
+        "kosync_progress",
         "libraries",
         "listening_sessions",
         "match_candidates",
