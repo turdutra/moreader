@@ -1,27 +1,95 @@
 <script lang="ts">
 	import '../app.css';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
+	import UserMenu from '../lib/components/UserMenu.svelte';
+	import { guardRedirect } from '../lib/url';
+	import { loadSession, session, startSession } from '../lib/session.svelte';
 
 	let { children } = $props();
+
+	onMount(startSession);
+
+	const isAdmin = $derived(session.user?.role === 'admin');
+
+	// Where this visitor must go instead of the current page (null: stay).
+	const redirect = $derived(
+		session.phase === 'ready'
+			? guardRedirect(
+					page.url.pathname,
+					{
+						setupRequired: session.info?.setup_required ?? false,
+						loggedIn: session.user !== null,
+						isAdmin
+					},
+					session.loggedOut ? '/' : page.url.pathname + page.url.search,
+					page.url.searchParams.get('next')
+				)
+			: null
+	);
+
+	$effect(() => {
+		if (redirect) {
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- already a site path
+			void goto(redirect, { replace: true });
+		}
+	});
+
+	const bare = $derived(session.user === null);
 </script>
 
-<header>
-	<a class="brand" href={resolve('/')}>moreader</a>
-	<nav><a href={resolve('/login')}>Log in</a></nav>
-</header>
+<svelte:head>
+	<title>moreader</title>
+</svelte:head>
 
-<main>
-	{@render children()}
-</main>
+{#if session.phase === 'loading'}
+	<p class="status" role="status">Connecting…</p>
+{:else if session.phase === 'error'}
+	<div class="status">
+		<p class="error" role="alert">Cannot reach the server: {session.error}</p>
+		<button class="btn" onclick={() => loadSession()}>Try again</button>
+	</div>
+{:else if redirect}
+	<p class="status" role="status">Redirecting…</p>
+{:else}
+	<header>
+		<a class="brand" href={resolve('/')}>moreader</a>
+		{#if !bare && session.user}
+			<nav aria-label="Main">
+				<a href={resolve('/')} aria-current={page.url.pathname === '/' ? 'page' : undefined}>
+					Library
+				</a>
+				{#if isAdmin}
+					<a
+						href={resolve('/admin')}
+						aria-current={page.url.pathname === '/admin' ? 'page' : undefined}
+					>
+						Admin
+					</a>
+				{/if}
+			</nav>
+			<UserMenu user={session.user} />
+		{/if}
+	</header>
+
+	<main>
+		{@render children()}
+	</main>
+{/if}
 
 <style>
 	header {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		padding: 0.75rem clamp(1rem, 4vw, 2rem);
+		gap: 1.25rem;
+		padding: 0.6rem clamp(1rem, 4vw, 2rem);
 		background: var(--surface);
 		border-bottom: 1px solid var(--border);
+		position: sticky;
+		top: 0;
+		z-index: 10;
 	}
 
 	.brand {
@@ -32,14 +100,45 @@
 		text-decoration: none;
 	}
 
+	nav {
+		display: flex;
+		gap: 1rem;
+		flex: 1;
+	}
+
 	nav a {
 		text-decoration: none;
 		font-weight: 500;
+		color: var(--muted);
+		padding: 0.25rem 0;
+		border-bottom: 2px solid transparent;
+	}
+
+	nav a:hover,
+	nav a[aria-current='page'] {
+		color: var(--text);
+	}
+
+	nav a[aria-current='page'] {
+		border-bottom-color: var(--accent);
 	}
 
 	main {
-		max-width: 60rem;
+		max-width: 72rem;
 		margin: 0 auto;
 		padding: clamp(1rem, 4vw, 2rem);
+	}
+
+	.status {
+		display: grid;
+		justify-items: center;
+		gap: 1rem;
+		margin: 4rem 1rem;
+		color: var(--muted);
+	}
+
+	.error {
+		color: var(--danger);
+		margin: 0;
 	}
 </style>

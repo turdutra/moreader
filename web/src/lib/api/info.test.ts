@@ -11,13 +11,14 @@ function jsonFetch(body: unknown, status = 200): typeof fetch {
 }
 
 describe('getServerInfo', () => {
-	it('returns the name and version from /api/v1/info', async () => {
-		const api = createApi(jsonFetch({ name: 'moreader', version: '0.1.0' }), 'http://test');
-		expect(await getServerInfo(api)).toEqual({ name: 'moreader', version: '0.1.0' });
+	it('returns the server facts from /api/v1/info', async () => {
+		const info = { name: 'moreader', version: '0.1.0', setup_required: true };
+		const api = createApi({ fetch: jsonFetch(info), baseUrl: 'http://test' });
+		expect(await getServerInfo(api)).toEqual(info);
 	});
 
-	it('throws when the server answers with an error', async () => {
-		const api = createApi(jsonFetch({ message: 'boom' }, 500), 'http://test');
-		await expect(getServerInfo(api)).rejects.toThrow(/500/);
+	it('throws an ApiError when the server answers with an error', async () => {
+		const api = createApi({ fetch: jsonFetch({ message: 'boom' }, 500), baseUrl: 'http://test' });
+		await expect(getServerInfo(api)).rejects.toMatchObject({ name: 'ApiError', status: 500 });
 	});
 });

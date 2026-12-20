@@ -1,19 +1,55 @@
-// TODO(auth slice): the auth endpoints do not exist yet (they are not in openapi.json).
-// When the server gets POST /api/v1/auth/login: run `just openapi`, then replace the body of
-// `login` with a call to the generated client (`api.POST('/api/v1/auth/login', ...)`).
+// Accounts: setup, login, logout, current user, own password and devices (sessions).
+import { ApiError, api, call, type Api } from './client';
+import type { components } from './schema';
 
-export interface LoginRequest {
+export type UserInfo = components['schemas']['UserInfo'];
+export type LoginResponse = components['schemas']['LoginResponse'];
+export type DeviceInfo = components['schemas']['DeviceInfo'];
+export type Role = components['schemas']['Role'];
+
+export interface Credentials {
 	username: string;
 	password: string;
 }
 
-export interface LoginResult {
-	ok: boolean;
-	message?: string;
+/** POST /api/v1/auth/login. The session cookie is set by the server. */
+export async function login(credentials: Credentials, client: Api = api): Promise<UserInfo> {
+	const body = await call(client.POST('/api/v1/auth/login', { body: credentials }));
+	return body.user;
 }
 
-/** Log in. Stub: always reports that login is not available yet. */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export async function login(_request: LoginRequest): Promise<LoginResult> {
-	return { ok: false, message: 'Login is not available yet: the server has no accounts so far.' };
+/** POST /api/v1/setup: create the first admin (only while there are no users); signs in. */
+export async function setup(credentials: Credentials, client: Api = api): Promise<UserInfo> {
+	const body = await call(client.POST('/api/v1/setup', { body: credentials }));
+	return body.user;
+}
+
+export async function logout(client: Api = api): Promise<void> {
+	await call(client.POST('/api/v1/auth/logout'));
+}
+
+/** GET /api/v1/auth/me; `null` when nobody is signed in. */
+export async function getMe(client: Api = api): Promise<UserInfo | null> {
+	try {
+		return await call(client.GET('/api/v1/auth/me'));
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 401) return null;
+		throw e;
+	}
+}
+
+export async function changePassword(
+	current: string,
+	next: string,
+	client: Api = api
+): Promise<void> {
+	await call(client.PUT('/api/v1/auth/password', { body: { current, new: next } }));
+}
+
+export async function listDevices(client: Api = api): Promise<DeviceInfo[]> {
+	return call(client.GET('/api/v1/auth/devices'));
+}
+
+export async function deleteDevice(id: number, client: Api = api): Promise<void> {
+	await call(client.DELETE('/api/v1/auth/devices/{id}', { params: { path: { id } } }));
 }

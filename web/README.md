@@ -21,6 +21,21 @@ Run them from this folder, or use the `just` recipes from the repository root.
 | `npm run gen:api`       | Regenerate the API types (below)                                                  |
 | `npm run gen:api:check` | Fail if the generated API types are stale (part of `just lint`)                   |
 
+## Structure
+
+- `src/routes/`: `/` library, `/works/[id]`, `/settings`, `/admin`, `/login`, `/setup`.
+- `src/lib/api/`: the API layer. `client.ts` builds the one typed client (openapi-fetch with the
+  generated schema): it always sends the session cookie and `X-Requested-With: moreader`, turns
+  errors into `ApiError` (`status`, `code`, `message`, `retryAfter`) and calls the unauthorized
+  handler on a 401. The other files are small typed wrappers (`auth`, `works`, `admin`, `info`).
+- `src/lib/session.svelte.ts`: who is signed in (`/info` + `/auth/me`). The root layout reads it and
+  redirects (`guardRedirect` in `src/lib/url.ts`): no users -> `/setup`, not signed in -> `/login`
+  (with `?next=`), `/admin` only for admins. A 401 anywhere clears the user, so the layout sends
+  the visitor to `/login`.
+- `src/lib/components/`: small shared components. `src/lib/format.ts`, `src/lib/url.ts`: pure helpers.
+- Never use `{@html}` (book text is untrusted); the CSP forbids inline scripts and handlers.
+- Component tests render with `svelte/server` (no DOM needed), see `components.test.ts`.
+
 ## API types
 
 `src/lib/api/schema.d.ts` is generated from `../openapi.json` (itself generated from the server
