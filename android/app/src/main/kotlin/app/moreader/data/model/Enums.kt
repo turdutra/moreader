@@ -1,0 +1,85 @@
+package app.moreader.data.model
+
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+
+/** An enum whose JSON form is a string. */
+interface WireValue {
+    val wire: String
+}
+
+/**
+ * Reads a string enum and maps a value this app does not know to [fallback], so a newer server
+ * (ADR 0012 adds comic formats) never breaks decoding of a whole page of works.
+ */
+open class WireEnumSerializer<E>(
+    serialName: String,
+    private val entries: List<E>,
+    private val fallback: E,
+) : KSerializer<E> where E : Enum<E>, E : WireValue {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor(serialName, PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): E {
+        val raw = decoder.decodeString()
+        return entries.firstOrNull { it.wire == raw } ?: fallback
+    }
+
+    override fun serialize(
+        encoder: Encoder,
+        value: E,
+    ) = encoder.encodeString(value.wire)
+}
+
+@Serializable(with = ItemKindSerializer::class)
+enum class ItemKind(
+    override val wire: String,
+) : WireValue {
+    Epub("epub"),
+    Pdf("pdf"),
+    Audio("audio"),
+    Unknown("unknown"),
+}
+
+object ItemKindSerializer : WireEnumSerializer<ItemKind>("ItemKind", ItemKind.entries, ItemKind.Unknown)
+
+@Serializable(with = ContributorRoleSerializer::class)
+enum class ContributorRole(
+    override val wire: String,
+) : WireValue {
+    Author("author"),
+    Narrator("narrator"),
+    Translator("translator"),
+    Unknown("unknown"),
+}
+
+object ContributorRoleSerializer :
+    WireEnumSerializer<ContributorRole>("ContributorRole", ContributorRole.entries, ContributorRole.Unknown)
+
+@Serializable(with = ReadStatusSerializer::class)
+enum class ReadStatus(
+    override val wire: String,
+) : WireValue {
+    Want("want"),
+    Reading("reading"),
+    Finished("finished"),
+    Abandoned("abandoned"),
+    Unknown("unknown"),
+}
+
+object ReadStatusSerializer : WireEnumSerializer<ReadStatus>("ReadStatus", ReadStatus.entries, ReadStatus.Unknown)
+
+@Serializable(with = RoleSerializer::class)
+enum class Role(
+    override val wire: String,
+) : WireValue {
+    Admin("admin"),
+    User("user"),
+    Unknown("unknown"),
+}
+
+object RoleSerializer : WireEnumSerializer<Role>("Role", Role.entries, Role.Unknown)

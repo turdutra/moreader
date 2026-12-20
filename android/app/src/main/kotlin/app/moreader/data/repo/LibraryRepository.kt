@@ -1,0 +1,102 @@
+package app.moreader.data.repo
+
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.ApiJson
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.ItemKind
+import app.moreader.data.model.WorkDetail
+import app.moreader.data.model.WorkSummary
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+
+/**
+ * The library of the signed-in server: the API when it can be reached, otherwise what was cached.
+ * Writes nothing to the server yet (ratings, progress and downloads arrive with phase 7).
+ */
+class LibraryRepository(
+    private val session: ActiveSession,
+    private val api: MoreaderApi,
+    db: MoreaderDatabase,
+    private val onUnauthorized: () -> Unit,
+    json: Json = ApiJson,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val dao = db.library()
+    private val mappers = Mappers(session.serverId, api, json)
+    private val _offline = MutableStateFlow(false)
+
+    /** True while the last page of works came from the cache because the server was unreachable. */
+    val offline: StateFlow<Boolean> = _offline
+
+    fun works(
+        query: String?,
+        kind: ItemKind?,
+    ): Flow<PagingData<WorkSummary>> =
+        Pager(
+            PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = PAGE_SIZE, enablePlaceholders = false),
+        ) {
+            WorksPagingSource(
+                api,
+                dao,
+                mappers,
+                session.serverId,
+                query,
+                kind,
+                onOffline = { _offline.value = it },
+                onUnauthorized = onUnauthorized,
+                clock = clock,
+            )
+        }.flow
+
+    fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
+
+    /** Reloads the Continue row from the server. @throws java.io.IOException @throws ApiException */
+    suspend fun refreshContinue() =
+        guarded {
+            val entries = api.continueReading(CONTINUE_LIMIT)
+            dao.replaceContinue(session.serverId, entries.mapIndexed { i, e -> mappers.continueEntity(e, i) })
+            _offline.value = false
+        }
+
+    fun observeWork(id: Long): Flow<WorkDetail?> =
+        combine(
+            dao.observeWork(session.serverId, id),
+            dao.observeDetail(session.serverId, id),
+            dao.observeItems(session.serverId, id),
+        ) { work, detail, items -> work?.let { mappers.toModel(it, detail, items) } }
+
+    /** Fetches the detail and caches it. @throws java.io.IOException @throws ApiException */
+    suspend fun refreshWork(id: Long) =
+        guarded {
+            val dto = api.work(id)
+            val now = clock()
+            dao.saveWorkDetail(
+                mappers.toEntity(dto, now),
+                mappers.detailEntity(dto, now),
+                dto.items.map { mappers.itemEntity(dto.id, it) },
+            )
+        }
+
+    private suspend fun guarded(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            throw e
+        }
+    }
+
+    companion object {
+        const val PAGE_SIZE = 50
+        const val CONTINUE_LIMIT = 12
+    }
+}

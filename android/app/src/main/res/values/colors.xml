@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only what the window shows before Compose draws: keep in step with ui/theme/Color.kt. -->
+    <color name="window_background">#FEF8EF</color>
+    <color name="ic_launcher_background">#FEF8EF</color>
+</resources>

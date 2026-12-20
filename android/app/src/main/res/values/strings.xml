@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">moreader</string>
+    <string name="back">Back</string>
+    <string name="retry">Try again</string>
+    <string name="cancel">Cancel</string>
+
+    <!-- Onboarding: server -->
+    <string name="server_title">Connect to your server</string>
+    <string name="server_intro">Enter the address of your moreader server, for example your Tailscale name.</string>
+    <string name="server_url_label">Server address</string>
+    <string name="server_url_hint">https://truenas.example.ts.net</string>
+    <string name="server_check">Check server</string>
+    <string name="server_checking">Checking…</string>
+    <string name="server_found">Found %1$s</string>
+    <string name="server_version">Version %1$s · %2$s</string>
+    <string name="server_continue">Continue</string>
+    <string name="server_recheck">Check again</string>
+    <string name="server_setup_required">This server has no users yet. Open %1$s in a browser, finish the setup there, then come back and check again.</string>
+    <string name="server_unencrypted_badge">Not encrypted (http)</string>
+    <string name="server_encrypted_badge">Encrypted (https)</string>
+    <string name="url_error_empty">Enter the address of your server.</string>
+    <string name="url_error_scheme">Only http:// and https:// addresses work.</string>
+    <string name="url_error_malformed">That does not look like a server address.</string>
+    <string name="url_error_credentials">Do not put a user name or password in the address. You sign in on the next screen.</string>
+    <string name="url_error_query">Leave out everything after a ? or # in the address.</string>
+    <string name="url_error_offline">Could not reach %1$s. Check the address, and that this device is on the same network or on Tailscale. If the server only speaks plain http, type http:// in front.</string>
+    <string name="url_error_not_moreader">%1$s answered, but it does not look like a moreader server.</string>
+    <string name="url_error_server">The server answered with an error: %1$s</string>
+
+    <!-- Cleartext dialog -->
+    <string name="cleartext_title">Use an unencrypted connection?</string>
+    <string name="cleartext_body">%1$s is an http:// address: your password and books would travel unencrypted.\n\nOver Tailscale that is acceptable: Tailscale already encrypts everything between your devices. On any other network (Wi-Fi at home included) others could read it.\n\nSafer: run `tailscale serve` on the server to get an https:// address, and use that instead.\n\nmoreader will allow http:// only for this exact address (%2$s).</string>
+    <string name="cleartext_confirm">Allow for this server</string>
+
+    <!-- Onboarding: login -->
+    <string name="login_title">Sign in</string>
+    <string name="login_to">Server: %1$s</string>
+    <string name="login_session_ended">Your session ended: it was revoked or expired. Sign in again.</string>
+    <string name="login_username">Username</string>
+    <string name="login_password">Password</string>
+    <string name="login_show_password">Show password</string>
+    <string name="login_hide_password">Hide password</string>
+    <string name="login_device_name">Device name</string>
+    <string name="login_device_name_hint">Shown in the list of your sessions on the server.</string>
+    <string name="login_submit">Sign in</string>
+    <string name="login_submitting">Signing in…</string>
+    <string name="login_change_server">Use another server</string>
+    <string name="login_error_credentials">Wrong username or password.</string>
+    <plurals name="login_error_too_many">
+        <item quantity="one">Too many attempts. Try again in %1$d second.</item>
+        <item quantity="other">Too many attempts. Try again in %1$d seconds.</item>
+    </plurals>
+    <string name="login_error_too_many_unknown">Too many attempts. Wait a little and try again.</string>
+    <string name="login_error_busy">The server is busy. Try again in a moment.</string>
+    <string name="login_error_offline">Could not reach the server. Check your connection and try again.</string>
+    <string name="login_error_blocked">Plain http:// to %1$s is not allowed. Go back and confirm the server again.</string>
+    <string name="login_error_storage">Signed in, but the token could not be stored securely on this device. Try again.</string>
+    <string name="login_error_other">Sign-in failed: %1$s</string>
+    <string name="login_error_unexpected">Sign-in failed. Check that this is a moreader server.</string>
+
+    <!-- Library -->
+    <string name="library_search">Search title, author or series</string>
+    <string name="library_search_clear">Clear search</string>
+    <string name="filter_all">All</string>
+    <string name="filter_pdf">PDF</string>
+    <string name="filter_audio">Audiobooks</string>
+    <string name="continue_title">Continue</string>
+    <string name="continue_item_percent">%1$d%%</string>
+    <string name="library_offline">Offline: showing the books saved on this device.</string>
+    <string name="library_empty_title">No books yet</string>
+    <string name="library_empty_body">Add a library folder in the web UI and the books appear here after the scan.</string>
+    <string name="library_empty_search_title">Nothing found</string>
+    <string name="library_empty_search_body">No book matches. Try other words, or clear the filter.</string>
+    <string name="library_error_title">Could not load the library</string>
+    <string name="library_load_more_failed">Could not load more books</string>
+    <string name="menu_account">Account</string>
+    <string name="menu_signed_in_as">Signed in as %1$s</string>
+    <string name="menu_server">%1$s · %2$s</string>
+    <string name="menu_sign_out">Sign out</string>
+    <string name="sign_out_not_notified">Signed out on this device, but the server could not be reached to end the session. You can remove this device in the web UI under your sessions.</string>
+    <string name="work_cover_description">Cover of %1$s</string>
+    <string name="kind_epub">EPUB</string>
+    <string name="kind_pdf">PDF</string>
+    <string name="kind_audio">Audiobook</string>
+    <string name="kind_unknown">Other</string>
+    <string name="work_missing">Files missing</string>
+    <string name="select_book">Select a book to see its details.</string>
+
+    <!-- Errors -->
+    <string name="error_offline">No connection to the server.</string>
+    <string name="error_blocked">Plain http:// to %1$s is not allowed.</string>
+    <string name="error_session_expired">Your session ended. Sign in again.</string>
+    <string name="error_server">The server answered with an error (%1$d).</string>
+    <string name="error_unexpected">Something went wrong.</string>
+
+    <!-- Work detail -->
+    <string name="detail_authors">By %1$s</string>
+    <string name="detail_narrators">Narrated by %1$s</string>
+    <string name="detail_translators">Translated by %1$s</string>
+    <string name="detail_series">%1$s, book %2$s</string>
+    <string name="detail_series_no_index">Series: %1$s</string>
+    <string name="detail_description">About</string>
+    <string name="detail_formats">Formats</string>
+    <string name="detail_no_items">No files.</string>
+    <string name="detail_refresh_failed">Could not refresh: showing the saved details.</string>
+    <plurals name="detail_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+    <plurals name="detail_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="detail_published">Published %1$d</string>
+    <string name="detail_language">Language: %1$s</string>
+    <string name="detail_rating">Your rating</string>
+    <string name="detail_rating_description">Rated %1$s out of 5</string>
+    <string name="status_want">Want to read</string>
+    <string name="status_reading">Reading</string>
+    <string name="status_finished">Finished</string>
+    <string name="status_abandoned">Abandoned</string>
+    <string name="duration_hours_minutes">%1$d h %2$02d min</string>
+    <string name="duration_minutes">%1$d min</string>
+</resources>

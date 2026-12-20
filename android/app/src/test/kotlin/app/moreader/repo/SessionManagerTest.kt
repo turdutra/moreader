@@ -1,0 +1,243 @@
+package app.moreader.repo
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.net.AuthState
+import app.moreader.data.net.CleartextPolicy
+import app.moreader.data.net.HttpClientFactory
+import app.moreader.data.repo.SessionManager
+import app.moreader.data.repo.SessionState
+import app.moreader.data.repo.SignOutResult
+import app.moreader.support.FakeServer
+import app.moreader.support.InMemoryTokenStore
+import app.moreader.support.Json
+import app.moreader.support.expectThrows
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.MockResponse
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class SessionManagerTest {
+    private val fake = FakeServer()
+    private val tokens = InMemoryTokenStore()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var db: MoreaderDatabase
+    private var wiped = 0
+
+    /** A manager with its own HTTP stack, as after an app restart. */
+    private fun manager(): Triple<SessionManager, AuthState, CleartextPolicy> {
+        val policy = CleartextPolicy()
+        val auth = AuthState()
+        val client = HttpClientFactory.create(policy, auth, "test")
+        return Triple(
+            SessionManager(db, tokens, auth, policy, { MoreaderApi(it, client) }, scope, onWipe = { wiped++ }, clock = { 5_000L }),
+            auth,
+            policy,
+        )
+    }
+
+    @Before fun setUp() {
+        db = MoreaderDatabase.inMemory(ApplicationProvider.getApplicationContext<Context>())
+        fake.json("GET", "/api/v1/info", Json.SERVER_INFO)
+        fake.json("POST", "/api/v1/auth/login", Json.LOGIN)
+        fake.on("POST", "/api/v1/auth/logout") { MockResponse.Builder().code(204).build() }
+        fake.start()
+    }
+
+    @After fun tearDown() {
+        scope.cancel()
+        db.close()
+        fake.stop()
+    }
+
+    private suspend fun signIn(sessions: SessionManager) {
+        sessions.restore()
+        val info = sessions.checkServer(fake.baseUrl, cleartextConfirmed = true)
+        sessions.login(fake.baseUrl, info, "arthur", "pw", "Pixel 8")
+    }
+
+    private suspend fun awaitSignedOut(sessions: SessionManager) =
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { sessions.state.first { it is SessionState.SignedOut } as SessionState.SignedOut }
+        }
+
+    @Test fun `starts loading, then signed out when nothing is stored`() =
+        runTest {
+            val (sessions) = manager()
+            assertEquals(SessionState.Loading, sessions.state.value)
+            sessions.restore()
+            assertEquals(SessionState.SignedOut(null, since = 5_000L), sessions.state.value)
+        }
+
+    @Test fun `plain http needs the user's confirmation`() =
+        runTest {
+            val (sessions) = manager()
+            sessions.restore()
+            assertFalse(sessions.isCleartextConfirmed(fake.baseUrl))
+            expectThrows<IllegalArgumentException> { sessions.checkServer(fake.baseUrl, cleartextConfirmed = false) }
+            assertEquals("Test shelf", sessions.checkServer(fake.baseUrl, cleartextConfirmed = true).name)
+            assertTrue(sessions.isCleartextConfirmed(fake.baseUrl))
+        }
+
+    @Test fun `login stores the server, the user and the token, and the client uses the token`() =
+        runTest {
+            val (sessions, auth) = manager()
+            signIn(sessions)
+
+            val state = sessions.state.value as SessionState.SignedIn
+            assertEquals("arthur", state.session.user.username)
+            assertEquals("Test shelf", state.session.serverName)
+            assertEquals(mapOf(state.session.serverId to "tok-123"), tokens.tokens)
+            assertEquals("tok-123", auth.credentials?.token)
+            val server = db.servers().byId(state.session.serverId)!!
+            assertTrue("http server remembered as confirmed", server.allowCleartext)
+            assertEquals("Pixel 8", db.sessions().current()!!.deviceName)
+            // The password is never stored anywhere in Room.
+            assertEquals(
+                """{"username":"arthur","password":"pw","device_name":"Pixel 8"}""",
+                fake.requests
+                    .last()
+                    .body
+                    ?.utf8(),
+            )
+        }
+
+    @Test fun `a wrong password stores nothing`() =
+        runTest {
+            fake.on("POST", "/api/v1/auth/login") {
+                FakeServer.jsonResponse("""{"error":"invalid_credentials","message":"nope"}""", 401)
+            }
+            val (sessions) = manager()
+            sessions.restore()
+            val info = sessions.checkServer(fake.baseUrl, true)
+            val e = expectThrows<ApiException> { sessions.login(fake.baseUrl, info, "arthur", "bad", "Pixel") }
+            assertEquals("invalid_credentials", e.code)
+            assertTrue(tokens.tokens.isEmpty())
+            assertNull(db.sessions().current())
+            assertTrue(sessions.state.value is SessionState.SignedOut)
+        }
+
+    @Test fun `the session survives a restart and the confirmed cleartext host with it`() =
+        runTest {
+            signIn(manager().first)
+
+            val (restarted, auth, policy) = manager()
+            assertFalse("fail closed until restore has read the confirmed hosts", policy.isAllowed(fake.baseUrl))
+            restarted.restore()
+            assertTrue(policy.isAllowed(fake.baseUrl))
+            assertEquals("arthur", (restarted.state.value as SessionState.SignedIn).session.user.username)
+            assertEquals("tok-123", auth.credentials?.token)
+        }
+
+    @Test fun `a session whose token is gone falls back to signed out`() =
+        runTest {
+            signIn(manager().first)
+            tokens.tokens.clear() // e.g. the Keystore key was lost
+
+            val (restarted) = manager()
+            restarted.restore()
+            val state = restarted.state.value as SessionState.SignedOut
+            assertEquals(fake.baseUrl.toString(), state.lastServer?.url)
+            assertNull(db.sessions().current())
+        }
+
+    @Test fun `sign out revokes the token on the server and wipes the device`() =
+        runTest {
+            val (sessions, auth) = manager()
+            signIn(sessions)
+            val serverId = (sessions.state.value as SessionState.SignedIn).session.serverId
+            db.library().upsertWorks(listOf(cachedWork(serverId)))
+
+            assertEquals(SignOutResult.Complete, sessions.signOut())
+
+            val logout = fake.requests.last()
+            assertEquals("/api/v1/auth/logout", logout.url.encodedPath)
+            assertEquals("Bearer tok-123", logout.headers["Authorization"])
+            assertTrue(tokens.tokens.isEmpty())
+            assertNull(auth.credentials)
+            assertNull(db.sessions().current())
+            assertTrue("cached library wiped", db.library().rawWorks(androidx.sqlite.db.SimpleSQLiteQuery("SELECT * FROM works")).isEmpty())
+            assertEquals(1, wiped)
+            val out = sessions.state.value as SessionState.SignedOut
+            assertEquals("the server URL is kept for the next login", fake.baseUrl.toString(), out.lastServer?.url)
+            assertFalse(out.sessionEnded)
+            assertFalse(out.serverNotNotified)
+        }
+
+    @Test fun `sign out while offline still wipes everything and says the server was not told`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            fake.stop()
+
+            assertEquals(SignOutResult.ServerNotNotified, sessions.signOut())
+            assertTrue(tokens.tokens.isEmpty())
+            assertNull(db.sessions().current())
+            assertTrue((sessions.state.value as SessionState.SignedOut).serverNotNotified)
+        }
+
+    @Test fun `a revoked token ends the session`() =
+        runTest {
+            val (sessions, auth) = manager()
+            signIn(sessions)
+
+            sessions.onUnauthorized()
+            val out = awaitSignedOut(sessions)
+
+            assertTrue(out.sessionEnded)
+            assertTrue(tokens.tokens.isEmpty())
+            assertNull(auth.credentials)
+        }
+
+    @Test fun `if the token cannot be stored the new server session is revoked again`() =
+        runTest {
+            val (sessions, auth) = manager()
+            sessions.restore()
+            val info = sessions.checkServer(fake.baseUrl, true)
+            tokens.failOnSave = true
+            expectThrows<java.security.GeneralSecurityException> { sessions.login(fake.baseUrl, info, "arthur", "pw", "Pixel") }
+            val logout = fake.requests.last()
+            assertEquals("/api/v1/auth/logout", logout.url.encodedPath)
+            assertEquals("Bearer tok-123", logout.headers["Authorization"])
+            assertNull("the temporary token is not kept", auth.credentials)
+            assertTrue(sessions.state.value is SessionState.SignedOut)
+        }
+
+    private fun cachedWork(serverId: Long) =
+        app.moreader.data.db.WorkEntity(
+            serverId,
+            1,
+            "T",
+            null,
+            "[]",
+            null,
+            ",epub,",
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "t",
+            "t",
+            0,
+        )
+}
