@@ -512,6 +512,229 @@ async fn the_forwarded_address_is_ignored_unless_the_proxy_is_trusted() {
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
+/// Send `n` requests at once (each built by `make(i)`) and return their statuses.
+async fn burst(
+    app: &std::sync::Arc<App>,
+    n: usize,
+    make: impl Fn(usize) -> Req,
+) -> Vec<StatusCode> {
+    let tasks: Vec<_> = (0..n)
+        .map(|i| {
+            let app = app.clone();
+            let req = make(i);
+            tokio::spawn(async move { app.send(req).await.status })
+        })
+        .collect();
+    let mut statuses = Vec::new();
+    for task in tasks {
+        statuses.push(task.await.unwrap());
+    }
+    statuses
+}
+
+fn count(statuses: &[StatusCode], wanted: StatusCode) -> usize {
+    statuses.iter().filter(|s| **s == wanted).count()
+}
+
+#[tokio::test]
+async fn a_burst_of_parallel_wrong_logins_verifies_at_most_max_failures() {
+    // Before the check and the reservation were one step, all 40 passed the check and were
+    // verified (40 times 401) before the first failure was recorded.
+    let app = std::sync::Arc::new(
+        App::with_config(AuthConfig {
+            // Lift the per-address cap so that only the per-account limit is under test.
+            limiter: LimiterConfig {
+                max_in_flight_per_ip: 100,
+                ..LimiterConfig::default()
+            },
+            ..test_config()
+        })
+        .await,
+    );
+    app.setup_admin().await;
+    let statuses = burst(&app, 40, |_| {
+        Req::post("/api/v1/auth/login")
+            .ip("10.0.0.1")
+            .json(json!({"username": "admin", "password": "wrong"}))
+    })
+    .await;
+    let verified = count(&statuses, StatusCode::UNAUTHORIZED);
+    let refused = count(&statuses, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        verified, 5,
+        "exactly max_failures were verified: {statuses:?}"
+    );
+    assert_eq!(verified + refused, 40, "{statuses:?}");
+    // And the key really is locked afterwards, even for the right password.
+    let r = app
+        .send(
+            Req::post("/api/v1/auth/login")
+                .ip("10.0.0.1")
+                .json(json!({"username": "admin", "password": PASSWORD})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_burst_of_parallel_wrong_password_changes_verifies_at_most_max_failures() {
+    let app = std::sync::Arc::new(App::new().await);
+    let token = app.setup_admin().await;
+    let statuses = burst(&app, 40, |_| {
+        Req::put("/api/v1/auth/password")
+            .bearer(&token)
+            .ip("10.0.0.1")
+            .json(json!({"current": "wrong", "new": "brand new password"}))
+    })
+    .await;
+    let verified = count(&statuses, StatusCode::FORBIDDEN);
+    assert!((1..=5).contains(&verified), "{statuses:?}");
+    assert_eq!(
+        verified + count(&statuses, StatusCode::TOO_MANY_REQUESTS),
+        40,
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn parallel_logins_from_one_address_are_capped_even_for_different_usernames() {
+    let app = std::sync::Arc::new(
+        App::with_config(AuthConfig {
+            limiter: LimiterConfig {
+                max_in_flight_per_ip: 2,
+                ..LimiterConfig::default()
+            },
+            ..test_config()
+        })
+        .await,
+    );
+    let statuses = burst(&app, 20, |i| {
+        Req::post("/api/v1/auth/login")
+            .ip("10.0.0.1")
+            .json(json!({"username": format!("ghost{i}"), "password": "x"}))
+    })
+    .await;
+    let verified = count(&statuses, StatusCode::UNAUTHORIZED);
+    assert!((1..=2).contains(&verified), "{statuses:?}");
+    assert_eq!(
+        verified + count(&statuses, StatusCode::TOO_MANY_REQUESTS),
+        20,
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn spraying_usernames_from_one_address_locks_the_address() {
+    let app = App::with_config(AuthConfig {
+        limiter: LimiterConfig {
+            ip_max_failures: 3,
+            ..LimiterConfig::default()
+        },
+        ..test_config()
+    })
+    .await;
+    app.setup_admin().await;
+    let attempt = |name: &str, password: &str, ip: &str| {
+        app.send(
+            Req::post("/api/v1/auth/login")
+                .ip(ip)
+                .json(json!({"username": name, "password": password})),
+        )
+    };
+    // Three different usernames, one failure each: no single username is near its limit.
+    for name in ["ghost1", "ghost2", "ghost3"] {
+        assert_eq!(
+            attempt(name, "x", "10.0.0.1").await.status,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let r = attempt("ghost4", "x", "10.0.0.1").await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(r.error_code(), "too_many_attempts");
+    assert!(r.headers.contains_key("retry-after"));
+    // The address is locked for everybody, even a right password for another account ...
+    assert_eq!(
+        attempt("admin", PASSWORD, "10.0.0.1").await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // ... and nobody else is affected.
+    assert_eq!(
+        attempt("admin", PASSWORD, "10.0.0.2").await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_busy_hashing_pool_answers_503_with_retry_after_and_counts_no_failure() {
+    let app = App::with_config(AuthConfig {
+        hash_slots: 0,
+        hash_wait: std::time::Duration::from_millis(10),
+        ..test_config()
+    })
+    .await;
+    // Ten attempts, more than the limit allows: none of them is a failed password.
+    for _ in 0..10 {
+        let r = app.login("admin", PASSWORD, "x").await;
+        assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{:?}", r.json);
+        assert_eq!(r.error_code(), "server_busy");
+        assert!(r.headers.contains_key("retry-after"));
+    }
+}
+
+#[tokio::test]
+async fn wrong_password_changes_do_not_lock_the_login_of_the_owner() {
+    let app = App::new().await;
+    let token = app.setup_admin().await;
+    for _ in 0..5 {
+        let r = app
+            .send(
+                Req::put("/api/v1/auth/password")
+                    .bearer(&token)
+                    .json(json!({"current": "wrong", "new": "brand new password"})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
+    let r = app
+        .send(
+            Req::put("/api/v1/auth/password")
+                .bearer(&token)
+                .json(json!({"current": "wrong", "new": "brand new password"})),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "the change is locked"
+    );
+    assert_eq!(
+        app.login("admin", PASSWORD, "x").await.status,
+        StatusCode::OK,
+        "but signing in is not (same name and address, different counters)"
+    );
+}
+
+#[tokio::test]
+async fn failed_logins_do_not_lock_the_password_change() {
+    let app = App::new().await;
+    let token = app.setup_admin().await;
+    for _ in 0..5 {
+        app.login("admin", "wrong", "x").await;
+    }
+    assert_eq!(
+        app.login("admin", PASSWORD, "x").await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let r = app
+        .send(
+            Req::put("/api/v1/auth/password")
+                .bearer(&token)
+                .json(json!({"current": PASSWORD, "new": "brand new password"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.json);
+}
+
 // ---------------------------------------------------------------- password change
 
 #[tokio::test]

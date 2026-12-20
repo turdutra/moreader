@@ -2,8 +2,6 @@
 //! Everything user-visible about accounts that is not admin-only lives here; see [`crate::users`]
 //! for the admin routes and [`crate::session`] for how requests are authenticated.
 
-use std::time::Instant;
-
 use axum::Json;
 use axum::extract::{FromRef, FromRequestParts, State};
 use axum::http::request::Parts;
@@ -14,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
-use crate::limiter::LoginLimiter;
-use crate::password;
+use crate::limiter::Denied;
+use crate::password::{self, Redacted};
 use crate::session::{AuthUser, clear_cookie, client_ip, is_https, session_cookie};
 use crate::state::AppState;
 use crate::token;
@@ -66,7 +64,7 @@ impl From<&users::User> for UserInfo {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
@@ -75,7 +73,7 @@ pub struct LoginRequest {
     pub device_name: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct SetupRequest {
     /// Letters, digits and `. _ - @ +`, 1 to 64 characters.
     pub username: String,
@@ -85,7 +83,7 @@ pub struct SetupRequest {
 }
 
 /// A new session.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct LoginResponse {
     /// Send it as `Authorization: Bearer <token>`. Shown only once: the server keeps a hash.
     /// Browsers also get it as the `moreader_session` cookie.
@@ -106,11 +104,50 @@ pub struct DeviceInfo {
     pub current: bool,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct ChangePasswordRequest {
     pub current: String,
     /// At least 8 characters.
     pub new: String,
+}
+
+// Passwords and tokens never appear in `Debug` output (logs, panics, `dbg!`).
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("username", &self.username)
+            .field("password", &Redacted)
+            .field("device_name", &self.device_name)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SetupRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupRequest")
+            .field("username", &self.username)
+            .field("password", &Redacted)
+            .field("device_name", &self.device_name)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for LoginResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginResponse")
+            .field("token", &Redacted)
+            .field("user", &self.user)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ChangePasswordRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChangePasswordRequest")
+            .field("current", &Redacted)
+            .field("new", &Redacted)
+            .finish()
+    }
 }
 
 /// The client address, for the login rate limit.
@@ -225,6 +262,10 @@ fn retry_secs(wait: std::time::Duration) -> u64 {
     wait.as_secs() + u64::from(wait.subsec_nanos() > 0)
 }
 
+fn too_many(denied: Denied) -> ApiError {
+    ApiError::too_many_attempts(retry_secs(denied.retry_after))
+}
+
 /// Create the first admin. Works only while there are no users.
 #[utoipa::path(
     post, path = "/api/v1/setup", tag = "auth",
@@ -234,6 +275,7 @@ fn retry_secs(wait: std::time::Duration) -> u64 {
             headers(("Set-Cookie" = String, description = "The `moreader_session` cookie"))),
         (status = 400, description = "Invalid username or password", body = ErrorBody),
         (status = 409, description = "Setup is over: there already are users (`setup_complete`)", body = ErrorBody),
+        (status = 503, description = "All password hashing slots are busy (`server_busy`); see `Retry-After`", body = ErrorBody),
     )
 )]
 pub(crate) async fn setup(
@@ -252,7 +294,7 @@ pub(crate) async fn setup(
     if users::count(&state.db).await? > 0 {
         return Err(setup_complete());
     }
-    let hash = password::hash_async(req.password).await?;
+    let hash = state.auth.hasher.hash(req.password).await?;
     let user = users::create_if_empty(&state.db, &username, &hash, UserRole::Admin)
         .await?
         .ok_or_else(setup_complete)?;
@@ -276,7 +318,8 @@ pub(crate) async fn setup(
             headers(("Set-Cookie" = String, description = "The `moreader_session` cookie"))),
         (status = 400, description = "Malformed request", body = ErrorBody),
         (status = 401, description = "Wrong username or password (`invalid_credentials`)", body = ErrorBody),
-        (status = 429, description = "Too many failed attempts for this username and address (`too_many_attempts`); see `Retry-After`", body = ErrorBody),
+        (status = 429, description = "Too many failed attempts for this username and address, or from this address (`too_many_attempts`); see `Retry-After`", body = ErrorBody),
+        (status = 503, description = "All password hashing slots are busy (`server_busy`); see `Retry-After`", body = ErrorBody),
     )
 )]
 pub(crate) async fn login(
@@ -285,24 +328,25 @@ pub(crate) async fn login(
     headers: HeaderMap,
     ApiJson(req): ApiJson<LoginRequest>,
 ) -> Result<Response, ApiError> {
-    let limiter = &state.auth.limiter;
-    let key = LoginLimiter::key(&req.username, &ip);
-    limiter
-        .check(&key, Instant::now())
-        .map_err(|wait| ApiError::too_many_attempts(retry_secs(wait)))?;
-
-    let user = users::find_by_username(&state.db, req.username.trim()).await?;
-    let password_ok = req.password.len() <= password::MAX_PASSWORD_BYTES
-        && password::verify_or_dummy(
-            &req.password,
-            user.as_ref().map(|u| u.password_hash.as_str()),
-        )
-        .await?;
-    let Some(user) = user.filter(|_| password_ok) else {
-        limiter.record_failure(&key, Instant::now());
+    // Check and reserve in one step: only as many attempts as there are failures left can be
+    // verifying at once. The guard counts a failure if this request is dropped midway.
+    let attempt = state
+        .auth
+        .limiter
+        .begin_login(&req.username, &ip)
+        .map_err(too_many)?;
+    let user = match find_user_with_password(&state, &req).await {
+        Ok(user) => user,
+        Err(e) => {
+            attempt.abandon();
+            return Err(e);
+        }
+    };
+    let Some(user) = user else {
+        attempt.failure();
         return Err(ApiError::invalid_credentials());
     };
-    limiter.record_success(&key);
+    attempt.success();
     start_session(
         &state,
         &user,
@@ -311,6 +355,24 @@ pub(crate) async fn login(
         StatusCode::OK,
     )
     .await
+}
+
+/// The user named in `req` if the password is right (the work is done for unknown users too).
+async fn find_user_with_password(
+    state: &AppState,
+    req: &LoginRequest,
+) -> Result<Option<users::User>, ApiError> {
+    let user = users::find_by_username(&state.db, req.username.trim()).await?;
+    let password_ok = req.password.len() <= password::MAX_PASSWORD_BYTES
+        && state
+            .auth
+            .hasher
+            .verify_or_dummy(
+                &req.password,
+                user.as_ref().map(|u| u.password_hash.as_str()),
+            )
+            .await?;
+    Ok(user.filter(|_| password_ok))
 }
 
 /// Sign out the session making this request.
@@ -417,6 +479,7 @@ pub(crate) async fn delete_device(
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "The current password is wrong (`wrong_password`) or CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 429, description = "Too many wrong attempts (`too_many_attempts`)", body = ErrorBody),
+        (status = 503, description = "All password hashing slots are busy (`server_busy`); see `Retry-After`", body = ErrorBody),
     )
 )]
 pub(crate) async fn change_password(
@@ -425,35 +488,110 @@ pub(crate) async fn change_password(
     ClientIp(ip): ClientIp,
     ApiJson(req): ApiJson<ChangePasswordRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let limiter = &state.auth.limiter;
-    let key = LoginLimiter::key(&user.username, &ip);
-    limiter
-        .check(&key, Instant::now())
-        .map_err(|wait| ApiError::too_many_attempts(retry_secs(wait)))?;
-
-    let stored = users::find_by_id(&state.db, user.id)
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    let current_ok = req.current.len() <= password::MAX_PASSWORD_BYTES
-        && password::verify_async(req.current, stored.password_hash).await?;
+    // Own counters (`pw:`), apart from the login ones, so a stolen session guessing here cannot
+    // lock the owner out of logging in.
+    let attempt = state
+        .auth
+        .limiter
+        .begin_password_change(&user.username, &ip)
+        .map_err(too_many)?;
+    let current_ok = match verify_current_password(&state, &user, req.current).await {
+        Ok(ok) => ok,
+        Err(e) => {
+            attempt.abandon();
+            return Err(e);
+        }
+    };
     if !current_ok {
-        limiter.record_failure(&key, Instant::now());
+        attempt.failure();
         return Err(ApiError::forbidden(
             "wrong_password",
             "The current password is wrong.",
         ));
     }
-    limiter.record_success(&key);
+    attempt.success();
     password::check_new_password(&req.new)?;
-    let hash = password::hash_async(req.new).await?;
+    let hash = state.auth.hasher.hash(req.new).await?;
     users::set_password(&state.db, user.id, &hash).await?;
     devices::delete_others(&state.db, user.id, user.device_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn verify_current_password(
+    state: &AppState,
+    user: &AuthUser,
+    current: String,
+) -> Result<bool, ApiError> {
+    let stored = users::find_by_id(&state.db, user.id)
+        .await?
+        .ok_or_else(ApiError::unauthorized)?;
+    if current.len() > password::MAX_PASSWORD_BYTES {
+        return Ok(false);
+    }
+    state
+        .auth
+        .hasher
+        .verify(current, stored.password_hash)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_output_never_contains_a_password_or_token() {
+        let secret = "s3cr3t-value";
+        let shown = [
+            format!(
+                "{:?}",
+                LoginRequest {
+                    username: "alice".into(),
+                    password: secret.into(),
+                    device_name: Some("Pixel".into()),
+                }
+            ),
+            format!(
+                "{:?}",
+                SetupRequest {
+                    username: "alice".into(),
+                    password: secret.into(),
+                    device_name: None,
+                }
+            ),
+            format!(
+                "{:?}",
+                ChangePasswordRequest {
+                    current: secret.into(),
+                    new: format!("{secret}-new"),
+                }
+            ),
+            format!(
+                "{:?}",
+                LoginResponse {
+                    token: secret.into(),
+                    user: UserInfo {
+                        id: 1,
+                        username: "alice".into(),
+                        role: Role::User,
+                    },
+                }
+            ),
+            format!(
+                "{:?}",
+                crate::users::CreateUserRequest {
+                    username: "alice".into(),
+                    password: secret.into(),
+                    role: None,
+                }
+            ),
+        ];
+        for text in &shown {
+            assert!(!text.contains(secret), "{text}");
+            assert!(text.contains("<redacted>"), "{text}");
+            assert!(text.contains("alice") || text.contains("current"), "{text}");
+        }
+    }
 
     #[test]
     fn user_agents_become_readable_names() {

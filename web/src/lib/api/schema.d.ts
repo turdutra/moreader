@@ -418,8 +418,17 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Too many failed attempts for this username and address (`too_many_attempts`); see `Retry-After` */
+			/** @description Too many failed attempts for this username and address, or from this address (`too_many_attempts`); see `Retry-After` */
 			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
+			503: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -549,6 +558,15 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
+			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
 		};
 	};
 	info: {
@@ -613,6 +631,15 @@ export interface operations {
 			};
 			/** @description Setup is over: there already are users (`setup_complete`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
+			503: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -709,6 +736,15 @@ export interface operations {
 			};
 			/** @description The username is taken (`username_taken`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
+			503: {
 				headers: {
 					[name: string]: unknown;
 				};

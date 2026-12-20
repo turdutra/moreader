@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 use crate::auth::{Role, validate_username};
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
-use crate::password;
+use crate::password::{self, Redacted};
 use crate::session::AdminUser;
 use crate::state::AppState;
 
@@ -34,7 +34,7 @@ impl From<users::User> for UserDetail {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct CreateUserRequest {
     /// Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case.
     pub username: String,
@@ -42,6 +42,16 @@ pub struct CreateUserRequest {
     pub password: String,
     /// Defaults to `user`.
     pub role: Option<Role>,
+}
+
+impl std::fmt::Debug for CreateUserRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateUserRequest")
+            .field("username", &self.username)
+            .field("password", &Redacted)
+            .field("role", &self.role)
+            .finish()
+    }
 }
 
 /// All users.
@@ -73,6 +83,7 @@ pub(crate) async fn list(
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 409, description = "The username is taken (`username_taken`)", body = ErrorBody),
+        (status = 503, description = "All password hashing slots are busy (`server_busy`); see `Retry-After`", body = ErrorBody),
     )
 )]
 pub(crate) async fn create(
@@ -82,7 +93,7 @@ pub(crate) async fn create(
 ) -> Result<(StatusCode, Json<UserDetail>), ApiError> {
     let username = validate_username(&req.username)?;
     password::check_new_password(&req.password)?;
-    let hash = password::hash_async(req.password).await?;
+    let hash = state.auth.hasher.hash(req.password).await?;
     let role = req.role.unwrap_or(Role::User).into();
     let user = users::create(&state.db, &username, &hash, role)
         .await

@@ -172,7 +172,17 @@
             }
           },
           "429": {
-            "description": "Too many failed attempts for this username and address (`too_many_attempts`); see `Retry-After`",
+            "description": "Too many failed attempts for this username and address, or from this address (`too_many_attempts`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "All password hashing slots are busy (`server_busy`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -324,6 +334,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "All password hashing slots are busy (`server_busy`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -410,6 +430,16 @@
           },
           "409": {
             "description": "Setup is over: there already are users (`setup_complete`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "All password hashing slots are busy (`server_busy`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -529,6 +559,16 @@
           },
           "409": {
             "description": "The username is taken (`username_taken`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "All password hashing slots are busy (`server_busy`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
