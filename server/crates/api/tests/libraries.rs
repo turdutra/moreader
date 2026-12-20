@@ -2,7 +2,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use api::{AppState, ScanTrigger};
+use api::{AppState, ChannelScanTrigger, ScanBoard, ScanCounts, ScanTrigger};
 use axum::http::StatusCode;
 use common::{App, Library, Req};
 use serde_json::json;
@@ -15,7 +15,7 @@ fn dir_str(dir: &tempfile::TempDir) -> String {
 async fn library_routes_need_an_admin() {
     let lib = Library::new().await;
     let id = lib.library_id;
-    let uris: [(axum::http::Method, String); 5] = [
+    let uris: [(axum::http::Method, String); 6] = [
         (axum::http::Method::GET, "/api/v1/libraries".into()),
         (axum::http::Method::POST, "/api/v1/libraries".into()),
         (axum::http::Method::PATCH, format!("/api/v1/libraries/{id}")),
@@ -25,6 +25,10 @@ async fn library_routes_need_an_admin() {
         ),
         (
             axum::http::Method::POST,
+            format!("/api/v1/libraries/{id}/scan"),
+        ),
+        (
+            axum::http::Method::GET,
             format!("/api/v1/libraries/{id}/scan"),
         ),
     ];
@@ -327,4 +331,85 @@ async fn the_default_scan_trigger_accepts_requests() {
         .send(Req::post(&format!("/api/v1/libraries/{}/scan", lib.library_id)).bearer(&lib.admin))
         .await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn the_scan_status_follows_the_scan_from_queued_to_idle() {
+    let db = db::Db::open_in_memory().await.unwrap();
+    let board = Arc::new(ScanBoard::new());
+    let (trigger, mut queue) = ChannelScanTrigger::new(board.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new(db)
+        .with_config_dir(dir.path())
+        .with_scan_board(board.clone())
+        .with_scan_trigger(Arc::new(trigger));
+    let app = App::from_state(state, dir);
+    let admin = app.setup_admin().await;
+    let books = tempfile::tempdir().unwrap();
+    let id = db::libraries::create(app.db(), "B", books.path().to_str().unwrap(), None)
+        .await
+        .unwrap()
+        .id;
+    let uri = format!("/api/v1/libraries/{id}/scan");
+
+    let r = app.send(Req::get(&uri).bearer(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(
+        r.json,
+        json!({"state": "idle", "last_started": null, "last_finished": null,
+               "last_summary": null, "last_error": null}),
+        "never scanned"
+    );
+
+    // Asking twice queues it once.
+    for _ in 0..2 {
+        let r = app.send(Req::post(&uri).bearer(&admin)).await;
+        assert_eq!(r.status, StatusCode::ACCEPTED);
+    }
+    assert_eq!(queue.try_recv(), Ok(id));
+    assert!(queue.try_recv().is_err());
+    let r = app.send(Req::get(&uri).bearer(&admin)).await;
+    assert_eq!(r.json["state"], "queued");
+
+    board.start(id, 1_000);
+    let r = app.send(Req::get(&uri).bearer(&admin)).await;
+    assert_eq!(
+        (r.json["state"].as_str(), r.json["last_started"].as_i64()),
+        (Some("running"), Some(1_000))
+    );
+
+    board.finish(
+        id,
+        1_005,
+        Ok(ScanCounts {
+            new_works: 5,
+            new_items: 5,
+            new_files: 6,
+            ..Default::default()
+        }),
+    );
+    let r = app.send(Req::get(&uri).bearer(&admin)).await;
+    assert_eq!(r.json["state"], "idle");
+    assert_eq!(r.json["last_finished"], 1_005);
+    assert_eq!(r.json["last_error"], json!(null));
+    assert_eq!(r.json["last_summary"]["new_works"], 5);
+    assert_eq!(r.json["last_summary"]["new_files"], 6);
+    assert_eq!(r.json["last_summary"]["errors"], 0);
+
+    board.start(id, 2_000);
+    board.finish(id, 2_001, Err("library folder /x cannot be scanned".into()));
+    let r = app.send(Req::get(&uri).bearer(&admin)).await;
+    assert_eq!(r.json["last_error"], "library folder /x cannot be scanned");
+    assert_eq!(
+        r.json["last_summary"]["new_works"], 5,
+        "the last good summary stays"
+    );
+
+    let r = app
+        .send(Req::get("/api/v1/libraries/999/scan").bearer(&admin))
+        .await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
 }

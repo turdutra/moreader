@@ -22,9 +22,16 @@
 //!   `Books=/books,Audiobooks=/audiobooks`. A folder that is already a library is left alone, so
 //!   it is safe to keep set. A folder that does not exist stops the server with a clear error.
 //!   Admins can also manage libraries through `/api/v1/libraries`.
+//! - `MOREADER_RESCAN_MINUTES` (default `360`): every library is scanned at startup and then again
+//!   every this many minutes; `0` turns the periodic rescan off (admins can still ask for a scan
+//!   through `POST /api/v1/libraries/{id}/scan`). Items that have been missing for more than 30
+//!   days are purged once a day.
 //! - `RUST_LOG` (default `info`).
 
+mod scanning;
+
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
@@ -76,7 +83,33 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!(name = %library.name, root = %library.root, "created library");
         }
     }
-    // The scanner is not connected yet: scan requests are only logged (`api::ScanTrigger`).
+
+    // The scanner: one worker takes the queued libraries one at a time, every library is queued
+    // now (the startup scan) and again at the rescan interval, and old missing items are purged.
+    let rescan =
+        scanning::parse_rescan_minutes(non_empty_env("MOREADER_RESCAN_MINUTES").as_deref())
+            .map_err(|e| anyhow::anyhow!("MOREADER_RESCAN_MINUTES: {e}"))?;
+    let board = Arc::new(api::ScanBoard::new());
+    let (trigger, queue) = api::ChannelScanTrigger::new(board.clone());
+    let busy = Arc::new(tokio::sync::Mutex::new(()));
+    let background = [
+        scanning::ScanWorker {
+            db: db.clone(),
+            covers: ingest::FsCoverSink::new(&config_dir),
+            board: board.clone(),
+            trigger: trigger.clone(),
+            options: ingest::ScanOptions::default(),
+            busy: busy.clone(),
+        }
+        .spawn(queue),
+        scanning::spawn_schedule(db.clone(), Arc::new(trigger.clone()), rescan),
+        scanning::spawn_purge(db.clone(), busy),
+    ];
+    match rescan {
+        Some(every) => tracing::info!(minutes = every.as_secs() / 60, "libraries are rescanned"),
+        None => tracing::info!("periodic rescans are off (MOREADER_RESCAN_MINUTES=0)"),
+    }
+
     let state = api::AppState::with_config(
         db.clone(),
         api::AuthConfig {
@@ -84,7 +117,9 @@ async fn main() -> anyhow::Result<()> {
             ..api::AuthConfig::default()
         },
     )
-    .with_config_dir(&config_dir);
+    .with_config_dir(&config_dir)
+    .with_scan_board(board)
+    .with_scan_trigger(Arc::new(trigger));
 
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)
@@ -99,6 +134,9 @@ async fn main() -> anyhow::Result<()> {
     )
     .with_graceful_shutdown(shutdown_signal())
     .await?;
+    for task in background {
+        task.abort();
+    }
     db.close().await;
     tracing::info!("moreader stopped");
     Ok(())

@@ -1062,3 +1062,383 @@ async fn get_file_and_file_count() {
     );
     assert_eq!(items::file_count(&db, 9999).await.unwrap(), 0);
 }
+
+// --- The queries of the ingest step ---
+
+#[tokio::test]
+async fn library_files_lists_every_file_with_the_state_of_its_item() {
+    let db = new_db().await;
+    let other_lib = libraries::create(&db, "Other", "/other", None)
+        .await
+        .unwrap()
+        .id;
+    let work = new_work(&db).await;
+    let a = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Epub,
+            "a.epub",
+            vec![file("a.epub", "fa", None)],
+        ),
+    )
+    .await
+    .unwrap();
+    let b = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Audio,
+            "book",
+            vec![
+                file("book/1.mp3", "f1", Some(1)),
+                file("book/2.mp3", "f2", Some(2)),
+            ],
+        ),
+    )
+    .await
+    .unwrap();
+    let mut elsewhere = item(
+        work,
+        ItemKind::Epub,
+        "x.epub",
+        vec![file("x.epub", "fx", None)],
+    );
+    elsewhere.library_id = other_lib;
+    items::insert(&db, &elsewhere).await.unwrap();
+
+    items::mark_file_missing(&db, items::files(&db, b).await.unwrap()[1].id, 77)
+        .await
+        .unwrap();
+    items::mark_item_missing(&db, a, 55).await.unwrap();
+
+    let rows = items::library_files(&db, LIB).await.unwrap();
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.item_id,
+                r.path.as_str(),
+                r.fingerprint.as_str(),
+                r.missing_since,
+                r.item_root_path.as_str(),
+                r.item_missing_since,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (a, "a.epub", "fa", Some(55), "a.epub", Some(55)),
+            (b, "book/1.mp3", "f1", None, "book", None),
+            (b, "book/2.mp3", "f2", Some(77), "book", None),
+        ],
+        "the other library's file is not listed; ids ascend"
+    );
+    assert!(items::library_files(&db, 999).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn live_file_count_ignores_missing_files() {
+    let db = new_db().await;
+    let work = new_work(&db).await;
+    let id = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Audio,
+            "book",
+            vec![
+                file("book/1.mp3", "f1", Some(1)),
+                file("book/2.mp3", "f2", Some(2)),
+            ],
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(items::live_file_count(&db, id).await.unwrap(), 2);
+    let files = items::files(&db, id).await.unwrap();
+    items::mark_file_missing(&db, files[0].id, 10)
+        .await
+        .unwrap();
+    assert_eq!(items::live_file_count(&db, id).await.unwrap(), 1);
+    items::mark_file_missing(&db, files[1].id, 10)
+        .await
+        .unwrap();
+    assert_eq!(items::live_file_count(&db, id).await.unwrap(), 0);
+    assert_eq!(items::live_file_count(&db, 999).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn clear_item_missing_mark_leaves_the_files_alone() {
+    let db = new_db().await;
+    let work = new_work(&db).await;
+    let id = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Epub,
+            "a.epub",
+            vec![file("a.epub", "fa", None)],
+        ),
+    )
+    .await
+    .unwrap();
+
+    // Not missing: nothing changes, not even `updated_at`.
+    items::clear_item_missing_mark(&db, id, 500).await.unwrap();
+    let before = items::get(&db, id).await.unwrap().unwrap();
+    assert_ne!(before.updated_at, 500);
+
+    items::mark_item_missing(&db, id, 100).await.unwrap();
+    items::clear_item_missing_mark(&db, id, 200).await.unwrap();
+    let item_row = items::get(&db, id).await.unwrap().unwrap();
+    assert_eq!((item_row.missing_since, item_row.updated_at), (None, 200));
+    assert_eq!(
+        items::files(&db, id).await.unwrap()[0].missing_since,
+        Some(100),
+        "the file keeps its mark: relocate_files or clear_file_missing clear that"
+    );
+}
+
+#[tokio::test]
+async fn add_files_appends_to_an_item_in_one_transaction() {
+    let db = new_db().await;
+    let work = new_work(&db).await;
+    let id = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Audio,
+            "book",
+            vec![file("book/1.mp3", "f1", Some(1))],
+        ),
+    )
+    .await
+    .unwrap();
+
+    items::add_files(
+        &db,
+        id,
+        LIB,
+        &[
+            file("book/2.mp3", "f2", Some(2)),
+            file("book/3.mp3", "f3", Some(3)),
+        ],
+        900,
+    )
+    .await
+    .unwrap();
+    let files = items::files(&db, id).await.unwrap();
+    assert_eq!(
+        files
+            .iter()
+            .map(|f| (f.path.as_str(), f.track_no, f.library_id, f.updated_at))
+            .collect::<Vec<_>>(),
+        [
+            ("book/1.mp3", Some(1), LIB, files[0].updated_at),
+            ("book/2.mp3", Some(2), LIB, 900),
+            ("book/3.mp3", Some(3), LIB, 900),
+        ]
+    );
+    assert_eq!(files[1].size, 1000);
+    assert_eq!(files[1].duration_s, Some(60.5));
+    assert_eq!(items::get(&db, id).await.unwrap().unwrap().updated_at, 900);
+
+    // A taken path fails the whole batch: the new file before it is not kept either.
+    let err = items::add_files(
+        &db,
+        id,
+        LIB,
+        &[
+            file("book/4.mp3", "f4", Some(4)),
+            file("book/1.mp3", "f9", None),
+        ],
+        950,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::Conflict), "{err:?}");
+    assert_eq!(items::file_count(&db, id).await.unwrap(), 3);
+    assert_eq!(items::get(&db, id).await.unwrap().unwrap().updated_at, 900);
+}
+
+#[tokio::test]
+async fn update_file_content_keeps_the_row_and_the_path() {
+    let db = new_db().await;
+    let work = new_work(&db).await;
+    let id = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Audio,
+            "b.mp3",
+            vec![file("b.mp3", "old", Some(1))],
+        ),
+    )
+    .await
+    .unwrap();
+    let before = items::files(&db, id).await.unwrap().remove(0);
+
+    let mut edited = file("ignored/path.mp3", "new", Some(7));
+    edited.size = 4321;
+    edited.duration_s = None;
+    items::update_file_content(&db, before.id, &edited, 600)
+        .await
+        .unwrap();
+
+    let after = items::get_file(&db, before.id).await.unwrap().unwrap();
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.item_id, id);
+    assert_eq!(after.path, "b.mp3", "only the content changes");
+    assert_eq!(
+        (
+            after.fingerprint.as_str(),
+            after.size,
+            after.track_no,
+            after.duration_s,
+            after.updated_at
+        ),
+        ("new", 4321, Some(7), None, 600)
+    );
+    assert_eq!(
+        items::find_files_by_fingerprint(&db, "new")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        items::find_files_by_fingerprint(&db, "old")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn insert_chapters_numbers_them_in_order() {
+    let db = new_db().await;
+    let work = new_work(&db).await;
+    let id = items::insert(
+        &db,
+        &item(
+            work,
+            ItemKind::Audio,
+            "b.m4b",
+            vec![file("b.m4b", "fb", Some(1))],
+        ),
+    )
+    .await
+    .unwrap();
+    items::insert_chapters(&db, id, &[]).await.unwrap();
+    items::insert_chapters(
+        &db,
+        id,
+        &[
+            ("One".into(), 0.0),
+            ("Two".into(), 61.5),
+            ("Three".into(), 120.0),
+        ],
+    )
+    .await
+    .unwrap();
+    let rows: Vec<(i64, String, f64)> = sqlx::query_as(
+        "SELECT position, title, start_s FROM chapters WHERE item_id = ? ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (0, "One".to_string(), 0.0),
+            (1, "Two".to_string(), 61.5),
+            (2, "Three".to_string(), 120.0)
+        ]
+    );
+
+    // The same positions again break the unique key and nothing of the second batch stays.
+    let err = items::insert_chapters(&db, id, &[("Four".into(), 5.0)])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Conflict), "{err:?}");
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM chapters")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 3);
+}
+
+#[tokio::test]
+async fn purge_missing_deletes_old_missing_items_and_orphaned_works() {
+    let db = new_db().await;
+    let mk = |path: &str, fp: &str| item(0, ItemKind::Epub, path, vec![file(path, fp, None)]);
+    // Four works: old-missing (purged), recent-missing, present, and one with a purged item
+    // plus a present one (kept).
+    let (w_old, w_recent, w_live, w_mixed) = (
+        new_work(&db).await,
+        new_work(&db).await,
+        new_work(&db).await,
+        new_work(&db).await,
+    );
+    let mut ids = Vec::new();
+    for (w, path) in [
+        (w_old, "old.epub"),
+        (w_recent, "recent.epub"),
+        (w_live, "live.epub"),
+        (w_mixed, "mixed-gone.epub"),
+        (w_mixed, "mixed-here.epub"),
+    ] {
+        let mut new = mk(path, path);
+        new.work_id = w;
+        ids.push(items::insert(&db, &new).await.unwrap());
+    }
+    items::insert_chapters(&db, ids[0], &[("C".into(), 1.0)])
+        .await
+        .unwrap();
+    items::mark_item_missing(&db, ids[0], 100).await.unwrap();
+    items::mark_item_missing(&db, ids[1], 900).await.unwrap();
+    items::mark_item_missing(&db, ids[3], 100).await.unwrap();
+    // An item marked missing whose file came back is never purged.
+    let mut sneaky = mk("sneaky.epub", "sneaky");
+    sneaky.work_id = w_live;
+    let sneaky_id = items::insert(&db, &sneaky).await.unwrap();
+    items::mark_item_missing(&db, sneaky_id, 100).await.unwrap();
+    let sneaky_file = items::files(&db, sneaky_id).await.unwrap()[0].id;
+    items::clear_file_missing(&db, sneaky_file, 150)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        items::purge_missing(&db, 100).await.unwrap(),
+        items::Purged { items: 0, works: 0 },
+        "the cutoff is exclusive"
+    );
+    let purged = items::purge_missing(&db, 500).await.unwrap();
+    assert_eq!(purged, items::Purged { items: 2, works: 1 });
+
+    assert!(items::get(&db, ids[0]).await.unwrap().is_none());
+    assert!(items::get(&db, ids[3]).await.unwrap().is_none());
+    assert!(items::get(&db, ids[1]).await.unwrap().is_some());
+    assert!(items::get(&db, sneaky_id).await.unwrap().is_some());
+    assert!(works::get(&db, w_old).await.unwrap().is_none());
+    assert!(works::get(&db, w_mixed).await.unwrap().is_some());
+    assert!(works::get(&db, w_recent).await.unwrap().is_some());
+    let (files, chapters): (i64, i64) =
+        sqlx::query_as("SELECT (SELECT COUNT(*) FROM item_files), (SELECT COUNT(*) FROM chapters)")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (files, chapters),
+        (4, 0),
+        "files and chapters go with their item"
+    );
+
+    assert_eq!(
+        items::purge_missing(&db, 500).await.unwrap(),
+        items::Purged::default()
+    );
+}

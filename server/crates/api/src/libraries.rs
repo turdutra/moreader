@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
+use crate::scan::ScanStatus;
 use crate::session::AdminUser;
 use crate::state::AppState;
 
@@ -343,8 +344,9 @@ pub(crate) async fn delete(
 
 /// Ask for a scan of the library.
 ///
-/// The scan runs in the background; this only records the request
-/// (202). While no scanner is connected to the server, the request is only logged.
+/// The scan runs in the background; this only records the request (202). Scans run one at a
+/// time. A library that is already queued is not queued again, and a request made while it is
+/// being scanned makes it scan once more afterwards. Follow it with `GET .../scan`.
 #[utoipa::path(
     post, path = "/api/v1/libraries/{id}/scan", operation_id = "scan_library", tag = "libraries",
     security(("bearer" = []), ("cookie" = [])),
@@ -372,6 +374,31 @@ pub(crate) async fn scan(
             status: "requested".into(),
         }),
     ))
+}
+
+/// Where the scan of a library stands: queued, running or idle, and what the last one found.
+///
+/// Kept in memory: after a restart it is empty until the startup scan has run.
+#[utoipa::path(
+    get, path = "/api/v1/libraries/{id}/scan", operation_id = "get_scan_status", tag = "libraries",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Library id")),
+    responses(
+        (status = 200, body = ScanStatus),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Not an admin (`admin_required`)", body = ErrorBody),
+        (status = 404, description = "No such library", body = ErrorBody),
+    )
+)]
+pub(crate) async fn scan_status(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    ApiPath(id): ApiPath<i64>,
+) -> Result<Json<ScanStatus>, ApiError> {
+    if libraries::get(&state.db, id).await?.is_none() {
+        return Err(ApiError::not_found("No such library."));
+    }
+    Ok(Json(state.scan_board().status(id)))
 }
 
 /// A library from `MOREADER_LIBRARIES`, before its folder is checked.

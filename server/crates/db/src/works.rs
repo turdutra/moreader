@@ -253,6 +253,49 @@ pub async fn series_get_or_create(db: &Db, name: &str) -> Result<i64> {
     Ok(id)
 }
 
+/// The oldest work with this ISBN or this ASIN (either may be `None`, which matches nothing).
+/// Returns its id.
+pub async fn find_by_identifiers(
+    db: &Db,
+    isbn: Option<&str>,
+    asin: Option<&str>,
+) -> Result<Option<i64>> {
+    let id = sqlx::query_scalar(
+        "SELECT id FROM works
+         WHERE (?1 IS NOT NULL AND isbn = ?1) OR (?2 IS NOT NULL AND asin = ?2)
+         ORDER BY id LIMIT 1",
+    )
+    .bind(isbn)
+    .bind(asin)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(id)
+}
+
+/// Give a work the identifiers it lacks (the audiobook brings the ASIN the ebook did not have).
+/// Never replaces an identifier. Does nothing, and leaves `updated_at` alone, when there is
+/// nothing to add.
+pub async fn fill_identifiers(
+    db: &Db,
+    work_id: i64,
+    isbn: Option<&str>,
+    asin: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE works
+         SET isbn = COALESCE(isbn, ?1), asin = COALESCE(asin, ?2), updated_at = ?3
+         WHERE id = ?4 AND ((isbn IS NULL AND ?1 IS NOT NULL) OR (asin IS NULL AND ?2 IS NOT NULL))",
+    )
+    .bind(isbn)
+    .bind(asin)
+    .bind(now)
+    .bind(work_id)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
 /// Which works [`search`] returns. Empty fields do not filter.
 #[derive(Debug, Clone, Default)]
 pub struct WorkFilter {

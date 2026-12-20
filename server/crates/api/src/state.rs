@@ -9,7 +9,7 @@ use tokio::sync::Semaphore;
 
 use crate::limiter::{LimiterConfig, LoginLimiter};
 use crate::password::HashPool;
-use crate::scan::{LoggingScanTrigger, ScanTrigger};
+use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
 #[derive(Debug, Clone)]
@@ -57,6 +57,7 @@ pub struct AppState {
     pub(crate) auth: Arc<AuthShared>,
     config_dir: Arc<PathBuf>,
     scan: Arc<dyn ScanTrigger>,
+    scan_board: Arc<ScanBoard>,
     /// Limits how many cover thumbnails are generated at once (decoding is memory-hungry).
     pub(crate) thumbnail_gate: Arc<Semaphore>,
 }
@@ -81,6 +82,7 @@ impl AppState {
             }),
             config_dir: Arc::new(PathBuf::from("/config")),
             scan: Arc::new(LoggingScanTrigger),
+            scan_board: Arc::new(ScanBoard::new()),
             thumbnail_gate: Arc::new(Semaphore::new(THUMBNAIL_JOBS)),
         }
     }
@@ -99,12 +101,24 @@ impl AppState {
         self
     }
 
+    /// The record of the scans that `GET /api/v1/libraries/{id}/scan` reports. Give the scanner
+    /// task (and the [`ChannelScanTrigger`](crate::ChannelScanTrigger)) the same board.
+    #[must_use]
+    pub fn with_scan_board(mut self, board: Arc<ScanBoard>) -> Self {
+        self.scan_board = board;
+        self
+    }
+
     pub fn config_dir(&self) -> &Path {
         &self.config_dir
     }
 
     pub(crate) fn scan_trigger(&self) -> &dyn ScanTrigger {
         &*self.scan
+    }
+
+    pub(crate) fn scan_board(&self) -> &ScanBoard {
+        &self.scan_board
     }
 
     pub fn auth_config(&self) -> &AuthConfig {

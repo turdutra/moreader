@@ -44,6 +44,7 @@ Reach it from phones over Tailscale (ADR 0005).
 | `MOREADER_ADMIN_USER`, `MOREADER_ADMIN_PASSWORD` | unset | Create the first admin at startup. Used only while there are no users; ignored (and can be removed) afterwards. Set both or neither. |
 | `MOREADER_TRUST_PROXY` | off | Set to `1` when a reverse proxy such as `tailscale serve` is in front: `X-Forwarded-For` is then used as the client address for the login rate limit. Leave it off when clients connect directly. |
 | `MOREADER_LIBRARIES` | unset | Library folders to create at startup, e.g. `Books=/books,Audiobooks=/audiobooks`. See [Libraries](#libraries). |
+| `MOREADER_RESCAN_MINUTES` | `360` | Every library is scanned at startup and then every this many minutes. `0` turns the periodic rescan off (a scan can still be requested by an admin). See [Scanning](#scanning). |
 | `RUST_LOG` | `info` | Log level |
 
 ## Accounts and first start
@@ -99,8 +100,34 @@ writes to it. Add libraries in one of two ways:
 
 A root must be an absolute path of an existing, readable directory. Two libraries cannot share a
 root or be nested (`409 root_in_use` / `root_overlaps`), because the same book would be found twice.
-`POST /api/v1/libraries/{id}/scan` (admin) asks for a scan and answers `202`. **The scanner is not
-connected yet**: the request is only logged (`api::ScanTrigger`).
+### Scanning
+
+The server reads the library folders (read-only: it never writes to, moves or deletes your files)
+and keeps what it finds in the database. Books are recognised by their content, not their path
+([ADR 0004](docs/adr/0004-scanner-content-first.md)): move or rename a file and it keeps its
+ratings and progress.
+
+- **At startup** every library is scanned, after `MOREADER_LIBRARIES` has been applied. The web UI
+  and API are available while it runs; books appear as they are found.
+- **Rescan:** every `MOREADER_RESCAN_MINUTES` minutes (default 360, that is every 6 hours; `0`
+  turns it off). The folders are not watched, so a book you add shows up at the next rescan, or
+  at once if an admin asks for a scan.
+- **On request:** `POST /api/v1/libraries/{id}/scan` (admin) answers `202` and scans in the
+  background; `GET /api/v1/libraries/{id}/scan` (admin) reports `state` (`idle`, `queued` or
+  `running`), when the last scan started and finished, what it found (`last_summary`: new works,
+  files unchanged, moved, missing, ...) and why it failed, if it did (`last_error`). It is kept in
+  memory, so it is empty after a restart until the startup scan has run.
+- **One scan at a time.** A library that is already waiting for its scan is not queued twice; a
+  request made while it is being scanned makes it scan once more afterwards.
+- **A file modified in the last minute is skipped** (a copy may still be in progress) and picked
+  up by the next scan. Whatever the server stored for files or folders it could not read, or chose
+  not to read (a symlinked folder, nesting deeper than 32 levels), is left exactly as it was.
+- **Missing files** (moved out of the library, or the share is not mounted) are marked missing, not
+  deleted. If the library folder itself cannot be read, the scan fails (`last_error`) and nothing
+  is marked. Items missing for more than 30 days are purged once a day, together with the works
+  left without any item; until then putting the file back restores the item with its history.
+- Failures never stop the server: each is logged and shown in `last_error`. Every scan logs a
+  one-line summary at `info` level; the details of single files are at `debug`.
 
 ## API overview
 
@@ -114,7 +141,7 @@ cookie) and answers errors as `{"error", "message"}`.
 | `GET /api/v1/works/{id}/cover?size=thumb\|full` | The cover image (`thumb` is a cached JPEG about 300 px wide). `ETag` + `Cache-Control: private, max-age=3600`; `404 no_cover` if there is none. |
 | `GET /api/v1/items/{id}/files` | The files of an item in play order: relative path, size, track, duration. |
 | `GET /api/v1/files/{id}/content[?download=1]` | The file itself, with one `Range` (`206`, `416`), `ETag`, `Last-Modified`. `404 file_missing` if it is gone from the disk. |
-| `/api/v1/libraries…` | Library configuration and scan requests (admin). |
+| `/api/v1/libraries…` | Library configuration, scan requests and scan status (admin). |
 
 The two media routes also work as `<img src>` and `<audio src>`: the session cookie is enough for
 GET requests. Stored paths are relative to the library root and are resolved safely: `..`, absolute

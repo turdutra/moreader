@@ -5,9 +5,12 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use std::time::{Duration, SystemTime};
+
 use db::Db;
 use db::libraries::{self, Library};
 use ingest::{FsCoverSink, IngestSummary};
+use scanner::ScanOptions;
 
 /// 1x1 PNG.
 pub const PNG: &[u8] = &[
@@ -17,6 +20,24 @@ pub const PNG: &[u8] = &[
     0x00, 0x05, 0xfe, 0x02, 0xfe, 0xdc, 0xcc, 0x59, 0xe7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
     0x44, 0xae, 0x42, 0x60, 0x82,
 ];
+
+/// Scan options for tests that write files and scan at once: no "still being written" wait.
+pub fn no_age() -> ScanOptions {
+    ScanOptions {
+        min_file_age: Duration::ZERO,
+        ..ScanOptions::default()
+    }
+}
+
+/// Pretend `path` was last modified an hour ago.
+pub fn age(path: &Path) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+}
 
 pub fn fixtures_library() -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/library");
@@ -55,8 +76,13 @@ impl Env {
 
     /// Scan the library folder and ingest it at time `now`.
     pub async fn rescan(&self, now: i64) -> IngestSummary {
-        let root = self.root.clone();
-        let report = tokio::task::spawn_blocking(move || scanner::scan(&[root]))
+        self.rescan_with(now, &no_age()).await
+    }
+
+    /// [`Self::rescan`] with explicit scan options.
+    pub async fn rescan_with(&self, now: i64, options: &ScanOptions) -> IngestSummary {
+        let (root, options) = (self.root.clone(), options.clone());
+        let report = tokio::task::spawn_blocking(move || scanner::scan_with(&[root], &options))
             .await
             .unwrap();
         ingest::ingest(&self.db, &self.library, report, &self.covers, now)

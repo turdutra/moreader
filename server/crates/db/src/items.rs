@@ -385,3 +385,192 @@ pub async fn file_count(db: &Db, item_id: i64) -> Result<i64> {
         .await?;
     Ok(n)
 }
+
+/// One row of `item_files` with what the ingest step needs to know about its item.
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct LibraryFile {
+    pub id: i64,
+    pub item_id: i64,
+    /// Relative to the library root.
+    pub path: String,
+    pub fingerprint: String,
+    pub missing_since: Option<i64>,
+    pub item_root_path: String,
+    pub item_missing_since: Option<i64>,
+}
+
+/// Every file of a library, missing ones included, oldest first (by id), each with the root path
+/// and missing mark of its item.
+pub async fn library_files(db: &Db, library_id: i64) -> Result<Vec<LibraryFile>> {
+    let rows = sqlx::query_as(
+        "SELECT f.id, f.item_id, f.path, f.fingerprint, f.missing_since,
+                i.root_path AS item_root_path, i.missing_since AS item_missing_since
+         FROM item_files f JOIN items i ON i.id = f.item_id
+         WHERE f.library_id = ? ORDER BY f.id",
+    )
+    .bind(library_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
+
+/// Number of files of the item that are not missing.
+pub async fn live_file_count(db: &Db, item_id: i64) -> Result<i64> {
+    let (n,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM item_files WHERE item_id = ? AND missing_since IS NULL",
+    )
+    .bind(item_id)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(n)
+}
+
+/// Clear only the missing mark of the item itself (its files keep theirs: some may still be
+/// missing, unlike [`clear_item_missing`]). Does nothing, and does not touch `updated_at`, if the
+/// mark is not set.
+pub async fn clear_item_missing_mark(db: &Db, item_id: i64, now: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE items SET missing_since = NULL, updated_at = ?
+         WHERE id = ? AND missing_since IS NOT NULL",
+    )
+    .bind(now)
+    .bind(item_id)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// Add files to an existing item (a track that appeared in an audiobook folder) and bump the
+/// item's `updated_at`, in one transaction. The files belong to `library_id`, which must be the
+/// library of the item. A path that a file of the library that is not missing already has gives
+/// [`crate::Error::Conflict`] and nothing is added.
+pub async fn add_files(
+    db: &Db,
+    item_id: i64,
+    library_id: i64,
+    files: &[NewItemFile],
+    now: i64,
+) -> Result<()> {
+    let mut tx = db.pool().begin().await?;
+    for file in files {
+        sqlx::query(
+            "INSERT INTO item_files
+                 (item_id, library_id, path, fingerprint, size, track_no, duration_s, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(item_id)
+        .bind(library_id)
+        .bind(&file.path)
+        .bind(&file.fingerprint)
+        .bind(file.size)
+        .bind(file.track_no)
+        .bind(file.duration_s)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE items SET updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A file whose content changed in place (same path, new fingerprint): keep the row, and so the
+/// item, and record the new fingerprint, size, track number and duration. The path is not
+/// changed.
+pub async fn update_file_content(
+    db: &Db,
+    file_id: i64,
+    file: &NewItemFile,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE item_files
+         SET fingerprint = ?, size = ?, track_no = ?, duration_s = ?, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(&file.fingerprint)
+    .bind(file.size)
+    .bind(file.track_no)
+    .bind(file.duration_s)
+    .bind(now)
+    .bind(file_id)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// Audiobook chapters of an item as `(title, start in seconds)`, in order (their position is
+/// their index). One transaction; nothing to do for an empty list.
+pub async fn insert_chapters(db: &Db, item_id: i64, chapters: &[(String, f64)]) -> Result<()> {
+    if chapters.is_empty() {
+        return Ok(());
+    }
+    let mut tx = db.pool().begin().await?;
+    for (position, (title, start_s)) in (0_i64..).zip(chapters) {
+        sqlx::query("INSERT INTO chapters (item_id, position, title, start_s) VALUES (?, ?, ?, ?)")
+            .bind(item_id)
+            .bind(position)
+            .bind(title)
+            .bind(start_s)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// What [`purge_missing`] deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Purged {
+    pub items: u64,
+    pub works: u64,
+}
+
+/// Delete the items that have been missing since before `cutoff` (unix seconds) and have no file
+/// that is not missing, with their files and chapters, then the works that are left without
+/// items (their credits and cover rows go with them). Cover files on disk are not touched.
+pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
+    let mut tx = db.pool().begin().await?;
+    let work_ids: Vec<(i64,)> = sqlx::query_as(
+        "SELECT DISTINCT work_id FROM items
+         WHERE missing_since IS NOT NULL AND missing_since < ?1
+           AND NOT EXISTS (SELECT 1 FROM item_files f
+                           WHERE f.item_id = items.id AND f.missing_since IS NULL)",
+    )
+    .bind(cutoff)
+    .fetch_all(&mut *tx)
+    .await?;
+    let items = sqlx::query(
+        "DELETE FROM items
+         WHERE missing_since IS NOT NULL AND missing_since < ?1
+           AND NOT EXISTS (SELECT 1 FROM item_files f
+                           WHERE f.item_id = items.id AND f.missing_since IS NULL)",
+    )
+    .bind(cutoff)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let ids = format!(
+        "[{}]",
+        work_ids
+            .iter()
+            .map(|(id,)| id.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let works = sqlx::query(
+        "DELETE FROM works
+         WHERE id IN (SELECT value FROM json_each(?))
+           AND NOT EXISTS (SELECT 1 FROM items WHERE items.work_id = works.id)",
+    )
+    .bind(ids)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(Purged { items, works })
+}

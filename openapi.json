@@ -850,12 +850,81 @@
       }
     },
     "/api/v1/libraries/{id}/scan": {
+      "get": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Where the scan of a library stands: queued, running or idle, and what the last one found.",
+        "description": "Kept in memory: after a restart it is empty until the startup scan has run.",
+        "operationId": "get_scan_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "libraries"
         ],
         "summary": "Ask for a scan of the library.",
-        "description": "The scan runs in the background; this only records the request\n(202). While no scanner is connected to the server, the request is only logged.",
+        "description": "The scan runs in the background; this only records the request (202). Scans run one at a\ntime. A library that is already queued is not queued again, and a request made while it is\nbeing scanned makes it scan once more afterwards. Follow it with `GET .../scan`.",
         "operationId": "scan_library",
         "parameters": [
           {
@@ -1873,6 +1942,165 @@
           "status": {
             "type": "string",
             "description": "Always `requested`: the scan runs in the background and this call does not wait for it."
+          }
+        }
+      },
+      "ScanCounts": {
+        "type": "object",
+        "description": "What a finished scan found. Counts of files unless it says items.",
+        "required": [
+          "new_works",
+          "attached_items",
+          "new_items",
+          "new_files",
+          "unchanged",
+          "relocated",
+          "changed",
+          "missing",
+          "items_missing",
+          "reappeared",
+          "needs_review",
+          "skipped",
+          "not_read",
+          "errors"
+        ],
+        "properties": {
+          "attached_items": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New items that joined an existing work with the same ISBN or ASIN.",
+            "minimum": 0
+          },
+          "changed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files edited in place.",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Problems with single files or folders; the scan carried on. Details are in the log.",
+            "minimum": 0
+          },
+          "items_missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items whose files are all missing now.",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files that were not found and are now marked missing.",
+            "minimum": 0
+          },
+          "needs_review": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items the scanner could not decide about (they will go to the Inbox).",
+            "minimum": 0
+          },
+          "new_files": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "new_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "new_works": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Works created for new items.",
+            "minimum": 0
+          },
+          "not_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files and folders deliberately not read this time (still being copied, symlinked folder,\nnested too deep). What was stored under them is left alone.",
+            "minimum": 0
+          },
+          "reappeared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files that were missing and are back.",
+            "minimum": 0
+          },
+          "relocated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files found under a new path (moved or renamed).",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Scanned items left out (outside the library folder, or without files).",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files found where and as they were.",
+            "minimum": 0
+          }
+        }
+      },
+      "ScanState": {
+        "type": "string",
+        "description": "Where a library's scan stands.",
+        "enum": [
+          "idle",
+          "queued",
+          "running"
+        ]
+      },
+      "ScanStatus": {
+        "type": "object",
+        "description": "The scan status of one library.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the latest scan failed (for example the folder is not mounted). `null` when it\nsucceeded, or when none has finished."
+          },
+          "last_finished": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds when the latest scan ended, successfully or not. `null` until one has."
+          },
+          "last_started": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds when the latest scan started (it may still be running)."
+          },
+          "last_summary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScanCounts",
+                "description": "What the latest scan that succeeded found. Kept when a later scan fails."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ScanState"
           }
         }
       },

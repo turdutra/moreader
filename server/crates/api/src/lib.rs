@@ -41,7 +41,10 @@ pub use libraries::{
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
 };
 pub use limiter::LimiterConfig;
-pub use scan::{ChannelScanTrigger, LoggingScanTrigger, ScanTrigger};
+pub use scan::{
+    ChannelScanTrigger, LoggingScanTrigger, ScanBoard, ScanCounts, ScanState, ScanStatus,
+    ScanTrigger,
+};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
 pub use state::{AppState, AuthConfig};
 pub use users::{CreateUserRequest, UserDetail};
@@ -130,6 +133,7 @@ impl Modify for SecurityAddon {
         libraries::update,
         libraries::delete,
         libraries::scan,
+        libraries::scan_status,
         works::list,
         works::get,
         covers::get,
@@ -139,7 +143,8 @@ impl Modify for SecurityAddon {
     components(schemas(
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
         SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest, LibraryKind,
-        LibraryInfo, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ContributorRole,
+        LibraryInfo, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
+        ScanCounts, ContributorRole,
         ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
         FileInfo, covers::CoverSize
     )),
@@ -177,7 +182,10 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/libraries/{id}",
             patch(libraries::update).delete(libraries::delete),
         )
-        .route("/api/v1/libraries/{id}/scan", post(libraries::scan))
+        .route(
+            "/api/v1/libraries/{id}/scan",
+            get(libraries::scan_status).post(libraries::scan),
+        )
         .route("/api/v1/works", get(works::list))
         .route("/api/v1/works/{id}", get(works::get))
         .route("/api/v1/works/{id}/cover", get(covers::get))
