@@ -18,6 +18,12 @@ jobs:
           workspaces: server
       - uses: taiki-e/install-action@just
       - run: just lint
+      # The scanner's integration tests read fixtures/library/ (public domain books, ~10 MB).
+      # `just test` itself never downloads anything.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: just fixtures
       - run: just test
 
   docker:
