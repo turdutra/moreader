@@ -14,7 +14,9 @@ mod error;
 mod files;
 mod libraries;
 mod limiter;
+mod me;
 mod password;
+mod reviews;
 mod scan;
 mod serve;
 mod session;
@@ -41,6 +43,14 @@ pub use libraries::{
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
 };
 pub use limiter::LimiterConfig;
+pub use me::{
+    ChangesInfo, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
+    StatsInfo, TopAuthor, YearCount,
+};
+pub use reviews::{
+    CreateReadRequest, PublicReviewInfo, ReadFormat, ReadInfo, ReadStatus, ReviewInfo,
+    ReviewRequest, UpdateReadRequest,
+};
 pub use scan::{
     ChannelScanTrigger, LoggingScanTrigger, ScanBoard, ScanCounts, ScanState, ScanStatus,
     ScanTrigger,
@@ -140,6 +150,17 @@ impl Modify for SecurityAddon {
         covers::get,
         files::list,
         files::content,
+        reviews::get_review,
+        reviews::put_review,
+        reviews::delete_review,
+        reviews::list_reviews,
+        reviews::list_reads,
+        reviews::create_read,
+        reviews::update_read,
+        reviews::delete_read,
+        me::history,
+        me::my_stats,
+        me::changes,
     ),
     components(schemas(
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
@@ -147,7 +168,10 @@ impl Modify for SecurityAddon {
         LibraryInfo, LibrarySummary, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
         ScanCounts, ContributorRole,
         ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
-        FileInfo, covers::CoverSize
+        FileInfo, covers::CoverSize, ReadStatus, ReadFormat, ReviewInfo, ReviewRequest,
+        PublicReviewInfo, ReadInfo, CreateReadRequest, UpdateReadRequest, ReadWork, ReadEntry,
+        ReadPage, MonthCount, YearCount, TopAuthor, ScopeInfo, StatsInfo, ReviewChange,
+        ReadChange, ChangesInfo
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -155,7 +179,8 @@ impl Modify for SecurityAddon {
         (name = "users", description = "User management (admin only)"),
         (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
         (name = "works", description = "Browse books and their covers"),
-        (name = "items", description = "The files of a book and their content")
+        (name = "items", description = "The files of a book and their content"),
+        (name = "reviews", description = "Your ratings, reviews, reads and statistics")
     )
 )]
 pub struct ApiDoc;
@@ -193,6 +218,24 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/works/{id}/cover", get(covers::get))
         .route("/api/v1/items/{id}/files", get(files::list))
         .route("/api/v1/files/{id}/content", get(files::content))
+        .route(
+            "/api/v1/works/{id}/review",
+            get(reviews::get_review)
+                .put(reviews::put_review)
+                .delete(reviews::delete_review),
+        )
+        .route("/api/v1/works/{id}/reviews", get(reviews::list_reviews))
+        .route(
+            "/api/v1/works/{id}/reads",
+            get(reviews::list_reads).post(reviews::create_read),
+        )
+        .route(
+            "/api/v1/reads/{id}",
+            patch(reviews::update_read).delete(reviews::delete_read),
+        )
+        .route("/api/v1/me/reads", get(me::history))
+        .route("/api/v1/me/stats", get(me::my_stats))
+        .route("/api/v1/me/changes", get(me::changes))
 }
 
 /// The server, ready to serve. To see client addresses (rate limiting), serve it with

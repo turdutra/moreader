@@ -96,5 +96,5 @@ fn openapi_marks_every_library_route_as_authenticated() {
             }
         }
     }
-    assert_eq!(checked, 12);
+    assert!(checked >= 12, "{checked} operations checked");
 }

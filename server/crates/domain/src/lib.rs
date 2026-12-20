@@ -120,6 +120,24 @@ string_enum! {
     }
 }
 
+string_enum! {
+    /// Where a user is with a work (`reads.status`). `Want` is the want-to-read list.
+    ReadStatus {
+        Want => "want",
+        Reading => "reading",
+        Finished => "finished",
+        Abandoned => "abandoned",
+    }
+}
+
+string_enum! {
+    /// What a read was done with (`reads.format_hint`).
+    ReadFormat {
+        Ebook => "ebook",
+        Audiobook => "audiobook",
+    }
+}
+
 /// The key under which names of people and series are compared (`authors.name_key`,
 /// `series.name_key`): Unicode-lowercased, NFC-normalised, whitespace collapsed and trimmed.
 ///

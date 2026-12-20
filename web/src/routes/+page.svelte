@@ -6,6 +6,7 @@
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
 	import { listWorks, type ItemKind, type WorkSummary } from '../lib/api/works';
 	import Cover from '../lib/components/Cover.svelte';
+	import Stars from '../lib/components/Stars.svelte';
 	import KindBadge from '../lib/components/KindBadge.svelte';
 	import { errorMessage, groupCredits, joinNames, seriesLabel } from '../lib/format';
 	import { session } from '../lib/session.svelte';
@@ -211,15 +212,28 @@
 		{#each works as work (work.id)}
 			<li>
 				<a class="book" href={resolve('/works/[id]', { id: String(work.id) })}>
-					<Cover
-						workId={work.id}
-						title={work.title}
-						by={creditLine(work)}
-						hasCover={work.cover_url !== null && work.cover_url !== undefined}
-					/>
+					<span class="coverwrap">
+						<Cover
+							workId={work.id}
+							title={work.title}
+							by={creditLine(work)}
+							hasCover={work.cover_url !== null && work.cover_url !== undefined}
+						/>
+						{#if work.my_read_status === 'finished'}
+							<span class="finished" data-testid="finished" title="Finished">
+								<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+									<path d="M3.5 8.5l3 3 6-7" />
+								</svg>
+								<span class="visually-hidden">Finished</span>
+							</span>
+						{/if}
+					</span>
 					<span class="title">{work.title}</span>
 					{#if creditLine(work)}<span class="by muted">{creditLine(work)}</span>{/if}
 					{#if work.series}<span class="by muted">{seriesLabel(work.series)}</span>{/if}
+					{#if work.my_rating_half_stars}
+						<Stars halfStars={work.my_rating_half_stars} size="0.9rem" />
+					{/if}
 					<KindBadge kinds={work.kinds} missing={work.missing} />
 				</a>
 			</li>
@@ -269,6 +283,36 @@
 		color: inherit;
 		text-decoration: none;
 		border-radius: 8px;
+	}
+
+	.coverwrap {
+		position: relative;
+		display: block;
+		width: 100%;
+	}
+
+	.finished {
+		position: absolute;
+		top: 0.35rem;
+		right: 0.35rem;
+		width: 1.4rem;
+		height: 1.4rem;
+		display: grid;
+		place-items: center;
+		border-radius: 50%;
+		background: var(--ok);
+		color: var(--bg);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+	}
+
+	.finished svg {
+		width: 1rem;
+		height: 1rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2.2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
 
 	.book:hover .title {

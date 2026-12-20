@@ -138,6 +138,7 @@ impl From<db::Error> for ApiError {
     fn from(e: db::Error) -> Self {
         match e {
             db::Error::Conflict => Self::conflict("conflict", "That already exists."),
+            db::Error::Invalid(message) => Self::bad_request("invalid_request", message),
             other => Self::internal(other),
         }
     }

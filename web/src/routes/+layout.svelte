@@ -61,6 +61,18 @@
 				<a href={resolve('/')} aria-current={page.url.pathname === '/' ? 'page' : undefined}>
 					Library
 				</a>
+				<a
+					href={resolve('/history')}
+					aria-current={page.url.pathname === '/history' ? 'page' : undefined}
+				>
+					History
+				</a>
+				<a
+					href={resolve('/stats')}
+					aria-current={page.url.pathname === '/stats' ? 'page' : undefined}
+				>
+					Stats
+				</a>
 				{#if isAdmin}
 					<a
 						href={resolve('/admin')}

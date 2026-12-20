@@ -242,6 +242,81 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/changes': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as
+		 *     tombstones, oldest change first.
+		 * @description To sync, remember `server_time` of an answer and send it, minus a few seconds, as `since` the
+		 *     next time: `since` is inclusive and a row that comes again is harmless (apply it by `work_id`
+		 *     for reviews and by `id` for reads; the newest `updated_at` wins).
+		 */
+		get: operations['get_my_changes'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/reads': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your reads, newest first (by the day they ended, else started, else were added). */
+		get: operations['list_my_reads'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/stats': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your reading statistics for a year and for all time. */
+		get: operations['get_my_stats'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/reads/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete one of your reads. */
+		delete: operations['delete_read'];
+		options?: never;
+		head?: never;
+		/** Change one of your reads. */
+		patch: operations['update_read'];
+		trace?: never;
+	};
 	'/api/v1/setup': {
 		parameters: {
 			query?: never;
@@ -349,6 +424,66 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/{id}/reads': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your reads of a work, newest first. */
+		get: operations['list_work_reads'];
+		put?: never;
+		/**
+		 * Start, finish or plan a read of a work. A re-read is a new read; you can have only one
+		 *     `want` or `reading` read per work at a time.
+		 */
+		post: operations['create_read'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/review': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your review of a work. */
+		get: operations['get_my_review'];
+		/** Write your review of a work (creates it or replaces it). */
+		put: operations['put_my_review'];
+		post?: never;
+		/** Delete your review of a work. */
+		delete: operations['delete_my_review'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/reviews': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The other users' public reviews of a work, newest first. Yours is not in the list, and
+		 *     reviews marked private never are.
+		 */
+		get: operations['list_work_reviews'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/healthz': {
 		parameters: {
 			query?: never;
@@ -379,6 +514,16 @@ export interface components {
 			/** @description At least 8 characters. */
 			new: string;
 		};
+		/** @description Your reviews and reads that changed, for syncing a device. */
+		ChangesInfo: {
+			reads: components['schemas']['ReadChange'][];
+			reviews: components['schemas']['ReviewChange'][];
+			/**
+			 * Format: int64
+			 * @description The server's clock, unix seconds. Use it as `since` of the next call (see the endpoint).
+			 */
+			server_time: number;
+		};
 		/** @description A person credited on a work. */
 		ContributorInfo: {
 			/** Format: int64 */
@@ -399,6 +544,18 @@ export interface components {
 			name: string;
 			/** @description Absolute path of an existing directory, as the server sees it. */
 			root: string;
+		};
+		/** @description A new read. */
+		CreateReadRequest: {
+			/**
+			 * @description `YYYY-MM-DD`, not before `started_on`. Not for `want` or `reading`. For `finished`, left
+			 *     out means today (UTC): send your own date.
+			 */
+			finished_on?: string | null;
+			format_hint?: components['schemas']['ReadFormat'] | null;
+			/** @description `YYYY-MM-DD`, a real day. Not for `want`. */
+			started_on?: string | null;
+			status: components['schemas']['ReadStatus'];
 		};
 		CreateUserRequest: {
 			/** @description At least 8 characters. */
@@ -555,6 +712,148 @@ export interface components {
 			user: components['schemas']['UserInfo'];
 		};
 		/**
+		 * @description Finished reads in a period, by format. A read's format is its `format_hint`, else what the
+		 *     book has (only audio: audiobook, only EPUB/PDF: ebook), else `unknown`.
+		 */
+		MonthCount: {
+			/** Format: int64 */
+			audiobook: number;
+			/** Format: int64 */
+			ebook: number;
+			/**
+			 * Format: int32
+			 * @description 1 (January) to 12.
+			 */
+			month: number;
+			/** Format: int64 */
+			unknown: number;
+		};
+		/** @description Someone else's public review. */
+		PublicReviewInfo: {
+			/** @description Plain text (show it as text, never as HTML). */
+			body: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** Format: int64 */
+			rating_half_stars?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+			username: string;
+		};
+		/** @description A read in the changes feed. */
+		ReadChange: components['schemas']['ReadInfo'] & {
+			/** @description True: it was deleted. */
+			deleted: boolean;
+		};
+		/** @description A read and its work. */
+		ReadEntry: {
+			read: components['schemas']['ReadInfo'];
+			work: components['schemas']['ReadWork'];
+		};
+		/**
+		 * @description What a read was done with.
+		 * @enum {string}
+		 */
+		ReadFormat: 'ebook' | 'audiobook';
+		/** @description One time the signed-in user read, wants to read or dropped a work. */
+		ReadInfo: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** @description `YYYY-MM-DD`. Always set when `status` is `finished`. */
+			finished_on?: string | null;
+			format_hint?: components['schemas']['ReadFormat'] | null;
+			/** Format: int64 */
+			id: number;
+			/** @description `YYYY-MM-DD`. */
+			started_on?: string | null;
+			status: components['schemas']['ReadStatus'];
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id: number;
+		};
+		/** @description One page of the reading history. */
+		ReadPage: {
+			items: components['schemas']['ReadEntry'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many reads match in all, not only on this page.
+			 */
+			total: number;
+		};
+		/**
+		 * @description Where a user is with a book.
+		 * @enum {string}
+		 */
+		ReadStatus: 'want' | 'reading' | 'finished' | 'abandoned';
+		/** @description The work a read is about, as the history shows it. */
+		ReadWork: {
+			/** @description Everyone credited (authors, narrators, translators), in credit order. */
+			authors: components['schemas']['ContributorInfo'][];
+			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
+			cover_url?: string | null;
+			/** Format: int64 */
+			id: number;
+			title: string;
+		};
+		/** @description A review in the changes feed. */
+		ReviewChange: components['schemas']['ReviewInfo'] & {
+			/** @description True: it was deleted. The other fields are then empty. */
+			deleted: boolean;
+		};
+		/** @description The signed-in user's review of a work. */
+		ReviewInfo: {
+			/** @description Plain text (show it as text, never as HTML). May be empty. */
+			body: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** @description True: only you see it. False: the other users of this server see it too. */
+			private: boolean;
+			/**
+			 * Format: int64
+			 * @description 1 to 10 (half stars: 7 is 3.5 stars), or null for a review that is only text.
+			 */
+			rating_half_stars?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id: number;
+		};
+		/** @description The new content of a review. It replaces the whole review: send everything you want to keep. */
+		ReviewRequest: {
+			/** @description Plain text, at most 20000 characters. Default empty. */
+			body?: string;
+			/** @description Default false. */
+			private?: boolean;
+			/**
+			 * Format: int64
+			 * @description 1 to 10 (half stars), or null. A review needs a rating or some text.
+			 */
+			rating_half_stars?: number | null;
+		};
+		/**
 		 * @description What a user may do.
 		 * @enum {string}
 		 */
@@ -659,6 +958,44 @@ export interface components {
 			last_summary?: components['schemas']['ScanCounts'] | null;
 			state: components['schemas']['ScanState'];
 		};
+		/** @description The numbers of one scope (the chosen year, or all time). */
+		ScopeInfo: {
+			/**
+			 * Format: double
+			 * @description Mean of your ratings in stars (0.5 to 5), null without ratings. For a year: the ratings
+			 *     of the books you finished that year. For all time: every rating you gave.
+			 */
+			average_rating?: number | null;
+			/**
+			 * Format: int64
+			 * @description Finished reads (a re-read counts again).
+			 */
+			books_finished: number;
+			/**
+			 * Format: int64
+			 * @description Different books among them.
+			 */
+			distinct_works: number;
+			/**
+			 * Format: double
+			 * @description Hours listened. Always 0 until listening sessions are recorded.
+			 */
+			hours_listened: number;
+			/**
+			 * Format: int64
+			 * @description Pages of the ebooks finished (the page count of the book's EPUB/PDF, where known).
+			 */
+			pages_read: number;
+			/**
+			 * Format: int64
+			 * @description How many ratings the average and the distribution cover.
+			 */
+			rating_count: number;
+			/** @description Ratings by half star: 10 numbers, the first counts half stars, the last five stars. */
+			rating_distribution: number[];
+			/** @description Up to 10 authors, most finished reads first. */
+			top_authors: components['schemas']['TopAuthor'][];
+		};
 		/** @description The series a work belongs to. */
 		SeriesRef: {
 			/** Format: int64 */
@@ -687,6 +1024,34 @@ export interface components {
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. */
 			username: string;
 		};
+		/** @description Your reading statistics. Only `finished` reads count, in the year of their `finished_on`. */
+		StatsInfo: {
+			all_time: components['schemas']['ScopeInfo'];
+			/** @description Years in which you finished something, ascending. */
+			available_years: number[];
+			/** @description The 12 months of `year`. */
+			months: components['schemas']['MonthCount'][];
+			/** @description The numbers for `year`. */
+			selected: components['schemas']['ScopeInfo'];
+			/**
+			 * Format: int32
+			 * @description The year `months` and `selected` are about.
+			 */
+			year: number;
+			/** @description Every year from your first to your last finished read, also those with none. */
+			years: components['schemas']['YearCount'][];
+		};
+		/** @description An author and how many of their books you finished. */
+		TopAuthor: {
+			/**
+			 * Format: int64
+			 * @description Finished reads of their books (a re-read counts again).
+			 */
+			books: number;
+			/** Format: int64 */
+			id: number;
+			name: string;
+		};
 		/** @description Fields that are left out stay as they are. */
 		UpdateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
@@ -696,6 +1061,17 @@ export interface components {
 			 *     folder. Same rules as when creating.
 			 */
 			root?: string | null;
+		};
+		/** @description A change to a read. Fields left out stay as they are; null clears a date or the hint. */
+		UpdateReadRequest: {
+			finished_on?: string | null;
+			format_hint?: components['schemas']['ReadFormat'] | null;
+			/**
+			 * @description Changing the status to `want` or `reading` drops the dates that status cannot have,
+			 *     and `finished` without a `finished_on` sets today (UTC).
+			 */
+			started_on?: string | null;
+			status?: components['schemas']['ReadStatus'] | null;
 		};
 		/** @description A user as admins see them. */
 		UserDetail: {
@@ -733,6 +1109,12 @@ export interface components {
 			items: components['schemas']['ItemInfo'][];
 			/** @description Language code, e.g. `en`. */
 			language?: string | null;
+			/**
+			 * Format: int64
+			 * @description Your rating in half stars (1 to 10), if you gave one.
+			 */
+			my_rating_half_stars?: number | null;
+			my_read_status?: components['schemas']['ReadStatus'] | null;
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
@@ -767,9 +1149,26 @@ export interface components {
 			kinds: components['schemas']['ItemKind'][];
 			/** @description True if none of its files is on disk now (they went missing or were never found). */
 			missing: boolean;
+			/**
+			 * Format: int64
+			 * @description Your rating in half stars (1 to 10), if you gave one.
+			 */
+			my_rating_half_stars?: number | null;
+			my_read_status?: components['schemas']['ReadStatus'] | null;
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
+		};
+		/** @description Finished reads in a year, by format. */
+		YearCount: {
+			/** Format: int64 */
+			audiobook: number;
+			/** Format: int64 */
+			ebook: number;
+			/** Format: int64 */
+			unknown: number;
+			/** Format: int32 */
+			year: number;
 		};
 	};
 	responses: never;
@@ -1547,6 +1946,251 @@ export interface operations {
 			};
 		};
 	};
+	get_my_changes: {
+		parameters: {
+			query?: {
+				/** @description Unix seconds; changes at or after it are returned (default 0: everything). */
+				since?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ChangesInfo'];
+				};
+			};
+			/** @description Bad `since` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_my_reads: {
+		parameters: {
+			query?: {
+				/** @description Only reads with this status. */
+				status?: components['schemas']['ReadStatus'];
+				/** @description Only reads of this year: the year they ended, else started, else were added. */
+				year?: number;
+				/** @description Page size, 1 to 1000 (default 200). */
+				limit?: number;
+				/** @description How many reads to skip (default 0). */
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_my_stats: {
+		parameters: {
+			query?: {
+				/** @description The year for the monthly numbers (default: the current year, UTC). */
+				year?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['StatsInfo'];
+				};
+			};
+			/** @description Bad year (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_read: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Read id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such read of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_read: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Read id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateReadRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadInfo'];
+				};
+			};
+			/** @description Invalid dates or status */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such read of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It would be a second open read of the work (`open_read_exists`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	setup: {
 		parameters: {
 			query?: never;
@@ -1903,6 +2547,307 @@ export interface operations {
 				};
 			};
 			/** @description No such work, or it has no cover (`no_cover`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_work_reads: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_read: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateReadRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadInfo'];
+				};
+			};
+			/** @description A date that is not `YYYY-MM-DD`, an end before the start, or dates the status cannot have */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You already have an open read of it (`open_read_exists`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_my_review: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReviewInfo'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work, or you have not reviewed it (`no_review`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	put_my_review: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ReviewRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReviewInfo'];
+				};
+			};
+			/** @description Rating out of range, text too long, or neither a rating nor text */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_my_review: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You have no review of it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_work_reviews: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PublicReviewInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;

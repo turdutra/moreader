@@ -1,5 +1,6 @@
 # build output
 /server/target/
+/server/target-orch/
 /web/node_modules/
 /web/build/
 /web/.svelte-kit/

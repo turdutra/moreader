@@ -1030,6 +1030,378 @@
         ]
       }
     },
+    "/api/v1/me/changes": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as\ntombstones, oldest change first.",
+        "description": "To sync, remember `server_time` of an answer and send it, minus a few seconds, as `since` the\nnext time: `since` is inclusive and a row that comes again is harmless (apply it by `work_id`\nfor reviews and by `id` for reads; the newest `updated_at` wins).",
+        "operationId": "get_my_changes",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Unix seconds; changes at or after it are returned (default 0: everything).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad `since` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/reads": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your reads, newest first (by the day they ended, else started, else were added).",
+        "operationId": "list_my_reads",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only reads with this status.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReadStatus"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "description": "Only reads of this year: the year they ended, else started, else were added.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 1000 (default 200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many reads to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/stats": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your reading statistics for a year and for all time.",
+        "operationId": "get_my_stats",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "description": "The year for the monthly numbers (default: the current year, UTC).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad year (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reads/{id}": {
+      "delete": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Delete one of your reads.",
+        "operationId": "delete_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Read id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such read of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Change one of your reads.",
+        "operationId": "update_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Read id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid dates or status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such read of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It would be a second open read of the work (`open_read_exists`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup": {
       "post": {
         "tags": [
@@ -1552,6 +1924,440 @@
         ]
       }
     },
+    "/api/v1/works/{id}/reads": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your reads of a work, newest first.",
+        "operationId": "list_work_reads",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReadInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Start, finish or plan a read of a work. A re-read is a new read; you can have only one\n`want` or `reading` read per work at a time.",
+        "operationId": "create_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A date that is not `YYYY-MM-DD`, an end before the start, or dates the status cannot have",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You already have an open read of it (`open_read_exists`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/review": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your review of a work.",
+        "operationId": "get_my_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work, or you have not reviewed it (`no_review`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Write your review of a work (creates it or replaces it).",
+        "operationId": "put_my_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rating out of range, text too long, or neither a rating nor text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Delete your review of a work.",
+        "operationId": "delete_my_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no review of it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/reviews": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "The other users' public reviews of a work, newest first. Yours is not in the list, and\nreviews marked private never are.",
+        "operationId": "list_work_reviews",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicReviewInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [],
@@ -1590,6 +2396,34 @@
           "new": {
             "type": "string",
             "description": "At least 8 characters."
+          }
+        }
+      },
+      "ChangesInfo": {
+        "type": "object",
+        "description": "Your reviews and reads that changed, for syncing a device.",
+        "required": [
+          "server_time",
+          "reviews",
+          "reads"
+        ],
+        "properties": {
+          "reads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadChange"
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewChange"
+            }
+          },
+          "server_time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The server's clock, unix seconds. Use it as `since` of the next call (see the endpoint)."
           }
         }
       },
@@ -1654,6 +2488,42 @@
           "root": {
             "type": "string",
             "description": "Absolute path of an existing directory, as the server sees it."
+          }
+        }
+      },
+      "CreateReadRequest": {
+        "type": "object",
+        "description": "A new read.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "finished_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`, not before `started_on`. Not for `want` or `reading`. For `finished`, left\nout means today (UTC): send your own date."
+          },
+          "format_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`, a real day. Not for `want`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReadStatus"
           }
         }
       },
@@ -1993,6 +2863,333 @@
           }
         }
       },
+      "MonthCount": {
+        "type": "object",
+        "description": "Finished reads in a period, by format. A read's format is its `format_hint`, else what the\nbook has (only audio: audiobook, only EPUB/PDF: ebook), else `unknown`.",
+        "required": [
+          "month",
+          "ebook",
+          "audiobook",
+          "unknown"
+        ],
+        "properties": {
+          "audiobook": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ebook": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "month": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 (January) to 12.",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PublicReviewInfo": {
+        "type": "object",
+        "description": "Someone else's public review.",
+        "required": [
+          "username",
+          "body",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Plain text (show it as text, never as HTML)."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "rating_half_stars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "ReadChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReadInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "deleted"
+            ],
+            "properties": {
+              "deleted": {
+                "type": "boolean",
+                "description": "True: it was deleted."
+              }
+            }
+          }
+        ],
+        "description": "A read in the changes feed."
+      },
+      "ReadEntry": {
+        "type": "object",
+        "description": "A read and its work.",
+        "required": [
+          "read",
+          "work"
+        ],
+        "properties": {
+          "read": {
+            "$ref": "#/components/schemas/ReadInfo"
+          },
+          "work": {
+            "$ref": "#/components/schemas/ReadWork"
+          }
+        }
+      },
+      "ReadFormat": {
+        "type": "string",
+        "description": "What a read was done with.",
+        "enum": [
+          "ebook",
+          "audiobook"
+        ]
+      },
+      "ReadInfo": {
+        "type": "object",
+        "description": "One time the signed-in user read, wants to read or dropped a work.",
+        "required": [
+          "id",
+          "work_id",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "finished_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`. Always set when `status` is `finished`."
+          },
+          "format_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadFormat",
+                "description": "What it was read or listened to with. Null: not said."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "started_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReadStatus"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReadPage": {
+        "type": "object",
+        "description": "One page of the reading history.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadEntry"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reads match in all, not only on this page."
+          }
+        }
+      },
+      "ReadStatus": {
+        "type": "string",
+        "description": "Where a user is with a book.",
+        "enum": [
+          "want",
+          "reading",
+          "finished",
+          "abandoned"
+        ]
+      },
+      "ReadWork": {
+        "type": "object",
+        "description": "The work a read is about, as the history shows it.",
+        "required": [
+          "id",
+          "title",
+          "authors"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorInfo"
+            },
+            "description": "Everyone credited (authors, narrators, translators), in credit order."
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ReviewChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReviewInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "deleted"
+            ],
+            "properties": {
+              "deleted": {
+                "type": "boolean",
+                "description": "True: it was deleted. The other fields are then empty."
+              }
+            }
+          }
+        ],
+        "description": "A review in the changes feed."
+      },
+      "ReviewInfo": {
+        "type": "object",
+        "description": "The signed-in user's review of a work.",
+        "required": [
+          "work_id",
+          "body",
+          "private",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Plain text (show it as text, never as HTML). May be empty."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "True: only you see it. False: the other users of this server see it too."
+          },
+          "rating_half_stars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 to 10 (half stars: 7 is 3.5 stars), or null for a review that is only text."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReviewRequest": {
+        "type": "object",
+        "description": "The new content of a review. It replaces the whole review: send everything you want to keep.",
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Plain text, at most 20000 characters. Default empty."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Default false."
+          },
+          "rating_half_stars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 to 10 (half stars), or null. A review needs a rating or some text."
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "description": "What a user may do.",
@@ -2178,6 +3375,69 @@
           }
         }
       },
+      "ScopeInfo": {
+        "type": "object",
+        "description": "The numbers of one scope (the chosen year, or all time).",
+        "required": [
+          "books_finished",
+          "distinct_works",
+          "pages_read",
+          "hours_listened",
+          "rating_count",
+          "rating_distribution",
+          "top_authors"
+        ],
+        "properties": {
+          "average_rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Mean of your ratings in stars (0.5 to 5), null without ratings. For a year: the ratings\nof the books you finished that year. For all time: every rating you gave."
+          },
+          "books_finished": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Finished reads (a re-read counts again)."
+          },
+          "distinct_works": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different books among them."
+          },
+          "hours_listened": {
+            "type": "number",
+            "format": "double",
+            "description": "Hours listened. Always 0 until listening sessions are recorded."
+          },
+          "pages_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pages of the ebooks finished (the page count of the book's EPUB/PDF, where known)."
+          },
+          "rating_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many ratings the average and the distribution cover."
+          },
+          "rating_distribution": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ratings by half star: 10 numbers, the first counts half stars, the last five stars."
+          },
+          "top_authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopAuthor"
+            },
+            "description": "Up to 10 authors, most finished reads first."
+          }
+        }
+      },
       "SeriesRef": {
         "type": "object",
         "description": "The series a work belongs to.",
@@ -2247,6 +3507,77 @@
           }
         }
       },
+      "StatsInfo": {
+        "type": "object",
+        "description": "Your reading statistics. Only `finished` reads count, in the year of their `finished_on`.",
+        "required": [
+          "year",
+          "available_years",
+          "months",
+          "years",
+          "selected",
+          "all_time"
+        ],
+        "properties": {
+          "all_time": {
+            "$ref": "#/components/schemas/ScopeInfo"
+          },
+          "available_years": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Years in which you finished something, ascending."
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonthCount"
+            },
+            "description": "The 12 months of `year`."
+          },
+          "selected": {
+            "$ref": "#/components/schemas/ScopeInfo",
+            "description": "The numbers for `year`."
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The year `months` and `selected` are about."
+          },
+          "years": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/YearCount"
+            },
+            "description": "Every year from your first to your last finished read, also those with none."
+          }
+        }
+      },
+      "TopAuthor": {
+        "type": "object",
+        "description": "An author and how many of their books you finished.",
+        "required": [
+          "id",
+          "name",
+          "books"
+        ],
+        "properties": {
+          "books": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Finished reads of their books (a re-read counts again)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "UpdateLibraryRequest": {
         "type": "object",
         "description": "Fields that are left out stay as they are.",
@@ -2274,6 +3605,45 @@
               "null"
             ],
             "description": "The mount point moved: the books keep their (relative) paths and are found under the new\nfolder. Same rules as when creating."
+          }
+        }
+      },
+      "UpdateReadRequest": {
+        "type": "object",
+        "description": "A change to a read. Fields left out stay as they are; null clears a date or the hint.",
+        "properties": {
+          "finished_on": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Changing the status to `want` or `reading` drops the dates that status cannot have,\nand `finished` without a `finished_on` sets today (UTC)."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -2389,6 +3759,25 @@
             ],
             "description": "Language code, e.g. `en`."
           },
+          "my_rating_half_stars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Your rating in half stars (1 to 10), if you gave one."
+          },
+          "my_read_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadStatus",
+                "description": "The status of your latest read of it, if you have one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "series": {
             "oneOf": [
               {
@@ -2486,6 +3875,25 @@
             "type": "boolean",
             "description": "True if none of its files is on disk now (they went missing or were never found)."
           },
+          "my_rating_half_stars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Your rating in half stars (1 to 10), if you gave one."
+          },
+          "my_read_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadStatus",
+                "description": "The status of your latest read of it, if you have one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "series": {
             "oneOf": [
               {
@@ -2504,6 +3912,34 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "YearCount": {
+        "type": "object",
+        "description": "Finished reads in a year, by format.",
+        "required": [
+          "year",
+          "ebook",
+          "audiobook",
+          "unknown"
+        ],
+        "properties": {
+          "audiobook": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ebook": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       }
@@ -2541,6 +3977,10 @@
     {
       "name": "items",
       "description": "The files of a book and their content"
+    },
+    {
+      "name": "reviews",
+      "description": "Your ratings, reviews, reads and statistics"
     }
   ]
 }

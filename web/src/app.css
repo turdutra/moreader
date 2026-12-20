@@ -8,6 +8,10 @@
 	--accent-text: #ffffff;
 	--danger: #c92a2a;
 	--ok: #2b8a3e;
+	--star: #d98a00;
+	--chart-ebook: #257de0;
+	--chart-audiobook: #f47230;
+	--chart-other: #8a8f9c;
 	--radius: 10px;
 	color-scheme: light dark;
 }
@@ -23,6 +27,10 @@
 		--accent-text: #0f1220;
 		--danger: #ff8787;
 		--ok: #69db7c;
+		--star: #f2b01e;
+		--chart-ebook: #338ced;
+		--chart-audiobook: #e76624;
+		--chart-other: #7b8190;
 	}
 }
 
