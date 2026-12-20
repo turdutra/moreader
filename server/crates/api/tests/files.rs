@@ -485,3 +485,41 @@ async fn a_large_file_streams_completely_and_in_ranges() {
     assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(r.body, &big[700_000..900_000]);
 }
+
+#[tokio::test]
+async fn a_symlink_inside_the_library_that_points_outside_is_refused() {
+    let lib = Library::new().await;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.mp3"), b"top secret").unwrap();
+    lib.write("Dune/01.mp3", BYTES);
+    std::fs::create_dir_all(lib.dir.path().join("Dune")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.mp3"),
+        lib.dir.path().join("Dune/02.mp3"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), lib.dir.path().join("Dune/dir")).unwrap();
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let (_, files) = lib
+        .item(
+            work,
+            ItemKind::Audio,
+            "Dune",
+            &[
+                ("Dune/01.mp3", BYTES.len() as i64),
+                ("Dune/02.mp3", 10),
+                ("Dune/dir/secret.mp3", 10),
+            ],
+        )
+        .await;
+
+    let ok = lib.get(&content(files[0])).await;
+    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(ok.body, BYTES);
+    for file in &files[1..] {
+        let r = lib.get(&content(*file)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+        assert_eq!(r.error_code(), "path_outside_library");
+        assert!(!r.body.windows(10).any(|w| w == b"top secret"));
+    }
+}

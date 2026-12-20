@@ -102,6 +102,16 @@ pub async fn item_count(db: &Db, id: i64) -> Result<i64> {
     Ok(n)
 }
 
+/// How many different works have an item in the library (what `works::search` with this
+/// `library_id` finds in total).
+pub async fn work_count(db: &Db, id: i64) -> Result<i64> {
+    let (n,) = sqlx::query_as("SELECT COUNT(DISTINCT work_id) FROM items WHERE library_id = ?")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(n)
+}
+
 /// What [`update`] changes. A field that is `None` is left as it is.
 #[derive(Debug, Clone, Default)]
 pub struct LibraryUpdate {

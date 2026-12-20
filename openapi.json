@@ -676,6 +676,47 @@
         ]
       }
     },
+    "/api/v1/libraries/summary": {
+      "get": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "The libraries without their folders, for any signed-in user (a library filter in the clients).",
+        "operationId": "list_library_summaries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LibrarySummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/libraries/{id}": {
       "delete": {
         "tags": [
@@ -1880,6 +1921,39 @@
           "mixed"
         ]
       },
+      "LibrarySummary": {
+        "type": "object",
+        "description": "A library as any signed-in user may see it: no folder path (that is the admin's business).",
+        "required": [
+          "id",
+          "name",
+          "work_count"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "work_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Works that have an item in this library: the `total` of `GET /api/v1/works?library_id=...`."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -2458,7 +2532,7 @@
     },
     {
       "name": "libraries",
-      "description": "Library folders and scan requests (admin only)"
+      "description": "Library folders and scan requests (admin only), and the folder-less summary for everyone"
     },
     {
       "name": "works",

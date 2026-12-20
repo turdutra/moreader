@@ -36,6 +36,7 @@ fn openapi_lists_every_route() {
         "/api/v1/users",
         "/api/v1/users/{id}",
         "/api/v1/libraries",
+        "/api/v1/libraries/summary",
         "/api/v1/libraries/{id}",
         "/api/v1/libraries/{id}/scan",
         "/api/v1/works",
@@ -95,5 +96,5 @@ fn openapi_marks_every_library_route_as_authenticated() {
             }
         }
     }
-    assert_eq!(checked, 11);
+    assert_eq!(checked, 12);
 }

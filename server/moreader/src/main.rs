@@ -76,7 +76,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(text) = non_empty_env("MOREADER_LIBRARIES") {
         let specs = api::parse_library_specs(&text)
             .map_err(|e| anyhow::anyhow!("MOREADER_LIBRARIES: {e}"))?;
-        let created = api::ensure_libraries(&db, &specs)
+        let created = api::ensure_libraries(&db, &config_dir, &specs)
             .await
             .map_err(|e| anyhow::anyhow!("{}", e.message()))?;
         for library in &created {

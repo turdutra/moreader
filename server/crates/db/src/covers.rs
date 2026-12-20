@@ -3,7 +3,8 @@
 //! so moving the folder breaks nothing.
 //!
 //! The scanner and (later) the metadata providers call [`store_cover`]. The API serves the file
-//! and caches a thumbnail next to it (`<work_id>.thumb.jpg`, see [`thumbnail_path`]).
+//! and caches a thumbnail next to it (`<work_id>.thumb.jpg`, see [`thumbnail_path`]; or a
+//! `<work_id>.thumb.failed` marker, see [`thumbnail_failed_path`]).
 
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,20 @@ pub fn thumbnail_path(config_dir: &Path, work_id: i64) -> PathBuf {
     config_dir
         .join(COVERS_DIR)
         .join(format!("{work_id}.thumb.jpg"))
+}
+
+/// The thumbnail's path relative to the config folder (what `serve` opens).
+pub fn thumbnail_relative(work_id: i64) -> String {
+    format!("{COVERS_DIR}/{work_id}.thumb.jpg")
+}
+
+/// Where the "this cover cannot be decoded" marker of a work goes (next to the thumbnail). The
+/// API writes it when it cannot make a thumbnail, so the same broken image is not decoded again
+/// on every request; it holds the size and modification time of the image it is about.
+pub fn thumbnail_failed_path(config_dir: &Path, work_id: i64) -> PathBuf {
+    config_dir
+        .join(COVERS_DIR)
+        .join(format!("{work_id}.thumb.failed"))
 }
 
 /// Write `bytes` to `dest` atomically: a temp file in the same folder, then a rename. A reader
@@ -134,6 +149,7 @@ pub async fn store_cover(
             }
         }
         let _ = std::fs::remove_file(thumbnail_path(&config_dir, work_id));
+        let _ = std::fs::remove_file(thumbnail_failed_path(&config_dir, work_id));
         Ok(())
     })
     .await

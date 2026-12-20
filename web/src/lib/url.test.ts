@@ -17,15 +17,28 @@ describe('library filter', () => {
 	it('reads q and a valid kind from the URL', () => {
 		expect(parseLibraryFilter(new URLSearchParams('q=%20dune%20&kind=audio'))).toEqual({
 			q: 'dune',
-			kind: 'audio'
+			kind: 'audio',
+			library: null
 		});
 	});
 	it('ignores an unknown kind', () => {
-		expect(parseLibraryFilter(new URLSearchParams('kind=mobi'))).toEqual({ q: '', kind: null });
+		expect(parseLibraryFilter(new URLSearchParams('kind=mobi'))).toEqual({
+			q: '',
+			kind: null,
+			library: null
+		});
+	});
+	it('reads a library id and ignores anything that is not a positive whole number', () => {
+		const library = (text: string) => parseLibraryFilter(new URLSearchParams(text)).library;
+		expect(library('library=3')).toBe(3);
+		for (const bad of ['library=', 'library=0', 'library=-1', 'library=1.5', 'library=abc'])
+			expect(library(bad), bad).toBeNull();
+		expect(library('library=99999999999999999999')).toBeNull();
 	});
 	it('builds the page URL, with no ? for an empty filter', () => {
-		expect(libraryHref({ q: '', kind: null })).toBe('/');
-		expect(libraryHref({ q: ' dune ', kind: 'epub' })).toBe('/?q=dune&kind=epub');
+		expect(libraryHref({ q: '', kind: null, library: null })).toBe('/');
+		expect(libraryHref({ q: ' dune ', kind: 'epub', library: null })).toBe('/?q=dune&kind=epub');
+		expect(libraryHref({ q: '', kind: null, library: 2 })).toBe('/?library=2');
 	});
 });
 

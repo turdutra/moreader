@@ -42,6 +42,45 @@ jobs:
       - run: just fixtures
       - run: just test
 
+  # The browser smoke test (`just web-e2e`): the real binary and web client in Chromium. Separate
+  # from `server`, and only after it passed, because it is slower and needs a browser download.
+  e2e:
+    needs: server
+    runs-on: ubuntu-latest
+    env:
+      MOREADER_REQUIRE_WEB: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - uses: taiki-e/install-action@just
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/cache@v4
+        with:
+          path: fixtures/library
+          key: fixtures-${{ hashFiles('fixtures/fetch.py') }}
+      - run: just fixtures
+      - run: just web-install
+      # Chromium and the system libraries it needs (needs sudo; the runner has it).
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: just web-e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-results
+          path: web/test-results/
+          if-no-files-found: ignore
+
   docker:
     runs-on: ubuntu-latest
     steps:

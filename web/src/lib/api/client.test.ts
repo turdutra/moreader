@@ -118,7 +118,7 @@ describe('parseRetryAfter', () => {
 	});
 });
 
-describe('getJson and getScanStatus', () => {
+describe('getJson', () => {
 	it('sends the same headers as the generated client', async () => {
 		const fetchFn = jsonFetch({ ok: true });
 		await getJson('/x', { fetch: fetchFn });
@@ -126,8 +126,10 @@ describe('getJson and getScanStatus', () => {
 		expect(init.credentials).toBe('include');
 		expect(new Headers(init.headers).get('X-Requested-With')).toBe('moreader');
 	});
+});
 
-	it('returns the scan status', async () => {
+describe('getScanStatus', () => {
+	it('reads the scan status with the generated client', async () => {
 		const status = {
 			state: 'running',
 			last_started: 1,
@@ -136,12 +138,17 @@ describe('getJson and getScanStatus', () => {
 			last_error: null
 		};
 		const fetchFn = jsonFetch(status);
-		await expect(getScanStatus(3, { fetch: fetchFn })).resolves.toEqual(status);
-		expect(fetchFn.mock.calls[0][0]).toBe('/api/v1/libraries/3/scan');
+		const api = createApi({ fetch: fetchFn, baseUrl: 'http://test' });
+		await expect(getScanStatus(3, api)).resolves.toEqual(status);
+		expect(new URL(sentRequest(fetchFn).url).pathname).toBe('/api/v1/libraries/3/scan');
 	});
 
-	it('gives null when the server has no scan-status endpoint', async () => {
-		const fetchFn = jsonFetch({ error: 'not_found', message: 'nope' }, 404);
-		await expect(getScanStatus(3, { fetch: fetchFn })).resolves.toBeNull();
+	it('fails with an ApiError (no silent fallback) when the server answers 404', async () => {
+		const fetchFn = jsonFetch({ error: 'not_found', message: 'No such library.' }, 404);
+		const api = createApi({ fetch: fetchFn, baseUrl: 'http://test' });
+		await expect(getScanStatus(3, api)).rejects.toMatchObject({
+			status: 404,
+			code: 'not_found'
+		});
 	});
 });

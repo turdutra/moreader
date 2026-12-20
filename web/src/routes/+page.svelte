@@ -2,7 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
 	import { listWorks, type ItemKind, type WorkSummary } from '../lib/api/works';
 	import Cover from '../lib/components/Cover.svelte';
 	import KindBadge from '../lib/components/KindBadge.svelte';
@@ -13,7 +14,7 @@
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
 
-	// The filter lives in the URL (?q=&kind=) so it survives reloads and can be shared.
+	// The filter lives in the URL (?q=&kind=&library=) so it survives reloads and can be shared.
 	const filter = $derived(parseLibraryFilter(page.url.searchParams));
 
 	let searchText = $state(untrack(() => filter.q));
@@ -29,12 +30,27 @@
 
 	const hasMore = $derived(works.length < total);
 	const isAdmin = $derived(session.user?.role === 'admin');
-	const filtered = $derived(filter.q !== '' || filter.kind !== null);
+	const filtered = $derived(filter.q !== '' || filter.kind !== null || filter.library !== null);
 
-	async function load(q: string, kind: ItemKind | null, offset: number) {
+	// The library filter only makes sense with several libraries. A failure just hides it.
+	let libraries = $state<LibrarySummary[]>([]);
+	onMount(() => {
+		listLibrarySummaries().then(
+			(list) => (libraries = list),
+			() => {}
+		);
+	});
+
+	async function load(q: string, kind: ItemKind | null, library: number | null, offset: number) {
 		const mine = generation;
 		try {
-			const result = await listWorks({ q, kind: kind ?? undefined, limit: PAGE_SIZE, offset });
+			const result = await listWorks({
+				q,
+				kind: kind ?? undefined,
+				libraryId: library ?? undefined,
+				limit: PAGE_SIZE,
+				offset
+			});
 			if (mine !== generation) return;
 			works = offset === 0 ? result.items : [...works, ...result.items];
 			total = result.total;
@@ -56,16 +72,17 @@
 		total = 0;
 		loading = true;
 		loadingMore = false;
-		void load(filter.q, filter.kind, 0);
+		void load(filter.q, filter.kind, filter.library, 0);
 	}
 
 	// A new filter starts a new list.
 	$effect(() => {
-		const { q, kind } = filter; // both are dependencies of this effect
+		const { q, kind, library } = filter; // all are dependencies of this effect
 		untrack(() => {
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
 			if (searchInput !== document.activeElement && searchText.trim() !== q) searchText = q;
 			void kind;
+			void library;
 			reload();
 		});
 	});
@@ -73,27 +90,39 @@
 	function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
 		loadingMore = true;
-		void load(filter.q, filter.kind, works.length);
+		void load(filter.q, filter.kind, filter.library, works.length);
 	}
 
-	function navigate(next: { q: string; kind: ItemKind | null }) {
+	function navigate(next: { q: string; kind: ItemKind | null; library: number | null }) {
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
 		void goto(libraryHref(next), { replace: true, reset: false });
 	}
 
 	function onSearchInput() {
 		clearTimeout(debounce);
-		debounce = setTimeout(() => navigate({ q: searchText, kind: filter.kind }), SEARCH_DELAY_MS);
+		debounce = setTimeout(
+			() => navigate({ q: searchText, kind: filter.kind, library: filter.library }),
+			SEARCH_DELAY_MS
+		);
 	}
 
 	function onKindChange(event: Event) {
 		const value = (event.currentTarget as HTMLSelectElement).value;
-		navigate({ q: filter.q, kind: value === '' ? null : (value as ItemKind) });
+		navigate({
+			q: filter.q,
+			kind: value === '' ? null : (value as ItemKind),
+			library: filter.library
+		});
+	}
+
+	function onLibraryChange(event: Event) {
+		const value = (event.currentTarget as HTMLSelectElement).value;
+		navigate({ q: filter.q, kind: filter.kind, library: value === '' ? null : Number(value) });
 	}
 
 	function clearFilter() {
 		searchText = '';
-		navigate({ q: '', kind: null });
+		navigate({ q: '', kind: null, library: null });
 	}
 
 	// Infinite scroll: load the next page when the sentinel comes into view.
@@ -133,6 +162,15 @@
 		bind:value={searchText}
 		oninput={onSearchInput}
 	/>
+	{#if libraries.length > 1}
+		<label class="visually-hidden" for="library">Library</label>
+		<select id="library" value={filter.library ?? ''} onchange={onLibraryChange}>
+			<option value="">All libraries</option>
+			{#each libraries as library (library.id)}
+				<option value={library.id}>{library.name} ({library.work_count})</option>
+			{/each}
+		</select>
+	{/if}
 	<label class="visually-hidden" for="kind">Format</label>
 	<select id="kind" value={filter.kind ?? ''} onchange={onKindChange}>
 		<option value="">All formats</option>
