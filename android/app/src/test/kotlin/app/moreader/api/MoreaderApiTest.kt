@@ -235,4 +235,141 @@ class MoreaderApiTest {
 
     private fun workDetailJson(id: Long) =
         """{"id":$id,"title":"Nine","authors":[],"items":[],"locked_fields":[],"created_at":1,"updated_at":2}"""
+
+    // ---- audio, progress and series (6b-2) ----
+
+    @Test fun `progress is null when nothing was saved yet`() =
+        runTest {
+            fake.json("GET", "/api/v1/items/5/progress", "null")
+            assertNull(api().progress(5))
+        }
+
+    @Test fun `a stored position comes back as saved`() =
+        runTest {
+            fake.json(
+                "PUT",
+                "/api/v1/items/5/progress",
+                """{"item_id":5,"locator":{"type":"comic","page":3,"pages":10},"percent":30.0,"updated_at":9,"changed_at":10}""",
+            )
+            val result = api().putProgress(
+                5,
+                app.moreader.audio.ProgressBodies
+                    .comic(3, 10, 9),
+            )
+            assertTrue(result is app.moreader.data.api.PutProgressResult.Saved)
+            val sent = fake.requests.single()
+            assertEquals("PUT", sent.method)
+            assertEquals(
+                """{"locator":{"type":"comic","page":3,"pages":10},"percent":30.0,"updated_at":9}""",
+                sent.body!!.utf8(),
+            )
+        }
+
+    @Test fun `409 on a progress PUT is the server's newer position, not an error`() =
+        runTest {
+            fake.json(
+                "PUT",
+                "/api/v1/items/5/progress",
+                """{"error":"stale_progress","message":"newer","current":{"item_id":5,"locator":{"type":"comic","page":8,"pages":10},""" +
+                    """"percent":80.0,"updated_at":99,"changed_at":100}}""",
+                409,
+            )
+            val result = api().putProgress(
+                5,
+                app.moreader.audio.ProgressBodies
+                    .comic(3, 10, 9),
+            )
+            val stale = result as app.moreader.data.api.PutProgressResult.Stale
+            assertEquals(80.0, stale.current.percent, 0.0)
+            assertEquals(99L, stale.current.updatedAt)
+        }
+
+    @Test fun `other errors of the progress PUT stay errors`() =
+        runTest {
+            fake.json("PUT", "/api/v1/items/5/progress", """{"error":"bad_request","message":"page past the end"}""", 400)
+            val e = expectThrows<ApiException> {
+                api().putProgress(
+                    5,
+                    app.moreader.audio.ProgressBodies
+                        .comic(30, 10, 9),
+                )
+            }
+            assertEquals(400, e.status)
+        }
+
+    @Test fun `a listening chunk is posted with its client id`() =
+        runTest {
+            fake.json("POST", "/api/v1/items/5/listening", """{"id":1,"item_id":5,"seconds":60,"started_at":100}""", 201)
+            api().addListening(
+                5,
+                app.moreader.data.api
+                    .ListeningRequestDto(60, "uuid-1", 100),
+            )
+            assertEquals(
+                """{"seconds":60,"client_id":"uuid-1","started_at":100}""",
+                fake.requests
+                    .single()
+                    .body!!
+                    .utf8(),
+            )
+        }
+
+    @Test fun `series are listed with search and paging`() =
+        runTest {
+            fake.json(
+                "GET",
+                "/api/v1/series",
+                """{"total":2,"limit":50,"offset":0,"items":[""" +
+                    """{"id":1,"name":"Akira","work_count":6,"finished_count":2,"cover_url":"/api/v1/works/9/cover"},""" +
+                    """{"id":2,"name":"Berserk","work_count":40,"finished_count":0}]}""",
+            )
+            val page = api().series(limit = 50, offset = 0, query = " ber ")
+            assertEquals(2, page.items.size)
+            assertEquals("Akira", page.items[0].name)
+            assertEquals(2L, page.items[0].finishedCount)
+            val url = fake.requests.single().url
+            assertEquals("ber", url.queryParameter("q"))
+            assertEquals("50", url.queryParameter("limit"))
+        }
+
+    @Test fun `a series detail has its works in server order with the progress of each`() =
+        runTest {
+            fake.json(
+                "GET",
+                "/api/v1/series/7",
+                """{"id":7,"name":"Akira","work_count":2,"finished_count":1,"authors":[{"id":1,"name":"Otomo","role":"author"}],""" +
+                    """"genres":["Sci-Fi"],"tags":["cyberpunk"],"reading_direction":"rtl","age_rating":"Mature","works":[""" +
+                    """{"id":1,"title":"Akira v1","kinds":["comic"],"missing":false,"item_id":11,"volume_number":1.0,""" +
+                    """"progress_percent":100.0,"my_read_status":"finished"},""" +
+                    """{"id":2,"title":"Akira v2","kinds":["comic","mobi"],"missing":false,"item_id":21,"volume_number":2.0}]}""",
+            )
+            val d = api().seriesDetail(7)
+            assertEquals(listOf(1L, 2L), d.works.map { it.id })
+            assertEquals(app.moreader.data.model.ReadingDirection.Rtl, d.readingDirection)
+            assertEquals(listOf(ItemKind.Comic, ItemKind.Mobi), d.works[1].kinds)
+            assertEquals(100.0, d.works[0].progressPercent!!, 0.0)
+            assertNull(d.works[1].progressPercent)
+        }
+
+    @Test fun `new item kinds and reading directions are known, unknown ones decode to unknown`() =
+        runTest {
+            fake.json(
+                "GET",
+                "/api/v1/works/1",
+                """{"id":1,"title":"T","authors":[],"items":[""" +
+                    """{"id":1,"library_id":1,"kind":"fb2","files_count":1,"missing":false,"added_at":1},""" +
+                    """{"id":2,"library_id":1,"kind":"holographic","files_count":1,"missing":false,"added_at":1}],"locked_fields":[],""" +
+                    """"created_at":1,"updated_at":1,"genres":["Fantasy"],"tags":[],"reading_direction":"sideways","volume_number":2.0,"chapter_number":10.0}""",
+            )
+            val w = api().work(1)
+            assertEquals(listOf(ItemKind.Fb2, ItemKind.Unknown), w.items.map { it.kind })
+            assertEquals(app.moreader.data.model.ReadingDirection.Unknown, w.readingDirection)
+            assertEquals(2.0, w.volumeNumber!!, 0.0)
+            assertEquals(listOf("Fantasy"), w.genres)
+        }
+
+    @Test fun `a file URL is under the server address`() {
+        val api = api()
+        assertEquals(fake.baseUrl.toString() + "api/v1/files/8/content", api.fileUrl(8).toString())
+    }
 }

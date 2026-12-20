@@ -99,3 +99,14 @@ object HttpClientFactory {
             .addInterceptor(AuthInterceptor(auth, userAgent))
             .build()
 }
+
+/**
+ * The same client (guard, bearer token, connection pool) without the call timeout, for streams that
+ * stay open for a long time: Media3 reads audio through this. [OkHttpClient.newBuilder] shares
+ * everything but what is changed here, so the cleartext rule still applies to every request.
+ */
+fun OkHttpClient.forStreaming(): OkHttpClient =
+    newBuilder()
+        .callTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()

@@ -1,10 +1,12 @@
 package app.moreader.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -12,13 +14,16 @@ import app.moreader.R
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
+import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesRef
 import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.LoadError
 import app.moreader.support.detail
 import app.moreader.support.string
 import app.moreader.support.summary
+import app.moreader.ui.detail.DetailTags
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailState
 import app.moreader.ui.theme.MoreaderTheme
@@ -136,5 +141,79 @@ class WorkDetailUiTest {
             app.moreader.ui.common
                 .ratingStars(1),
         )
+    }
+
+    private val audioItem = WorkItem(11, 1, ItemKind.Audio, 14, false, 0, 7380.0, null)
+    private val comicItem = WorkItem(12, 1, ItemKind.Comic, 1, false, 0, null, 180)
+
+    @Test fun `an audiobook offers Listen, or Continue at the saved position`() {
+        val listened = mutableListOf<Long>()
+        var state by mutableStateOf(WorkDetailState(detail(book, items = listOf(audioItem)), false))
+        rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}, onListen = { listened += it }) } }
+        rule.onNodeWithText(string(R.string.action_listen)).performScrollTo().performClick()
+
+        state = state.copy(progress = mapOf(11L to ItemProgress(percent = 50.4, positionSeconds = 3_725.0, page = null)))
+        rule.onNodeWithText(string(R.string.action_listen_continue, "1:02:05")).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.listen(11)).performScrollTo().performClick()
+        assertEquals(listOf(11L, 11L), listened)
+    }
+
+    @Test fun `a finished audiobook starts again with Listen`() {
+        val state =
+            WorkDetailState(detail(book, items = listOf(audioItem)), false, progress = mapOf(11L to ItemProgress(100.0, 7_380.0, null)))
+        rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}) } }
+        rule.onNodeWithText(string(R.string.action_listen)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `a missing audiobook cannot be played`() {
+        val state = WorkDetailState(detail(book, items = listOf(audioItem.copy(missing = true))), false)
+        rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}) } }
+        rule.onNodeWithText(string(R.string.action_listen)).assertDoesNotExist()
+    }
+
+    @Test fun `a comic offers Read`() {
+        val read = mutableListOf<Long>()
+        val state = WorkDetailState(detail(book, items = listOf(comicItem)), false)
+        rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}, onRead = { read += it }) } }
+        rule.onNodeWithTag(DetailTags.read(12)).performScrollTo().performClick()
+        assertEquals(listOf(12L), read)
+        rule.onNodeWithText(string(R.string.kind_comic)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `comic details show volume and chapter, reading direction, age rating, genres and tags`() {
+        val manga = book.copy(series = SeriesRef(3, "Akira", 2.0), volumeNumber = 2.0, chapterNumber = 10.0)
+        val work =
+            detail(manga, items = listOf(comicItem)).copy(
+                readingDirection = ReadingDirection.Rtl,
+                ageRating = "Mature",
+                genres = listOf("Sci-Fi", "Action"),
+                tags = listOf("cyberpunk", "dystopia"),
+            )
+        var openedSeries = -1L
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(work, false),
+                    {},
+                    onBack = {},
+                    onOpenSeries = { openedSeries = it },
+                )
+            }
+        }
+        rule.onNodeWithText("Vol. 2 Ch. 10").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.detail_reading_direction, string(R.string.direction_rtl))).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.detail_age_rating, "Mature")).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.detail_genres, "Sci-Fi, Action")).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.detail_tags, "cyberpunk, dystopia")).assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.SERIES).performClick()
+        assertEquals(3L, openedSeries)
+    }
+
+    @Test fun `a book without comic metadata shows none of it`() {
+        rule.setContent { MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book, items = items), false), {}, onBack = {}) } }
+        rule.onNodeWithTag(DetailTags.DIRECTION).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.GENRES).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.TAGS).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.VOLUME).assertDoesNotExist()
     }
 }

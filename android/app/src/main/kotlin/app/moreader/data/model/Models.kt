@@ -25,6 +25,9 @@ data class WorkSummary(
     val ratingHalfStars: Int?,
     val readStatus: ReadStatus?,
     val series: SeriesRef?,
+    /** Comics: the volume and chapter this work is, when it is one. */
+    val volumeNumber: Double? = null,
+    val chapterNumber: Double? = null,
 ) {
     fun credited(role: ContributorRole): List<Contributor> = contributors.filter { it.role == role }
 
@@ -57,6 +60,10 @@ data class WorkDetail(
     val items: List<WorkItem>,
     /** False while only the list-level data is cached (no detail fetched yet). */
     val hasDetail: Boolean,
+    val readingDirection: ReadingDirection? = null,
+    val ageRating: String? = null,
+    val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
 )
 
 data class ContinueItem(
@@ -86,3 +93,14 @@ data class ServerRecord(
     val version: String,
     val allowCleartext: Boolean,
 )
+
+/** Where the user is in one item: seconds for an audiobook, a page for a comic. */
+data class ItemProgress(
+    /** 0 to 100. */
+    val percent: Double,
+    val positionSeconds: Double?,
+    /** Comics: 1-based, 0 = not started. */
+    val page: Int?,
+) {
+    val finished: Boolean get() = percent >= 99.0
+}

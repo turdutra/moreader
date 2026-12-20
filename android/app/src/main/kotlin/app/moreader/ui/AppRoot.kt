@@ -1,13 +1,26 @@
 package app.moreader.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -15,6 +28,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,8 +45,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -39,16 +58,24 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
 import app.moreader.AppContainer
 import app.moreader.R
+import app.moreader.audio.PlaybackPort
+import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.model.SeriesVolume
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
+import app.moreader.ui.comic.ComicRoute
+import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.detail.WorkDetailScreen
@@ -58,6 +85,15 @@ import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.player.MiniPlayer
+import app.moreader.ui.player.PlayerActions
+import app.moreader.ui.player.PlayerScreen
+import app.moreader.ui.series.SeriesDetailScreen
+import app.moreader.ui.series.SeriesDetailViewModel
+import app.moreader.ui.series.SeriesListScreen
+import app.moreader.ui.series.SeriesListViewModel
+import coil3.ImageLoader
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
@@ -77,10 +113,22 @@ fun AppRoot(container: AppContainer) {
             }
 
             is SessionState.SignedIn -> {
+                val deps =
+                    remember(current.session) {
+                        SignedInDeps(
+                            api = MoreaderApi(current.session.baseUrl, container.httpClient),
+                            playback = container.playback,
+                            comicSettings = container.comicSettings,
+                            pageImageLoader = container.pageImageLoader,
+                            saveScope = container.appScope,
+                            onUnauthorized = container.sessions::onUnauthorized,
+                        )
+                    }
                 SignedInRoot(
                     session = current.session,
                     createRepository = { container.libraryRepository(current.session) },
                     onSignOut = { container.sessions.signOut() },
+                    deps = deps,
                 )
             }
         }
@@ -140,7 +188,23 @@ fun defaultDeviceName(): String {
 }
 
 private const val ROUTE_LIBRARY = "library"
+private const val ROUTE_SERIES = "series"
+private const val ROUTE_SERIES_DETAIL = "series/{id}"
 private const val ROUTE_WORK = "work/{id}"
+private const val ROUTE_BOOK = "book/{id}"
+private const val ROUTE_PLAYER = "player"
+private const val ROUTE_READER = "reader/{itemId}"
+
+/** What the signed-in app needs besides the library: the API, the player, the comic reader's settings and image loader. */
+class SignedInDeps(
+    val api: MoreaderApi,
+    val playback: PlaybackPort,
+    val comicSettings: ComicSettingsStore,
+    val pageImageLoader: ImageLoader,
+    /** Outlives the screens: saving the last page when the reader closes. */
+    val saveScope: CoroutineScope,
+    val onUnauthorized: () -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +212,7 @@ fun SignedInRoot(
     session: ActiveSession,
     createRepository: () -> LibraryRepository,
     onSignOut: suspend () -> Unit,
+    deps: SignedInDeps,
 ) {
     val libraryViewModel: LibraryViewModel =
         viewModel(
@@ -155,45 +220,238 @@ fun SignedInRoot(
             key = "library-${session.serverId}-${session.user.id}-${session.signedInAt}",
             factory = viewModelFactory { initializer { LibraryViewModel(createRepository()) } },
         )
+    val seriesRepository = remember(deps) { SeriesRepository(deps.api, deps.onUnauthorized) }
+    val seriesListViewModel: SeriesListViewModel =
+        viewModel(
+            key = "series-list-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository) } },
+        )
     val windowSize = currentWindowAdaptiveInfoV2().windowSizeClass
     // List and detail side by side from 840 dp wide (large tablets, unfolded foldables).
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
+    val player by deps.playback.state.collectAsStateWithLifecycle()
+    val backStack by navController.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_SERIES
+    val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER
+    val showMini = player.active && !fullScreen
+    val askNotifications = rememberNotificationPermissionRequest()
 
     fun openWork(id: Long) {
         libraryViewModel.select(id)
         if (!twoPane) navController.navigate("work/$id") { launchSingleTop = true }
     }
 
-    NavHost(navController, startDestination = ROUTE_LIBRARY) {
-        composable(ROUTE_LIBRARY) {
-            LibraryScaffold(
-                session = session,
-                viewModel = libraryViewModel,
-                twoPane = twoPane,
-                onOpenWork = ::openWork,
-                onSignOut = { scope.launch { onSignOut() } },
-                detailPane = { id ->
-                    if (id == null) {
-                        MessageState(stringResource(R.string.select_book), null)
-                    } else {
-                        WorkDetailRoute(session, libraryViewModel, id, onBack = null)
+    fun listen(itemId: Long) {
+        askNotifications()
+        deps.playback.open(itemId, play = true)
+        navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
+    }
+
+    fun read(itemId: Long) = navController.navigate("reader/$itemId") { launchSingleTop = true }
+
+    fun openVolume(volume: SeriesVolume) {
+        if (volume.isComic && volume.readable) read(volume.itemId!!) else navController.navigate("book/${volume.workId}")
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).then(if (showMini || showTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+            NavHost(navController, startDestination = ROUTE_LIBRARY) {
+                composable(ROUTE_LIBRARY) {
+                    LibraryScaffold(
+                        session = session,
+                        viewModel = libraryViewModel,
+                        twoPane = twoPane,
+                        onOpenWork = ::openWork,
+                        onSignOut = { scope.launch { onSignOut() } },
+                        detailPane = { id ->
+                            if (id == null) {
+                                MessageState(stringResource(R.string.select_book), null)
+                            } else {
+                                WorkDetailRoute(
+                                    session,
+                                    libraryViewModel,
+                                    id,
+                                    onBack = null,
+                                    onListen = ::listen,
+                                    onRead = ::read,
+                                    onOpenSeries = { navController.navigate("series/$it") },
+                                )
+                            }
+                        },
+                    )
+                }
+                composable(ROUTE_SERIES) {
+                    val state by seriesListViewModel.state.collectAsStateWithLifecycle()
+                    Scaffold(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_series)) }) },
+                    ) { padding ->
+                        SeriesListScreen(
+                            state = state,
+                            onQueryChange = seriesListViewModel::onQueryChange,
+                            onOpen = { navController.navigate("series/$it") },
+                            onLoadMore = seriesListViewModel::loadMore,
+                            onRetry = seriesListViewModel::retry,
+                            modifier = Modifier.padding(padding),
+                        )
                     }
-                },
+                }
+                composable(ROUTE_SERIES_DETAIL, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: return@composable
+                    val viewModel: SeriesDetailViewModel =
+                        viewModel(
+                            key = "series-${session.serverId}-${session.signedInAt}-$id",
+                            factory = viewModelFactory { initializer { SeriesDetailViewModel(seriesRepository, id) } },
+                        )
+                    val state by viewModel.state.collectAsStateWithLifecycle()
+                    SeriesDetailScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                        onRetry = viewModel::refresh,
+                        onOpenVolume = ::openVolume,
+                    )
+                }
+                composable(ROUTE_WORK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: return@composable
+                    if (twoPane) {
+                        // Rotated or unfolded while a detail was open: show it in the pane of the library.
+                        LaunchedEffect(id) {
+                            libraryViewModel.select(id)
+                            navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+                        }
+                    } else {
+                        WorkDetailRoute(
+                            session,
+                            libraryViewModel,
+                            id,
+                            onBack = { navController.popBackStack() },
+                            onListen = ::listen,
+                            onRead = ::read,
+                            onOpenSeries = { navController.navigate("series/$it") },
+                        )
+                    }
+                }
+                composable(ROUTE_BOOK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    // A book opened from a series: always full screen, whatever the window size.
+                    val id = entry.arguments?.getLong("id") ?: return@composable
+                    WorkDetailRoute(
+                        session,
+                        libraryViewModel,
+                        id,
+                        onBack = { navController.popBackStack() },
+                        onListen = ::listen,
+                        onRead = ::read,
+                        onOpenSeries = { navController.navigate("series/$it") },
+                    )
+                }
+                composable(ROUTE_PLAYER) {
+                    PlayerScreen(
+                        state = player,
+                        actions = playerActions(deps.playback, onClose = { navController.popBackStack() }),
+                    )
+                }
+                composable(ROUTE_READER, arguments = listOf(navArgument("itemId") { type = NavType.LongType })) { entry ->
+                    val itemId = entry.arguments?.getLong("itemId") ?: return@composable
+                    val viewModel: ComicViewModel =
+                        viewModel(
+                            key = "comic-${session.serverId}-${session.signedInAt}-$itemId",
+                            factory =
+                                viewModelFactory {
+                                    initializer { ComicViewModel(deps.api, seriesRepository, deps.comicSettings, deps.saveScope, itemId) }
+                                },
+                        )
+                    ComicRoute(
+                        viewModel = viewModel,
+                        imageLoader = deps.pageImageLoader,
+                        onExit = { navController.popBackStack() },
+                        onOpenNext = { next ->
+                            navController.navigate("reader/${next.itemId}") { popUpTo("reader/$itemId") { inclusive = true } }
+                        },
+                    )
+                }
+            }
+        }
+        if (showMini) {
+            MiniPlayer(
+                state = player,
+                onToggle = deps.playback::toggle,
+                onOpen = { navController.navigate(ROUTE_PLAYER) { launchSingleTop = true } },
+                onClose = deps.playback::close,
+                onRetry = { player.itemId?.let { deps.playback.open(it, play = true) } },
+                modifier = if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
             )
         }
-        composable(ROUTE_WORK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-            val id = entry.arguments?.getLong("id") ?: return@composable
-            if (twoPane) {
-                // Rotated or unfolded while a detail was open: show it in the pane of the library.
-                LaunchedEffect(id) {
-                    libraryViewModel.select(id)
-                    navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+        if (showTabs) {
+            NavigationBar {
+                TabItem(R.string.tab_library, Icons.AutoMirrored.Filled.List, selected = route == ROUTE_LIBRARY) {
+                    navController.navigate(ROUTE_LIBRARY) {
+                        popUpTo(ROUTE_LIBRARY) { inclusive = false }
+                        launchSingleTop = true
+                    }
                 }
-            } else {
-                WorkDetailRoute(session, libraryViewModel, id, onBack = { navController.popBackStack() })
+                TabItem(R.string.tab_series, Icons.Filled.Menu, selected = route == ROUTE_SERIES) {
+                    navController.navigate(ROUTE_SERIES) {
+                        popUpTo(ROUTE_LIBRARY) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.TabItem(
+    @StringRes label: Int,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    NavigationBarItem(
+        selected = selected,
+        onClick = onClick,
+        icon = { Icon(icon, contentDescription = null) },
+        label = { Text(stringResource(label)) },
+        modifier = Modifier.testTag("tab-$label"),
+    )
+}
+
+private fun playerActions(
+    playback: PlaybackPort,
+    onClose: () -> Unit,
+) = PlayerActions(
+    onClose = onClose,
+    onToggle = playback::toggle,
+    onSeek = playback::seekTo,
+    onSkipBack = playback::skipBack,
+    onSkipForward = playback::skipForward,
+    onPreviousChapter = playback::previousChapter,
+    onNextChapter = playback::nextChapter,
+    onGoToChapter = playback::goToChapter,
+    onSpeed = playback::setSpeed,
+    onSleep = { if (it == null) playback.cancelSleep() else playback.startSleep(it) },
+    onSkipSeconds = playback::setSkipSeconds,
+    onAcceptServerPosition = playback::acceptServerPosition,
+    onDismissServerPosition = playback::dismissServerPosition,
+    onRetry = {
+        playback.state.value.itemId
+            ?.let { playback.open(it, play = true) }
+    },
+)
+
+/** Android 13+ asks before a notification may show: once the first audiobook starts. Playback works without it. */
+@Composable
+private fun rememberNotificationPermissionRequest(): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    return {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }
@@ -204,6 +462,9 @@ private fun WorkDetailRoute(
     library: LibraryViewModel,
     workId: Long,
     onBack: (() -> Unit)?,
+    onListen: (Long) -> Unit,
+    onRead: (Long) -> Unit,
+    onOpenSeries: (Long) -> Unit,
 ) {
     val viewModel: WorkDetailViewModel =
         viewModel(
@@ -211,7 +472,14 @@ private fun WorkDetailRoute(
             factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId) } },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    WorkDetailScreen(state, onRetry = viewModel::refresh, onBack = onBack)
+    WorkDetailScreen(
+        state,
+        onRetry = viewModel::refresh,
+        onBack = onBack,
+        onListen = onListen,
+        onRead = onRead,
+        onOpenSeries = onOpenSeries,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

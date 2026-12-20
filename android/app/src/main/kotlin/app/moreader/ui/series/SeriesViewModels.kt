@@ -1,0 +1,131 @@
+package app.moreader.ui.series
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.moreader.data.model.SeriesDetail
+import app.moreader.data.model.SeriesSummary
+import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.SeriesRepository
+import app.moreader.data.repo.toLoadError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class SeriesListState(
+    val query: String = "",
+    val items: List<SeriesSummary> = emptyList(),
+    val total: Long = 0,
+    /** A page is on its way. */
+    val loading: Boolean = true,
+    val error: LoadError? = null,
+) {
+    val endReached: Boolean get() = items.size >= total
+}
+
+@OptIn(FlowPreview::class)
+class SeriesListViewModel(
+    private val repository: SeriesRepository,
+) : ViewModel() {
+    private val _state = MutableStateFlow(SeriesListState())
+    val state: StateFlow<SeriesListState> = _state
+    private var job: Job? = null
+
+    private val queries = MutableStateFlow("")
+
+    init {
+        load(reset = true)
+        viewModelScope.launch {
+            queries
+                .drop(1) // the first value is the one the initial load used
+                .debounce(SEARCH_DEBOUNCE_MS)
+                .map { it.trim() }
+                .distinctUntilChanged()
+                .collect { load(reset = true) }
+        }
+    }
+
+    fun onQueryChange(value: String) {
+        _state.update { it.copy(query = value) }
+        queries.value = value
+    }
+
+    /** Called when the grid shows its last rows. */
+    fun loadMore() {
+        val s = _state.value
+        if (s.loading || s.endReached || s.error != null) return
+        load(reset = false)
+    }
+
+    fun retry() = load(reset = _state.value.items.isEmpty())
+
+    private fun load(reset: Boolean) {
+        job?.cancel()
+        _state.update {
+            it.copy(
+                loading = true,
+                error = null,
+                items = if (reset) emptyList() else it.items,
+                total = if (reset) 0 else it.total,
+            )
+        }
+        val offset = if (reset) 0 else _state.value.items.size
+        val query = _state.value.query
+            .trim()
+            .ifEmpty { null }
+        job =
+            viewModelScope.launch {
+                try {
+                    val page = repository.page(offset, query)
+                    _state.update { it.copy(items = it.items + page.items, total = page.total, loading = false) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(loading = false, error = e.toLoadError()) }
+                }
+            }
+    }
+
+    private companion object {
+        const val SEARCH_DEBOUNCE_MS = 300L
+    }
+}
+
+data class SeriesDetailState(
+    val series: SeriesDetail? = null,
+    val loading: Boolean = true,
+    val error: LoadError? = null,
+)
+
+class SeriesDetailViewModel(
+    private val repository: SeriesRepository,
+    private val seriesId: Long,
+) : ViewModel() {
+    private val _state = MutableStateFlow(SeriesDetailState())
+    val state: StateFlow<SeriesDetailState> = _state
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        _state.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val detail = repository.detail(seriesId)
+                _state.value = SeriesDetailState(detail, loading = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(loading = false, error = e.toLoadError()) }
+            }
+        }
+    }
+}

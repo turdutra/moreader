@@ -59,6 +59,7 @@ import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
+import app.moreader.ui.common.volumeChapterLabel
 
 object LibraryTags {
     const val GRID = "library-grid"
@@ -171,6 +172,7 @@ private fun SearchAndFilters(
             item { KindChip(ItemKind.Epub.label(), kind == ItemKind.Epub) { onKindChange(ItemKind.Epub) } }
             item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
             item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
+            item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
         }
     }
 }
@@ -278,6 +280,14 @@ private fun WorkCard(
     ) {
         CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
         Text(work.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        volumeChapterLabel(work.volumeNumber, work.chapterNumber)?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("work-${work.id}-volume"),
+            )
+        }
         if (work.authorsLine.isNotEmpty()) {
             Text(
                 work.authorsLine,

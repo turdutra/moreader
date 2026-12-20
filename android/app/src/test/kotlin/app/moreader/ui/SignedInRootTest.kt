@@ -7,13 +7,18 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.R
+import app.moreader.audio.PlayerStatus
+import app.moreader.audio.PlayerUiState
+import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.support.FakePlayback
 import app.moreader.support.FakeServer
 import app.moreader.support.Json
 import app.moreader.support.TestHttp
@@ -21,7 +26,12 @@ import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.detail.DetailTags
+import app.moreader.ui.player.PlayerTags
 import app.moreader.ui.theme.MoreaderTheme
+import coil3.ImageLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -29,6 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** The signed-in app on a scripted server: phone navigation and the tablet's list-detail layout. */
 @RunWith(RobolectricTestRunner::class)
@@ -41,6 +52,7 @@ class SignedInRootTest {
     private val fake = FakeServer()
     private lateinit var db: MoreaderDatabase
     private var signOuts = 0
+    private val playback = FakePlayback()
 
     @Before fun setUp() {
         db = MoreaderDatabase.inMemory(ApplicationProvider.getApplicationContext<Context>())
@@ -65,12 +77,28 @@ class SignedInRootTest {
     private fun show() {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val deps =
+            SignedInDeps(
+                api = http.api(fake.baseUrl),
+                playback = playback,
+                comicSettings = ComicSettingsStore(
+                    PreferenceDataStoreFactory.create(scope = scope) {
+                        File.createTempFile("comic", ".preferences_pb").also { it.delete() }
+                    },
+                ),
+                pageImageLoader = ImageLoader.Builder(context).build(),
+                saveScope = scope,
+                onUnauthorized = {},
+            )
         rule.setContent {
             MoreaderTheme {
                 SignedInRoot(
                     session = session,
                     createRepository = { LibraryRepository(session, http.api(fake.baseUrl), db, onUnauthorized = {}) },
                     onSignOut = { signOuts++ },
+                    deps = deps,
                 )
             }
         }
@@ -118,5 +146,114 @@ class SignedInRootTest {
         rule.onNodeWithText(string(R.string.menu_signed_in_as, "arthur")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.menu_sign_out)).performClick()
         rule.await { signOuts == 1 }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the Series tab lists the series and opens one`() {
+        fake.json(
+            "GET",
+            "/api/v1/series",
+            """{"total":1,"limit":50,"offset":0,"items":[{"id":4,"name":"Akira","work_count":6,"finished_count":2}]}""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/series/4",
+            """{"id":4,"name":"Akira","work_count":1,"finished_count":0,"authors":[],"genres":[],"tags":[],"works":[""" +
+                """{"id":1,"title":"Akira v1","kinds":["comic"],"missing":false,"item_id":11,"volume_number":1.0}]}""",
+        )
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag("tab-${R.string.tab_series}").performClick()
+        rule.waitForText("Akira")
+        rule.onNodeWithText("Dune").assertDoesNotExist()
+        rule.onNodeWithTag("series-4").performClick()
+        rule.waitForText("Vol. 1")
+        rule.onNodeWithText(string(R.string.series_start, "Vol. 1")).assertIsDisplayed()
+        rule.onNodeWithContentDescription(string(R.string.back)).performClick()
+        rule.waitForText("Akira")
+        rule.onNodeWithTag("tab-${R.string.tab_library}").performClick()
+        rule.waitForText("Dune")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the mini player is on every screen while a book plays, and opens the full player`() {
+        playback.mutable.value =
+            PlayerUiState(itemId = 9, title = "Dune audio", status = PlayerStatus.Ready, playing = true, positionS = 60.0, totalS = 600.0)
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag(PlayerTags.MINI).assertIsDisplayed()
+        // it stays when a book is opened...
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText("About Dune.")
+        rule.onNodeWithTag(PlayerTags.MINI).assertIsDisplayed()
+        // ...pausing goes through the player...
+        rule.onNodeWithTag(PlayerTags.MINI_TOGGLE).performClick()
+        assert(playback.calls == listOf("toggle"))
+        // ...and a tap opens the full player, which has no mini player on top of it
+        rule.onNodeWithText("Dune audio").performClick()
+        rule.onNodeWithTag(PlayerTags.FULL).assertIsDisplayed()
+        rule.onNodeWithTag(PlayerTags.MINI).assertDoesNotExist()
+        rule.onNodeWithContentDescription(string(R.string.player_minimise)).performClick()
+        rule.onNodeWithTag(PlayerTags.MINI).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `no mini player when nothing plays`() {
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag(PlayerTags.MINI).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `Listen on an audiobook continues at the saved position and opens the player`() {
+        fake.json(
+            "GET",
+            "/api/v1/works/1",
+            """{"id":1,"title":"Dune","authors":[],"items":[{"id":11,"library_id":1,"kind":"audio","files_count":3,"missing":false,""" +
+                """"added_at":1,"duration_s":7380.0}],"locked_fields":[],"created_at":1,"updated_at":2,"description":"About Dune.",""" +
+                """"genres":[],"tags":[]}""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/items/11/progress",
+            """{"item_id":11,"locator":{},"percent":50.0,"updated_at":5,"changed_at":6,"position_s":3725.0}""",
+        )
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText(string(R.string.action_listen_continue, "1:02:05"))
+        rule.onNodeWithTag(DetailTags.listen(11)).performClick()
+        rule.await { playback.calls == listOf("open 11 true") }
+        rule.onNodeWithTag(PlayerTags.FULL).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `Read on a comic opens the reader`() {
+        fake.json(
+            "GET",
+            "/api/v1/works/1",
+            """{"id":1,"title":"Dune","authors":[],"items":[{"id":12,"library_id":1,"kind":"comic","files_count":1,"missing":false,""" +
+                """"added_at":1,"pages":100}],"locked_fields":[],"created_at":1,"updated_at":2,"description":"About Dune.","genres":[],"tags":[]}""",
+        )
+        fake.json("GET", "/api/v1/items/12/progress", "null")
+        fake.json(
+            "GET",
+            "/api/v1/items/12",
+            """{"id":12,"work_id":1,"work_title":"Dune","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}""",
+        )
+        fake.json("GET", "/api/v1/items/12/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg","width":100,"height":100}]}""")
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText(string(R.string.action_read))
+        rule.onNodeWithTag(DetailTags.read(12)).performClick()
+        // the reader (module :feature:comic) takes the whole screen: no tabs, no mini player
+        rule.await { fake.requests.any { it.url.encodedPath == "/api/v1/items/12/pages" } }
+        rule.onNodeWithTag("tab-${R.string.tab_library}").assertDoesNotExist()
     }
 }

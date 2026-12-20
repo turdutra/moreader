@@ -17,6 +17,9 @@ sealed interface LoadError {
 
     data object SessionExpired : LoadError
 
+    /** Every file of the book is gone from the disk. */
+    data object NoFiles : LoadError
+
     data class Server(
         val status: Int,
         val code: String?,
@@ -43,6 +46,10 @@ fun Throwable.toLoadError(): LoadError =
 
         is IOException -> {
             LoadError.Offline
+        }
+
+        is app.moreader.audio.NoAudioFilesException -> {
+            LoadError.NoFiles
         }
 
         is BadResponseException -> {

@@ -1,8 +1,9 @@
 # moreader for Android
 
-Native Kotlin + Jetpack Compose client for a moreader server (ADR 0002). This is phase 6a: connect to a
-server, sign in, browse the library with covers, open a book's details. Reading (Readium), listening
-(Media3), downloads and sync come in 6b and 7. See `PLAN.md` for the whole picture.
+Native Kotlin + Jetpack Compose client for a moreader server (ADR 0002). Phase 6a: connect to a server,
+sign in, browse the library with covers, open a book's details. Phase 6b: the comic and manga reader
+(`:feature:comic`, ADR 0012), the audio player (Media3) and series. The EPUB/PDF reader (Readium), downloads and
+sync come next. See `PLAN.md` for the whole picture.
 
 What works now:
 
@@ -16,6 +17,15 @@ What works now:
   and read status (read only), the formats with duration, pages and files.
 - Offline browsing: everything that was loaded is cached in Room. With the server unreachable the library
   can still be browsed, searched and filtered from the cache, and a banner says so.
+
+- **Audio player** (6b-2): see "Audio player" below. A mini player sits above the navigation on every screen
+  while a book is loaded; tap it for the full player (cover, scrubber over the whole book, chapters, speed, sleep
+  timer, skip buttons).
+- **Comics**: "Read" on a comic opens the reader from `:feature:comic`, with the pages and progress from the server,
+  settings remembered per series, and a "Next: Vol. 3" card at the end.
+- **Series**: a Series tab (search, paging) and a series screen with the volumes and chapters in server order, how far
+  you got in each, and a Continue button (first unfinished). Library cards show "Vol. 2 Ch. 10"; the work detail
+  shows reading direction, genres, tags and age rating.
 
 ## Build
 
@@ -131,10 +141,12 @@ app/src/main/kotlin/app/moreader/
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
   data/db/               Room: servers, sessions, works, work_details, items, continue_entries
-  data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback)
+  data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository
+  audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3)
+  comic/                 PageSource over the API, per-series reader settings
   data/model/            what the UI shows (separate from wire and database types)
-  ui/                    AppRoot (loading / onboarding / signed in, phone and tablet), onboarding,
-                         library, detail, common components, theme (Color.kt holds every colour)
+  ui/                    AppRoot (loading / onboarding / signed in, tabs, mini player, phone and tablet), onboarding,
+                         library, detail, series, player, comic route, common components, theme (Color.kt holds every colour)
 ```
 
 - **Token storage:** the session token is encrypted with AES-256-GCM using a non-exportable key in the Android
@@ -153,6 +165,58 @@ app/src/main/kotlin/app/moreader/
 - **Icon:** `tools/make_icons.py` builds the adaptive icon layers from `docs/brand/logo-transparent.png`
   (logo scaled into the 66 dp safe zone, Ivory background colour, plus a monochrome layer for themed icons).
 
+## Audio player
+
+`audio/` holds the pure logic (plain Kotlin, unit tested) and the Media3 glue:
+
+| File | What |
+| --- | --- |
+| `Timeline.kt` | the continuous timeline of a multi-file book (global position = start of the track + offset), chapters, resume rule; the same rules as `web/src/lib/player/timeline.ts` |
+| `SleepTimer.kt` | 15/30/45/60 minutes or end of chapter, with a 15-second fade-out (at 2x the chapter fade is in wall-clock time) |
+| `ListeningTracker.kt`, `ListeningUploader.kt` | wall-clock listening time cut into chunks of 60 s with a UUID `client_id`; a failed upload stays queued and is re-sent unchanged, so the server counts it once; a 4xx other than 408/429 is dropped |
+| `ProgressSaver.kt`, `ProgressBodies.kt` | `PUT /items/{id}/progress` at most every 15 s while playing, at once on pause/stop/close, the latest position only; a `409` is not an error: the server's row is reported (the player offers "Jump there") and the position is not sent again |
+| `AudiobookLoader.kt` | item + files + chapters + saved position, track order (track number, then natural file order), a chapter per file when the book has none |
+| `PlaybackManager.kt`, `PlaybackService.kt` | the ExoPlayer and the MediaSession around it |
+
+**Authenticated streaming.** ExoPlayer reads `/api/v1/files/{id}/content` through `OkHttpDataSource` built from the
+app's one `OkHttpClient`, derived with `forStreaming()` (`data/net/Http.kt`: `newBuilder()` keeps the cleartext guard,
+the bearer-token interceptor, the connection pool and the no-redirect rule, and only switches off the 90 s call
+timeout, which would cut a long stream). The notification artwork is loaded the same way
+(`DataSourceBitmapLoader` over that data source). `StreamingAuthTest` drives the data source against a scripted server
+and checks the token, the `Range` header of a seek, the guard and that the token never goes to another origin.
+
+**One timeline.** The files of a book are concatenated into a single media item (`ConcatenatingMediaSource2`, with
+the durations the server knows), so the position, duration, seeking and the system seek bar are over the whole book.
+A file without a known length is given an estimate from its size (only seeking is affected). The notification's
+previous/next buttons go to the previous/next chapter (`BookPlayer`, a `ForwardingPlayer`), and skip back/forward use
+the intervals the listener chose (10/15/30 s and 15/30/45/60 s, kept in DataStore).
+
+**Audio focus and noisy events** are ExoPlayer's: `setAudioAttributes(speech, handleAudioFocus = true)` and
+`setHandleAudioBecomingNoisy(true)`. The player belongs to `PlaybackManager`, which outlives the service; the service
+wraps it in a `MediaSession` and a foreground notification (`mediaPlayback`). Android 13+ asks for the notification
+permission when the first book starts; playback works without it.
+
+**Android Auto is not declared.** It needs a `MediaLibraryService` with a browse tree and a way to turn a media id into
+the concatenated book (the session's `onSetMediaItems` would replace the concatenated source). That is a small,
+separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a change of the base class.
+
+## Comics and series
+
+- `comic/ApiPageSource.kt` is the `PageSource` of the reader: the page list from `GET /items/{id}/pages`, and the page
+  model is the URL string `/items/{id}/pages/{index}[?width=]` (0-based, `width` only when asked and at most 4096), so
+  equal arguments give equal models.
+- The reader's images go through `AppContainer.pageImageLoader`: a Coil `ImageLoader` over the same `OkHttpClient`
+  with its own 256 MB disk cache (so reading does not push covers out), cleared on sign-out.
+- `ComicSettingsStore` keeps the reader settings per series (`series-<id>`, or `work-<id>` without one) in DataStore;
+  the first time, the direction comes from the work's (or its series') `reading_direction`.
+- Progress is `{type:"comic", page, pages}` with `percent = page/pages` through `rememberPageReporter` (2 s debounce)
+  and a `ProgressSaver` on the app scope, so the last page is saved even when the reader closes at once. A `409`
+  leaves the server's newer position alone. The start page is the saved one (the first one for a finished comic).
+- "Next" at the end of a volume is the next work of the series, in server order, that has an item on disk
+  (`SeriesOrder.nextAfter`). Series and series detail are network only for now (no offline cache).
+- Database version 2 adds `volumeNumber`/`chapterNumber` to works and `readingDirection`, `ageRating`, `genres`, `tags` to
+  the cached details (`MIGRATION_1_2`, tested against the exported schemas).
+
 ## Tests
 
 All run on the JVM (no emulator): unit tests with MockWebServer for the API client, repository and session
@@ -160,7 +224,18 @@ manager; Room in memory under Robolectric; Compose UI tests under Robolectric fo
 cleartext dialog and a login against a scripted server), the library grid and its states, the detail screen
 and the phone / tablet navigation.
 
-**Not tested without a device:** the real Android Keystore (`AndroidKeystoreCipher`, Robolectric has no
+Phase 6b-2 adds, on the JVM: the timeline math across tracks, the sleep timer and its fade, listening chunks and the
+retry that reuses the `client_id` (against MockWebServer), position save throttling with virtual time, the `409` rule,
+the page URLs, series ordering, the migration, the Media3 data source against a scripted server, `PlaybackManager` and
+`PlaybackService` under Robolectric (real ExoPlayer and MediaSession objects, no audio), and Compose tests for the mini
+player, the full player, the series screens and the Listen/Read entry points.
+
+**Not tested without a device (6b-2):** real audio playback and seeking in real MP3/M4B files, the foreground service
+and its notification, the lock-screen and Bluetooth/headset controls, audio focus and the unplugged-headphones pause,
+the sleep timer fade as heard, the notification permission prompt, the comic reader on real pages and gestures (the
+module has its own tests), image loading through Coil, and Android Auto (not declared).
+
+**Not tested without a device (6a):** the real Android Keystore (`AndroidKeystoreCipher`, Robolectric has no
 `AndroidKeyStore` provider; the token store itself is tested with a stand-in cipher), real image loading and
 caching by Coil, the launcher icon on a real launcher (adaptive and themed rendering), edge-to-edge and
 system bars, the IME behaviour of the login form, pull to refresh by touch, TalkBack, the look of the
@@ -171,6 +246,6 @@ colours on a real screen, and behaviour on a real tailnet (MagicDNS, `tailscale 
 `gradle/libs.versions.toml` pins stable releases at least two weeks old (checked 2026-12-20): Gradle 9.9.3,
 AGP 9.5.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Material 3 adaptive 1.3.0, Navigation 2.10.2,
 Lifecycle 2.11.1, Room 2.8.5, Paging 3.5.3, DataStore 1.3.0, OkHttp 5.5.1, kotlinx.serialization 1.13.0,
-Coil 3.6.3, Robolectric 4.18.1, ktlint 1.8.0. Readium 3.4.0, Media3 1.11.1 and WorkManager 2.12.0 are listed
-for 6b/7 and are not dependencies yet. Room schemas are exported to `app/schemas/` and committed: a released
+Coil 3.6.3, Media3 1.11.1, Robolectric 4.18.1, ktlint 1.8.0. Readium 3.4.0 and WorkManager 2.12.0 are listed
+for the next phases and are not dependencies yet. Room schemas are exported to `app/schemas/` and committed: a released
 database version is never edited, change it with a new version and a migration.

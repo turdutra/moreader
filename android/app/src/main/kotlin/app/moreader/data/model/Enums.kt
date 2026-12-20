@@ -42,6 +42,9 @@ enum class ItemKind(
     Epub("epub"),
     Pdf("pdf"),
     Audio("audio"),
+    Comic("comic"),
+    Mobi("mobi"),
+    Fb2("fb2"),
     Unknown("unknown"),
 }
 
@@ -83,3 +86,17 @@ enum class Role(
 }
 
 object RoleSerializer : WireEnumSerializer<Role>("Role", Role.entries, Role.Unknown)
+
+/** How a comic is read (`ReadingDirection` of the API). */
+@Serializable(with = ReadingDirectionSerializer::class)
+enum class ReadingDirection(
+    override val wire: String,
+) : WireValue {
+    Ltr("ltr"),
+    Rtl("rtl"),
+    Webtoon("webtoon"),
+    Unknown("unknown"),
+}
+
+object ReadingDirectionSerializer :
+    WireEnumSerializer<ReadingDirection>("ReadingDirection", ReadingDirection.entries, ReadingDirection.Unknown)

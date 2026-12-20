@@ -86,6 +86,25 @@ class LibraryUiTest {
         assertEquals(listOf(2L), opened)
     }
 
+    @Test fun `comic cards show the volume and chapter, and the Comics chip filters`() {
+        rule.setContent {
+            Library(
+                loaded(
+                    summary(1, "Akira", kinds = listOf(ItemKind.Comic)).copy(volumeNumber = 2.0, chapterNumber = 10.0),
+                    summary(2, "Berserk", kinds = listOf(ItemKind.Comic)).copy(volumeNumber = 3.0),
+                    summary(3, "Chapter only", kinds = listOf(ItemKind.Comic)).copy(chapterNumber = 44.5),
+                    summary(4, "Novel"),
+                ),
+            )
+        }
+        rule.onNodeWithText("Vol. 2 Ch. 10").assertIsDisplayed()
+        rule.onNodeWithText("Vol. 3").assertIsDisplayed()
+        rule.onNodeWithText("Ch. 44.5").assertIsDisplayed()
+        rule.onNodeWithTag("work-4-volume").assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.filter_comic)).performClick()
+        assertEquals(listOf<ItemKind?>(ItemKind.Comic), kinds)
+    }
+
     @Test fun `the continue row shows unfiltered, with progress`() {
         rule.setContent {
             Library(loaded(summary(1, "Dune")), continueItems = listOf(continueItem(9, "Half read", 41.0)))
