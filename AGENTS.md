@@ -30,5 +30,7 @@ propose a new ADR instead.
 - Before saying work is finished: `just lint` and `just test` pass (they include the web client
   checks; `just web-build` first so the server embeds the real UI). Report failures as they are.
 - Update `PROGRESS.md` as you go (done / next / problems).
+- This checkout has `core.fileMode=false` (ZFS dataset): git does not record the execute bit.
+  For a new executable script (e.g. a Gradle wrapper) run `git update-index --chmod=+x <file>`.
 - Git: stage files by name, never `git add .`/`-A`. Check `git diff --cached --stat` before committing.
 - Do not put secrets (API keys for metadata providers, tokens) in the repo. They come from env vars.
