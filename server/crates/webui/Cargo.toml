@@ -1,0 +1,22 @@
+[package]
+name = "webui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Serves the web client (web/build) that is embedded in the moreader binary"
+
+[dependencies]
+axum = "0.8.9"
+# `debug-embed`: embed the files in debug builds too, so `cargo test` and `cargo run` behave
+# like the release binary. `interpolate-folder-path`: the folder comes from build.rs.
+serde_json = "1.0.157"
+rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-path", "mime-guess"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+api = { path = "../api" }
+http-body-util = "0.1.5"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5.3", features = ["util"] }

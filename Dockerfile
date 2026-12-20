@@ -1,11 +1,21 @@
 # moreader server image. Build from the repository root: `just docker` (or CI).
-# Later phases add a Node stage that builds web/ and embeds it in the binary.
+# Stage 1 builds the web client; stage 2 embeds web/build in the Rust binary (crates/webui).
+
+FROM node:22-alpine AS web
+WORKDIR /src/web
+# Dependencies first, so source changes do not reinstall them.
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
 
 FROM rust:1-slim-bookworm AS build
-WORKDIR /src
+# The layout matches the repository: server/crates/webui/build.rs looks for ../../../web/build.
+WORKDIR /src/server
 COPY server/ ./
+COPY --from=web /src/web/build /src/web/build
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/src/server/target \
     cargo build --release --locked -p moreader \
     && cp target/release/moreader /moreader
 

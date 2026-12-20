@@ -10,6 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -17,6 +22,9 @@ jobs:
         with:
           workspaces: server
       - uses: taiki-e/install-action@just
+      # Web first: the server embeds web/build, so clippy and the Rust tests see the real UI.
+      - run: just web-install
+      - run: just web-build
       - run: just lint
       - run: just test
 

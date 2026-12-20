@@ -8,16 +8,25 @@ Runs as one Docker container on TrueNAS SCALE.
 
 ## Develop
 
-Needs Rust (stable, via rustup), [`just`](https://github.com/casey/just) and Python 3.
+Needs Rust (stable, via rustup), Node.js 22 or later with npm, [`just`](https://github.com/casey/just)
+and Python 3. Node is only needed to build the web client; the server binary has no Node at runtime.
 
 ```sh
-just            # list the commands
-just dev        # run the server on http://localhost:8080
-just test       # run the tests
-just lint       # formatting, clippy, openapi.json check
-just openapi    # regenerate openapi.json after changing the API
-just fixtures   # download the public domain test library (about 10 MB)
+just              # list the commands
+just web-install  # install the web client dependencies (npm ci)
+just web-build    # build the web client into web/build
+just dev          # run the server on http://localhost:8080 (serves the UI built into it)
+just web-dev      # web client dev server on http://localhost:5173 with hot reload (proxies /api to :8080)
+just web-check    # type-check the web client
+just test         # web client and server tests
+just lint         # formatting, lints, svelte-check, openapi.json and generated TS types up to date
+just openapi      # regenerate openapi.json and web/src/lib/api/schema.d.ts after changing the API
+just fixtures     # download the public domain test library (about 10 MB)
 ```
+
+The server embeds `web/build` when it is compiled (`server/crates/webui`). Without a web build it
+still compiles and serves a page that says to run `just web-build`; run it, then rebuild the
+server (`just dev` does that).
 
 ## Run on TrueNAS
 
@@ -29,7 +38,8 @@ Reach it from phones over Tailscale (ADR 0005).
 
 | Path | What |
 |------|------|
-| `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/api` (HTTP routes), `moreader` (the binary) |
+| `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
+| `web/` | Web client: TypeScript + SvelteKit, static build (ADR 0001). `src/lib/api/schema.d.ts` is generated |
 | `openapi.json` | The API contract, generated from the server code |
 | `fixtures/` | Downloader for the test library |
 | `docs/adr/` | Decision records |
