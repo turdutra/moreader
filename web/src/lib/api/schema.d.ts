@@ -459,9 +459,10 @@ export interface paths {
 		/**
 		 * Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as
 		 *     tombstones, oldest change first.
-		 * @description To sync, remember `server_time` of an answer and send it, minus a few seconds, as `since` the
-		 *     next time: `since` is inclusive and a row that comes again is harmless (apply it by `work_id`
-		 *     for reviews and by `id` for reads; the newest `updated_at` wins).
+		 * @description To sync, remember `server_time` of an answer and send it as `since` the next time. It is
+		 *     already 5 seconds behind the server's clock, so a write that was still in flight is not
+		 *     missed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for
+		 *     reviews and by `id` for reads; the newest `updated_at` wins).
 		 */
 		get: operations['get_my_changes'];
 		put?: never;
@@ -926,7 +927,8 @@ export interface components {
 			reviews: components['schemas']['ReviewChange'][];
 			/**
 			 * Format: int64
-			 * @description The server's clock, unix seconds. Use it as `since` of the next call (see the endpoint).
+			 * @description The server's clock 5 seconds back, unix seconds (the margin covers writes that were still
+			 *     waiting for the database). Use it as `since` of the next call (see the endpoint).
 			 */
 			server_time: number;
 		};
@@ -1410,7 +1412,9 @@ export interface components {
 			progress: components['schemas']['ProgressInfo'][];
 			/**
 			 * Format: int64
-			 * @description The server's clock when it answered (unix seconds): pass it as `since` next time.
+			 * @description The server's clock when it answered, 5 seconds back (unix seconds): pass it as `since`
+			 *     next time. The margin covers a write that was waiting for the database while this answer
+			 *     was made, so no row is ever missed; rows from the margin come again, and that is harmless.
 			 */
 			server_time: number;
 		};
@@ -3416,8 +3420,14 @@ export interface operations {
 	get_my_stats: {
 		parameters: {
 			query?: {
-				/** @description The year for the monthly numbers (default: the current year, UTC). */
+				/** @description The year for the monthly numbers (default: the current year in your time zone). */
 				year?: number;
+				/**
+				 * @description Your time zone, in minutes east of UTC (UTC+2 is `120`, UTC-3 is `-180`; the browser's
+				 *     `-new Date().getTimezoneOffset()`), from -840 to 840. Hours listened in a year are counted
+				 *     from your local midnights instead of UTC ones. Default 0 (UTC).
+				 */
+				tz_offset_minutes?: number;
 			};
 			header?: never;
 			path?: never;
@@ -3433,7 +3443,7 @@ export interface operations {
 					'application/json': components['schemas']['StatsInfo'];
 				};
 			};
-			/** @description Bad year (`invalid_request`) */
+			/** @description Bad year or `tz_offset_minutes` (`invalid_request`) */
 			400: {
 				headers: {
 					[name: string]: unknown;
@@ -3458,8 +3468,8 @@ export interface operations {
 			query?: {
 				/**
 				 * @description Only rows the server stored at or after this time (unix seconds; default 0 = all). Use the
-				 *     `server_time` of the previous answer. A row stored in the same second is sent again:
-				 *     merge by `updated_at`.
+				 *     `server_time` of the previous answer. Rows stored in the last few seconds before it are
+				 *     sent again: merge by `updated_at`.
 				 */
 				since?: number;
 			};

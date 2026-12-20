@@ -19,6 +19,7 @@
 pub mod cover;
 pub mod job;
 pub mod plan;
+pub mod ssrf;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -32,6 +33,7 @@ pub use metadata::{Candidate, MetadataProvider};
 use metadata::{Kind, Query};
 
 pub use cover::Downloaded;
+pub use ssrf::CoverGuard;
 
 /// Settings of the matcher.
 #[derive(Debug, Clone)]
@@ -142,6 +144,9 @@ pub enum MatchOutcome {
     Skipped { state: MatchState },
     /// No provider is enabled.
     NoProviders,
+    /// The work was deleted (merged into another) while the providers were asked; nothing was
+    /// written for it.
+    WorkGone,
 }
 
 /// What [`Matcher::apply`] did.
@@ -248,6 +253,7 @@ pub struct Matcher {
     config_dir: PathBuf,
     providers: Vec<Arc<dyn MetadataProvider>>,
     http: reqwest::Client,
+    guard: CoverGuard,
     config: MatcherConfig,
     /// Candidates seen in searches, so a person can apply one that was never stored.
     seen: Mutex<Cache<Candidate>>,
@@ -263,11 +269,24 @@ impl Matcher {
         providers: Vec<Arc<dyn MetadataProvider>>,
         config: MatcherConfig,
     ) -> Result<Self> {
+        Self::with_cover_guard(db, config_dir, providers, config, CoverGuard::Strict)
+    }
+
+    /// Like [`Self::new`] with a weaker guard for cover downloads. **For tests**, which serve
+    /// covers from a mock server on `127.0.0.1`; the server uses [`Self::new`].
+    pub fn with_cover_guard(
+        db: Db,
+        config_dir: impl Into<PathBuf>,
+        providers: Vec<Arc<dyn MetadataProvider>>,
+        config: MatcherConfig,
+        guard: CoverGuard,
+    ) -> Result<Self> {
         Ok(Self {
             db,
             config_dir: config_dir.into(),
             providers,
-            http: cover::client()?,
+            http: cover::client(guard)?,
+            guard,
             config,
             seen: Mutex::new(Cache::new(500)),
             covers: Mutex::new(Cache::new(48)),
@@ -396,14 +415,21 @@ impl Matcher {
 
         if let Some(i) = plan::decide(&g.ranked, self.config.threshold, self.config.margin) {
             let (score, candidate) = g.ranked[i].clone();
-            self.apply_candidate(
-                &work,
-                &candidate,
-                f64::from(score),
-                MatchState::AutoMatched,
-                now,
-            )
-            .await?;
+            match self
+                .apply_candidate(
+                    &work,
+                    &candidate,
+                    f64::from(score),
+                    MatchState::AutoMatched,
+                    now,
+                )
+                .await
+            {
+                Ok(_) => {}
+                // Merged into another work while we were talking to the providers.
+                Err(Error::NoSuchWork) => return Ok(MatchOutcome::WorkGone),
+                Err(e) => return Err(e),
+            }
             return Ok(MatchOutcome::Applied {
                 provider: candidate.provider,
                 external_id: candidate.external_id,
@@ -600,7 +626,7 @@ impl Matcher {
             }
             .or_else(|| self.seen_candidate(provider, external_id).ok())?;
         for url in candidate.cover_urls.iter().take(2) {
-            match cover::download(&self.http, url, self.config.max_cover_bytes).await {
+            match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes).await {
                 Ok(image) => {
                     self.covers
                         .lock()
@@ -630,43 +656,61 @@ impl Matcher {
             Some(id) => db::works::series_name(&self.db, id).await?,
             None => None,
         };
+        // `work` is a snapshot from before the provider calls, which took seconds: a person may
+        // have locked fields since (or merged the work away). The lock list is read again under
+        // the write lock, and that one wins.
         let patch = plan::patch_for(work, series_name.as_deref(), &locked, candidate);
-        let changed = patch.fields();
-        if !patch.is_empty() {
-            db::edit::apply(&self.db, work_id, &patch, &[], &[], now).await?;
-        }
+        let changed = match db::edit::apply_unlocked(&self.db, work_id, &patch, now).await? {
+            db::edit::PatchOutcome::Written(fields) => fields, // what was not locked meanwhile
+            db::edit::PatchOutcome::WorkGone => {
+                tracing::info!(
+                    work_id,
+                    "work disappeared while it was matched: nothing written"
+                );
+                return Err(Error::NoSuchWork);
+            }
+        };
 
         let mut cover_updated = false;
         if plan::cover_allowed(&locked) {
             for url in candidate.cover_urls.iter().take(3) {
                 let image =
-                    match cover::download(&self.http, url, self.config.max_cover_bytes).await {
+                    match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes)
+                        .await
+                    {
                         Ok(image) => image,
                         Err(e) => {
                             tracing::debug!(work_id, error = %e, "cover not downloaded");
                             continue;
                         }
                     };
-                match db::covers::store_cover(
+                // The cover lock is checked again under the write lock, after the download.
+                match db::covers::store_cover_unless_locked(
                     &self.db,
                     &self.config_dir,
                     work_id,
                     &image.bytes,
                     image.mime,
                     &candidate.provider,
-                    None,
                 )
                 .await
                 {
-                    Ok(_) => {
+                    Ok(Some(_)) => {
                         cover_updated = true;
                         break;
                     }
+                    // Locked (or merged away) while the image was downloading.
+                    Ok(None) => break,
                     Err(e) => tracing::warn!(work_id, error = %e, "cover not stored"),
                 }
             }
         }
 
+        // The cover download can take a while too: do not write match state for a work that was
+        // merged away meanwhile.
+        if !db::works::exists(&self.db, work_id).await? {
+            return Err(Error::NoSuchWork);
+        }
         db::matching::upsert_source(
             &self.db,
             work_id,

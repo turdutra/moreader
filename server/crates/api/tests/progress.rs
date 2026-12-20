@@ -310,7 +310,8 @@ async fn since_returns_only_rows_stored_at_or_after_it() {
     let all = f.get(&f.lib.user, "/api/v1/progress").await;
     assert_eq!(all.status, StatusCode::OK, "{:?}", all.json);
     let server_time = all.json["server_time"].as_i64().unwrap();
-    assert!((now() - 5..=now()).contains(&server_time));
+    // `server_time` is 5 s behind the clock (see `sync_stats.rs`).
+    assert!((now() - 8..=now() - 4).contains(&server_time));
     let rows = all.json["progress"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["item_id"], f.epub);

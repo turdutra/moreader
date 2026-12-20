@@ -270,8 +270,14 @@ async fn content_types_and_dispositions_follow_the_file_type() {
         let r = lib.get(&content(*id)).await;
         assert_eq!(r.status, StatusCode::OK, "{name}");
         assert_eq!(r.header("content-type"), *mime, "{name}");
+        // An unknown type is never shown, only saved.
+        let expected = if *mime == "application/octet-stream" {
+            "attachment;"
+        } else {
+            "inline;"
+        };
         assert!(
-            r.header("content-disposition").starts_with("inline;"),
+            r.header("content-disposition").starts_with(expected),
             "{name}"
         );
     }
@@ -521,5 +527,52 @@ async fn a_symlink_inside_the_library_that_points_outside_is_refused() {
         assert_eq!(r.status, StatusCode::FORBIDDEN);
         assert_eq!(r.error_code(), "path_outside_library");
         assert!(!r.body.windows(10).any(|w| w == b"top secret"));
+    }
+}
+
+#[tokio::test]
+async fn a_file_a_browser_would_run_is_served_as_a_download_never_as_a_page() {
+    let lib = Library::new().await;
+    let work = lib.work("Hostile", "A").await;
+    let page: &[u8] = b"<html><script>fetch('/api/v1/me')</script></html>";
+    let names = [
+        "a.html",
+        "b.htm",
+        "c.xhtml",
+        "d.XHTML",
+        "e.svg",
+        "f.svgz",
+        "g.js",
+        "h.mjs",
+        "i.xml",
+        "j.xsl",
+        "k.css",
+        "l.epub.html", // an extension that hides behind an allowed one
+        "m",
+        "n.",
+    ];
+    for name in names {
+        lib.write(name, page);
+    }
+    let spec: Vec<(&str, i64)> = names.iter().map(|n| (*n, page.len() as i64)).collect();
+    let (item, ids) = lib.item(work, ItemKind::Audio, "x", &spec).await;
+    let listed = lib.get(&format!("/api/v1/items/{item}/files")).await;
+    for ((name, id), info) in names.iter().zip(&ids).zip(listed.json.as_array().unwrap()) {
+        assert_eq!(info["content_type"], "application/octet-stream", "{name}");
+        for uri in [content(*id), format!("{}?download=1", content(*id))] {
+            let r = lib.get(&uri).await;
+            assert_eq!(r.status, StatusCode::OK, "{name}");
+            assert_eq!(
+                r.header("content-type"),
+                "application/octet-stream",
+                "{name}"
+            );
+            assert!(
+                r.header("content-disposition").starts_with("attachment;"),
+                "{name}: {}",
+                r.header("content-disposition")
+            );
+            assert_eq!(r.header("x-content-type-options"), "nosniff", "{name}");
+        }
     }
 }

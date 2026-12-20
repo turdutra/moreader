@@ -1,9 +1,11 @@
-//! Downloading a cover image from a provider's URL: only http(s), with timeouts, a size cap and
-//! a check that the bytes really are an image.
+//! Downloading a cover image from a provider's URL: only http(s) to public addresses (see
+//! [`crate::ssrf`]), with timeouts, a size cap and a check that the bytes really are an image.
 
 use std::time::Duration;
 
 use reqwest::header;
+
+use crate::ssrf::{self, CoverGuard};
 
 /// The biggest cover we accept: 8 MiB.
 pub const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
@@ -20,13 +22,17 @@ pub struct Downloaded {
     pub mime: &'static str,
 }
 
-/// The HTTP client used for covers.
-pub(crate) fn client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(metadata::USER_AGENT)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(TOTAL_TIMEOUT)
-        .build()
+/// The HTTP client used for covers: it refuses private and local addresses, also behind a
+/// redirect or a DNS name, according to `guard`.
+pub fn client(guard: CoverGuard) -> reqwest::Result<reqwest::Client> {
+    ssrf::harden(
+        reqwest::Client::builder()
+            .user_agent(metadata::USER_AGENT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(TOTAL_TIMEOUT),
+        guard,
+    )
+    .build()
 }
 
 /// The image type of `bytes`, from its first bytes.
@@ -44,22 +50,37 @@ pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Download `url`. The error says why not, in words fit for a log line.
+/// An error without the URL (providers' URLs can carry keys) but with its cause: "error
+/// following redirect: cover URL points at a private or local address".
+fn describe(e: reqwest::Error) -> String {
+    use std::error::Error as _;
+    let e = e.without_url();
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+/// Download `url` with a client from [`client`] (`guard` must be the one it was built with).
+/// The error says why not, in words fit for a log line.
 pub async fn download(
     client: &reqwest::Client,
+    guard: CoverGuard,
     url: &str,
     max_bytes: usize,
 ) -> Result<Downloaded, String> {
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("bad cover URL: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("cover URL is not http(s): {}", parsed.scheme()));
-    }
+    ssrf::check_url(&parsed, guard)?;
     let mut response = client
         .get(parsed)
         .header(header::ACCEPT, "image/*")
         .send()
         .await
-        .map_err(|e| format!("cover request failed: {}", e.without_url()))?;
+        .map_err(|e| format!("cover request failed: {}", describe(e)))?;
     if !response.status().is_success() {
         return Err(format!("cover request answered {}", response.status()));
     }
@@ -73,7 +94,7 @@ pub async fn download(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|e| format!("cover download failed: {}", e.without_url()))?
+        .map_err(|e| format!("cover download failed: {}", describe(e)))?
     {
         if bytes.len() + chunk.len() > max_bytes {
             return Err(format!("cover is bigger than {max_bytes} bytes"));

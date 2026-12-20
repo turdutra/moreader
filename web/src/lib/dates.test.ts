@@ -7,6 +7,7 @@ import {
 	monthName,
 	monthShort,
 	todayLocal,
+	tzOffsetMinutes,
 	yearOf
 } from './dates';
 
@@ -79,5 +80,31 @@ describe('formatting', () => {
 	it('takes the local day of a timestamp', () => {
 		const noon = new Date(2024, 5, 15, 12, 0, 0).getTime() / 1000;
 		expect(dateOfTimestamp(noon)).toBe('2024-06-15');
+	});
+});
+
+describe('tzOffsetMinutes', () => {
+	const zone = (behindUtc: number) => ({ getTimezoneOffset: () => behindUtc });
+
+	it('is minutes east of UTC: the opposite sign of getTimezoneOffset', () => {
+		expect(tzOffsetMinutes(zone(-120))).toBe(120); // UTC+2
+		expect(tzOffsetMinutes(zone(180))).toBe(-180); // UTC-3
+		expect(tzOffsetMinutes(zone(-330))).toBe(330); // India
+	});
+
+	it('is a plain 0 in UTC (not -0)', () => {
+		expect(Object.is(tzOffsetMinutes(zone(0)), 0)).toBe(true);
+		expect(Object.is(tzOffsetMinutes(zone(-0)), 0)).toBe(true);
+	});
+
+	it('stays inside the range the API accepts', () => {
+		expect(tzOffsetMinutes(zone(-100000))).toBe(840);
+		expect(tzOffsetMinutes(zone(100000))).toBe(-840);
+		expect(tzOffsetMinutes(zone(Number.NaN))).toBe(0);
+	});
+
+	it('works for the real clock', () => {
+		const n = tzOffsetMinutes();
+		expect(Number.isInteger(n) && n >= -840 && n <= 840).toBe(true);
 	});
 });

@@ -46,6 +46,11 @@ pub struct FileInfo {
 }
 
 /// The `Content-Type` for a file name, from its extension.
+///
+/// An allow-list: only the book and audio formats get their own type; every other name,
+/// including `.html`, `.xhtml`, `.svg`, `.js` and `.xml` (which a browser would show as a page
+/// or run script from, on our origin), is `application/octet-stream`, which
+/// [`disposition_for`] also forces to download.
 pub(crate) fn content_type_for(path: &str) -> &'static str {
     let ext = Path::new(path)
         .extension()
@@ -60,6 +65,12 @@ pub(crate) fn content_type_for(path: &str) -> &'static str {
         Some("ogg" | "opus") => "audio/ogg",
         _ => "application/octet-stream",
     }
+}
+
+/// The `Content-Disposition` of a file download: `attachment` when asked for, and always for a
+/// type we do not know (`application/octet-stream`), so such a file is saved and never shown.
+pub(crate) fn disposition_for(content_type: &str, download: bool, name: &str) -> String {
+    content_disposition(download || content_type == "application/octet-stream", name)
 }
 
 /// The files of an item in play order.
@@ -178,7 +189,7 @@ pub(crate) async fn serve_item_file(
         headers,
         &ServeOptions {
             content_type,
-            disposition: Some(content_disposition(download, name)),
+            disposition: Some(disposition_for(content_type, download, name)),
             cache_control: "private, no-cache",
         },
     )

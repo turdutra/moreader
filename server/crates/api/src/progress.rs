@@ -22,7 +22,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::session::AuthUser;
-use crate::state::{AppState, unix_now};
+use crate::state::{AppState, sync_time, unix_now};
 use crate::works::{ContributorInfo, ItemKind};
 
 /// The biggest locator the server stores, as JSON text.
@@ -220,15 +220,17 @@ pub(crate) async fn put(
 #[into_params(parameter_in = Query)]
 pub struct SinceQuery {
     /// Only rows the server stored at or after this time (unix seconds; default 0 = all). Use the
-    /// `server_time` of the previous answer. A row stored in the same second is sent again:
-    /// merge by `updated_at`.
+    /// `server_time` of the previous answer. Rows stored in the last few seconds before it are
+    /// sent again: merge by `updated_at`.
     since: Option<i64>,
 }
 
 /// The positions the server stored since a time: how a device syncs.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ProgressSync {
-    /// The server's clock when it answered (unix seconds): pass it as `since` next time.
+    /// The server's clock when it answered, 5 seconds back (unix seconds): pass it as `since`
+    /// next time. The margin covers a write that was waiting for the database while this answer
+    /// was made, so no row is ever missed; rows from the margin come again, and that is harmless.
     pub server_time: i64,
     pub progress: Vec<ProgressInfo>,
 }
@@ -256,7 +258,7 @@ pub(crate) async fn list(
             "since must be unix seconds (0 or more).",
         ));
     }
-    let server_time = unix_now();
+    let server_time = sync_time();
     let rows = progress::changed_since(&state.db, user.id, since).await?;
     Ok(Json(ProgressSync {
         server_time,

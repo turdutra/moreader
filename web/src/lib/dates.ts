@@ -25,6 +25,17 @@ export function todayLocal(now: Date = new Date()): string {
 	return `${y}-${m}-${d}`;
 }
 
+/**
+ * This device's time zone at `at`, in minutes east of UTC (UTC+2 gives 120, UTC-3 gives -180):
+ * what the API takes as `tz_offset_minutes`. Always inside the API's -840..840 range.
+ */
+export function tzOffsetMinutes(at: Pick<Date, 'getTimezoneOffset'> = new Date()): number {
+	// getTimezoneOffset() is minutes *behind* UTC and is -0 (not 0) in UTC.
+	const minutes = -at.getTimezoneOffset();
+	if (!Number.isFinite(minutes)) return 0;
+	return Math.min(840, Math.max(-840, Math.round(minutes))) || 0;
+}
+
 /** The year of a `YYYY-MM-DD` date, or `null` if it is not one. */
 export function yearOf(date: string | null | undefined): number | null {
 	return date && isValidDate(date) ? Number(date.slice(0, 4)) : null;

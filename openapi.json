@@ -1937,7 +1937,7 @@
           "reviews"
         ],
         "summary": "Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as\ntombstones, oldest change first.",
-        "description": "To sync, remember `server_time` of an answer and send it, minus a few seconds, as `since` the\nnext time: `since` is inclusive and a row that comes again is harmless (apply it by `work_id`\nfor reviews and by `id` for reads; the newest `updated_at` wins).",
+        "description": "To sync, remember `server_time` of an answer and send it as `since` the next time. It is\nalready 5 seconds behind the server's clock, so a write that was still in flight is not\nmissed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for\nreviews and by `id` for reads; the newest `updated_at` wins).",
         "operationId": "get_my_changes",
         "parameters": [
           {
@@ -2092,7 +2092,17 @@
           {
             "name": "year",
             "in": "query",
-            "description": "The year for the monthly numbers (default: the current year, UTC).",
+            "description": "The year for the monthly numbers (default: the current year in your time zone).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "tz_offset_minutes",
+            "in": "query",
+            "description": "Your time zone, in minutes east of UTC (UTC+2 is `120`, UTC-3 is `-180`; the browser's\n`-new Date().getTimezoneOffset()`), from -840 to 840. Hours listened in a year are counted\nfrom your local midnights instead of UTC ones. Default 0 (UTC).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -2111,7 +2121,7 @@
             }
           },
           "400": {
-            "description": "Bad year (`invalid_request`)",
+            "description": "Bad year or `tz_offset_minutes` (`invalid_request`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2152,7 +2162,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Only rows the server stored at or after this time (unix seconds; default 0 = all). Use the\n`server_time` of the previous answer. A row stored in the same second is sent again:\nmerge by `updated_at`.",
+            "description": "Only rows the server stored at or after this time (unix seconds; default 0 = all). Use the\n`server_time` of the previous answer. Rows stored in the last few seconds before it are\nsent again: merge by `updated_at`.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -4195,7 +4205,7 @@
           "server_time": {
             "type": "integer",
             "format": "int64",
-            "description": "The server's clock, unix seconds. Use it as `since` of the next call (see the endpoint)."
+            "description": "The server's clock 5 seconds back, unix seconds (the margin covers writes that were still\nwaiting for the database). Use it as `since` of the next call (see the endpoint)."
           }
         }
       },
@@ -5310,7 +5320,7 @@
           "server_time": {
             "type": "integer",
             "format": "int64",
-            "description": "The server's clock when it answered (unix seconds): pass it as `since` next time."
+            "description": "The server's clock when it answered, 5 seconds back (unix seconds): pass it as `since`\nnext time. The margin covers a write that was waiting for the database while this answer\nwas made, so no row is ever missed; rows from the margin come again, and that is harmless."
           }
         }
       },

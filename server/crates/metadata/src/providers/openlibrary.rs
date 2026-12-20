@@ -175,6 +175,18 @@ fn candidate_from_search_doc(doc: Value) -> Option<Candidate> {
     })
 }
 
+/// Is `key` an Open Library record path (`/authors/OL25342A`, `/works/OL450063W`)? Keys come
+/// from a response and are appended to the base URL, so anything else (`@host`, `.host`, `//host`,
+/// `../`) could send the request to another server.
+fn is_record_key(key: &str) -> bool {
+    let id = key
+        .strip_prefix("/authors/")
+        .or_else(|| key.strip_prefix("/works/"));
+    id.is_some_and(|id| {
+        !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 #[async_trait::async_trait]
 impl MetadataProvider for OpenLibrary {
     fn name(&self) -> &'static str {
@@ -199,6 +211,7 @@ impl MetadataProvider for OpenLibrary {
             .map(|a| {
                 a.iter()
                     .filter_map(|x| x["key"].as_str())
+                    .filter(|k| is_record_key(k))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -214,7 +227,9 @@ impl MetadataProvider for OpenLibrary {
         // The work has the description when the edition has none.
         let mut work = Value::Null;
         if text_value(&edition["description"]).is_none()
-            && let Some(key) = edition["works"][0]["key"].as_str()
+            && let Some(key) = edition["works"][0]["key"]
+                .as_str()
+                .filter(|k| is_record_key(k))
         {
             match self.get(&format!("{key}.json"), key).await {
                 Ok(w) => work = w,
@@ -259,5 +274,31 @@ impl MetadataProvider for OpenLibrary {
             .cloned()
             .filter_map(candidate_from_search_doc)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::is_record_key;
+
+    #[test]
+    fn only_record_paths_are_followed() {
+        assert!(is_record_key("/authors/OL25342A"));
+        assert!(is_record_key("/works/OL450063W"));
+        for bad in [
+            "",
+            "@evil.example/x",
+            ".evil.example",
+            "//evil.example/authors/OL1A",
+            "/authors/../isbn/1",
+            "/authors/OL1A/../../x",
+            "/authors/",
+            "/books/OL1M",
+            "/authors/OL1A?x=1",
+            "/authors/OL1A#frag",
+            "http://evil.example/authors/OL1A",
+        ] {
+            assert!(!is_record_key(bad), "{bad:?}");
+        }
     }
 }

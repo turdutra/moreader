@@ -334,6 +334,7 @@ pub(crate) async fn match_work(
             (MatchResult::Failed, Some(error))
         }
         MatchOutcome::NoProviders => (MatchResult::NoProviders, None),
+        MatchOutcome::WorkGone => return Err(matcher_error(matcher::Error::NoSuchWork)),
         MatchOutcome::Skipped { .. } => (MatchResult::Failed, Some("not run".to_owned())),
     };
     Ok(Json(MatchResponse {

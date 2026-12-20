@@ -12,7 +12,7 @@ use db::matching::{self, MatchState};
 use db::works::{self, NewContributor, NewWork};
 use db::{ContributorRole, Db, ItemKind};
 use matcher::job::{self, JobSettings, MatchTrigger};
-use matcher::{Candidate, MatchOutcome, Matcher, MatcherConfig, MetadataProvider};
+use matcher::{Candidate, CoverGuard, MatchOutcome, Matcher, MatcherConfig, MetadataProvider};
 use metadata::{Error as ProviderError, Query};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -30,6 +30,16 @@ struct Fake {
     failing: Mutex<Option<Failure>>,
     searches: AtomicUsize,
     lookups: AtomicUsize,
+    /// Something a person does while the providers are being asked.
+    on_search: Option<(Db, SearchHook)>,
+}
+
+/// What happens in the middle of a match (after the work was read, before it is written).
+enum SearchHook {
+    /// A person edits the title and locks it.
+    EditAndLockTitle(i64),
+    /// A person merges the work into another one, which deletes it.
+    MergeAway { work: i64, into: i64 },
 }
 
 impl Fake {
@@ -41,7 +51,12 @@ impl Fake {
             failing: Mutex::new(None),
             searches: AtomicUsize::new(0),
             lookups: AtomicUsize::new(0),
+            on_search: None,
         }
+    }
+    fn during_search(mut self, db: &Db, hook: SearchHook) -> Self {
+        self.on_search = Some((db.clone(), hook));
+        self
     }
     fn with_results(mut self, results: Vec<Candidate>) -> Self {
         self.results = results;
@@ -84,6 +99,21 @@ impl MetadataProvider for Fake {
         self.searches.fetch_add(1, Ordering::SeqCst);
         if let Some(e) = self.failure() {
             return Err(e);
+        }
+        match &self.on_search {
+            Some((db, SearchHook::EditAndLockTitle(id))) => {
+                let mine = WorkPatch {
+                    title: Some("My own title".into()),
+                    ..Default::default()
+                };
+                edit::apply(db, *id, &mine, &["title"], &[], 5)
+                    .await
+                    .unwrap();
+            }
+            Some((db, SearchHook::MergeAway { work, into })) => {
+                edit::merge_works(db, *into, &[*work], 5).await.unwrap();
+            }
+            None => {}
         }
         Ok(self.results.clone())
     }
@@ -135,11 +165,12 @@ impl Rig {
     }
 
     fn matcher(&self, providers: Vec<Arc<dyn MetadataProvider>>) -> Matcher {
-        Matcher::new(
+        Matcher::with_cover_guard(
             self.db.clone(),
             self.config.path(),
             providers,
             MatcherConfig::default(),
+            CoverGuard::Disabled, // the covers come from a mock server on 127.0.0.1
         )
         .unwrap()
     }
@@ -573,7 +604,14 @@ async fn a_huge_cover_is_refused() {
         max_cover_bytes: 100_000,
         ..MatcherConfig::default()
     };
-    let m = Matcher::new(rig.db.clone(), rig.config.path(), vec![p], config).unwrap();
+    let m = Matcher::with_cover_guard(
+        rig.db.clone(),
+        rig.config.path(),
+        vec![p],
+        config,
+        CoverGuard::Disabled,
+    )
+    .unwrap();
     m.match_work(id, false, 9).await.unwrap();
     assert!(db::covers::get(&rig.db, id).await.unwrap().is_none());
 }
@@ -946,9 +984,117 @@ async fn a_stricter_threshold_sends_a_good_match_to_review() {
     let id = rig.work("Dune", "Frank Herbert", None).await;
     let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
     let config = MatcherConfig::with_threshold(Some("1.0")).unwrap();
-    let m = Matcher::new(rig.db.clone(), rig.config.path(), vec![p], config).unwrap();
+    let m = Matcher::with_cover_guard(
+        rig.db.clone(),
+        rig.config.path(),
+        vec![p],
+        config,
+        CoverGuard::Disabled,
+    )
+    .unwrap();
     assert!(matches!(
         m.match_work(id, false, 1).await.unwrap(),
         MatchOutcome::NeedsReview { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_field_locked_while_the_providers_were_asked_is_not_overwritten() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("dune", "Frank Herbert", None).await;
+    // Between reading the work and writing the match, a person retitles it and locks the title.
+    let p = Arc::new(
+        Fake::new("fake")
+            .with_results(vec![dune(
+                "fake",
+                Some(format!("{}/cover.jpg", server.uri())),
+            )])
+            .during_search(&rig.db, SearchHook::EditAndLockTitle(id)),
+    );
+    let outcome = rig.matcher(vec![p]).match_work(id, false, 9).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    let w = works::get(&rig.db, id).await.unwrap().unwrap();
+    assert_eq!(
+        w.work.title, "My own title",
+        "the lock set after the snapshot wins over the provider's title"
+    );
+    assert_eq!(w.work.locked(), ["title"]);
+    assert_eq!(
+        w.work.description.as_deref(),
+        Some("A desert planet."),
+        "the unlocked fields are still filled"
+    );
+}
+
+#[tokio::test]
+async fn a_work_merged_away_while_matching_gets_nothing_written() {
+    let rig = Rig::new().await;
+    let server = cover_server().await;
+    let id = rig.work("dune", "Frank Herbert", None).await;
+    let into = rig.work("Another book", "Someone", None).await;
+    let p = Arc::new(
+        Fake::new("fake")
+            .with_results(vec![dune(
+                "fake",
+                Some(format!("{}/cover.jpg", server.uri())),
+            )])
+            .during_search(&rig.db, SearchHook::MergeAway { work: id, into }),
+    );
+    let outcome = rig.matcher(vec![p]).match_work(id, false, 9).await.unwrap();
+    assert_eq!(outcome, MatchOutcome::WorkGone);
+    assert!(works::get(&rig.db, id).await.unwrap().is_none());
+    assert!(
+        matching::sources(&rig.db, id).await.unwrap().is_empty(),
+        "no provider record for a work that is gone"
+    );
+    assert!(matching::get_match(&rig.db, id).await.unwrap().is_none());
+    assert!(db::covers::get(&rig.db, id).await.unwrap().is_none());
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        0,
+        "the cover was not even downloaded"
+    );
+    // The work it was merged into is untouched.
+    let kept = works::get(&rig.db, into).await.unwrap().unwrap();
+    assert_eq!(kept.work.title, "Another book");
+    assert!(matching::sources(&rig.db, into).await.unwrap().is_empty());
+    assert!(db::covers::get(&rig.db, into).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_person_applying_a_candidate_to_a_vanished_work_gets_no_such_work() {
+    let rig = Rig::new().await;
+    let m = rig.matcher(vec![Arc::new(Fake::new("fake"))]);
+    let err = m.apply(4242, "fake", "D1", 1).await.unwrap_err();
+    assert!(matches!(err, matcher::Error::NoSuchWork), "{err:?}");
+}
+
+#[tokio::test]
+async fn covers_are_only_fetched_from_public_addresses() {
+    let rig = Rig::new().await;
+    let server = cover_server().await; // 127.0.0.1: loopback
+    let id = rig.work("dune", "Frank Herbert", None).await;
+    let provider = Arc::new(Fake::new("fake").with_results(vec![dune(
+        "fake",
+        Some(format!("{}/cover.jpg", server.uri())),
+    )]));
+    // The production guard: the match still works, the cover is not fetched.
+    let m = Matcher::new(
+        rig.db.clone(),
+        rig.config.path(),
+        vec![provider],
+        MatcherConfig::default(),
+    )
+    .unwrap();
+    let outcome = m.match_work(id, false, 9).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert!(db::covers::get(&rig.db, id).await.unwrap().is_none());
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
 }

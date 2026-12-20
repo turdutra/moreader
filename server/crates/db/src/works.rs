@@ -154,6 +154,15 @@ pub async fn delete(db: &Db, id: i64) -> Result<bool> {
     Ok(done.rows_affected() > 0)
 }
 
+/// Does the work exist?
+pub async fn exists(db: &Db, id: i64) -> Result<bool> {
+    let found: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM works WHERE id = ?)")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(found)
+}
+
 /// A work with its credits, or `None` if there is no such work.
 pub async fn get(db: &Db, id: i64) -> Result<Option<WorkWithAuthors>> {
     let Some(work) = sqlx::query_as::<_, Work>("SELECT * FROM works WHERE id = ?")
