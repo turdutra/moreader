@@ -1,5 +1,5 @@
 // Ratings, reviews, reads, history, statistics and the changes feed of the signed-in user.
-import { api, ApiError, call, type Api } from './client';
+import { api, call, type Api } from './client';
 import type { components } from './schema';
 
 export type ReviewInfo = components['schemas']['ReviewInfo'];
@@ -16,14 +16,10 @@ export type UpdateReadRequest = components['schemas']['UpdateReadRequest'];
 
 /** Your review of a work, or `null` if you have none. */
 export async function getMyReview(workId: number, client: Api = api): Promise<ReviewInfo | null> {
-	try {
-		return await call(
-			client.GET('/api/v1/works/{id}/review', { params: { path: { id: workId } } })
-		);
-	} catch (e) {
-		if (e instanceof ApiError && e.status === 404 && e.code === 'no_review') return null;
-		throw e;
-	}
+	const review = await call(
+		client.GET('/api/v1/works/{id}/review', { params: { path: { id: workId } } })
+	);
+	return review ?? null;
 }
 
 /** Write (replace) your review. */

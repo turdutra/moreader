@@ -3457,7 +3457,7 @@
         "tags": [
           "reviews"
         ],
-        "summary": "Your review of a work.",
+        "summary": "Your review of a work, or `null` if you have not reviewed it. (Not a 404: every work page\nasks, and a 404 would show up as an error in the browser console.)",
         "operationId": "get_my_review",
         "parameters": [
           {
@@ -3473,10 +3473,18 @@
         ],
         "responses": {
           "200": {
+            "description": "Your review, or null if you have none",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReviewInfo"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ReviewInfo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
@@ -3492,7 +3500,7 @@
             }
           },
           "404": {
-            "description": "No such work, or you have not reviewed it (`no_review`)",
+            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {

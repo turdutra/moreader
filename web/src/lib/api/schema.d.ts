@@ -728,7 +728,10 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** Your review of a work. */
+		/**
+		 * Your review of a work, or `null` if you have not reviewed it. (Not a 404: every work page
+		 *     asks, and a 404 would show up as an error in the browser console.)
+		 */
 		get: operations['get_my_review'];
 		/** Write your review of a work (creates it or replaces it). */
 		put: operations['put_my_review'];
@@ -4263,12 +4266,13 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
+			/** @description Your review, or null if you have none */
 			200: {
 				headers: {
 					[name: string]: unknown;
 				};
 				content: {
-					'application/json': components['schemas']['ReviewInfo'];
+					'application/json': components['schemas']['ReviewInfo'] | null;
 				};
 			};
 			/** @description Not signed in */
@@ -4280,7 +4284,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description No such work, or you have not reviewed it (`no_review`) */
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;

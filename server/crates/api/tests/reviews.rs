@@ -118,11 +118,9 @@ async fn my_review_lifecycle() {
     let work = w.lib.work("W", "A").await;
     let uri = format!("/api/v1/works/{work}/review");
 
+    // No review yet: 200 with null, so the browser does not log an error on every work page.
     let r = w.get(&w.alice, &uri).await;
-    assert_eq!(
-        (r.status, r.error_code()),
-        (StatusCode::NOT_FOUND, "no_review")
-    );
+    assert_eq!((r.status, r.json.clone()), (StatusCode::OK, Value::Null));
     let r = w.get(&w.alice, "/api/v1/works/9999/review").await;
     assert_eq!(
         (r.status, r.error_code()),
@@ -158,7 +156,8 @@ async fn my_review_lifecycle() {
         w.delete(&w.alice, &uri).await.status,
         StatusCode::NO_CONTENT
     );
-    assert_eq!(w.get(&w.alice, &uri).await.status, StatusCode::NOT_FOUND);
+    let r = w.get(&w.alice, &uri).await;
+    assert_eq!((r.status, r.json.clone()), (StatusCode::OK, Value::Null));
     let r = w.delete(&w.alice, &uri).await;
     assert_eq!(
         (r.status, r.error_code()),

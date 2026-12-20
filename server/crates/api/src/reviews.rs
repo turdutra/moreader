@@ -212,31 +212,28 @@ async fn require_work(state: &AppState, id: i64) -> Result<(), ApiError> {
     }
 }
 
-/// Your review of a work.
+/// Your review of a work, or `null` if you have not reviewed it. (Not a 404: every work page
+/// asks, and a 404 would show up as an error in the browser console.)
 #[utoipa::path(
     get, path = "/api/v1/works/{id}/review", operation_id = "get_my_review", tag = "reviews",
     security(("bearer" = []), ("cookie" = [])),
     params(("id" = i64, Path, description = "Work id")),
     responses(
-        (status = 200, body = ReviewInfo),
+        (status = 200, description = "Your review, or null if you have none", body = Option<ReviewInfo>),
         (status = 401, description = "Not signed in", body = ErrorBody),
-        (status = 404, description = "No such work, or you have not reviewed it (`no_review`)", body = ErrorBody),
+        (status = 404, description = "No such work", body = ErrorBody),
     )
 )]
 pub(crate) async fn get_review(
     State(state): State<AppState>,
     user: AuthUser,
     ApiPath(work_id): ApiPath<i64>,
-) -> Result<Json<ReviewInfo>, ApiError> {
+) -> Result<Json<Option<ReviewInfo>>, ApiError> {
     match reviews::get(&state.db, user.id, work_id).await? {
-        Some(review) => Ok(Json(review.into())),
+        Some(review) => Ok(Json(Some(review.into()))),
         None => {
             require_work(&state, work_id).await?;
-            Err(ApiError::new(
-                StatusCode::NOT_FOUND,
-                "no_review",
-                "You have not reviewed this book.",
-            ))
+            Ok(Json(None))
         }
     }
 }
