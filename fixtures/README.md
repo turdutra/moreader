@@ -12,4 +12,13 @@ Public domain books and audiobooks used by the integration tests. **Never add co
 | `The Raven and The Philosophy of Composition/*.mp3` | LibriVox | Audiobook split into MP3 tracks, with a gap (tracks 00 and 02) |
 | `the_raven_librivox.m4b` | LibriVox | Loose single-file audiobook; same work as the EPUB above (ADR 0006) |
 
-No PDF yet: Gutenberg does not offer PDFs. Phase 1 will generate one in the tests.
+`just test` does not download anything: run `just fixtures` first (CI does). The scanner's
+integration test (`server/crates/scanner/tests/fixtures.rs`) fails with a message saying so when
+`fixtures/library/` is missing.
+
+Generated in the tests, not downloaded (Gutenberg does not offer PDFs):
+
+| What | Made by | What it tests |
+|------|---------|---------------|
+| Tiny PDF with Info title/author and 7 empty pages | `lopdf`, in `scanner/tests/fixtures.rs` | PDF metadata and page count, a second library root |
+| Minimal EPUB 2/3 files, silent MP3s with ID3 tags, broken files | helpers in `scanner/src/testutil.rs` | Grouping, companion files, error handling, in temp dirs |

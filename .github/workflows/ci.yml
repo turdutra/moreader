@@ -26,6 +26,16 @@ jobs:
       - run: just web-install
       - run: just web-build
       - run: just lint
+      # The scanner's integration tests read fixtures/library/ (public domain books, ~10 MB).
+      # `just test` itself never downloads anything.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/cache@v4
+        with:
+          path: fixtures/library
+          key: fixtures-${{ hashFiles('fixtures/fetch.py') }}
+      - run: just fixtures
       - run: just test
 
   docker:
