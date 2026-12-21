@@ -58,8 +58,34 @@ struct World {
 
 const KID: &str = "kid";
 
+/// How a world differs from the default one.
+#[derive(Clone, Copy)]
+struct Opts {
+    /// The age rating text of the `forbidden_age` set, as a file's metadata could spell it.
+    forbidden_age_rating: &'static str,
+    /// Write it to the database as it is (as an old build or a manual edit would have), skipping
+    /// the normaliser that `works::insert` applies.
+    raw_rating: bool,
+    /// The kid's `allow_unrated` (the old default was on).
+    allow_unrated: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            forbidden_age_rating: "Mature 17+",
+            raw_rating: false,
+            allow_unrated: false,
+        }
+    }
+}
+
 impl World {
     async fn new() -> Self {
+        Self::with(Opts::default()).await
+    }
+
+    async fn with(opts: Opts) -> Self {
         let mailer = AsyncStubTransport::new_ok();
         let config = tempfile::tempdir().unwrap();
         let db = db::Db::open_in_memory().await.unwrap();
@@ -119,7 +145,7 @@ impl World {
                 "forbidden_age",
                 lib1,
                 dir1.path().to_path_buf(),
-                "Mature 17+",
+                opts.forbidden_age_rating,
                 "c",
             ),
         ];
@@ -173,6 +199,14 @@ impl World {
             )
             .await
             .unwrap();
+            if opts.raw_rating && label == "forbidden_age" {
+                sqlx::query("UPDATE works SET age_rating = ? WHERE id = ?")
+                    .bind(age)
+                    .bind(work)
+                    .execute(db.pool())
+                    .await
+                    .unwrap();
+            }
             // An EPUB (bytes on disk) and a three-page comic.
             std::fs::write(dir.join(format!("{tag}.epub")), b"PK epub bytes").unwrap();
             let item = items::insert(
@@ -413,7 +447,8 @@ impl World {
                 Req::patch(&format!("/api/v1/users/{kid_id}"))
                     .bearer(&world.admin)
                     .json(json!({"library_access": "some", "library_ids": [lib1],
-                                 "max_age_rating": "Teen", "allow_unrated": false})),
+                                 "max_age_rating": "Teen",
+                                 "allow_unrated": opts.allow_unrated})),
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
@@ -1243,7 +1278,11 @@ fn text(r: &Res) -> String {
 
 /// Run one probe in a fresh world: the allowed set first, then the forbidden ones.
 async fn run(probe: &Probe) {
-    let w = World::new().await;
+    run_with(probe, Opts::default()).await;
+}
+
+async fn run_with(probe: &Probe, opts: Opts) {
+    let w = World::with(opts).await;
     let allowed = w.vars(&w.allowed);
     let f_lib = w.vars(&w.forbidden_lib);
     let f_age = w.vars(&w.forbidden_age);
@@ -1346,8 +1385,208 @@ async fn restricted_user_cannot_reach_forbidden_resources_through_any_route() {
     }
 }
 
-/// The operations of the OpenAPI document and the routes registered in `lib.rs`.
-fn all_routes() -> (BTreeSet<String>, BTreeSet<String>) {
+/// Spellings of an adult rating that used to count as "unrated" (not on the scale) and so passed a
+/// Teen limit when `allow_unrated` was on (the default). Each is run through the read probes
+/// below, as the metadata of a file would write it, and as a raw database value that skipped the
+/// normaliser (an old build, a manual edit); text nobody can read is restricted too.
+const EXPLOIT_RATINGS: &[(&str, bool)] = &[
+    ("18+", false),
+    ("R18 +", false),
+    ("Adults Only 18 +", false),
+    ("Mature (17+)", false),
+    ("M", false),
+    ("  mature 17+  ", false),
+    ("Spicy", false),
+    // Straight into the database, bypassing the normaliser: restricted all the same.
+    ("R18 +", true),
+    ("Adults Only 18 +", true),
+    ("Spicy", true),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_adult_rating_in_any_spelling_is_hidden_on_every_kind_of_route() {
+    // Reads only (lists, details, covers, pages, downloads, OPDS, KOReader), in worlds where the
+    // kid has `allow_unrated` ON, so that "unrated" would let a misread rating through.
+    let probes: Vec<&'static Probe> = PROBES
+        .iter()
+        .filter(|p| {
+            p.method == "GET" && matches!(p.kind, Kind::Direct { .. } | Kind::Listing { .. })
+        })
+        .collect();
+    assert!(probes.len() > 30, "{} read probes", probes.len());
+    let mut tasks = tokio::task::JoinSet::new();
+    for (rating, raw) in EXPLOIT_RATINGS {
+        let opts = Opts {
+            forbidden_age_rating: rating,
+            raw_rating: *raw,
+            allow_unrated: true,
+        };
+        let probes = probes.clone();
+        tasks.spawn(async move {
+            for probe in probes {
+                // `run_with` panics with the probe and the set that leaked; say which rating.
+                let tag = format!("rating {rating:?} (raw: {raw})");
+                let result = tokio::spawn(run_with(probe, opts)).await;
+                if let Err(e) = result {
+                    panic!("{tag}: {e}");
+                }
+            }
+        });
+    }
+    while let Some(done) = tasks.join_next().await {
+        done.unwrap();
+    }
+}
+
+#[test]
+fn the_spellings_are_what_the_probes_think_they_are() {
+    // The exploit list means something: each readable spelling is a name of the scale above Teen
+    // (rank 4); "Spicy" is not readable at all.
+    for (rating, _) in EXPLOIT_RATINGS {
+        match db::access::age_rank(rating) {
+            Some(rank) => assert!(rank > 4, "{rating:?} is rank {rank}"),
+            None => assert_eq!(*rating, "Spicy"),
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Finding the routes
+//
+// Two independent ways, which must agree (and a probe for each):
+//  1. introspection of the real `Router` (`api::routes()`): axum keeps every registered path and
+//     its methods and shows them in its `Debug` output, whatever the source layout. The format is
+//     axum's, not ours, so a self-test checks the parser against a router built here, and the
+//     parser refuses to answer when it finds nothing;
+//  2. a tolerant scan of the sources of the `api` crate for `.route(` calls (any whitespace and
+//     line breaks, comments left out), which must find the very same paths.
+// A route that exists is also checked against the OpenAPI document: everything registered is
+// documented, or is a protocol route (`/opds`, `/koreader`).
+// ------------------------------------------------------------------------------------------
+
+/// `METHOD /path` for every route of a router, read from its `Debug` output. Only GET, POST, PUT,
+/// PATCH and DELETE are reported (HEAD and OPTIONS are implied by axum, not routes of ours).
+fn routes_of(router: &dyn std::fmt::Debug) -> BTreeSet<String> {
+    let dump = format!("{router:?}");
+    // The first `PathRouter` holds the routes; the second one is the fallback.
+    let main = dump
+        .split("fallback_router")
+        .next()
+        .expect("split always yields one part");
+    let routes_at = main
+        .find("routes: {")
+        .expect("axum's Debug output no longer has `routes: {`: update routes_of");
+    let node_at = main
+        .find("node: Node { paths: {")
+        .expect("axum's Debug output no longer has `node: Node { paths: {`: update routes_of");
+    let (routes, paths) = (&main[routes_at..node_at], &main[node_at..]);
+
+    // RouteId(n): "/path"
+    let mut path_of: HashMap<u32, String> = HashMap::new();
+    let mut rest = paths;
+    while let Some(i) = rest.find("RouteId(") {
+        rest = &rest[i + 8..];
+        let id: u32 = rest
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .expect("a route id");
+        let after = &rest[rest.find("): \"").expect("a path after the id") + 4..];
+        let path: String = after.chars().take_while(|c| *c != '"').collect();
+        path_of.insert(id, path);
+    }
+    // RouteId(n): MethodRouter(MethodRouter { ..., allow_header: Bytes(b"GET,HEAD,POST") })
+    let mut found = BTreeSet::new();
+    let mut with_methods = 0;
+    let mut rest = routes;
+    while let Some(i) = rest.find("RouteId(") {
+        rest = &rest[i + 8..];
+        let id: u32 = rest
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .expect("a route id");
+        let end = rest.find("RouteId(").unwrap_or(rest.len());
+        let entry = &rest[..end];
+        let allow = entry
+            .split("allow_header: Bytes(b\"")
+            .nth(1)
+            .and_then(|a| a.split('"').next())
+            .unwrap_or_else(|| panic!("route {id} has no allow_header: update routes_of"));
+        with_methods += 1;
+        let path = path_of
+            .get(&id)
+            .unwrap_or_else(|| panic!("route {id} has no path"));
+        for method in allow.split(',') {
+            if ["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method) {
+                found.insert(format!("{method} {path}"));
+            }
+        }
+    }
+    assert_eq!(
+        with_methods,
+        path_of.len(),
+        "every path must have a method router"
+    );
+    found
+}
+
+/// The paths of every `.route("...")` call in `source`: any whitespace (and line breaks) between
+/// the tokens, comments left out. Also returns the constructs it cannot follow (`.nest(`,
+/// `.route_service(`, a route whose path is not a string literal), as a message each.
+fn route_calls_in(source: &str) -> (BTreeSet<String>, Vec<String>) {
+    // Line comments (`// ...` and `/// ...`) out; no route path or handler contains `//`.
+    let code: String = source
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut paths = BTreeSet::new();
+    let mut unfollowed = Vec::new();
+    let bytes = code.as_bytes();
+    let skip_ws = |mut i: usize| {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    };
+    let mut at = 0;
+    while let Some(dot) = code[at..].find('.').map(|i| i + at) {
+        at = dot + 1;
+        let name_start = skip_ws(dot + 1);
+        let name: String = code[name_start..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let after_name = skip_ws(name_start + name.len());
+        if bytes.get(after_name) != Some(&b'(') {
+            continue;
+        }
+        match name.as_str() {
+            "route" => {
+                let arg = skip_ws(after_name + 1);
+                if bytes.get(arg) == Some(&b'"') {
+                    let path: String = code[arg + 1..].chars().take_while(|c| *c != '"').collect();
+                    paths.insert(path);
+                } else {
+                    unfollowed.push(format!(
+                        ".route( with a path that is not a string literal, near byte {arg}"
+                    ));
+                }
+            }
+            "nest" | "nest_service" | "route_service" | "fallback_service" => {
+                unfollowed.push(format!(".{name}( near byte {after_name}"));
+            }
+            _ => {}
+        }
+    }
+    (paths, unfollowed)
+}
+
+/// The OpenAPI operations (`METHOD /path`) and the routes registered in the real router.
+fn all_routes() -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
     let doc: serde_json::Value = serde_json::from_str(&api::openapi_json()).unwrap();
     let mut documented = BTreeSet::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
@@ -1355,79 +1594,166 @@ fn all_routes() -> (BTreeSet<String>, BTreeSet<String>) {
             documented.insert(format!("{} {path}", method.to_uppercase()));
         }
     }
-    // The protocol routes (`/opds`, `/koreader`) are not in the document: read them from the
-    // router's source, so a new one cannot be added unnoticed.
-    let source = include_str!("../src/lib.rs");
-    let mut protocol = BTreeSet::new();
-    let body = source
-        .split("fn protocol_routes()")
-        .nth(1)
-        .expect("protocol_routes in lib.rs");
-    let body = body.split("/// The server, ready to serve").next().unwrap();
-    let mut rest = body;
-    while let Some(i) = rest.find(".route(") {
-        rest = &rest[i + 7..];
-        let rest_trim = rest.trim_start();
-        let path: String = rest_trim
-            .trim_start_matches('"')
-            .chars()
-            .take_while(|c| *c != '"')
-            .collect();
-        // The methods that follow, up to the matching closing parenthesis of `.route(`.
-        let end = rest.find("\n        .route(").unwrap_or(rest.len());
-        let handlers = &rest[..end];
-        for method in ["get", "post", "put", "patch", "delete"] {
-            if handlers.contains(&format!("{method}(")) || handlers.contains(&format!(".{method}("))
-            {
-                protocol.insert(format!("{} {path}", method.to_uppercase()));
-            }
+    let registered = routes_of(&api::routes());
+    // What the router has and the document has not: the protocol routes (`/opds`, `/koreader`),
+    // which third-party apps use with app passwords.
+    let protocol: BTreeSet<String> = registered.difference(&documented).cloned().collect();
+    (documented, protocol, registered)
+}
+
+#[test]
+fn the_route_finder_follows_any_layout() {
+    // A router built here, written the way `lib.rs` is *not* always written.
+    async fn h() {}
+    let router: axum::Router<()> = axum::Router::new()
+        .route("/one", axum::routing::get(h))
+        .route("/two/{id}", axum::routing::get(h).patch(h).delete(h))
+        .route("/three", axum::routing::post(h).put(h))
+        .merge(axum::Router::new().route("/four", axum::routing::get(h)));
+    let found: Vec<String> = routes_of(&router).into_iter().collect();
+    assert_eq!(
+        found,
+        [
+            "DELETE /two/{id}",
+            "GET /four",
+            "GET /one",
+            "GET /two/{id}",
+            "PATCH /two/{id}",
+            "POST /three",
+            "PUT /three",
+        ]
+    );
+
+    // And the source scanner finds the same on the text, with a multi-line call, odd spacing,
+    // a commented-out route and a doc comment that mentions one.
+    let snippet = r#"
+        Router::new()
+            .route("/one", get(h))
+            .route(
+                "/two/{id}",
+                get(h).patch(h).delete(h),
+            )
+            .route
+            (
+                "/three", post(h).put(h))
+            . route ( "/five" , get(h))
+            // .route("/commented", get(h))
+            /// .route("/documented", get(h))
+            .merge(other().route("/four", get(h)))
+    "#;
+    let (paths, unfollowed) = route_calls_in(snippet);
+    assert_eq!(
+        paths.into_iter().collect::<Vec<_>>(),
+        ["/five", "/four", "/one", "/three", "/two/{id}"]
+    );
+    assert!(unfollowed.is_empty(), "{unfollowed:?}");
+
+    // What it cannot follow it says so, instead of silently missing routes.
+    let (_, unfollowed) = route_calls_in(
+        "Router::new().nest(\"/x\", inner()).route(PATH, get(h)).route_service(\"/y\", svc)",
+    );
+    assert_eq!(unfollowed.len(), 3, "{unfollowed:?}");
+}
+
+/// Every `.rs` file of the `api` crate's `src/`, as text.
+fn api_sources() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("the api sources") {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            files.push((
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(&path).unwrap(),
+            ));
         }
     }
-    (documented, protocol)
+    files
 }
 
 #[test]
 fn every_route_has_an_access_probe() {
-    let (documented, protocol) = all_routes();
+    let (documented, protocol, registered) = all_routes();
+
+    // The two ways of finding routes agree. (1) The router itself is the truth; (2) the sources
+    // register exactly these paths, nothing through a construct the scanner cannot follow.
+    let router_paths: BTreeSet<String> = registered
+        .iter()
+        .map(|r| r.split_once(' ').unwrap().1.to_owned())
+        .collect();
+    let mut source_paths = BTreeSet::new();
+    for (file, text) in api_sources() {
+        let (paths, unfollowed) = route_calls_in(&text);
+        assert!(
+            unfollowed.is_empty(),
+            "{file} registers routes in a way this test cannot follow ({unfollowed:?}): teach \
+             route_calls_in about it, or the probes will miss routes"
+        );
+        source_paths.extend(paths);
+    }
+    // `src/` has other `.route(` text (doc examples, tests of the limiter...): only paths that
+    // look like ours count, and every router path must be among the source paths.
+    let missing_in_source: Vec<&String> = router_paths.difference(&source_paths).collect();
+    assert!(
+        missing_in_source.is_empty(),
+        "routes the router has but no `.route(\"...\")` in src/ spells (built another way?): \
+         {missing_in_source:#?}"
+    );
+    let missing_in_router: Vec<&String> = source_paths
+        .iter()
+        .filter(|p| p.starts_with('/'))
+        .filter(|p| !router_paths.contains(*p))
+        .collect();
+    assert!(
+        missing_in_router.is_empty(),
+        "`.route(\"...\")` calls in src/ that api::routes() does not have: {missing_in_router:#?}"
+    );
+    // Counts, a third look: operations in the document + protocol routes = routes of the router.
+    assert_eq!(
+        documented.len() + protocol.len(),
+        registered.len(),
+        "documented {documented:?}"
+    );
     assert!(documented.len() > 70, "{} operations", documented.len());
+    assert!(registered.len() > 85, "{} routes", registered.len());
+
+    // Everything the document lists is registered, and what is registered but not documented is
+    // exactly a protocol route.
+    let phantom: Vec<&String> = documented.difference(&registered).collect();
+    assert!(
+        phantom.is_empty(),
+        "documented but not registered: {phantom:?}"
+    );
+    let stray: Vec<&String> = protocol
+        .iter()
+        .filter(|r| {
+            let path = r.split_once(' ').unwrap().1;
+            !(path == "/opds" || path.starts_with("/opds/") || path.starts_with("/koreader/"))
+        })
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "registered, not in the OpenAPI document and not an /opds or /koreader protocol route: \
+         document them (utoipa) or extend this test on purpose: {stray:?}"
+    );
     assert!(protocol.len() >= 14, "{protocol:?}");
+
+    // Every route has a probe, and every probe is for a route.
     let probed: BTreeSet<String> = PROBES
         .iter()
         .map(|p| format!("{} {}", p.method, p.route))
         .collect();
-    let missing: Vec<&String> = documented
-        .union(&protocol)
-        .filter(|r| !probed.contains(*r))
-        .collect();
+    let missing: Vec<&String> = registered.iter().filter(|r| !probed.contains(*r)).collect();
     assert!(
         missing.is_empty(),
         "these routes have no entry in PROBES (tests/access.rs): decide how they are protected \
          and add one:\n{missing:#?}"
     );
-    let unknown: Vec<&String> = probed
-        .iter()
-        .filter(|r| !documented.contains(*r) && !protocol.contains(*r))
-        .collect();
+    let unknown: Vec<&String> = probed.iter().filter(|r| !registered.contains(*r)).collect();
     assert!(
         unknown.is_empty(),
         "PROBES names routes that do not exist: {unknown:#?}"
     );
-    // Every route registered in `lib.rs` is documented or a protocol route.
-    let source = include_str!("../src/lib.rs");
-    let mut registered = 0;
-    for line in source.lines() {
-        if let Some(i) = line.find(".route(\"") {
-            registered += 1;
-            let path: String = line[i + 8..].chars().take_while(|c| *c != '"').collect();
-            let known = documented.iter().any(|d| d.ends_with(&format!(" {path}")))
-                || protocol.iter().any(|d| d.ends_with(&format!(" {path}")));
-            assert!(
-                known,
-                "the route {path} is neither in the OpenAPI document nor a protocol route"
-            );
-        }
-    }
-    assert!(registered >= 20, "{registered}");
 }
 
 #[test]
@@ -2022,4 +2348,198 @@ async fn the_send_route_is_off_without_smtp_and_limited_when_on() {
     assert!(last.headers.get("retry-after").is_some());
     assert_eq!(w.mailer.messages().await.len(), 20);
     let _ = (PASSWORD, UserRole::User);
+}
+
+// ------------------------------------------------------------------------------------------
+// Revoked access and the sync feeds (`resync`)
+// ------------------------------------------------------------------------------------------
+
+/// Set when an admin last changed the kid's access, to a time the test chooses.
+async fn set_access_changed_at(w: &World, at: i64) {
+    sqlx::query("UPDATE users SET access_changed_at = ? WHERE username = ?")
+        .bind(at)
+        .bind(KID)
+        .execute(w.app.db().pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_change_of_access_makes_the_sync_feeds_ask_for_a_full_resync() {
+    let w = World::new().await;
+    let get = |uri: String| {
+        let req = Req::get(&uri).bearer(&w.kid);
+        async { w.app.send(req).await }
+    };
+    // The kid's access was changed by the admin when the world was built: that is recorded.
+    let kid = users::find_by_username(w.app.db(), KID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(kid.access_changed_at.is_some_and(|t| t > 1_600_000_000));
+
+    set_access_changed_at(&w, 1000).await;
+    let full = get("/api/v1/me/changes?since=0".into()).await;
+    assert_eq!(full.status, StatusCode::OK);
+    assert_eq!(full.json["resync"], false, "a full read needs no resync");
+    let reviews: Vec<String> = full.json["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["work_id"].to_string())
+        .collect();
+    assert_eq!(
+        reviews,
+        [w.allowed["work"].clone()],
+        "only what is visible now"
+    );
+
+    for (since, resync) in [
+        (1, true),
+        (999, true),
+        (1000, true),
+        (1001, false),
+        (5000, false),
+    ] {
+        let r = get(format!("/api/v1/me/changes?since={since}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        assert_eq!(r.json["resync"], resync, "since={since}: {:?}", r.json);
+        if resync {
+            // A resync answer is complete, as if `since` were 0: the client replaces its data.
+            for key in [
+                "reviews",
+                "reads",
+                "collections",
+                "collection_works",
+                "hidden_works",
+                "annotations",
+            ] {
+                assert_eq!(r.json[key], full.json[key], "since={since} {key}");
+            }
+        } else {
+            assert!(
+                r.json["reviews"].as_array().unwrap().is_empty(),
+                "since={since}"
+            );
+        }
+        // The progress feed says the same.
+        let p = get(format!("/api/v1/progress?since={since}")).await;
+        assert_eq!(p.json["resync"], resync, "progress since={since}");
+        if resync {
+            let items: Vec<String> = p.json["progress"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["item_id"].to_string())
+                .collect();
+            assert_eq!(
+                items,
+                [w.allowed["item"].clone()],
+                "the forbidden progress is gone"
+            );
+        } else {
+            assert!(p.json["progress"].as_array().unwrap().is_empty());
+        }
+    }
+    let p = get("/api/v1/progress?since=0".into()).await;
+    assert_eq!(p.json["resync"], false);
+
+    // Never changed: never a resync.
+    sqlx::query("UPDATE users SET access_changed_at = NULL WHERE username = ?")
+        .bind(KID)
+        .execute(w.app.db().pool())
+        .await
+        .unwrap();
+    let r = get("/api/v1/me/changes?since=1".into()).await;
+    assert_eq!(r.json["resync"], false);
+}
+
+#[tokio::test]
+async fn an_admin_narrowing_access_is_what_triggers_the_resync() {
+    let w = World::new().await;
+    let kid_id = users::find_by_username(w.app.db(), KID)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    // The kid synced a while ago: a `since` from before the change. Lift the limits (so the kid
+    // holds forbidden data on a device), sync, and then narrow again.
+    let patch = |body: serde_json::Value| {
+        let req = Req::patch(&format!("/api/v1/users/{kid_id}"))
+            .bearer(&w.admin)
+            .json(body);
+        async { w.app.send(req).await }
+    };
+    let r = patch(json!({"library_access": "all", "max_age_rating": null})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let first = w
+        .app
+        .send(Req::get("/api/v1/me/changes?since=0").bearer(&w.kid))
+        .await;
+    assert_eq!(first.json["resync"], false);
+    assert_eq!(
+        first.json["reviews"].as_array().unwrap().len(),
+        3,
+        "everything is visible now"
+    );
+    let synced_at = first.json["server_time"].as_i64().unwrap();
+    // The device is offline for a while; the admin narrows access again.
+    set_access_changed_at(&w, 0).await;
+    let narrow = patch(json!({"library_access": "some", "library_ids": [w.shared["library_one"].parse::<i64>().unwrap()],
+                              "max_age_rating": "Teen"}))
+    .await;
+    assert_eq!(narrow.status, StatusCode::OK, "{:?}", narrow.json);
+    // The next sync from `synced_at` (5 s before the first answer) is a resync: complete, with
+    // the forbidden reviews absent, so the client drops what it holds and takes this.
+    let after = w
+        .app
+        .send(Req::get(&format!("/api/v1/me/changes?since={synced_at}")).bearer(&w.kid))
+        .await;
+    assert_eq!(after.json["resync"], true, "{:?}", after.json);
+    let work_ids: Vec<String> = after.json["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["work_id"].to_string())
+        .collect();
+    assert_eq!(work_ids, [w.allowed["work"].clone()]);
+
+    // Changes that do not alter access (the same patch again) do not ask for one.
+    let kid = users::find_by_id(w.app.db(), kid_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let changed_at = kid.access_changed_at.unwrap();
+    let again = patch(json!({"max_age_rating": "Teen"})).await;
+    assert_eq!(again.status, StatusCode::OK);
+    let kid = users::find_by_id(w.app.db(), kid_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kid.access_changed_at, Some(changed_at));
+    let r = w
+        .app
+        .send(Req::get(&format!("/api/v1/me/changes?since={}", changed_at + 1)).bearer(&w.kid))
+        .await;
+    assert_eq!(r.json["resync"], false);
+}
+
+#[tokio::test]
+async fn the_openapi_document_describes_resync() {
+    let doc: serde_json::Value = serde_json::from_str(&api::openapi_json()).unwrap();
+    for schema in ["ChangesInfo", "ProgressSync"] {
+        let prop = &doc["components"]["schemas"][schema]["properties"]["resync"];
+        assert_eq!(prop["type"], "boolean", "{schema}");
+        assert!(
+            prop["description"].as_str().unwrap().contains("drop"),
+            "{schema} says what a client must do"
+        );
+        assert!(
+            doc["components"]["schemas"][schema]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("resync")),
+            "{schema}"
+        );
+    }
 }

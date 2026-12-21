@@ -1,5 +1,7 @@
 //! Domain types and rules for moreader. No IO in this crate (see AGENTS.md).
 
+pub mod age;
+
 use std::fmt;
 
 use unicode_normalization::UnicodeNormalization;

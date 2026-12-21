@@ -649,29 +649,22 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
                 .push_bind(format!("{}-%", like_escape(&lower)))
                 .push(" ESCAPE '\\')");
         }
-        Cond::AgeRating(test) => {
-            let known = json_list(&access::known_spellings());
-            match test {
-                AgeTest::Rank(rank) => {
-                    qb.push("lower(trim(w.age_rating)) IN (SELECT value FROM json_each(")
-                        .push_bind(json_list(&access::spellings_of_rank(*rank)))
-                        .push("))");
-                }
-                AgeTest::Max(rank) => {
-                    qb.push("lower(trim(w.age_rating)) IN (SELECT value FROM json_each(")
-                        .push_bind(json_list(&access::allowed_spellings(*rank)))
-                        .push("))");
-                }
-                AgeTest::Unrated => {
-                    qb.push(
-                        "(w.age_rating IS NULL OR lower(trim(w.age_rating)) NOT IN \
-                         (SELECT value FROM json_each(",
-                    )
-                    .push_bind(known)
-                    .push(")))");
-                }
+        Cond::AgeRating(test) => match test {
+            AgeTest::Rank(rank) => {
+                qb.push("lower(trim(w.age_rating)) IN (SELECT value FROM json_each(")
+                    .push_bind(json_list(&access::spellings_of_rank(*rank)))
+                    .push("))");
             }
-        }
+            AgeTest::Max(rank) => {
+                qb.push("lower(trim(w.age_rating)) IN (SELECT value FROM json_each(")
+                    .push_bind(json_list(&access::allowed_spellings(*rank)))
+                    .push("))");
+            }
+            // The same meaning as for access control: NULL, blank or an explicit "unknown".
+            AgeTest::Unrated => {
+                qb.push(access::unrated_sql("w.age_rating"));
+            }
+        },
         Cond::ReadStatus(tests) => {
             qb.push(format!(
                 "COALESCE((SELECT fr.status FROM reads fr WHERE fr.user_id = {me} \

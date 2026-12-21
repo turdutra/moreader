@@ -252,6 +252,7 @@ async fn series_and_authors_exist_only_through_visible_works() {
         w.alice,
         &UserPatch {
             max_age_rating: Some(Some("Teen".into())),
+            allow_unrated: Some(true),
             ..Default::default()
         },
     )
@@ -568,4 +569,412 @@ async fn updating_users_is_checked() {
     assert!(!all.contains_key(&extra));
     let _ = work; // used by other test files
     let _ = Access::unrestricted(0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes: age rating spellings, fail-closed limits, the unrated default, resync
+// ---------------------------------------------------------------------------------------------
+
+/// Spellings that used to count as "unrated" (they were not on the scale) and so passed the limit
+/// of a user with `allow_unrated` on (the default).
+const EXPLOIT_SPELLINGS: &[&str] = &[
+    "18+",
+    "R18 +",
+    "R-18",
+    "Adults Only 18 +",
+    "adults only",
+    "Adult",
+    "Mature (17+)",
+    "mature 17 +",
+    "M",
+    "m",
+    "X",
+    "XXX",
+    "NSFW",
+    "  MATURE 17+  ",
+    "ADULTS ONLY 18+",
+    "MA 15+",
+    "15+",
+];
+
+/// Text nobody can map: restricted, never unrated.
+const UNREADABLE: &[&str] = &["Spicy", "Mature 17+ (Manga)", "?", "for grown-ups"];
+
+async fn limit_alice(w: &World, limit: &str, allow_unrated: Option<bool>) {
+    users::update(
+        &w.db,
+        w.alice,
+        &UserPatch {
+            max_age_rating: Some(Some(limit.into())),
+            allow_unrated,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn exploit_spellings_are_stored_canonical_and_hidden_from_a_teen_limit() {
+    let w = World::new().await;
+    let mut hidden = Vec::new();
+    for (i, text) in EXPLOIT_SPELLINGS.iter().enumerate() {
+        let (id, item) = work(&w.db, &format!("Exploit {i}"), w.lib1, Some(*text)).await;
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT age_rating FROM works WHERE id = ?")
+                .bind(id)
+                .fetch_one(w.db.pool())
+                .await
+                .unwrap();
+        assert!(
+            stored.as_deref().is_some_and(domain::age::is_canonical),
+            "{text:?} stored as {stored:?}"
+        );
+        hidden.push((id, item, format!("Exploit {i}")));
+    }
+    // allow_unrated explicitly ON (what the old default did): none of them is unrated.
+    limit_alice(&w, "Teen", Some(true)).await;
+    let a = w.access(w.alice).await;
+    let seen = w.titles(w.alice).await;
+    for (id, item, title) in &hidden {
+        assert!(!seen.contains(title), "{title} is listed");
+        assert!(!a.can_access_work(&w.db, *id).await.unwrap(), "{title}");
+        assert!(!a.can_access_item(&w.db, *item).await.unwrap(), "{title}");
+    }
+    // And a user limited to the rank the spelling names sees it.
+    limit_alice(&w, "Adults Only 18+", Some(true)).await;
+    let seen = w.titles(w.alice).await;
+    assert!(
+        seen.contains(&"Exploit 0".to_owned()),
+        "18+ passes an 18+ limit"
+    );
+    assert!(
+        !seen.contains(&"Exploit 10".to_owned()),
+        "X passes only an X18+ limit"
+    );
+}
+
+#[tokio::test]
+async fn unreadable_ratings_are_restricted_even_when_unrated_is_allowed() {
+    let w = World::new().await;
+    let mut ids = Vec::new();
+    for (i, text) in UNREADABLE.iter().enumerate() {
+        let (id, item) = work(&w.db, &format!("Odd {i}"), w.lib1, Some(*text)).await;
+        ids.push((id, item, format!("Odd {i}")));
+    }
+    // Rows that skipped the normaliser entirely (written by hand, an old build): still restricted.
+    for (i, raw) in [
+        "R18 +",
+        "18+",
+        "Adults Only 18 +",
+        "Mature (17+)",
+        "\tTeen\n",
+        "",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (id, item) = work(&w.db, &format!("Raw {i}"), w.lib1, None).await;
+        sqlx::query("UPDATE works SET age_rating = ? WHERE id = ?")
+            .bind(*raw)
+            .bind(id)
+            .execute(w.db.pool())
+            .await
+            .unwrap();
+        // A blank string is unrated; everything else that is not a name is restricted.
+        if !raw.is_empty() {
+            ids.push((id, item, format!("Raw {i}")));
+        }
+    }
+    limit_alice(&w, "X18+", Some(true)).await;
+    let a = w.access(w.alice).await;
+    let seen = w.titles(w.alice).await;
+    for (id, item, title) in &ids {
+        assert!(!seen.contains(title), "{title} is listed");
+        assert!(!a.can_access_work(&w.db, *id).await.unwrap(), "{title}");
+        assert!(!a.can_access_item(&w.db, *item).await.unwrap(), "{title}");
+    }
+    assert!(
+        seen.contains(&"Raw 5".to_owned()),
+        "a blank rating is unrated"
+    );
+    assert!(seen.contains(&"Unrated book".to_owned()));
+    assert!(
+        seen.contains(&"Pending book".to_owned()),
+        "'Rating Pending' means unrated"
+    );
+    // Not even an admin-set X18+ limit lets them in, and the admin sees them all.
+    let admin = w.access(w.admin).await;
+    for (id, _, _) in &ids {
+        assert!(admin.can_access_work(&w.db, *id).await.unwrap());
+    }
+    // The list of what the normaliser could not read, for the admin.
+    let odd = works::unreadable_age_ratings(&w.db).await.unwrap();
+    let texts: Vec<&str> = odd.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        texts.contains(&"Spicy") && texts.contains(&"R18 +"),
+        "{texts:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_limit_that_cannot_be_read_is_the_strictest_not_no_limit() {
+    let w = World::new().await;
+    sqlx::query("UPDATE users SET max_age_rating = 'spicy' WHERE id = ?")
+        .bind(w.alice)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+    let a = w.access(w.alice).await;
+    assert_eq!(a.max_age_rank, Some(0));
+    assert!(w.titles(w.alice).await.len() < 5);
+    assert!(!a.is_unrestricted());
+}
+
+#[tokio::test]
+async fn setting_a_limit_turns_allow_unrated_off_unless_said_otherwise() {
+    let w = World::new().await;
+    let unrated = |w: &World| {
+        let db = w.db.clone();
+        let id = w.alice;
+        async move {
+            users::find_by_id(&db, id)
+                .await
+                .unwrap()
+                .unwrap()
+                .allow_unrated
+        }
+    };
+    assert!(
+        unrated(&w).await,
+        "the column default is still on (no limit)"
+    );
+    limit_alice(&w, "Teen", None).await;
+    assert!(
+        !unrated(&w).await,
+        "a new limit defaults to restricting the unrated"
+    );
+    assert_eq!(
+        sorted(w.titles(w.alice).await),
+        titles(&["Everyone book", "Teen book"])
+    );
+    // Said explicitly: kept.
+    limit_alice(&w, "Teen", Some(true)).await;
+    assert!(unrated(&w).await);
+    // Changing the limit does not touch a choice that was made.
+    limit_alice(&w, "Everyone", None).await;
+    assert!(unrated(&w).await);
+    // Removing the limit and setting it again starts over from "off".
+    users::update(
+        &w.db,
+        w.alice,
+        &UserPatch {
+            max_age_rating: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    limit_alice(&w, "Teen", None).await;
+    assert!(!unrated(&w).await);
+    // An explicit "on" together with the first limit is honoured.
+    users::update(
+        &w.db,
+        w.bob,
+        &UserPatch {
+            max_age_rating: Some(Some("Teen".into())),
+            allow_unrated: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        users::find_by_id(&w.db, w.bob)
+            .await
+            .unwrap()
+            .unwrap()
+            .allow_unrated
+    );
+}
+
+#[tokio::test]
+async fn existing_ratings_are_normalised_when_the_database_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("moreader.db");
+    let db = db::Db::open(&path).await.unwrap();
+    let mut rows = Vec::new();
+    for (i, raw) in [
+        "R18 +",
+        "18+",
+        "Mature (17+)",
+        "Rating Pending",
+        "Spicy  stuff",
+        "Teen",
+        "  ",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = works::insert(
+            &db,
+            &works::NewWork {
+                title: format!("Old {i}"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE works SET age_rating = ?, updated_at = 5 WHERE id = ?")
+            .bind(*raw)
+            .bind(id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        rows.push(id);
+    }
+    db.close().await;
+    let db = db::Db::open(&path).await.unwrap();
+    let mut stored = Vec::new();
+    for id in &rows {
+        let (rating, updated): (Option<String>, i64) =
+            sqlx::query_as("SELECT age_rating, updated_at FROM works WHERE id = ?")
+                .bind(id)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        stored.push((rating, updated > 5));
+    }
+    let s = |t: &str, changed: bool| (Some(t.to_owned()), changed);
+    assert_eq!(
+        stored,
+        [
+            s("R18+", true),
+            s("Adults Only 18+", true),
+            s("Mature 17+", true),
+            (None, true),
+            s("Spicy stuff", true),
+            s("Teen", false),
+            (None, true),
+        ]
+    );
+    // Opening again changes nothing.
+    db.close().await;
+    let db = db::Db::open(&path).await.unwrap();
+    let again: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM works WHERE updated_at > 5")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(again, 6);
+    assert_eq!(
+        works::unreadable_age_ratings(&db).await.unwrap(),
+        [("Spicy stuff".to_owned(), 1)]
+    );
+}
+
+#[tokio::test]
+async fn access_changed_at_moves_only_when_what_a_user_may_see_changes() {
+    let w = World::new().await;
+    let at = |w: &World, id: i64| {
+        let db = w.db.clone();
+        async move {
+            users::find_by_id(&db, id)
+                .await
+                .unwrap()
+                .unwrap()
+                .access_changed_at
+        }
+    };
+    assert_eq!(at(&w, w.alice).await, None);
+    // A no-op patch changes nothing.
+    users::update(
+        &w.db,
+        w.alice,
+        &UserPatch {
+            limit_libraries: Some(false),
+            max_age_rating: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(at(&w, w.alice).await, None);
+    limit_alice(&w, "Teen", None).await;
+    let first = at(&w, w.alice).await.expect("a limit is a change");
+    assert!(first > 1_600_000_000);
+    assert_eq!(at(&w, w.bob).await, None, "only that user");
+    // Pin the stored time to see whether the next calls move it.
+    sqlx::query("UPDATE users SET access_changed_at = 7 WHERE id = ?")
+        .bind(w.alice)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+    limit_alice(&w, "Teen", Some(false)).await; // the same values again
+    assert_eq!(at(&w, w.alice).await, Some(7), "same access: not a change");
+    for patch in [
+        UserPatch {
+            limit_libraries: Some(true),
+            library_ids: Some(vec![w.lib1]),
+            ..Default::default()
+        },
+        UserPatch {
+            library_ids: Some(vec![w.lib2]),
+            ..Default::default()
+        },
+        UserPatch {
+            allow_unrated: Some(true),
+            ..Default::default()
+        },
+        UserPatch {
+            max_age_rating: Some(Some("Everyone".into())),
+            ..Default::default()
+        },
+        UserPatch {
+            role: Some(UserRole::Admin),
+            ..Default::default()
+        },
+        UserPatch {
+            max_age_rating: Some(None),
+            ..Default::default()
+        },
+    ] {
+        sqlx::query("UPDATE users SET access_changed_at = 7 WHERE id = ?")
+            .bind(w.alice)
+            .execute(w.db.pool())
+            .await
+            .unwrap();
+        users::update(&w.db, w.alice, &patch).await.unwrap();
+        assert!(
+            at(&w, w.alice).await.unwrap() > 7,
+            "{patch:?} changes what alice may see"
+        );
+    }
+    // The library list of a user who has no limit on libraries is not access.
+    sqlx::query("UPDATE users SET access_changed_at = 7, library_access = 'all' WHERE id = ?")
+        .bind(w.bob)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+    users::update(
+        &w.db,
+        w.bob,
+        &UserPatch {
+            library_ids: Some(vec![w.lib1]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(at(&w, w.bob).await, Some(7));
+}
+
+#[tokio::test]
+async fn resync_is_needed_only_for_a_since_that_is_not_after_the_change() {
+    let mut a = Access::unrestricted(1);
+    assert!(!a.resync_needed(100), "never changed");
+    a.access_changed_at = Some(100);
+    assert!(a.resync_needed(100), "inclusive, like the feeds");
+    assert!(a.resync_needed(99));
+    assert!(!a.resync_needed(101), "the client read after the change");
+    assert!(!a.resync_needed(0), "since=0 is a full read already");
 }

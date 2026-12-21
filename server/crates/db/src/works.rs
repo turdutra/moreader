@@ -139,10 +139,41 @@ impl NewContributor {
     }
 }
 
+/// The age ratings stored in works that are neither `NULL` nor a name of the scale, with the
+/// number of works that have each: the texts the normaliser could not read, which count as
+/// restricted for users with an age limit (the admin may want to look at them).
+pub async fn unreadable_age_ratings(db: &Db) -> Result<Vec<(String, i64)>> {
+    let rows = sqlx::query_as(
+        "SELECT age_rating, COUNT(*) FROM works
+         WHERE age_rating IS NOT NULL
+           AND age_rating NOT IN (SELECT value FROM json_each(?))
+         GROUP BY age_rating ORDER BY 2 DESC, 1",
+    )
+    .bind(canonical_age_names_json())
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
+
+/// The names of the scale as a JSON array, for `json_each`.
+pub(crate) fn canonical_age_names_json() -> String {
+    serde_json::to_string(
+        &domain::age::AGE_SCALE
+            .iter()
+            .map(|(n, _)| *n)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".to_owned())
+}
+
 /// Insert a work and its credits in one transaction; returns the work id.
 /// Crediting the same person twice in the same role gives [`crate::Error::Conflict`].
 pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     // IMMEDIATE takes the write lock up front, so two inserts cannot both miss the same new author.
+    // Whatever the metadata wrote ("R18 +", "Mature (17+)") is stored as a name of the scale, so
+    // that access control compares names, never spellings (`domain::age`). Text that cannot be
+    // read is kept as it is and counts as restricted for users with an age limit.
+    let (age_rating, _) = domain::age::for_storage(new.age_rating.as_deref());
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let (work_id,): (i64,) = sqlx::query_as(
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language, isbn, asin,
@@ -160,7 +191,7 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind(new.volume_number)
     .bind(new.chapter_number)
     .bind(new.reading_direction.map(domain::ReadingDirection::as_str))
-    .bind(&new.age_rating)
+    .bind(&age_rating)
     .bind(string_array_json(&new.genres))
     .bind(string_array_json(&new.tags))
     .fetch_one(&mut *tx)

@@ -156,3 +156,70 @@ building it, and where it differs from the text above:
 `lettre` 0.11 with `tokio1-rustls` and the `aws-lc-rs` provider (the one reqwest already brings in);
 no OpenSSL. The message is built in memory, so at most two are built at once. Tests use lettre's
 stub transport; no mail is ever sent by the tests.
+
+## Review fixes (2026-12-21, server)
+A review of the access control found three problems; this is what changed (migration `0009`).
+
+### Age ratings are normalised; unreadable ones are restricted
+Ratings used to be stored as the files wrote them, so a spelling that was not on the scale
+(`18+`, `R18 +`, `Adults Only 18 +`, `Mature (17+)`) counted as *unrated* and passed a limit when
+`allow_unrated` was on (the default). Now:
+- `domain::age` (pure) maps a text to a name of the scale by a *key* (NFKC, lower case, only letters,
+  digits and `+`): `R18 +`, `r-18+`, `R 18+` are all `r18+`. `works::insert` and the startup backfill
+  (`backfill_age_ratings`, like the `name_key` backfill; it also moves `updated_at`) store the
+  canonical name, `NULL` for nothing or an explicit unknown, and, for text that cannot be read, the
+  text itself (spaces collapsed).
+- Access control compares **names only**: a limit lets a work through if its stored rating is a name
+  at or below the limit, or (with `allow_unrated`) if it is unrated: `NULL`, blank, or an explicit
+  `Unknown`-like text. Anything else, including a spelling nobody anticipated, is **restricted**
+  for users with a limit, whatever `allow_unrated` says. An unreadable limit on a *user* (a hand
+  edit of the database) is the strictest one, never "no limit". The `age_rating` filter's `unrated`
+  test means the same.
+- The ingest logs once per distinct text and run, and the server at startup, `unknown age rating`
+  with the raw value; `works::unreadable_age_ratings` lists them. To teach the normaliser a new
+  spelling add it to `domain::age`; the next start rewrites the rows.
+- When an admin sets a limit on a user who had none, `allow_unrated` is turned **off** unless the
+  request gives it; changing an existing limit keeps the value. (The column default stays on: it
+  does nothing without a limit.) Users that already had a limit keep their value.
+
+| Stored name (rank) | Mapped from (examples, case/space/punctuation-insensitive) |
+|---|---|
+| Early Childhood (0) | Kids, Kid, Children, Child, Early, EC, Preschool, Toddler |
+| Everyone (1) / G (1) | Everyone, E, All Ages, All, General, 0 / G |
+| Kids to Adults (2) | Kids to Adults |
+| Everyone 10+ (3) / PG (3) | Everyone10+, E10+, 10+, 10, ages up to 10 / PG |
+| Teen (4) | Teen, Teens, T, 13+, Teen 13+, ages 11 to 13 |
+| MA15+ (5) | MA 15+, MA15, 15+, ages 14 and 15 |
+| Mature 17+ (6) / M (6) | Mature (17+), Mature, M17+, 17+, ages 16 and 17 / M |
+| R18+ (7) | R18 +, R-18, R |
+| Adults Only 18+ (8) | 18+, 18, Adult(s), Adults Only (18 +), A18+, AO, NC-17, any text with a two-digit number of 18 or more |
+| X18+ (9) | X, XXX, X18, NSFW, Explicit, Porn, Hentai (and the previous row with an `x` in front) |
+| *unrated* (`NULL`) | empty, Unknown, Rating Pending, Not Rated, Unrated, NR, None, N/A, TBD |
+| *restricted* (kept as text) | anything else: `Spicy`, `Mature 17+ (Manga)`, `?` |
+
+A bare age lands on the next stricter name (`14+` is MA15+, `16+` is Mature 17+).
+
+### The completeness test finds routes in the real router
+`api/tests/access.rs` no longer reads `.route("` lines of `lib.rs`. `every_route_has_an_access_probe`
+takes the routes from the real router (`api::routes()`: axum keeps every path and method and shows
+them in its `Debug` output; `routes_of` parses that and refuses to answer if the format changes) and
+requires: the same paths as a tolerant scan of every file of `api/src` for `.route(` (any whitespace,
+line breaks and comments; `.nest(`, `.route_service(` and non-literal paths make the test fail instead
+of being missed); `documented + protocol = registered` (the OpenAPI operations plus the `/opds` and
+`/koreader` routes); and a probe for each. `the_route_finder_follows_any_layout` checks the parser and
+the scanner against a router and a snippet written in odd layouts.
+
+### Revoking access reaches clients (`resync`)
+The sync feeds filter by what the user may see *now*, so an entry that became forbidden simply
+vanished and a client kept it. `users.access_changed_at` (unix seconds) is set when an admin changes
+what a user may see (role, library access, libraries, age limit, `allow_unrated`; not by a patch that
+leaves them as they were). `GET /me/changes` and `GET /progress` answer **`resync: true`** when
+`since > 0` and `access_changed_at >= since`, and then the answer is complete (as for `since=0`).
+**Client behaviour (Android phase 7 and the web app):** when `resync` is true, delete everything held
+from that feed (reviews, reads, folders, folder entries, hidden works, annotations; progress), and
+the cached works, items, covers, pages and downloads of books the server no longer returns, then
+store the answer and keep its `server_time`. A client that was offline simply sends its old `since`
+and gets this. The check is inclusive and `server_time` is 5 seconds behind the clock, so a client
+that syncs again within five seconds of a change may get a second, harmless resync.
+Not covered: a work whose *own* rating or libraries change (rescan, an admin editing the library
+list) is a catalogue change that clients see through the work lists, not through these feeds.

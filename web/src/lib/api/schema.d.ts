@@ -700,6 +700,11 @@ export interface paths {
 		 *     already 5 seconds behind the server's clock, so a write that was still in flight is not
 		 *     missed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for
 		 *     reviews and by `id` for reads; the newest `updated_at` wins).
+		 *
+		 *     **Access changes**: this feed only carries what you may see *now*. When an admin changes your
+		 *     access (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the
+		 *     answer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed
+		 *     and replace it. See `resync`.
 		 */
 		get: operations['get_my_changes'];
 		put?: never;
@@ -1314,6 +1319,15 @@ export interface components {
 			collections: components['schemas']['CollectionChange'][];
 			hidden_works: components['schemas']['HiddenChange'][];
 			reads: components['schemas']['ReadChange'][];
+			/**
+			 * @description True when an admin changed what you may see at or after the `since` you sent (libraries,
+			 *     age limit, role). Entries that became forbidden are not sent as deletions, so a client must
+			 *     **drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden
+			 *     works, annotations; and its cached works, items, covers and downloads of books it can no
+			 *     longer fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep
+			 *     `server_time` as usual. Always false for `since=0`.
+			 */
+			resync: boolean;
 			reviews: components['schemas']['ReviewChange'][];
 			/**
 			 * Format: int64
@@ -2038,6 +2052,12 @@ export interface components {
 		ProgressSync: {
 			progress: components['schemas']['ProgressInfo'][];
 			/**
+			 * @description True when an admin changed what you may see at or after the `since` you sent: the answer is
+			 *     then complete (as for `since=0`) and the client must drop all the progress it holds first,
+			 *     because progress of books that became forbidden is not sent as a deletion.
+			 */
+			resync: boolean;
+			/**
 			 * Format: int64
 			 * @description The server's clock when it answered, 5 seconds back (unix seconds): pass it as `since`
 			 *     next time. The margin covers a write that was waiting for the database while this answer
@@ -2588,13 +2608,21 @@ export interface components {
 		};
 		/** @description What `PATCH /api/v1/users/{id}` takes: every field is optional and absent ones stay. */
 		UpdateUserRequest: {
+			/**
+			 * @description Whether works with no age rating (none, or `Unknown` / `Rating Pending`) stay visible
+			 *     while a limit is set. Works whose rating text cannot be read are never visible under a
+			 *     limit. When this request sets a limit on a user who had none and `allow_unrated` is not
+			 *     given, it is turned **off**; a value that is given always wins, and changing a limit that
+			 *     exists keeps the current value.
+			 */
 			allow_unrated?: boolean | null;
 			library_access?: components['schemas']['LibraryAccess'] | null;
 			/** @description Replaces the user's list of libraries (ids of existing libraries). */
 			library_ids?: number[] | null;
 			/**
 			 * @description The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`
-			 *     (`age_ratings`), case does not matter.
+			 *     (`age_ratings`); case, spaces and common spellings (`18+`, `Mature (17+)`, `R18 +`) are
+			 *     accepted and stored as the name on the scale.
 			 */
 			max_age_rating?: string | null;
 			role?: components['schemas']['Role'] | null;

@@ -1,0 +1,14 @@
+-- Review fixes for the access control of 0008 (ADR 0014, dated note "Review fixes").
+--
+-- 1. Age ratings are stored as names of the scale (`domain::age`): `works.age_rating` is `NULL`
+--    (unrated), a canonical name (`Teen`, `Adults Only 18+`, ...) or, for text nobody can read,
+--    that text, which counts as RESTRICTED for users with an age limit. SQL cannot run the
+--    normaliser, so the existing rows are rewritten at startup (`backfill_age_ratings` in
+--    `db/src/lib.rs`, like the `name_key` backfill of 0002); nothing to do here for them.
+--
+-- 2. `access_changed_at`: when an admin last changed what this user may see (role, library access,
+--    libraries, age limit, `allow_unrated`), unix seconds, NULL = never. The sync feeds
+--    (`GET /me/changes`, `GET /progress?since=`) filter by what the user may see *now*, so a
+--    client could never learn that an entry became forbidden. When `since` is not after this time
+--    the feeds answer `resync: true` with a full snapshot: the client drops its synced data first.
+ALTER TABLE users ADD COLUMN access_changed_at INTEGER;

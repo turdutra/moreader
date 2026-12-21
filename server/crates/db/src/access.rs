@@ -14,10 +14,13 @@
 //!   their libraries, and a *work* only if at least one of its items is. A work with items in
 //!   several libraries shows only the items of the libraries the user may use. A work without
 //!   items is invisible to such a user.
-//! - **Age rating**: `works.age_rating` is free text (ComicInfo `AgeRating`). With a limit set, a
-//!   work is visible if its rating is on [`AGE_SCALE`] at or below the limit, or if it is unrated
-//!   (empty, `Unknown`, `Rating Pending`, or any text not on the scale) and `allow_unrated` is on.
-//!   An item inherits the rating of its work.
+//! - **Age rating**: `works.age_rating` holds a name of [`AGE_SCALE`], written by
+//!   [`domain::age::for_storage`] (scan, ingest and the startup backfill map `R18 +`, `18+`,
+//!   `Mature (17+)`, `M`, ... onto it). With a limit set, a work is visible if its rating is on the
+//!   scale at or below the limit, or if it is **unrated** (`NULL`, blank or `Unknown`-like) and
+//!   `allow_unrated` is on. Any other text (a spelling the normaliser cannot read) is *restricted*:
+//!   it never passes a limit, whatever `allow_unrated` says. An item inherits the rating of its
+//!   work. When an admin first sets a limit, `allow_unrated` defaults to off.
 //!
 //! # The SQL fragments
 //! [`Access::work_cond`], [`Access::item_cond`] and [`Access::not_hidden_cond`] return a boolean
@@ -31,97 +34,39 @@
 use crate::users::User;
 use crate::{Db, Result};
 
-/// The age ratings an admin can choose from, most permissive first, each with its rank. Equal ranks
-/// are equivalent names (`Everyone` and `G`). This is ComicInfo's `AgeRating` vocabulary, ordered.
-///
-/// ADR 0014 lists "Everyone, G, Early Childhood, ..."; `Early Childhood` is placed first here
-/// because a limit of `Everyone` must not hide the books written for the youngest readers.
-pub const AGE_SCALE: &[(&str, u8)] = &[
-    ("Early Childhood", 0),
-    ("Everyone", 1),
-    ("G", 1),
-    ("Kids to Adults", 2),
-    ("Everyone 10+", 3),
-    ("PG", 3),
-    ("Teen", 4),
-    ("MA15+", 5),
-    ("Mature 17+", 6),
-    ("M", 6),
-    ("R18+", 7),
-    ("Adults Only 18+", 8),
-    ("X18+", 9),
-];
+pub use domain::age::AGE_SCALE;
 
-/// Other spellings seen in the wild, lower case, with the rank they stand for.
-const AGE_ALIASES: &[(&str, u8)] = &[
-    ("everyone10+", 3),
-    ("everyone 10", 3),
-    ("ma 15+", 5),
-    ("ma15", 5),
-    ("mature17+", 6),
-    ("mature 17", 6),
-    ("r18", 7),
-    ("r 18+", 7),
-    ("adults only", 8),
-    ("adults only 18", 8),
-    ("adults only18+", 8),
-    ("x18", 9),
-    ("x 18+", 9),
-    ("early-childhood", 0),
-    ("kids-to-adults", 2),
-    ("all ages", 1),
-];
-
-/// The rank of an age rating text (case, outer spaces and a few spellings are ignored), or `None`
-/// if it is not on the scale (unrated, `Unknown`, `Rating Pending`, ...).
+/// The rank of an age rating text (case, punctuation and many spellings are ignored, see
+/// [`domain::age`]), or `None` if it is unrated or cannot be read.
 pub fn age_rank(text: &str) -> Option<u8> {
-    let key = text.trim().to_lowercase();
-    AGE_SCALE
-        .iter()
-        .map(|(name, rank)| (name.to_lowercase(), *rank))
-        .chain(AGE_ALIASES.iter().map(|(a, r)| ((*a).to_owned(), *r)))
-        .find(|(name, _)| *name == key)
-        .map(|(_, rank)| rank)
+    domain::age::rank(text)
 }
 
 /// The name on [`AGE_SCALE`] for a user-supplied limit (`mature 17+` gives `Mature 17+`), or
 /// `None` if it is not a rating we know.
 pub fn canonical_age_rating(text: &str) -> Option<&'static str> {
-    let rank = age_rank(text)?;
-    let key = text.trim().to_lowercase();
-    // An exact (case-insensitive) name wins over the first name of the same rank.
-    AGE_SCALE
-        .iter()
-        .find(|(name, _)| name.to_lowercase() == key)
-        .or_else(|| AGE_SCALE.iter().find(|(_, r)| *r == rank))
-        .map(|(name, _)| *name)
+    domain::age::canonical(text)
 }
 
-/// Every lower-case spelling (names and aliases) whose rank is `max_rank` or below.
+/// The lower-case canonical names whose rank is `max_rank` or below (what a stored rating is
+/// compared with: it is always canonical or `NULL`, or unreadable text that matches nothing).
 pub fn allowed_spellings(max_rank: u8) -> Vec<String> {
-    AGE_SCALE
-        .iter()
-        .map(|(n, r)| (n.to_lowercase(), *r))
-        .chain(AGE_ALIASES.iter().map(|(a, r)| ((*a).to_owned(), *r)))
-        .filter(|(_, r)| *r <= max_rank)
-        .map(|(n, _)| n)
-        .collect()
+    domain::age::allowed_names(max_rank)
 }
 
-/// Every lower-case spelling of exactly this rank.
+/// The lower-case canonical names of exactly this rank.
 pub fn spellings_of_rank(rank: u8) -> Vec<String> {
-    AGE_SCALE
-        .iter()
-        .map(|(n, r)| (n.to_lowercase(), *r))
-        .chain(AGE_ALIASES.iter().map(|(a, r)| ((*a).to_owned(), *r)))
-        .filter(|(_, r)| *r == rank)
-        .map(|(n, _)| n)
-        .collect()
+    domain::age::names_of_rank(rank)
 }
 
-/// Every lower-case spelling the scale knows (what is *not* "unrated").
+/// Every lower-case name the scale knows.
 pub fn known_spellings() -> Vec<String> {
-    allowed_spellings(u8::MAX)
+    domain::age::known_names()
+}
+
+/// The lower-case texts that mean "unrated" besides `NULL` and the empty string.
+pub fn unrated_spellings() -> Vec<String> {
+    domain::age::unrated_spellings()
 }
 
 /// `'a','b','c'` for a SQL `IN (...)`. The spellings are constants of this file (no quote in
@@ -132,6 +77,15 @@ fn sql_list(items: &[String]) -> String {
         .map(|s| format!("'{s}'"))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// A SQL boolean: is the rating column `col` unrated (`NULL`, blank, or an explicit "unknown")?
+/// Text that is anything else and not on the scale is *not* unrated.
+pub(crate) fn unrated_sql(col: &str) -> String {
+    format!(
+        "({col} IS NULL OR trim({col}) = '' OR lower(trim({col})) IN ({}))",
+        sql_list(&unrated_spellings())
+    )
 }
 
 /// What one user may see. Load it with [`for_user`] (or [`load`]) once per request and pass it to
@@ -148,6 +102,8 @@ pub struct Access {
     pub max_age_rank: Option<u8>,
     /// Are works with no usable age rating visible while a limit is set?
     pub allow_unrated: bool,
+    /// When an admin last changed what this user may see (unix seconds), if ever.
+    pub access_changed_at: Option<i64>,
 }
 
 impl Access {
@@ -159,7 +115,16 @@ impl Access {
             libraries: None,
             max_age_rank: None,
             allow_unrated: true,
+            access_changed_at: None,
         }
+    }
+
+    /// Must a sync feed that was last read with `since` tell the client to start over? True when
+    /// an admin changed this user's access at or after `since`: what the feed filtered out since
+    /// then (entries that became forbidden) can no longer be told as deletions, so the client has
+    /// to drop what it holds and take the full answer. `since = 0` is already a full read.
+    pub fn resync_needed(&self, since: i64) -> bool {
+        since > 0 && self.access_changed_at.is_some_and(|t| t >= since)
     }
 
     /// An admin.
@@ -203,10 +168,9 @@ impl Access {
         let allowed = sql_list(&allowed_spellings(max));
         let mut cond = format!("lower(trim({col})) IN ({allowed})");
         if self.allow_unrated {
-            let known = sql_list(&known_spellings());
-            cond.push_str(&format!(
-                " OR {col} IS NULL OR lower(trim({col})) NOT IN ({known})"
-            ));
+            // Only NULL, blank and explicit "unknown" texts. A rating that is not on the scale and
+            // not one of those (a spelling nobody anticipated) is restricted, never unrated.
+            cond.push_str(&format!(" OR {}", unrated_sql(col)));
         }
         Some(format!("({cond})"))
     }
@@ -397,8 +361,14 @@ pub async fn for_user(db: &Db, user: &User) -> Result<Access> {
         user_id: user.id,
         admin,
         libraries,
-        max_age_rank: user.max_age_rating.as_deref().and_then(age_rank),
+        // A limit that cannot be read (only possible if somebody edited the database by hand) is
+        // the strictest one, never "no limit".
+        max_age_rank: user
+            .max_age_rating
+            .as_deref()
+            .map(|text| age_rank(text).unwrap_or(0)),
         allow_unrated: user.allow_unrated,
+        access_changed_at: user.access_changed_at,
     })
 }
 

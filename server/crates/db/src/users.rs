@@ -16,8 +16,12 @@ pub struct User {
     pub library_access: String,
     /// The highest age rating the user may see (a name of [`crate::access::AGE_SCALE`]), if any.
     pub max_age_rating: Option<String>,
-    /// Works without a usable age rating stay visible under a limit.
+    /// Works without an age rating (empty or "unknown") stay visible under a limit. Works whose
+    /// rating cannot be read are never visible under a limit.
     pub allow_unrated: bool,
+    /// When an admin last changed what this user may see (unix seconds), if ever. The sync feeds
+    /// answer `resync` to a client whose `since` is not after it.
+    pub access_changed_at: Option<i64>,
 }
 
 // Not derived: the password hash must not end up in logs or panic messages.
@@ -32,6 +36,7 @@ impl std::fmt::Debug for User {
             .field("library_access", &self.library_access)
             .field("max_age_rating", &self.max_age_rating)
             .field("allow_unrated", &self.allow_unrated)
+            .field("access_changed_at", &self.access_changed_at)
             .finish()
     }
 }
@@ -205,6 +210,7 @@ pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome
     if !exists {
         return Ok(UpdateOutcome::NotFound);
     }
+    let before = access_snapshot(&mut tx, id).await?;
     if let Some(role) = patch.role {
         let done = sqlx::query(
             "UPDATE users SET role = ?1 WHERE id = ?2
@@ -226,6 +232,7 @@ pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome
             .execute(&mut *tx)
             .await?;
     }
+    let max_age_set = max_age.clone();
     if let Some(max_age) = max_age {
         sqlx::query("UPDATE users SET max_age_rating = ? WHERE id = ?")
             .bind(max_age)
@@ -233,7 +240,12 @@ pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome
             .execute(&mut *tx)
             .await?;
     }
-    if let Some(allow) = patch.allow_unrated {
+    // Setting a limit on a user who had none turns `allow_unrated` off unless the admin says
+    // otherwise: "limited" should not silently mean "limited, except books nobody rated".
+    let allow = patch.allow_unrated.or_else(|| {
+        (before.max_age_rating.is_none() && matches!(max_age_set, Some(Some(_)))).then_some(false)
+    });
+    if let Some(allow) = allow {
         sqlx::query("UPDATE users SET allow_unrated = ? WHERE id = ?")
             .bind(allow)
             .bind(id)
@@ -261,10 +273,64 @@ pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome
                 .await?;
         }
     }
+    // What the user may see changed: the sync feeds must tell their clients to drop what they
+    // hold (`access_changed_at`, see migration 0009).
+    if access_snapshot(&mut tx, id).await? != before {
+        sqlx::query("UPDATE users SET access_changed_at = unixepoch() WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let user: User = sqlx::query_as("SELECT * FROM users WHERE id = ?")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
     Ok(UpdateOutcome::Updated(Box::new(user)))
+}
+
+/// Everything about a user that decides what they may see (what an admin can change).
+#[derive(Debug, PartialEq, Eq)]
+struct AccessSnapshot {
+    admin: bool,
+    /// `None`: every library.
+    libraries: Option<Vec<i64>>,
+    max_age_rating: Option<String>,
+    /// Only meaningful with a limit (`true` without one, so that it does not count as a change).
+    allow_unrated: bool,
+}
+
+async fn access_snapshot(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+) -> Result<AccessSnapshot> {
+    let (role, library_access, max_age_rating, allow_unrated): (
+        String,
+        String,
+        Option<String>,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT role, library_access, max_age_rating, allow_unrated FROM users WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let libraries = if library_access == "some" {
+        Some(
+            sqlx::query_scalar(
+                "SELECT library_id FROM user_libraries WHERE user_id = ? ORDER BY 1",
+            )
+            .bind(id)
+            .fetch_all(&mut **tx)
+            .await?,
+        )
+    } else {
+        None
+    };
+    Ok(AccessSnapshot {
+        admin: role == "admin",
+        libraries,
+        allow_unrated: allow_unrated || max_age_rating.is_none(),
+        max_age_rating,
+    })
 }

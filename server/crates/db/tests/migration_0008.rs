@@ -124,6 +124,16 @@ async fn data_written_under_0007_survives_and_users_get_open_access() {
     users::update(&db, 2, &patch).await.unwrap();
     let access = db::access::load(&db, 2).await.unwrap().unwrap();
     assert!(
+        !access.can_access_work(&db, 1).await.unwrap(),
+        "a new limit hides the unrated unless allow_unrated is set (migration 0009 note)"
+    );
+    let patch = users::UserPatch {
+        allow_unrated: Some(true),
+        ..Default::default()
+    };
+    users::update(&db, 2, &patch).await.unwrap();
+    let access = db::access::load(&db, 2).await.unwrap().unwrap();
+    assert!(
         access.can_access_work(&db, 1).await.unwrap(),
         "unrated stays"
     );

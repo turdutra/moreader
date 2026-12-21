@@ -68,10 +68,16 @@ pub struct UpdateUserRequest {
     /// Replaces the user's list of libraries (ids of existing libraries).
     pub library_ids: Option<Vec<i64>>,
     /// The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`
-    /// (`age_ratings`), case does not matter.
+    /// (`age_ratings`); case, spaces and common spellings (`18+`, `Mature (17+)`, `R18 +`) are
+    /// accepted and stored as the name on the scale.
     #[serde(default, deserialize_with = "crate::reviews::double_option")]
     #[schema(value_type = Option<String>)]
     pub max_age_rating: Option<Option<String>>,
+    /// Whether works with no age rating (none, or `Unknown` / `Rating Pending`) stay visible
+    /// while a limit is set. Works whose rating text cannot be read are never visible under a
+    /// limit. When this request sets a limit on a user who had none and `allow_unrated` is not
+    /// given, it is turned **off**; a value that is given always wins, and changing a limit that
+    /// exists keeps the current value.
     pub allow_unrated: Option<bool>,
 }
 
