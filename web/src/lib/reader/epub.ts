@@ -520,6 +520,7 @@ export function createEpubEngine(): EpubEngine {
 			// foliate's own `relocate` has the position in the whole book but not inside the chapter;
 			// the renderer's has the chapter fraction. The view's handler runs first (it was registered
 			// first), so `lastLocation` is already current when this one runs.
+			guardRender(v.renderer);
 			v.renderer.addEventListener('relocate', (event) => {
 				const detail = (event as CustomEvent<{ fraction?: number }>).detail;
 				const loc = v.lastLocation;
@@ -742,14 +743,39 @@ export function createEpubEngine(): EpubEngine {
 			selectionListeners.length = 0;
 			markListeners.length = 0;
 			marks.clear();
+			// foliate's paginator watches its inner container for size changes but its destroy() stops
+			// watching the paginator element itself, so a later resize (a rotated phone, a resized
+			// window) re-renders a closed book and throws. Make that last render a no-op.
+			const renderer = (view as unknown as { renderer?: { render?: () => void } } | null)?.renderer;
 			try {
 				view?.close();
 			} catch {
 				// already closed
 			}
+			if (renderer) renderer.render = () => {};
 			view?.remove();
 			view = null;
 			host = null;
+		}
+	};
+}
+
+/**
+ * foliate's paginator lays the chapter out again on every resize (`render()`), also while the next
+ * chapter's document is still loading and has no `<body>` yet; that throws a TypeError ("Cannot
+ * destructure property 'style' of null") and left the page half laid out. The chapter's `load` lays it
+ * out again, so such a render is skipped. Assigning on the instance also covers foliate's own
+ * `this.render()` calls and its ResizeObserver.
+ */
+function guardRender(renderer: unknown): void {
+	const target = renderer as { render?: () => void } | null;
+	const original = target?.render?.bind(target);
+	if (!target || !original) return;
+	target.render = () => {
+		try {
+			original();
+		} catch (error) {
+			if (!(error instanceof TypeError)) throw error;
 		}
 	};
 }

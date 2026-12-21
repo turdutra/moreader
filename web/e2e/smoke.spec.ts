@@ -257,9 +257,17 @@ test('the EPUB reader opens "Alice", turns pages and saves the progress', async 
 	const saved = await progressOf(page, ids.aliceItem);
 	expect(saved?.locator.locations?.totalProgression ?? 0).toBeGreaterThan(0);
 
-	// Back on the book's page: it offers to continue.
-	await page.goto(`/works/${ids.aliceWork}`);
+	// Back on the book's page through the reader's own link (no page reload): it offers to continue.
+	await page.getByRole('link', { name: 'Back to the book' }).click();
+	await expect(page).toHaveURL(new RegExp(`/works/${ids.aliceWork}`));
 	await expect(page.getByRole('link', { name: /Continue at \d+%/ })).toBeVisible();
+	// The closed book does not redraw when the window changes size afterwards (a rotated phone):
+	// that used to throw from foliate's paginator, which afterEach would catch.
+	const size = page.viewportSize();
+	await page.setViewportSize({ width: 600, height: 800 });
+	await page.waitForTimeout(300);
+	if (size) await page.setViewportSize(size);
+	await page.waitForTimeout(300);
 });
 
 test('search inside the open book (no server part)', async () => {
@@ -1185,6 +1193,23 @@ test('on a phone the sections are behind the menu button and nothing scrolls sid
 	} finally {
 		if (before) await page.setViewportSize(before);
 	}
+});
+
+test('admin: install a dictionary from the web page, then remove it', async () => {
+	await page.goto('/admin');
+	await expect(page.getByRole('heading', { name: 'Dictionaries' })).toBeVisible();
+	await expect(page.getByText('No dictionary installed.')).toBeVisible();
+	await expect(page.getByText('Translations: Portuguese')).toBeVisible();
+	await page.getByRole('button', { name: 'Add dictionary' }).click();
+	await expect(page.getByTestId('dictionary-job')).toContainText('English: installed');
+	await page.getByRole('button', { name: 'Manage English' }).click();
+	await expect(page.getByRole('menuitem', { name: 'Rebuild' })).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Remove' }).click();
+	await page
+		.getByRole('group', { name: 'Confirm removing English' })
+		.getByRole('button', { name: 'Remove' })
+		.click();
+	await expect(page.getByText('No dictionary installed.')).toBeVisible();
 });
 
 test('an invite link makes one account, and only one', async ({ browser }) => {

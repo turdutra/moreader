@@ -1899,6 +1899,79 @@
         ]
       }
     },
+    "/api/v1/dictionaries/{lang}": {
+      "delete": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "Delete an installed dictionary (admin only). The copies on phones stay.",
+        "operationId": "delete_dictionary",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "path",
+            "description": "Language code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin, or no dictionary for this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is being built (`job_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/dictionaries/{lang}/file": {
       "get": {
         "tags": [
@@ -2040,6 +2113,196 @@
           },
           "503": {
             "description": "Busy (`server_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/dictionary-jobs": {
+      "get": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "What can be installed and how the installation is going (admin only).",
+        "operationId": "get_dictionary_setup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionarySetup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "Install or rebuild a dictionary in the background (admin only).",
+        "operationId": "start_dictionary_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartDictionaryJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad code (`invalid_request`), a language that cannot be downloaded (`unsupported_language`), or no file on the server (`no_server_file`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A job is running (`job_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "Stop the running job; what was installed before stays (admin only).",
+        "operationId": "cancel_dictionary_job",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin, or no job is running",
             "content": {
               "application/json": {
                 "schema": {
@@ -9207,6 +9470,36 @@
           }
         }
       },
+      "DictionaryChoice": {
+        "type": "object",
+        "description": "A language a dictionary can be built for.",
+        "required": [
+          "code",
+          "name",
+          "downloadable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "downloadable": {
+            "type": "boolean",
+            "description": "It can be downloaded from kaikki.org."
+          },
+          "name": {
+            "type": "string"
+          },
+          "server_file_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of the file on the server (`<config>/dictionaries/import/`), if there is one.",
+            "minimum": 0
+          }
+        }
+      },
       "DictionaryEntry": {
         "type": "object",
         "description": "A headword with one part of speech.",
@@ -9313,6 +9606,118 @@
           }
         }
       },
+      "DictionaryJob": {
+        "type": "object",
+        "description": "The running job, or how the last one ended.",
+        "required": [
+          "lang",
+          "targets",
+          "source",
+          "state",
+          "downloaded_bytes",
+          "lines",
+          "entries",
+          "started_at"
+        ],
+        "properties": {
+          "downloaded_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries stored so far.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed."
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lines of the file read by the build.",
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/DictionaryJobSource"
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "state": {
+            "$ref": "#/components/schemas/DictionaryJobState"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of the download, when the server of the file said it.",
+            "minimum": 0
+          }
+        }
+      },
+      "DictionaryJobSource": {
+        "type": "string",
+        "description": "What a job builds from.",
+        "enum": [
+          "download",
+          "server_file"
+        ]
+      },
+      "DictionaryJobState": {
+        "type": "string",
+        "enum": [
+          "downloading",
+          "building",
+          "finishing",
+          "cancelling",
+          "done",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "DictionaryLanguage": {
+        "type": "object",
+        "description": "A language code with its English name.",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "DictionarySense": {
         "type": "object",
         "description": "A meaning.",
@@ -9334,6 +9739,40 @@
               "type": "string"
             },
             "description": "From the general to the specific meaning; usually one."
+          }
+        }
+      },
+      "DictionarySetup": {
+        "type": "object",
+        "description": "What can be installed, and the job.",
+        "required": [
+          "languages",
+          "targets"
+        ],
+        "properties": {
+          "job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictionaryJob",
+                "description": "The running job, or how the last one ended (forgotten at a restart)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictionaryChoice"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictionaryLanguage"
+            },
+            "description": "Languages offered for translations."
           }
         }
       },
@@ -11525,6 +11964,30 @@
             "type": "integer",
             "format": "int64",
             "description": "The new work that now owns the item."
+          }
+        }
+      },
+      "StartDictionaryJob": {
+        "type": "object",
+        "description": "What to install.",
+        "required": [
+          "lang",
+          "source"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string",
+            "description": "The language of the books (`en`)."
+          },
+          "source": {
+            "$ref": "#/components/schemas/DictionaryJobSource"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keep translations into these languages (none: keep none)."
           }
         }
       },

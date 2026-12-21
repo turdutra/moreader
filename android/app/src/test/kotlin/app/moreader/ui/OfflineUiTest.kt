@@ -280,7 +280,6 @@ class OfflineUiTest {
         rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
         rule.onNodeWithTag(PersonalTags.HIDE).performClick()
         rule.onNodeWithTag(DetailTags.DOWNLOAD).performScrollTo().performClick()
-        rule.onNodeWithTag(DownloadTags.button(10)).performClick()
         assertEquals(listOf("status=finished", "hide", "download=10"), calls.log)
     }
 

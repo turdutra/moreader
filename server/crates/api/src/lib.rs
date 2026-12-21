@@ -18,6 +18,7 @@ mod bootstrap;
 mod collections;
 mod covers;
 mod dictionaries;
+mod dictionary_jobs;
 mod editing;
 mod error;
 mod export;
@@ -72,7 +73,12 @@ pub use collections::{
     UpdateCollectionRequest, Visibility, WorkIds,
 };
 pub use dictionaries::{
-    DictionaryEntry, DictionaryInfo, DictionarySense, LookupResponse, WordLookup,
+    DictionaryChoice, DictionaryEntry, DictionaryInfo, DictionaryLanguage, DictionarySense,
+    DictionarySetup, LookupResponse, StartDictionaryJob, WordLookup,
+};
+pub use dictionary_jobs::{
+    DEFAULT_DICTIONARY_SOURCE, DictionaryJob, DictionaryJobSource, DictionaryJobState, DiskSpace,
+    clean_up_dictionary_leftovers,
 };
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
@@ -280,6 +286,10 @@ impl Modify for SecurityAddon {
         dictionaries::list,
         dictionaries::file,
         dictionaries::lookup,
+        dictionaries::setup,
+        dictionaries::start_job,
+        dictionaries::cancel_job,
+        dictionaries::remove,
         translate::translate,
         send::list,
         send::create,
@@ -349,7 +359,10 @@ impl Modify for SecurityAddon {
         SignOutRequest, SignedOut, AnnotationKind, AnnotationColor, AnnotationInfo,
         AnnotationEntry, AnnotationPage, CreateAnnotationRequest, UpdateAnnotationRequest,
         DictionaryInfo, DictionarySense, DictionaryEntry, WordLookup, LookupResponse,
-        TranslateRequest, TranslateResponse, CreateInviteRequest, CreatedInvite, InviteInfo,
+        DictionaryLanguage, DictionaryChoice, DictionarySetup, StartDictionaryJob,
+        DictionaryJob, DictionaryJobSource, DictionaryJobState,
+        TranslateRequest, TranslateResponse,
+        CreateInviteRequest, CreatedInvite, InviteInfo,
         InviteStatus, InviteCodeRequest, InviteCheckResponse, RedeemInviteRequest
     )),
     modifiers(&SecurityAddon),
@@ -474,10 +487,17 @@ pub fn routes() -> Router<AppState> {
             get(export::export),
         )
         .route("/api/v1/dictionaries", get(dictionaries::list))
+        .route("/api/v1/dictionaries/{lang}", delete(dictionaries::remove))
         .route("/api/v1/dictionaries/{lang}/file", get(dictionaries::file))
         .route(
             "/api/v1/dictionaries/{lang}/lookup",
             get(dictionaries::lookup),
+        )
+        .route(
+            "/api/v1/dictionary-jobs",
+            get(dictionaries::setup)
+                .post(dictionaries::start_job)
+                .delete(dictionaries::cancel_job),
         )
         .route(
             "/api/v1/translate",
