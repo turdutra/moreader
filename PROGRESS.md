@@ -122,7 +122,8 @@
   Stored per account on the server (not per device): a new device or a web login uses the saved
   language at once and offers the saved dictionaries pre-ticked; the setup shows only on the
   account's first login.
-  Also an Appearance choice (System / Light / Dark) in the app, saved with these account settings
+  Also an Appearance choice (System / Light / Dark), asked in the same first-login setup next to the
+  languages and saved with these account settings
   (the app only follows the phone today; the web has its own switch).
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
