@@ -132,6 +132,8 @@
   Resume two at a time. v0.1.4 released; v0.1.5-rc.1 (ML Kit R8 keep rules) building on GitHub.
 - Next after pt-BR + identify merge: Journal / Diário and the three-tab layout (ADR 0023): Library
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
+  Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
+  back into the reader; highlights stay plain markup (ADR 0023 amendment).
 - (started) full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
