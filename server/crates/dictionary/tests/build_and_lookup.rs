@@ -3,7 +3,10 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use dictionary::{BuildOptions, BuildStats, Dictionary, Entry, Lookup, Query, build, installed};
+use dictionary::{
+    BuildOptions, BuildStats, Dictionary, Entry, Error, Lookup, Query, build, build_cancellable,
+    installed, remove_leftovers,
+};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/dictionary/en-sample.jsonl")
@@ -284,4 +287,62 @@ async fn unusable_files_are_left_out_of_the_list() {
         all.iter().map(|i| i.lang.as_str()).collect::<Vec<_>>(),
         ["en"]
     );
+}
+
+#[tokio::test]
+async fn a_cancelled_build_leaves_the_old_dictionary() {
+    let dir = tempfile::tempdir().unwrap();
+    built(dir.path()).await;
+    let old = std::fs::read(dir.path().join("en.sqlite")).unwrap();
+    // Enough lines to be asked in the middle of them.
+    let mut big = std::fs::read(fixture()).unwrap();
+    let line = br#"{"word":"x","lang_code":"fr","pos":"noun"}
+"#;
+    for _ in 0..3_000 {
+        big.extend_from_slice(line);
+    }
+    let input = dir.path().join("big.jsonl");
+    std::fs::write(&input, big).unwrap();
+    let asked = std::cell::Cell::new(0);
+    // At the first question (during the file) and at the second-to-last (after it).
+    for stop_at in [1, 4] {
+        asked.set(0);
+        let cancelled = || {
+            asked.set(asked.get() + 1);
+            asked.get() >= stop_at
+        };
+        let result =
+            build_cancellable(&options(dir.path(), input.clone()), &mut |_| {}, &cancelled).await;
+        assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        assert_eq!(std::fs::read(dir.path().join("en.sqlite")).unwrap(), old);
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["big.jsonl", "en.sqlite"]);
+    }
+}
+
+#[test]
+fn leftovers_of_killed_builds_are_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let ours = [".en.sqlite.build", ".en.sqlite.new", ".zh-yue.sqlite.new"];
+    let others = [
+        "en.sqlite",
+        ".hidden",
+        ".notes.sqlite.backup",
+        "en.sqlite.new",
+    ];
+    for name in ours.iter().chain(&others) {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    remove_leftovers(dir.path()).unwrap();
+    for name in ours {
+        assert!(!dir.path().join(name).exists(), "{name}");
+    }
+    for name in others {
+        assert!(dir.path().join(name).exists(), "{name}");
+    }
+    remove_leftovers(&dir.path().join("missing")).unwrap();
 }

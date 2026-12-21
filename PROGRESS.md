@@ -81,6 +81,10 @@
   changes, hiding, folders/reading lists/smart folders, filters, comic bookmarks, user access
   admin, send to e-reader (migrations 0008, 0009); web screens + generated types + e2e steps.
 
+- 2026-12-21: Dictionaries from the web (ADR 0020 amendment): Admin → Dictionaries installs,
+  rebuilds and removes them; a one-at-a-time background job downloads kaikki.org's file
+  (compressed) or takes `dictionaries/import/<lang>.jsonl[.gz]`, with progress and cancel. CLI
+  unchanged. Not yet done on the NAS itself (read-only container, 1 GB limit).
 
 ## Next
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the

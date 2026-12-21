@@ -118,9 +118,8 @@ services:
       # MOREADER_LIBRETRANSLATE_URL: http://libretranslate:5000
       # Its API key, if you made it ask for one.
       # MOREADER_LIBRETRANSLATE_KEY: ""
-      # Offline dictionaries are not set here: build them into /config/dictionaries (README,
-      # "Dictionaries"), for example with
-      #   docker exec moreader /usr/local/bin/moreader dict build --lang en --targets pt --input <file>
+      # Offline dictionaries are not set here: install them on the Admin page, which downloads them
+      # from kaikki.org into /config/dictionaries (README, "Dictionaries").
 
     volumes:
       # The libraries, read-only: the server never writes to them.

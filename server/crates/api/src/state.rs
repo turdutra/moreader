@@ -9,6 +9,7 @@ use matcher::Matcher;
 use matcher::job::MatchTrigger;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
+use crate::dictionary_jobs::DictionaryJobs;
 use crate::error::ApiError;
 use crate::limiter::{LimiterConfig, LoginLimiter};
 use crate::mail::Mail;
@@ -79,6 +80,8 @@ pub struct AppState {
     translator: Option<Arc<Translator>>,
     /// Limits how many dictionary lookups have a database open at once.
     dictionary_gate: Arc<Semaphore>,
+    /// Installing a dictionary (one at a time).
+    dictionary_jobs: DictionaryJobs,
 }
 
 /// How many cover thumbnails may be generated at the same time.
@@ -113,6 +116,7 @@ impl AppState {
             mail: None,
             translator: None,
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
+            dictionary_jobs: DictionaryJobs::new(),
         }
     }
 
@@ -165,6 +169,30 @@ impl AppState {
 
     pub(crate) fn translator(&self) -> Option<&Translator> {
         self.translator.as_deref()
+    }
+
+    /// Download dictionaries from here instead of kaikki.org (tests): the address above the
+    /// folder of each language.
+    #[must_use]
+    pub fn with_dictionary_source(mut self, base: &str) -> Self {
+        self.dictionary_jobs = self.dictionary_jobs.with_source(base);
+        self
+    }
+
+    /// The biggest dictionary file that is downloaded (default 8 GiB).
+    #[must_use]
+    pub fn with_dictionary_download_limit(mut self, bytes: u64) -> Self {
+        self.dictionary_jobs = self.dictionary_jobs.with_max_download(bytes);
+        self
+    }
+
+    pub(crate) fn dictionary_jobs(&self) -> &DictionaryJobs {
+        &self.dictionary_jobs
+    }
+
+    /// Stop a running dictionary job (at shutdown, so that the runtime does not wait for it).
+    pub fn cancel_dictionary_job(&self) {
+        self.dictionary_jobs.cancel();
     }
 
     /// A turn to look something up in a dictionary.

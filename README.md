@@ -272,14 +272,31 @@ The reader's popup shows definitions from **offline dictionaries** that the serv
 [Wiktionary](https://en.wiktionary.org) (the extracts of [kaikki.org](https://kaikki.org), licence
 CC BY-SA 4.0, credited in the popup). One SQLite file per language of the *books*, in
 `<config>/dictionaries/<lang>.sqlite`: the web reader asks the server, the Android app downloads the
-file. Glosses are in English; `--targets` chooses the languages to keep translations into.
+file. Glosses are in English. Wiktionary has translations (into Portuguese, Spanish, ...) for its
+English words only.
 
-Building is something you do once per language (and again when you want newer data). The English
-input is about 3.4 GB of download; the English dictionary with Portuguese translations is about
-**200 MB** (an estimate from a sample of the October 2026 extract: about 900,000 entries and as
-many inflected forms) and takes a few minutes to build with little memory. The server picks up a
-new or replaced file without a restart. While building, the folder needs free space for about two
-and a half times the size of the dictionary.
+### From the web page
+
+**Admin → Dictionaries**: pick the language of the books (English, Portuguese, Spanish, French,
+German or Italian) and, for English, the translation languages (Portuguese is preselected), then
+**Add dictionary**. The server downloads the file from kaikki.org, builds the dictionary and deletes
+the download; the page shows the progress, and you can cancel. Installed ones can be rebuilt (for
+newer data) or removed. One installation runs at a time; a restart of the server stops it (start it
+again).
+
+The download is compressed (English about 530 MB, Italian about 75 MB) and building takes some
+minutes (English: about four on a busy machine, with 150 MB of memory). It needs free space in the config folder for
+the download and about twice as much again; the server checks this first and says so if it is not
+enough.
+
+**Without internet:** copy the kaikki.org file yourself to
+`<config>/dictionaries/import/<lang>.jsonl` (or `.jsonl.gz`), readable by the server's user (`568`).
+The page then offers **Build from the file already on the server**, for any language code. The
+server never deletes that file.
+
+### From the command line
+
+The same build, by hand. (Do not run it for a language while the web page is building that one.)
 
 - **On a workstation with the repository:** `just build-dict lang=en targets=pt`, then copy
   `dev-config/dictionaries/en.sqlite` into the `dictionaries` folder of the config dataset (readable
@@ -295,9 +312,13 @@ and a half times the size of the dictionary.
   rm kaikki.org-dictionary-English.jsonl
   ```
 
+The English input is about 3.4 GB uncompressed; the English dictionary with Portuguese translations
+is about 210 MB (December 2026: 961,000 entries). The server picks up a new or replaced file without a restart.
+
 kaikki.org calls the per-language files deprecated. The dump of all languages
-(`https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz`, about 3 GB) works the same way: the
-builder reads gzip and takes only the records of `--lang` (`just build-dict ... source=raw`).
+(`https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz`, about 3 GB) works the same way from
+the command line, or as an import file: the builder reads gzip and takes only the records of the
+chosen language (`just build-dict ... source=raw`).
 
 ## Translation (optional)
 
@@ -456,6 +477,7 @@ cookie) and answers errors as `{"error", "message"}`.
 | `/api/v1/items/{id}/annotations`, `/api/v1/annotations/{id}`, `GET /api/v1/me/annotations` | Highlights and bookmarks. |
 | `GET /api/v1/works/{id}/annotations/export.md` | A book's highlights and bookmarks as Markdown. |
 | `GET /api/v1/dictionaries`, `…/{lang}/file`, `…/{lang}/lookup?q&target` | The installed dictionaries, a whole one (for offline use) and looking a selection up. |
+| `GET/POST/DELETE /api/v1/dictionary-jobs`, `DELETE /api/v1/dictionaries/{lang}` | Admin (404 to others). Install, cancel and remove dictionaries. |
 | `POST /api/v1/translate` | `{text, source, target}` through your LibreTranslate, if set up. |
 | `/api/v1/me/ereaders…`, `POST /api/v1/files/{id}/send` | Your e-reader addresses and sending a book to one. |
 | `PATCH /api/v1/users/{id}` | Admin. Role, library access and age limit of a user. |

@@ -22,7 +22,10 @@ mod text;
 
 use std::path::{Path, PathBuf};
 
-pub use builder::{BuildOptions, BuildStats, MAX_LINE_BYTES, build};
+pub use builder::{
+    BuildOptions, BuildStats, MAX_LINE_BYTES, PROGRESS_LINES, build, build_cancellable,
+    remove_leftovers,
+};
 pub use reader::{Dictionary, Entry, Info, Lookup, Sense, WordEntries, installed};
 pub use text::{MAX_QUERY_CHARS, MAX_QUERY_WORDS, Query, QueryError, Word, key, words};
 
@@ -50,6 +53,8 @@ pub enum Error {
     Sqlx(#[from] sqlx::Error),
     #[error("{0}")]
     Invalid(String),
+    #[error("the build was cancelled")]
+    Cancelled,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

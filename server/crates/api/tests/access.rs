@@ -521,6 +521,8 @@ enum Kind {
     },
     /// An admin-only operation: the restricted user gets 403.
     Admin,
+    /// An admin-only operation that does not say it exists: the restricted user gets 404.
+    HiddenAdmin,
     /// No library data is touched (the reason says why), or a dedicated test below covers it.
     Exempt(&'static str),
 }
@@ -578,6 +580,22 @@ const fn admin(method: &'static str, route: &'static str, path: &'static str) ->
         body: None,
         auth: Auth::Bearer,
         kind: Kind::Admin,
+    }
+}
+
+const fn hidden_admin(
+    method: &'static str,
+    route: &'static str,
+    path: &'static str,
+    body: Option<&'static str>,
+) -> Probe {
+    Probe {
+        method,
+        route,
+        path,
+        body,
+        auth: Auth::Bearer,
+        kind: Kind::HiddenAdmin,
     }
 }
 
@@ -1267,6 +1285,31 @@ const PROBES: &[Probe] = &[
         "/api/v1/dictionaries/{lang}/lookup",
         "looks up the words the client sends in Wiktionary text, no library data",
     ),
+    // Installing and removing them (ADR 0020, amendment).
+    hidden_admin(
+        "GET",
+        "/api/v1/dictionary-jobs",
+        "/api/v1/dictionary-jobs",
+        None,
+    ),
+    hidden_admin(
+        "POST",
+        "/api/v1/dictionary-jobs",
+        "/api/v1/dictionary-jobs",
+        Some(r#"{"lang":"en","targets":["pt"],"source":"download"}"#),
+    ),
+    hidden_admin(
+        "DELETE",
+        "/api/v1/dictionary-jobs",
+        "/api/v1/dictionary-jobs",
+        None,
+    ),
+    hidden_admin(
+        "DELETE",
+        "/api/v1/dictionaries/{lang}",
+        "/api/v1/dictionaries/en",
+        None,
+    ),
     exempt(
         "POST",
         "/api/v1/translate",
@@ -1480,6 +1523,11 @@ async fn run_with(probe: &Probe, opts: Opts) {
             let r = w.send(probe, probe.path, &allowed).await;
             assert_eq!(r.status, StatusCode::FORBIDDEN, "{label}: {}", text(&r));
             assert_eq!(r.error_code(), "admin_required", "{label}");
+        }
+        Kind::HiddenAdmin => {
+            let r = w.send(probe, probe.path, &allowed).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{label}: {}", text(&r));
+            assert_eq!(r.error_code(), "not_found", "{label}");
         }
         Kind::Exempt(_) => {}
     }

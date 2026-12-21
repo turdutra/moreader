@@ -25,6 +25,10 @@ const MAX_EXAMPLE_CHARS: usize = 160;
 const MAX_TRANSLATIONS: usize = 16;
 /// The page cache while building, in KiB.
 const CACHE_KIB: u32 = 64 * 1024;
+/// How often (in lines) `progress` is called.
+pub const PROGRESS_LINES: u64 = 10_000;
+/// How often (in lines) a build asks whether it was cancelled.
+const CANCEL_LINES: u64 = 1_000;
 
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
@@ -52,6 +56,8 @@ pub struct BuildStats {
     pub translations: u64,
     /// The size of the file.
     pub bytes: u64,
+    /// The input is read; the last (uninterruptible) steps are running.
+    pub finishing: bool,
 }
 
 // The parts of a wiktextract record that are read; everything else is skipped by the parser.
@@ -358,6 +364,7 @@ async fn fill(
     db: &mut SqliteConnection,
     options: &BuildOptions,
     progress: &mut dyn FnMut(&BuildStats),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<BuildStats> {
     let mut reader = open(&options.input)?;
     let mut stats = BuildStats::default();
@@ -368,7 +375,10 @@ async fn fill(
         next_line(&mut *reader, &mut line).map_err(io("cannot read", &options.input))?
     {
         stats.lines += 1;
-        if stats.lines % 100_000 == 0 {
+        if stats.lines % CANCEL_LINES == 0 && cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if stats.lines % PROGRESS_LINES == 0 {
             stats.entries = count(&mut tx, "SELECT COALESCE(MAX(id), 0) FROM entries").await?;
             progress(&stats);
         }
@@ -387,6 +397,12 @@ async fn fill(
             Err(_) => stats.bad_lines += 1,
         }
     }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    stats.entries = count(&mut tx, "SELECT COALESCE(MAX(id), 0) FROM entries").await?;
+    stats.finishing = true;
+    progress(&stats);
     // Lemmas of the same part of speech; failing that, any entry of the lemma. `CROSS JOIN` keeps
     // SQLite reading `raw_forms` in order and searching the index of `entries`.
     sqlx::raw_sql(
@@ -456,11 +472,46 @@ impl Drop for Temporary {
     }
 }
 
+/// Delete what builds that were killed left in the folder of the dictionaries. Only call this when
+/// no build is running (at server startup).
+pub fn remove_leftovers(dir: &Path) -> std::io::Result<()> {
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in listing {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().and_then(|n| n.strip_prefix('.')) else {
+            continue;
+        };
+        let ours = [".sqlite.build", ".sqlite.new"]
+            .iter()
+            .any(|end| name.strip_suffix(end).is_some_and(valid_lang));
+        if ours {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Build the dictionary of `options.lang` and put it in place of the old one. `progress` is called
-/// every 100,000 lines. One build per language at a time.
+/// every [`PROGRESS_LINES`] lines, and once with `finishing` set after the last line. One build per
+/// language at a time.
 pub async fn build(
     options: &BuildOptions,
     progress: &mut dyn FnMut(&BuildStats),
+) -> Result<BuildStats> {
+    build_cancellable(options, progress, &|| false).await
+}
+
+/// [`build`], given up with [`Error::Cancelled`] soon after `cancelled` turns true; the old
+/// dictionary stays. The file is read with blocking calls: run this off the async workers.
+pub async fn build_cancellable(
+    options: &BuildOptions,
+    progress: &mut dyn FnMut(&BuildStats),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<BuildStats> {
     if let Some(bad) = options
         .targets
@@ -490,7 +541,7 @@ pub async fn build(
         .pragma("cache_size", format!("-{CACHE_KIB}"))
         .connect()
         .await?;
-    let mut stats = fill(&mut db, options, progress).await?;
+    let mut stats = fill(&mut db, options, progress, cancelled).await?;
     // A compact copy, written beside the dictionary (not through /tmp, which may be small).
     let target = new
         .to_str()
@@ -501,6 +552,9 @@ pub async fn build(
         .await?;
     db.close().await?;
 
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     let written = File::open(new).map_err(io("cannot open", new))?;
     written.sync_all().map_err(io("cannot write", new))?;
     stats.bytes = written.metadata().map_err(io("cannot read", new))?.len();

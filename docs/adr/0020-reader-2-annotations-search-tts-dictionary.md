@@ -157,3 +157,37 @@ their own ("kicked") are only in `forms`; other records without a gloss are left
 private is this one, through `matcher::ssrf::ConfiguredEndpoint` (fixed URL, no redirects, no
 proxy, capped answer). `GET /info` has `features.translate` (always sent; optional in
 `openapi.json`, so clients treat its absence as false).
+
+## Amendment (2026-12-21): installing dictionaries from the web
+
+Downloading gigabytes by hand and running the CLI with `docker exec` was too hard. An admin now
+installs, rebuilds and removes dictionaries on the Admin page. The builder, the file format and the
+CLI are unchanged.
+
+- **Routes**, admin only, answering **404 to other users** (they are the only admin routes that do
+  not answer 403): `GET /api/v1/dictionary-jobs` (languages that can be installed, translation
+  languages, the running or last job), `POST` `{lang, targets, source: "download"|"server_file"}`
+  (202, `409 job_running`), `DELETE` (cancel), `DELETE /api/v1/dictionaries/{lang}`.
+- **One job at a time**, kept in memory like the scan status; the web page polls it. After a restart
+  the job is gone, and `.download/` and the builder's temporary files are deleted at startup. No
+  resume: start it again.
+- **Source:** `https://kaikki.org/dictionary/<Name>/kaikki.org-dictionary-<Name>.jsonl`, for the
+  languages listed in `api/src/dictionary_jobs.rs` (the one list). The request asks for gzip:
+  kaikki.org keeps a compressed copy of each file (Italian: 77 MB instead of 779 MB), which is stored
+  as it comes and unpacked by the builder while reading. The address is fixed, redirects are followed
+  only within it, the download is capped at 8 GiB, a minute without data fails it, and there is no
+  total timeout. User agent `moreader/<version>`. `MOREADER_DICT_SOURCE_URL` replaces the base
+  address, for tests only.
+- **Kaikki's per-language files are deprecated** (by kaikki.org). If they go away, the download needs
+  to move to the dump of all languages (about 3 GB compressed for any one language).
+- **Without internet:** `<config>/dictionaries/import/<lang>.jsonl[.gz]` can be built from the page.
+- **Cost:** the file is streamed to disk and read line by line, so memory stays flat (measured below).
+  Free space is checked before (download + a quarter of the uncompressed size). The builder runs on a
+  blocking thread and can be cancelled between lines; its last steps (linking forms, compacting)
+  cannot be interrupted, and a cancel then takes effect before the new file replaces the old one.
+
+Measured with the release server installing English with Portuguese from kaikki.org (2026-12-21,
+a loaded dev machine): 534 MB downloaded, 229 s in all, peak resident memory 151 MB (39 MB idle),
+no SQLite temporary files (the container's `/tmp` is a small tmpfs), at most 985 MB on disk,
+`/healthz` never slower than 18 ms; the result is 210 MB with 961,146 entries. Not measured inside
+the 1 GB container on the NAS.
