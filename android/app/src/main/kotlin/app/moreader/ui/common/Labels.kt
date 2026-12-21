@@ -104,3 +104,17 @@ fun formatClock(seconds: Double): String {
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
+
+/** "12.4 MB", "1.2 GB": decimal units like the system's storage screens. */
+fun formatBytes(bytes: Long): String {
+    if (bytes < 1000) return "$bytes B"
+    val units = listOf("kB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = -1
+    while (value >= 1000 && unit < units.lastIndex) {
+        value /= 1000
+        unit++
+    }
+    val text = if (value >= 100 || unit == 0) "%.0f".format(java.util.Locale.ROOT, value) else "%.1f".format(java.util.Locale.ROOT, value)
+    return "$text ${units[unit]}"
+}

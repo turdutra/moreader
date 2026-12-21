@@ -71,6 +71,7 @@ data class WorkSummaryDto(
     val series: SeriesRefDto? = null,
     @SerialName("volume_number") val volumeNumber: Double? = null,
     @SerialName("chapter_number") val chapterNumber: Double? = null,
+    val hidden: Boolean = false,
 )
 
 @Serializable
@@ -118,6 +119,7 @@ data class WorkDetailDto(
     @SerialName("age_rating") val ageRating: String? = null,
     val genres: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
+    val hidden: Boolean = false,
 )
 
 @Serializable

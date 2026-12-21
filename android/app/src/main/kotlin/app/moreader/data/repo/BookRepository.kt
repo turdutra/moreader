@@ -6,7 +6,9 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
+import app.moreader.data.download.LocalDownloads
 import app.moreader.data.model.ItemKind
+import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
@@ -64,6 +66,10 @@ class BookRepository(
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val maxCachedBooks: Int = 6,
+    /** Books the user downloaded for offline use (phase 7): opened from there, before and instead of the cache. */
+    private val downloads: LocalDownloads? = null,
+    /** Positions, offline first: read and written through Room and the outbox. */
+    private val progress: ProgressStore? = null,
 ) {
     /**
      * The local copy of the item's book, downloading or refreshing it first. [onProgress] reports
@@ -75,6 +81,8 @@ class BookRepository(
         onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
     ): LocalBook {
         val format = kind.toBookFormat() ?: throw IOException("This is not a book the reader opens.")
+        // A downloaded book is the book: it opens at once, with or without a server (the downloads check it for changes).
+        downloads?.bookFile(itemId)?.let { return LocalBook(it.file, format, it.sourceName) }
         val file =
             try {
                 guarded { api.itemFiles(itemId) }.firstOrNull { !it.missing } ?: throw NoReadableFileException()
@@ -108,10 +116,20 @@ class BookRepository(
     suspend fun position(
         itemId: Long,
         format: BookFormat,
-    ): BookPosition? = guarded { api.progress(itemId) }?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+    ): BookPosition? = progressOf(itemId)?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+
+    private suspend fun progressOf(itemId: Long): ProgressInfoDto? = guarded {
+        if (progress !=
+            null
+        ) {
+            progress.get(itemId)
+        } else {
+            api.progress(itemId)
+        }
+    }
 
     /** Percent read (0 to 100) of an item, or null when not started. @throws IOException @throws ApiException */
-    suspend fun percent(itemId: Long): Double? = guarded { api.progress(itemId) }?.percent
+    suspend fun percent(itemId: Long): Double? = progressOf(itemId)?.percent
 
     /**
      * Saves a position. [notBefore] is the `updated_at` of a newer position the user chose to
@@ -124,7 +142,7 @@ class BookRepository(
     ): SaveOutcome =
         try {
             val request = PutProgressRequestDto(position.toJson(), position.percent, maxOf(clock(), notBefore))
-            when (val result = guarded { api.putProgress(itemId, request) }) {
+            when (val result = guarded { if (progress != null) progress.put(itemId, request) else api.putProgress(itemId, request) }) {
                 is PutProgressResult.Saved -> SaveOutcome.Saved
                 is PutProgressResult.Stale -> SaveOutcome.Newer(result.current)
             }

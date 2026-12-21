@@ -13,6 +13,7 @@ import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.model.WorkSummary
+import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,8 @@ class LibraryRepository(
     private val api: MoreaderApi,
     db: MoreaderDatabase,
     private val onUnauthorized: () -> Unit,
+    /** Positions, read through Room when the server cannot be reached (phase 7). */
+    private val progress: ProgressStore? = null,
     json: Json = ApiJson,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -44,6 +47,7 @@ class LibraryRepository(
     fun works(
         query: String?,
         kind: ItemKind?,
+        includeHidden: Boolean = false,
     ): Flow<PagingData<WorkSummary>> =
         Pager(
             PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = PAGE_SIZE, enablePlaceholders = false),
@@ -58,15 +62,16 @@ class LibraryRepository(
                 onOffline = { _offline.value = it },
                 onUnauthorized = onUnauthorized,
                 clock = clock,
+                includeHidden = includeHidden,
             )
         }.flow
 
     fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
 
     /** Reloads the Continue row from the server. @throws java.io.IOException @throws ApiException */
-    suspend fun refreshContinue() =
+    suspend fun refreshContinue(includeHidden: Boolean = false) =
         guarded {
-            val entries = api.continueReading(CONTINUE_LIMIT)
+            val entries = api.continueReading(CONTINUE_LIMIT, includeHidden)
             dao.replaceContinue(session.serverId, entries.mapIndexed { i, e -> mappers.continueEntity(e, i) })
             _offline.value = false
         }
@@ -105,7 +110,7 @@ class LibraryRepository(
     /** Where the user is in an item (audio position or comic page), or null. @throws java.io.IOException @throws ApiException */
     suspend fun progress(itemId: Long): ItemProgress? =
         guardedValue {
-            api.progress(itemId)?.let {
+            (if (progress != null) progress.get(itemId) else api.progress(itemId))?.let {
                 ItemProgress(
                     percent = it.percent,
                     positionSeconds = it.positionS,

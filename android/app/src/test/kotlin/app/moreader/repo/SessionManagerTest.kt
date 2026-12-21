@@ -285,6 +285,42 @@ class SessionManagerTest {
             assertEquals(0, db.outbox().countAll())
         }
 
+    @Test fun `sign out also wipes the offline mirrors, the sync cursors and the download bookkeeping`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            val serverId = (sessions.state.value as SessionState.SignedIn).session.serverId
+            val personal = db.personal()
+            personal.upsertProgress(
+                app.moreader.data.db
+                    .ProgressEntity(serverId, 5, "{}", 10.0, null, 1, 1, null),
+            )
+            personal.upsertHidden(
+                app.moreader.data.db
+                    .HiddenWorkEntity(serverId, 6, 1, 1, false),
+            )
+            personal.upsertAnnotation(
+                app.moreader.data.db
+                    .AnnotationEntity(serverId, "u", 7, "bookmark", "{}", 3, null, null, 1, 1, false),
+            )
+            personal.upsertSyncState(
+                app.moreader.data.db
+                    .SyncStateEntity(serverId, 1, 100, 100, 1),
+            )
+            db.downloads().upsert(
+                app.moreader.data.db
+                    .DownloadEntity(serverId, 1, 5, 5, "epub", "Dune", null, null, "complete", 1, 1, 0, null, 1, 1),
+            )
+
+            sessions.signOut()
+
+            assertNull(personal.progress(serverId, 5))
+            assertEquals(emptyList<Long>(), personal.hiddenIds(serverId))
+            assertNull(personal.annotation(serverId, "u"))
+            assertNull(personal.syncState(serverId, 1))
+            assertEquals(0, db.downloads().all(serverId, 1).size)
+        }
+
     @Test fun `if the token cannot be stored the new server session is revoked again`() =
         runTest {
             val (sessions, auth) = manager()

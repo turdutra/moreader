@@ -140,4 +140,155 @@ data class OutboxEntity(
     val attempts: Int = 0,
     /** Unix milliseconds: not sent before this (exponential backoff after a failure). */
     @ColumnInfo(name = "next_attempt_at") val nextAttemptAt: Long = 0,
+    /**
+     * Database version 4: rows with the same key (and login) replace each other, because only the latest
+     * counts (a position, a review, a folder's order); null for rows that all must go out (listening time).
+     */
+    @ColumnInfo(name = "dedupe_key") val dedupeKey: String? = null,
+)
+
+// ---- Database version 4 (phase 7): what the UI needs offline, mirrored from the server (ADR 0015). ----
+// Only the signed-in user's data is in these tables (sign-out wipes them). Every row carries `updatedAt` and a
+// `deleted` tombstone flag: a change that arrives from the server wins only when it is not older than the local row
+// (last write wins), and a deletion that has not reached the server yet is not undone by an older server row.
+
+/** Where the user is in one item: the Readium locator for books, `{type:comic,page,pages}`, `{position_s,...}` for audio. */
+@Entity(tableName = "progress", primaryKeys = ["serverId", "itemId"])
+data class ProgressEntity(
+    val serverId: Long,
+    val itemId: Long,
+    val locatorJson: String,
+    val percent: Double,
+    val positionS: Double?,
+    /** The reader's time of this position (unix seconds): the newer one wins, here and on the server. */
+    val updatedAt: Long,
+    /** When the server stored it (0 while only local). */
+    val changedAt: Long,
+    val deviceId: Long?,
+)
+
+@Entity(tableName = "reads", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])
+data class ReadEntity(
+    val serverId: Long,
+    /** The server's id; negative while the read exists only on this device (replaced when the server answers). */
+    val id: Long,
+    val workId: Long,
+    val status: String,
+    val startedOn: String?,
+    val finishedOn: String?,
+    val formatHint: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+/** The signed-in user's own review of a work (rating and text). */
+@Entity(tableName = "reviews", primaryKeys = ["serverId", "workId"])
+data class ReviewEntity(
+    val serverId: Long,
+    val workId: Long,
+    val ratingHalfStars: Int?,
+    val body: String,
+    val isPrivate: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+/** A folder of the user (ADR 0014): a tree, optionally a reading list or a smart folder. */
+@Entity(tableName = "collections", primaryKeys = ["serverId", "id"])
+data class CollectionEntity(
+    val serverId: Long,
+    /** The server's id; negative while the folder exists only on this device. */
+    val id: Long,
+    val parentId: Long?,
+    val name: String,
+    val description: String?,
+    /** `folder` or `smart`. */
+    val kind: String,
+    val ordered: Boolean,
+    /** `private` or `shared`. */
+    val visibility: String,
+    val filterJson: String?,
+    val coverWorkId: Long?,
+    val position: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+@Entity(tableName = "collection_works", primaryKeys = ["serverId", "collectionId", "workId"], indices = [Index("serverId", "workId")])
+data class CollectionWorkEntity(
+    val serverId: Long,
+    val collectionId: Long,
+    val workId: Long,
+    val position: Long,
+    val addedAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+@Entity(tableName = "hidden_works", primaryKeys = ["serverId", "workId"])
+data class HiddenWorkEntity(
+    val serverId: Long,
+    val workId: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+/** A bookmark (comic page; highlights and notes come later). The id is a UUID chosen by the client. */
+@Entity(tableName = "annotations", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "itemId")])
+data class AnnotationEntity(
+    val serverId: Long,
+    val id: String,
+    val itemId: Long,
+    val kind: String,
+    val locatorJson: String,
+    val page: Int?,
+    val note: String?,
+    val color: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+/** Where the next pull starts: the `server_time` of the last answer of each feed. */
+@Entity(tableName = "sync_state", primaryKeys = ["serverId", "userId"])
+data class SyncStateEntity(
+    val serverId: Long,
+    val userId: Long,
+    val changesSince: Long,
+    val progressSince: Long,
+    /** Unix milliseconds of the last successful pull (0 = never). */
+    val lastSyncAt: Long,
+)
+
+/**
+ * An item kept on this device for offline use. The files live in `filesDir/downloads/<serverId>/<userId>/<itemId>/`
+ * and the row is the bookkeeping: what, how far, and the state. Per user: another account on the same device
+ * neither sees nor reads them.
+ */
+@Entity(tableName = "downloads", primaryKeys = ["serverId", "userId", "itemId"], indices = [Index("serverId", "userId", "state")])
+data class DownloadEntity(
+    val serverId: Long,
+    val userId: Long,
+    val itemId: Long,
+    val workId: Long,
+    val kind: String,
+    val title: String,
+    val subtitle: String?,
+    /** Server-relative cover path, resolved against the server URL on use. */
+    val coverPath: String?,
+    /** `queued`, `running`, `complete` or `failed` ([app.moreader.data.download.DownloadState]). */
+    val state: String,
+    /** Bytes on disk so far. */
+    val bytes: Long,
+    /** Bytes expected (the sum of the files' sizes; for comics an estimate until the pages are all there), 0 = unknown. */
+    val totalBytes: Long,
+    /** Comics: the width the pages were fetched at (0 = the original). */
+    val pageWidth: Int,
+    val error: String?,
+    val createdAt: Long,
+    val completedAt: Long,
 )

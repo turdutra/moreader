@@ -3,7 +3,8 @@
 Native Kotlin + Jetpack Compose client for a moreader server (ADR 0002). Phase 6a: connect to a server,
 sign in, browse the library with covers, open a book's details. Phase 6b: read EPUB, PDF, MOBI/AZW3 and FB2
 (`:feature:reader`, ADR 0013), the comic and manga reader (`:feature:comic`, ADR 0012), the audio player (Media3)
-and series. Downloads for offline use and the rest of sync come next. See `PLAN.md` for the whole picture.
+and series. Phase 7 adds downloads for offline use, offline-first data with sync, folders, hiding and comic bookmarks
+(ADR 0015, ADR 0014), and the release build. See `PLAN.md` for the whole picture.
 
 What works now:
 
@@ -37,6 +38,15 @@ What works now:
   you got in each, and a Continue button (first unfinished). Library cards show "Vol. 2 Ch. 10"; the work detail
   shows reading direction, genres, tags and age rating.
 
+- **Offline (phase 7, ADR 0015).** "Download" on a book, comic or audiobook (and "Download all" on a series or folder, after
+  a size confirmation) keeps it in the app's private storage; the readers open the local copy first, so they work with no
+  server. A Downloads tab shows sizes, deletes one or all, and holds the settings (Wi-Fi only, storage limit, comic page
+  width). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
+  queued; they reach the server when there is a network, and the server's changes are pulled in (`resync` aware).
+- **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
+  and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
+  current page (a list of the bookmarks opens from the top bar). All of it works offline.
+
 ## Build
 
 You need JDK 21 and the Android SDK with platform **37.1** and build-tools **36.1.0** (`ANDROID_HOME` set,
@@ -49,7 +59,12 @@ just android-test    # ktlint, Android lint, unit tests, Robolectric UI tests, A
 just android-fmt     # ktlint --format
 ```
 
-or directly: `cd android && ./gradlew --no-daemon ktlintCheck lint test assembleDebug`.
+or directly: `cd android && ./gradlew --no-daemon ktlintCheck lint test assembleDebug assembleRelease`.
+
+APKs are split by ABI (`arm64-v8a`, `armeabi-v7a`; no x86 and no universal APK): debug is
+`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` and `...-armeabi-v7a-debug.apk`, release
+`app/build/outputs/apk/release/app-<abi>-release[-unsigned].apk`. Install the arm64 one on any phone from the last
+eight years. Each split has its own `versionCode` (`10 * versionCode + 2` for arm64, `+ 1` for armv7).
 
 `gradle.properties` caps Gradle (1.5 GB) and the Kotlin daemon (1 GB) and uses two workers, because the dev
 machine shares its memory with Rust builds. Use `--no-daemon`; raise the limits on a bigger machine.
@@ -58,11 +73,46 @@ Why compileSdk is 37.1 but targetSdk 36: current androidx (Compose 1.13, core 1.
 built against API 37.1, and Gradle refuses to merge it into an app compiled against 36. `targetSdk` is what
 opts the app into new runtime behaviour, and it stays 36 until the changes of 37 have been tested on a device.
 
+## Release build and signing
+
+`assembleRelease` runs R8 (minify + shrink resources) with `app/proguard-rules.pro` (kotlinx.serialization, Room,
+WorkManager workers, Media3 service, Readium and its PDF JNI, WebView bridges, Coil). R8 cannot be shown to be safe
+without running the app: the keep rules are deliberately broad for Readium and Coil, and the release APK has been built
+and linted here, not run on a phone. `lintRelease` runs as part of `lint`.
+
+The signing key never lives in the repo. `app/build.gradle.kts` reads it from environment variables or Gradle
+properties (`~/.gradle/gradle.properties` is the usual place on a dev machine):
+
+| Name | |
+| --- | --- |
+| `MOREADER_KEYSTORE` | path of the keystore file |
+| `MOREADER_KEYSTORE_PASSWORD` | its password |
+| `MOREADER_KEY_ALIAS` | the key's alias (`MOREADER_KEYSTORE_ALIAS` also works) |
+| `MOREADER_KEY_PASSWORD` | the key's password (defaults to the keystore password) |
+
+Without `MOREADER_KEYSTORE` the release APK is built **unsigned** (`app-<abi>-release-unsigned.apk`), which a phone
+will not install; the build does not fail.
+
+Create a keystore once, keep it (and its passwords) somewhere safe outside the repo: losing it means users must uninstall
+before they can update.
+
+```sh
+keytool -genkeypair -v -keystore ~/moreader-release.jks -alias moreader \
+  -keyalg RSA -keysize 4096 -validity 10000
+export MOREADER_KEYSTORE=~/moreader-release.jks MOREADER_KEYSTORE_PASSWORD=... MOREADER_KEY_ALIAS=moreader
+cd android && ./gradlew --no-daemon assembleRelease
+```
+
+CI (`.github/workflows/ci.yml`) builds the debug and the release APKs on every run. It signs the release only when the
+repository has the secrets `MOREADER_KEYSTORE_BASE64` (`base64 -w0 ~/moreader-release.jks`),
+`MOREADER_KEYSTORE_PASSWORD`, `MOREADER_KEY_ALIAS` and `MOREADER_KEY_PASSWORD`; otherwise the artifact is the unsigned
+release. `*.jks`, `*.keystore` and `keystore.properties` are git-ignored.
+
 ## Install the debug APK on a phone
 
-1. Get `app-debug.apk`: build it (above), or open the latest run of the `ci` workflow on GitHub, scroll to
+1. Get `app-arm64-v8a-debug.apk`: build it (above), or open the latest run of the `ci` workflow on GitHub, scroll to
    **Artifacts** and download `moreader-debug-apk`.
-2. With a USB cable (developer options and USB debugging on): `adb install -r app-debug.apk`.
+2. With a USB cable (developer options and USB debugging on): `adb install -r app-arm64-v8a-debug.apk`.
    Or copy the file to the phone, open it, and allow "install unknown apps" for your file manager.
 3. Debug APKs are signed with a debug key that differs per machine (and per CI runner). Android refuses to
    update an app signed with another key: uninstall moreader first when you switch between a local build and a
@@ -150,12 +200,19 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room: servers, sessions, works, work_details, items, continue_entries
+  data/db/               Room (version 4): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+                         mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
+                         sync_state, downloads
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
-                         BookRepository + BookCache (downloaded books)
-  data/outbox/           Outbox (Room, retry with backoff) + OutboxRunner (background sender): requests that must reach the server
+                         BookRepository + BookCache (books opened once; downloaded ones come first)
+  data/outbox/           Outbox (Room, ordered, retry with backoff, replace-by-key, temp-id remapping) + OutboxRunner (sender)
+  data/sync/             the offline-first layer (ADR 0015): outbox payloads and handlers, ProgressStore, ShelfRepository
+                         (reads, reviews), HiddenRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
+  data/download/         DownloadManager (plan, queue, run, verify, access), FileFetcher (resumable), manifest, settings
+  work/                  WorkManager: DownloadWorker (progress notification), SyncWorker, schedulers
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3)
-  comic/                 PageSource over the API, per-series reader settings
+  comic/                 PageSource over the API or over a downloaded comic's files, per-series reader settings
+  AccountServices.kt     everything of one login that works offline (built by AppContainer.account())
   data/model/            what the UI shows (separate from wire and database types)
   ui/                    AppRoot (loading / onboarding / signed in, tabs, mini player, phone and tablet), onboarding,
                          library, detail, series, player, reader (ebook download screen + ViewModel), comic route,
@@ -178,8 +235,8 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 - **Sign out** first stops the player and sends the last position and listening time, and whatever the outbox
   holds (while the token still works, at most 8 s), then revokes the token on the server (`POST /auth/logout`), then
   wipes the token, the session, the cached library, the outbox, the image caches, **every downloaded book**
-  (`cacheDir/books` of every server: the next user of the device must not be served them, not even offline) and
-  the comic reader settings. If the server is unreachable it still wipes the device and tells you to remove the
+  (`cacheDir/books` of every server: the next user of the device must not be served them, not even offline), **every
+  download** (`filesDir/downloads`, of every server and user), the offline mirrors and the comic reader settings. If the server is unreachable it still wipes the device and tells you to remove the
   device in the web UI. A 401 anywhere does the same wipe and returns to the login screen, but only when it
   answers a request sent with the *current* login's token: every login has a `generation`, requests carry the one
   they were sent with, and a late 401 of an older token (sign out, sign in again, the old answer arrives) is ignored.
@@ -283,6 +340,22 @@ the page URLs, series ordering, the migration, the Media3 data source against a 
 `PlaybackService` under Robolectric (real ExoPlayer and MediaSession objects, no audio), and Compose tests for the mini
 player, the full player, the series screens and the Listen/Read entry points.
 
+Phase 7 adds, on the JVM (Robolectric for Room): outbox ordering, backoff blocking, replacement and temporary-id
+remapping against a scripted server (`OutboxOpsTest`, `OutboxTest`); the pull side with upserts, tombstones, last write
+wins and `resync` (`SyncRepositoryTest`); resumable downloads with Range, If-Range, a server that ignores or refuses the
+range, size and ETag checks (`FileFetcherTest`); the download manager's plan, limits, resume, integrity, access loss, user
+isolation and wipe (`DownloadManagerTest`, `SignOutWipeTest`, `SessionManagerTest`); the offline path of the three
+readers with the server stopped (`OfflineReadersTest`); the repositories behind reads, reviews, hiding, folders and
+bookmarks (`PersonalRepositoriesTest`); the migrations 1 to 4 from the exported schemas (`MigrationTest`); the new screens
+and the comic bookmarks (`OfflineUiTest`, `ComicReaderTest`); and `ApiContractTest` over every operation the app calls.
+
+**Not tested without a device (phase 7):** WorkManager's real scheduling (constraints, Wi-Fi only, backoff, the periodic
+job surviving a reboot), the download foreground service and its notification on Android 12 to 14 (the
+`dataSync` type, the background start limits), the notification permission, a full phone, ExoPlayer playing real
+downloaded files and Coil decoding real downloaded pages (the tests check the URIs and files they are given), real
+TalkBack use of the new screens, and the release build **running** (R8 is built and linted, not exercised: a
+missing keep rule shows as a crash in Readium, Media3 or a serializer on first use).
+
 **Not tested without a device (6b-2):** real audio playback and seeking in real MP3/M4B files, the foreground service
 and its notification, the lock-screen and Bluetooth/headset controls, audio focus and the unplugged-headphones pause,
 the sleep timer fade as heard, the notification permission prompt, the comic reader on real pages and gestures (the
@@ -308,7 +381,6 @@ colours on a real screen, and behaviour on a real tailnet (MagicDNS, `tailscale 
 AGP 9.5.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Material 3 adaptive 1.3.0, Navigation 2.10.2,
 Lifecycle 2.11.1, Room 2.8.5, Paging 3.5.3, DataStore 1.3.0, OkHttp 5.5.1, kotlinx.serialization 1.13.0,
 Coil 3.6.3, Media3 1.11.1, Robolectric 4.18.1, ktlint 1.8.0, Readium 3.4.0 (with webkit 1.17.0, fragment 1.9.0, jsoup 1.23.2 and
-desugar_jdk_libs 2.1.5, which Readium's AARs require). WorkManager 2.12.0 is listed for phase 7 and is not a
-dependency yet. Readium's PDF adapter needs two libraries that exist only on JitPack
+desugar_jdk_libs 2.1.5, which Readium's AARs require). WorkManager 2.12.0 runs the downloads and the periodic sync. Readium's PDF adapter needs two libraries that exist only on JitPack
 (`com.github.marain87`): `settings.gradle.kts` allows that one group from there (ADR 0013). Room schemas are exported to `app/schemas/` and committed: a released
 database version is never edited, change it with a new version and a migration.

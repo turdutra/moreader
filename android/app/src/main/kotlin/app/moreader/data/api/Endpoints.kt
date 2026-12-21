@@ -17,10 +17,10 @@ object Endpoints {
     val login = Endpoint("login", "POST", "/api/v1/auth/login")
     val logout = Endpoint("logout", "POST", "/api/v1/auth/logout")
     val me = Endpoint("me", "GET", "/api/v1/auth/me")
-    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind"))
+    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind", "include_hidden"))
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
-    val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit"))
+    val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
 
     val getItem = Endpoint("get_item", "GET", "/api/v1/items/{id}")
     val listItemChapters = Endpoint("list_item_chapters", "GET", "/api/v1/items/{id}/chapters")
@@ -34,6 +34,29 @@ object Endpoints {
     val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q"))
     val getSeries = Endpoint("get_series", "GET", "/api/v1/series/{id}")
     val listDevices = Endpoint("list_devices", "GET", "/api/v1/auth/devices")
+
+    // ---- phase 7: sync, the user's own data, folders, hiding and bookmarks ----
+    val getMyChanges = Endpoint("get_my_changes", "GET", "/api/v1/me/changes", setOf("since"))
+    val listProgress = Endpoint("list_progress", "GET", "/api/v1/progress", setOf("since"))
+    val putMyReview = Endpoint("put_my_review", "PUT", "/api/v1/works/{id}/review")
+    val deleteMyReview = Endpoint("delete_my_review", "DELETE", "/api/v1/works/{id}/review")
+    val createRead = Endpoint("create_read", "POST", "/api/v1/works/{id}/reads")
+    val updateRead = Endpoint("update_read", "PATCH", "/api/v1/reads/{id}")
+    val deleteRead = Endpoint("delete_read", "DELETE", "/api/v1/reads/{id}")
+    val createCollection = Endpoint("create_collection", "POST", "/api/v1/collections")
+    val updateCollection = Endpoint("update_collection", "PATCH", "/api/v1/collections/{id}")
+    val deleteCollection = Endpoint("delete_collection", "DELETE", "/api/v1/collections/{id}")
+    val moveCollection = Endpoint("move_collection", "POST", "/api/v1/collections/{id}/move")
+    val setCollectionOrder = Endpoint("set_collection_order", "PUT", "/api/v1/collections/{id}/order")
+    val addCollectionWorks = Endpoint("add_collection_works", "POST", "/api/v1/collections/{id}/works")
+    val removeCollectionWork = Endpoint("remove_collection_work", "DELETE", "/api/v1/collections/{id}/works/{work_id}")
+    val listCollectionWorks =
+        Endpoint("list_collection_works", "GET", "/api/v1/collections/{id}/works", setOf("limit", "offset", "include_hidden"))
+    val hideWorks = Endpoint("hide_works", "POST", "/api/v1/me/hidden")
+    val unhideWork = Endpoint("unhide_work", "DELETE", "/api/v1/me/hidden/{work_id}")
+    val createItemBookmark = Endpoint("create_item_bookmark", "POST", "/api/v1/items/{id}/bookmarks")
+    val updateBookmark = Endpoint("update_bookmark", "PATCH", "/api/v1/bookmarks/{id}")
+    val deleteBookmark = Endpoint("delete_bookmark", "DELETE", "/api/v1/bookmarks/{id}")
 
     val all =
         listOf(
@@ -57,6 +80,26 @@ object Endpoints {
             listSeries,
             getSeries,
             listDevices,
+            getMyChanges,
+            listProgress,
+            putMyReview,
+            deleteMyReview,
+            createRead,
+            updateRead,
+            deleteRead,
+            createCollection,
+            updateCollection,
+            deleteCollection,
+            moveCollection,
+            setCollectionOrder,
+            addCollectionWorks,
+            removeCollectionWork,
+            listCollectionWorks,
+            hideWorks,
+            unhideWork,
+            createItemBookmark,
+            updateBookmark,
+            deleteBookmark,
         )
 }
 
@@ -91,5 +134,25 @@ object ApiSchemas {
             "SeriesWork" to SeriesWorkDto.serializer().descriptor,
             "SeriesDetail" to SeriesDetailDto.serializer().descriptor,
             "DeviceInfo" to DeviceInfoDto.serializer().descriptor,
+            "ReviewInfo" to ReviewInfoDto.serializer().descriptor,
+            "ReviewChange" to ReviewChangeDto.serializer().descriptor,
+            "ReadInfo" to ReadInfoDto.serializer().descriptor,
+            "ReadChange" to ReadChangeDto.serializer().descriptor,
+            "CollectionChange" to CollectionChangeDto.serializer().descriptor,
+            "CollectionWorkChange" to CollectionWorkChangeDto.serializer().descriptor,
+            "HiddenChange" to HiddenChangeDto.serializer().descriptor,
+            "BookmarkInfo" to BookmarkInfoDto.serializer().descriptor,
+            "AnnotationChange" to AnnotationChangeDto.serializer().descriptor,
+            "ChangesInfo" to ChangesInfoDto.serializer().descriptor,
+            "ProgressSync" to ProgressSyncDto.serializer().descriptor,
+            "ReviewRequest" to ReviewRequestDto.serializer().descriptor,
+            "CreateReadRequest" to CreateReadRequestDto.serializer().descriptor,
+            "CreateCollectionRequest" to CreateCollectionRequestDto.serializer().descriptor,
+            "CollectionInfo" to CollectionInfoDto.serializer().descriptor,
+            "WorkIds" to WorkIdsDto.serializer().descriptor,
+            "HideRequest" to HideRequestDto.serializer().descriptor,
+            "HideResponse" to HideResponseDto.serializer().descriptor,
+            "AddedWorks" to AddedWorksDto.serializer().descriptor,
+            "CreateBookmarkRequest" to CreateBookmarkRequestDto.serializer().descriptor,
         )
 }

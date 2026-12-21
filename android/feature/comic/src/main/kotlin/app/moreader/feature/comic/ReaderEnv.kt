@@ -14,6 +14,8 @@ internal const val TAG_END_CARD = "comic-end-card"
 internal const val TAG_TOP_BAR = "comic-top-bar"
 internal const val TAG_BOTTOM_BAR = "comic-bottom-bar"
 internal const val TAG_SETTINGS = "comic-settings-panel"
+internal const val TAG_BOOKMARK_TOGGLE = "comic-bookmark-toggle"
+internal const val TAG_BOOKMARK_LIST = "comic-bookmark-list"
 
 /** The widest a webtoon strip is drawn (dp): on a tablet it stays a column, as on the web. */
 internal const val WEBTOON_MAX_WIDTH_DP = 840f

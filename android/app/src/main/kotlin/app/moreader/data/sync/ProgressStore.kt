@@ -1,0 +1,96 @@
+package app.moreader.data.sync
+
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.api.PutProgressRequestDto
+import app.moreader.data.api.PutProgressResult
+import app.moreader.data.db.PersonalDao
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+
+/**
+ * Reading and listening positions, offline first (ADR 0015). A position is written to Room at once and sent right
+ * away; when the server cannot be reached the send becomes a `progress_put` row of the outbox (one per item: only the
+ * latest counts) which the background sender delivers. A `409` is the server's "I hold a newer one": its row replaces
+ * ours and the caller is told ([PutProgressResult.Stale]).
+ */
+class ProgressStore(
+    private val api: MoreaderApi,
+    private val personal: PersonalDao,
+    private val writer: SyncWriter,
+    private val onUnauthorized: () -> Unit = {},
+) {
+    private val serverId get() = writer.serverId
+
+    /** Stores [body] for [itemId]. Network trouble is not an error here: it is queued. A 4xx other than 408/429 is thrown. */
+    suspend fun put(
+        itemId: Long,
+        body: PutProgressRequestDto,
+    ): PutProgressResult {
+        val local =
+            ProgressInfoDto(itemId, body.locator, body.percent, body.updatedAt, changedAt = 0, deviceId = null, positionS = body.positionS)
+        personal.upsertProgress(local.toEntity(serverId))
+        return try {
+            when (val result = api.putProgress(itemId, body)) {
+                is PutProgressResult.Saved -> {
+                    personal.mergeProgress(result.info.toEntity(serverId))
+                    result
+                }
+
+                is PutProgressResult.Stale -> {
+                    personal.upsertProgress(result.current.toEntity(serverId))
+                    result
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            if (e.status in 400..499 && e.status != 408 && e.status != 429 && !e.isUnauthorized) throw e
+            queue(itemId, body)
+            PutProgressResult.Saved(local)
+        } catch (_: IOException) {
+            queue(itemId, body)
+            PutProgressResult.Saved(local)
+        }
+    }
+
+    private suspend fun queue(
+        itemId: Long,
+        body: PutProgressRequestDto,
+    ) = writer.queue(
+        OutboxKinds.PROGRESS_PUT,
+        ProgressPutOp.serializer(),
+        ProgressPutOp(itemId, body.locator, body.percent, body.updatedAt, body.positionS),
+        dedupeKey = "progress:$itemId",
+    )
+
+    /**
+     * The saved position of an item, or null. Asks the server when it can (so another device's position shows) and
+     * keeps whichever of the server's and the local row is newer; offline it is the local row.
+     */
+    suspend fun get(itemId: Long): ProgressInfoDto? {
+        try {
+            api.progress(itemId)?.let { personal.mergeProgress(it.toEntity(serverId)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) {
+                onUnauthorized()
+                throw e
+            }
+            // any other refusal (a 404 for an item that is gone): the position we have
+        } catch (_: IOException) {
+            // offline: the position we have
+        }
+        return personal.progress(serverId, itemId)?.toDto()
+    }
+
+    /** The local row only (no network). */
+    suspend fun local(itemId: Long): ProgressInfoDto? = personal.progress(serverId, itemId)?.toDto()
+
+    fun observe(itemId: Long): Flow<ProgressInfoDto?> = personal.observeProgress(serverId, itemId).map { it?.toDto() }
+}

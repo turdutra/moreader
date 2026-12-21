@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.db.DownloadEntity
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
@@ -54,6 +55,8 @@ import app.moreader.ui.common.message
 import app.moreader.ui.common.ratingStars
 import app.moreader.ui.common.ratingText
 import app.moreader.ui.common.volumeChapterLabel
+import app.moreader.ui.downloads.DownloadControl
+import app.moreader.ui.downloads.DownloadPromptDialog
 
 object DetailTags {
     const val TITLE = "detail-title"
@@ -81,6 +84,8 @@ fun WorkDetailScreen(
     /** Opens a comic or an ebook in its reader; null hides the Read buttons. */
     onRead: ((WorkItem) -> Unit)? = null,
     onOpenSeries: (seriesId: Long) -> Unit = {},
+    /** Status, rating, review, hide, folders and downloads (ADR 0014/0015); null hides them. */
+    personalActions: WorkPersonalActions? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -111,7 +116,7 @@ fun WorkDetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
-                    DetailBody(work, state.progress, onListen, onRead, onOpenSeries)
+                    DetailBody(work, state.progress, onListen, onRead, onOpenSeries, state.personal, personalActions)
                 }
 
                 state.error != null -> {
@@ -138,6 +143,8 @@ private fun DetailBody(
     onListen: (Long) -> Unit,
     onRead: ((WorkItem) -> Unit)?,
     onOpenSeries: (Long) -> Unit,
+    personal: WorkPersonal?,
+    personalActions: WorkPersonalActions?,
 ) {
     val summary = work.summary
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -156,14 +163,15 @@ private fun DetailBody(
             if (sideBySide) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     header()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries, personal) }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     header()
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries) }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries, personal) }
                 }
             }
+            if (personal != null && personalActions != null) PersonalSection(personal, personalActions)
             work.description?.let {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.detail_description), style = MaterialTheme.typography.titleMedium)
@@ -175,9 +183,16 @@ private fun DetailBody(
                 if (work.items.isEmpty() && work.hasDetail) {
                     Text(stringResource(R.string.detail_no_items), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                work.items.forEach { ItemRow(it, progress[it.id], onListen, onRead) }
+                work.items.forEach { ItemRow(it, progress[it.id], onListen, onRead, personal?.downloads?.get(it.id), personalActions) }
             }
         }
+    }
+    if (personal != null && personalActions != null) {
+        DownloadPromptDialog(
+            personal.downloadPrompt,
+            onConfirm = personalActions.onConfirmDownload,
+            onDismiss = personalActions.onDismissDownload,
+        )
     }
 }
 
@@ -194,6 +209,7 @@ private fun readLabel(percent: Double?): String =
 private fun Facts(
     work: WorkDetail,
     onOpenSeries: (Long) -> Unit,
+    personal: WorkPersonal?,
 ) {
     val summary = work.summary
     Text(
@@ -245,7 +261,8 @@ private fun Facts(
             modifier = Modifier.testTag(DetailTags.TAGS),
         )
     }
-    summary.ratingHalfStars?.let {
+    // What was changed on this phone shows before the server's cached answer does.
+    (personal?.review?.ratingHalfStars ?: summary.ratingHalfStars)?.let {
         val spoken = stringResource(R.string.detail_rating_description, ratingText(it))
         Text(
             stringResource(R.string.detail_rating) + ": " + ratingStars(it) + " (" + ratingText(it) + ")",
@@ -253,7 +270,7 @@ private fun Facts(
             modifier = Modifier.semantics { contentDescription = spoken },
         )
     }
-    summary.readStatus?.let { Text(it.label(), style = MaterialTheme.typography.labelLarge) }
+    (personal?.status ?: summary.readStatus)?.let { Text(it.label(), style = MaterialTheme.typography.labelLarge) }
     val facts =
         listOfNotNull(
             work.publishedYear?.let { stringResource(R.string.detail_published, it) },
@@ -276,6 +293,8 @@ private fun ItemRow(
     progress: ItemProgress?,
     onListen: (Long) -> Unit,
     onRead: ((WorkItem) -> Unit)?,
+    download: DownloadEntity? = null,
+    personalActions: WorkPersonalActions? = null,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -319,6 +338,18 @@ private fun ItemRow(
                         }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                     }
                 }
+            }
+            if (personalActions != null && !item.missing &&
+                (item.kind == ItemKind.Audio || item.kind == ItemKind.Comic || item.kind.toBookFormat() != null)
+            ) {
+                DownloadControl(
+                    row = download,
+                    onDownload = { personalActions.onDownload(item) },
+                    onRemove = { personalActions.onRemoveDownload(item.id) },
+                    onRetry = { personalActions.onRetryDownload(item.id) },
+                    modifier = Modifier.padding(top = 8.dp),
+                    itemId = item.id,
+                )
             }
         }
     }

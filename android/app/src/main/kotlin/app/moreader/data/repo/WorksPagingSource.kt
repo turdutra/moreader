@@ -25,6 +25,7 @@ internal class WorksPagingSource(
     private val onOffline: (Boolean) -> Unit,
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long,
+    private val includeHidden: Boolean = false,
 ) : PagingSource<Int, WorkSummary>() {
     // Always restart from the top: pages are keyed by offset and nothing is loaded in front of a key.
     override fun getRefreshKey(state: PagingState<Int, WorkSummary>): Int? = null
@@ -33,7 +34,7 @@ internal class WorksPagingSource(
         val offset = params.key ?: 0
         val limit = params.loadSize.coerceIn(1, MAX_PAGE)
         return try {
-            val page = api.listWorks(limit, offset, query, kind)
+            val page = api.listWorks(limit, offset, query, kind, includeHidden)
             val entities = page.items.map { mappers.toEntity(it, clock()) }
             dao.upsertWorks(entities)
             onOffline(false)
@@ -58,7 +59,7 @@ internal class WorksPagingSource(
         limit: Int,
         cause: IOException,
     ): LoadResult<Int, WorkSummary> {
-        val cached = dao.rawWorks(WorkQueries.page(serverId, query, kind, limit, offset))
+        val cached = dao.rawWorks(WorkQueries.page(serverId, query, kind, limit, offset, includeHidden))
         if (cached.isEmpty() && offset == 0 && dao.rawWorks(WorkQueries.page(serverId, null, null, 1, 0)).isEmpty()) {
             // Nothing was ever loaded: an error with a retry button beats an empty library.
             return LoadResult.Error(cause)

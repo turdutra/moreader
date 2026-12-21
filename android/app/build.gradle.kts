@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,6 +8,13 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.ktlint)
 }
+
+val baseVersionCode = 1
+val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2)
+
+/** A signing value from the environment or from a Gradle property; blank counts as not set. */
+fun signingValue(name: String): String? =
+    (System.getenv(name) ?: providers.gradleProperty(name).orNull)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "app.moreader"
@@ -22,14 +30,40 @@ android {
         applicationId = "app.moreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = baseVersionCode
         versionName = "0.1.0"
+    }
+
+    // The release key is read from the environment or from Gradle properties (~/.gradle/gradle.properties), never from
+    // the repo (android/README.md). Without a keystore the release build is unsigned and still succeeds.
+    signingConfigs {
+        if (signingValue("MOREADER_KEYSTORE") != null) {
+            create("release") {
+                storeFile = file(signingValue("MOREADER_KEYSTORE")!!.replaceFirst(Regex("^~"), System.getProperty("user.home")))
+                storePassword = signingValue("MOREADER_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("MOREADER_KEY_ALIAS") ?: signingValue("MOREADER_KEYSTORE_ALIAS")
+                keyPassword = signingValue("MOREADER_KEY_PASSWORD") ?: signingValue("MOREADER_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            // R8 and release signing come with the first release; debug APKs are what CI publishes.
-            isMinifyEnabled = false
+            // R8 with the keep rules of proguard-rules.pro, and unused resources removed (ADR 0015).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    // One APK per ABI, phones only: no x86, no universal APK. (Debug builds are split the same way.)
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 
@@ -65,6 +99,16 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+// Every split has its own versionCode (10 * base + 2 for arm64, + 1 for armv7), so each can be updated on its own.
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+            output.versionCode.set(baseVersionCode * 10 + (abiCodes[abi] ?: 0))
+        }
     }
 }
 
@@ -112,6 +156,7 @@ dependencies {
     implementation(libs.androidx.paging.runtime)
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.datasource.okhttp)
@@ -135,5 +180,6 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.androidx.work.testing)
     testImplementation(libs.androidx.paging.testing)
 }

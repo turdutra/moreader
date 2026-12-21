@@ -25,7 +25,7 @@ import kotlinx.serialization.json.Json
 import java.util.Locale
 
 /** DTO to cache, and cache to model. Covers are stored as server paths and resolved on the way out. */
-internal class Mappers(
+class Mappers(
     private val serverId: Long,
     private val api: MoreaderApi,
     private val json: Json,

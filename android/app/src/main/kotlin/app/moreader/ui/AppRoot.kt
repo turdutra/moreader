@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,11 +65,13 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
+import app.moreader.AccountServices
 import app.moreader.AppContainer
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.model.WorkItem
@@ -85,6 +89,16 @@ import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
+import app.moreader.ui.downloads.DownloadPromptDialog
+import app.moreader.ui.downloads.DownloadRequester
+import app.moreader.ui.downloads.DownloadsActions
+import app.moreader.ui.downloads.DownloadsScreen
+import app.moreader.ui.downloads.DownloadsViewModel
+import app.moreader.ui.folders.FolderScreen
+import app.moreader.ui.folders.FolderViewModel
+import app.moreader.ui.folders.FoldersActions
+import app.moreader.ui.folders.FoldersScreen
+import app.moreader.ui.folders.FoldersViewModel
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.onboarding.OnboardingActions
@@ -122,8 +136,9 @@ fun AppRoot(container: AppContainer) {
             is SessionState.SignedIn -> {
                 val deps =
                     remember(current.session) {
+                        val account = container.account(current.session)
                         SignedInDeps(
-                            api = MoreaderApi(current.session.baseUrl, container.httpClient),
+                            api = account.api,
                             playback = container.playback,
                             comicSettings = container.comicSettings,
                             pageImageLoader = container.pageImageLoader,
@@ -131,6 +146,9 @@ fun AppRoot(container: AppContainer) {
                             readerPrefs = container.readerPrefs,
                             saveScope = container.appScope,
                             onUnauthorized = container.unauthorizedHandler(current.session),
+                            account = account,
+                            syncNow = { container.syncNow() },
+                            downloadSettings = container.downloadSettings,
                         )
                     }
                 SignedInRoot(
@@ -198,6 +216,9 @@ fun defaultDeviceName(): String {
 
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_SERIES = "series"
+private const val ROUTE_FOLDERS = "folders"
+private const val ROUTE_FOLDER = "folder/{id}"
+private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SERIES_DETAIL = "series/{id}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
@@ -223,6 +244,12 @@ class SignedInDeps(
     /** Outlives the screens: saving the last page when the reader closes. */
     val saveScope: CoroutineScope,
     val onUnauthorized: () -> Unit,
+    /** The account's offline services (Room mirrors, downloads, sync); null in tests that need none of them. */
+    val account: AccountServices? = null,
+    /** Pulls the server's changes now (pull to refresh); returns when it is done. */
+    val syncNow: suspend () -> Unit = {},
+    /** The downloads settings (Wi-Fi only, limit, comic width). */
+    val downloadSettings: DownloadSettingsStore? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -237,7 +264,10 @@ fun SignedInRoot(
         viewModel(
             // One per sign-in: a cached list from before a sign-out must not come back with the next login.
             key = "library-${session.serverId}-${session.user.id}-${session.signedInAt}",
-            factory = viewModelFactory { initializer { LibraryViewModel(createRepository()) } },
+            factory =
+                viewModelFactory {
+                    initializer { LibraryViewModel(createRepository(), deps.account?.hidden, deps.syncNow) }
+                },
         )
     val seriesRepository = remember(deps) { SeriesRepository(deps.api, deps.onUnauthorized) }
     val seriesListViewModel: SeriesListViewModel =
@@ -253,7 +283,7 @@ fun SignedInRoot(
     val player by deps.playback.state.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_SERIES
+    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_SERIES || route == ROUTE_FOLDERS || route == ROUTE_DOWNLOADS
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = player.active && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
@@ -302,6 +332,7 @@ fun SignedInRoot(
                             } else {
                                 WorkDetailRoute(
                                     session,
+                                    deps.account,
                                     libraryViewModel,
                                     id,
                                     onBack = null,
@@ -334,15 +365,26 @@ fun SignedInRoot(
                     val viewModel: SeriesDetailViewModel =
                         viewModel(
                             key = "series-${session.serverId}-${session.signedInAt}-$id",
-                            factory = viewModelFactory { initializer { SeriesDetailViewModel(seriesRepository, id) } },
+                            factory = viewModelFactory {
+                                initializer {
+                                    SeriesDetailViewModel(
+                                        seriesRepository,
+                                        id,
+                                        deps.account?.downloads,
+                                    )
+                                }
+                            },
                         )
                     val state by viewModel.state.collectAsStateWithLifecycle()
+                    val prompt by viewModel.downloadPrompt.collectAsStateWithLifecycle()
                     SeriesDetailScreen(
                         state = state,
                         onBack = { navController.popBackStack() },
                         onRetry = viewModel::refresh,
                         onOpenVolume = ::openVolume,
+                        onDownloadAll = if (viewModel.canDownload) viewModel::downloadAll else null,
                     )
+                    DownloadPromptDialog(prompt, onConfirm = viewModel::confirmDownload, onDismiss = viewModel::dismissDownload)
                 }
                 composable(ROUTE_WORK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                     val id = entry.arguments?.getLong("id") ?: return@composable
@@ -355,6 +397,7 @@ fun SignedInRoot(
                     } else {
                         WorkDetailRoute(
                             session,
+                            deps.account,
                             libraryViewModel,
                             id,
                             onBack = { navController.popBackStack() },
@@ -369,6 +412,7 @@ fun SignedInRoot(
                     val id = entry.arguments?.getLong("id") ?: return@composable
                     WorkDetailRoute(
                         session,
+                        deps.account,
                         libraryViewModel,
                         id,
                         onBack = { navController.popBackStack() },
@@ -376,6 +420,106 @@ fun SignedInRoot(
                         onRead = ::read,
                         onOpenSeries = { navController.navigate("series/$it") },
                     )
+                }
+                composable(ROUTE_FOLDERS) {
+                    val account = deps.account
+                    if (account != null) {
+                        val viewModel: FoldersViewModel =
+                            viewModel(
+                                key = "folders-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                                factory = viewModelFactory { initializer { FoldersViewModel(account.folders) } },
+                            )
+                        val state by viewModel.state.collectAsStateWithLifecycle()
+                        FoldersScreen(
+                            state = state,
+                            actions =
+                                FoldersActions(
+                                    onOpen = { navController.navigate("folder/$it") },
+                                    onCreate = viewModel::create,
+                                    onRename = viewModel::rename,
+                                    onMove = viewModel::move,
+                                    onDelete = viewModel::delete,
+                                    onDismissMessage = viewModel::dismissMessage,
+                                ),
+                        )
+                    }
+                }
+                composable(ROUTE_FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: return@composable
+                    val account = deps.account ?: return@composable
+                    val viewModel: FolderViewModel =
+                        viewModel(
+                            key = "folder-${session.serverId}-${session.signedInAt}-$id",
+                            factory =
+                                viewModelFactory {
+                                    initializer {
+                                        FolderViewModel(
+                                            account.folders,
+                                            id,
+                                            DownloadRequester(account.downloads, deps.saveScope),
+                                        )
+                                    }
+                                },
+                        )
+                    val state by viewModel.state.collectAsStateWithLifecycle()
+                    val prompt by (
+                        viewModel.downloads?.prompt ?: kotlinx.coroutines.flow.MutableStateFlow(
+                            null,
+                        )
+                    ).collectAsStateWithLifecycle()
+                    FolderScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                        onOpenWork = { navController.navigate("book/$it") },
+                        onRemove = viewModel::remove,
+                        onMove = viewModel::move,
+                        onDownloadAll = viewModel::downloadAll,
+                    )
+                    DownloadPromptDialog(
+                        prompt,
+                        onConfirm = { viewModel.downloads?.confirm() },
+                        onDismiss = { viewModel.downloads?.dismiss() },
+                    )
+                }
+                composable(ROUTE_DOWNLOADS) {
+                    val account = deps.account
+                    if (account != null && deps.downloadSettings != null) {
+                        val viewModel: DownloadsViewModel =
+                            viewModel(
+                                key = "downloads-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                                factory =
+                                    viewModelFactory { initializer { DownloadsViewModel(account.downloads, deps.downloadSettings!!) } },
+                            )
+                        val state by viewModel.state.collectAsStateWithLifecycle()
+                        Scaffold(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_downloads)) }) },
+                        ) { padding ->
+                            DownloadsScreen(
+                                state = state,
+                                coverUrl = { row ->
+                                    account.downloads.coverFile(row.itemId)?.let {
+                                        android.net.Uri
+                                            .fromFile(it)
+                                            .toString()
+                                    }
+                                        ?: row.coverPath?.let { account.api.resolve(it, mapOf("size" to "thumb")).toString() }
+                                },
+                                actions =
+                                    DownloadsActions(
+                                        onWifiOnly = viewModel::setWifiOnly,
+                                        onLimitGb = viewModel::setLimitGb,
+                                        onComicWidth = viewModel::setComicWidth,
+                                        onDelete = viewModel::delete,
+                                        onDeleteAll = viewModel::deleteAll,
+                                        onRetry = viewModel::retry,
+                                        onCheck = viewModel::check,
+                                        onOpen = { navController.navigate("book/${it.workId}") },
+                                    ),
+                                modifier = Modifier.padding(padding),
+                            )
+                        }
+                    }
                 }
                 composable(ROUTE_PLAYER) {
                     PlayerScreen(
@@ -423,7 +567,18 @@ fun SignedInRoot(
                             key = "comic-${session.serverId}-${session.signedInAt}-$itemId",
                             factory =
                                 viewModelFactory {
-                                    initializer { ComicViewModel(deps.api, seriesRepository, deps.comicSettings, deps.saveScope, itemId) }
+                                    initializer {
+                                        ComicViewModel(
+                                            deps.api,
+                                            seriesRepository,
+                                            deps.comicSettings,
+                                            deps.saveScope,
+                                            itemId,
+                                            progress = deps.account?.progress,
+                                            downloads = deps.account?.downloads,
+                                            bookmarkStore = deps.account?.bookmarks,
+                                        )
+                                    }
                                 },
                         )
                     ComicRoute(
@@ -459,6 +614,20 @@ fun SignedInRoot(
                     navController.navigate(ROUTE_SERIES) {
                         popUpTo(ROUTE_LIBRARY) { inclusive = false }
                         launchSingleTop = true
+                    }
+                }
+                if (deps.account != null) {
+                    TabItem(R.string.tab_folders, Icons.Filled.Star, selected = route == ROUTE_FOLDERS) {
+                        navController.navigate(ROUTE_FOLDERS) {
+                            popUpTo(ROUTE_LIBRARY) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                    TabItem(R.string.tab_downloads, Icons.Filled.Done, selected = route == ROUTE_DOWNLOADS) {
+                        navController.navigate(ROUTE_DOWNLOADS) {
+                            popUpTo(ROUTE_LIBRARY) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
             }
@@ -522,6 +691,7 @@ private fun rememberNotificationPermissionRequest(): () -> Unit {
 @Composable
 private fun WorkDetailRoute(
     session: ActiveSession,
+    account: AccountServices?,
     library: LibraryViewModel,
     workId: Long,
     onBack: (() -> Unit)?,
@@ -532,11 +702,12 @@ private fun WorkDetailRoute(
     val viewModel: WorkDetailViewModel =
         viewModel(
             key = "work-${session.serverId}-${session.signedInAt}-$workId",
-            factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId) } },
+            factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId, account) } },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
     WorkDetailScreen(
         state,
+        personalActions = viewModel.actions,
         onRetry = viewModel::refresh,
         onBack = onBack,
         onListen = onListen,
@@ -569,6 +740,8 @@ private fun LibraryScaffold(
     val kind by viewModel.kind.collectAsStateWithLifecycle()
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val selected by viewModel.selectedWork.collectAsStateWithLifecycle()
+    val showHidden by viewModel.showHidden.collectAsStateWithLifecycle()
+    val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -616,10 +789,14 @@ private fun LibraryScaffold(
                 onRefresh = {
                     works.refresh()
                     viewModel.refreshContinue()
+                    viewModel.sync()
                 },
                 onOpenWork = onOpenWork,
                 modifier = modifier,
                 minCellWidth = if (twoPane) 120 else 128,
+                showHidden = showHidden,
+                onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
+                hiddenIds = hiddenIds,
             )
         }
         if (twoPane) {

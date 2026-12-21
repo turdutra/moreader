@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -202,6 +203,8 @@ fun SeriesDetailScreen(
     onRetry: () -> Unit,
     onOpenVolume: (SeriesVolume) -> Unit,
     modifier: Modifier = Modifier,
+    /** Downloads every volume (after a size confirmation); null hides the button. */
+    onDownloadAll: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -212,6 +215,13 @@ fun SeriesDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                },
+                actions = {
+                    if (onDownloadAll != null && state.series != null) {
+                        TextButton(onClick = onDownloadAll, modifier = Modifier.testTag("series-download-all")) {
+                            Text(stringResource(R.string.series_download_all))
+                        }
                     }
                 },
             )

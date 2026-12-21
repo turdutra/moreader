@@ -84,7 +84,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_1_2, MoreaderDatabase.MIGRATION_2_3)
+                .addMigrations(MoreaderDatabase.MIGRATION_1_2, MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -115,7 +115,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_2_3)
+                .addMigrations(MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -135,6 +135,72 @@ class MigrationTest {
             assertEquals(id, row.id)
             assertEquals(0, row.attempts)
             assertEquals(0L, row.nextAttemptAt)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 3 migrates to the offline version, keeping the outbox and creating the mirrors and downloads`() {
+        val file = folder.newFile("moreader3.db").also { it.delete() }
+        createVersion(file, 3)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL(
+                "INSERT INTO outbox (server_id, user_id, kind, payload_json, created_at, attempts, next_attempt_at) " +
+                    "VALUES (1, 7, 'listening', '{\"seconds\":60}', 123, 2, 456)",
+            )
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_3_4)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            // Room checks every migrated and new table against the exported version 4 schema as it opens
+            val row = runBlocking { db.outbox().due(1, 7, Long.MAX_VALUE, 0, 10) }.single()
+            assertEquals("listening", row.kind)
+            assertEquals(2, row.attempts)
+            assertEquals(456L, row.nextAttemptAt)
+            assertNull("the new column is empty for old rows", row.dedupeKey)
+
+            val personal = db.personal()
+            runBlocking {
+                personal.upsertProgress(
+                    app.moreader.data.db
+                        .ProgressEntity(1, 5, "{}", 12.0, null, 100, 100, null),
+                )
+                personal.upsertHidden(
+                    app.moreader.data.db
+                        .HiddenWorkEntity(1, 5, 1, 1, false),
+                )
+                db.downloads().upsert(
+                    app.moreader.data.db
+                        .DownloadEntity(1, 7, 5, 5, "epub", "Dune", null, null, "queued", 0, 10, 0, null, 1, 0),
+                )
+            }
+            assertEquals(12.0, runBlocking { personal.progress(1, 5) }!!.percent, 0.0)
+            assertEquals(listOf(5L), runBlocking { personal.hiddenIds(1) })
+            assertEquals(1, runBlocking { db.downloads().all(1, 7) }.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `a phone on version 1 reaches the current version through every migration`() {
+        val file = folder.newFile("moreader1b.db").also { it.delete() }
+        createVersion(file, 1)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_1_2, MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            assertEquals("Dune", runBlocking { db.library().observeWork(1, 5).first() }!!.title)
+            assertEquals(0, runBlocking { db.downloads().all(1, 7) }.size)
         } finally {
             db.close()
         }

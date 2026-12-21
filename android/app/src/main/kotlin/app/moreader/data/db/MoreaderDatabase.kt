@@ -7,6 +7,24 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+/** The tables version 4 adds, as Room created them (copied from the exported schema 4.json). */
+private val MIGRATION_3_4_TABLES: List<String> =
+    listOf(
+        "CREATE TABLE IF NOT EXISTS `progress` (`serverId` INTEGER NOT NULL, `itemId` INTEGER NOT NULL, `locatorJson` TEXT NOT NULL, `percent` REAL NOT NULL, `positionS` REAL, `updatedAt` INTEGER NOT NULL, `changedAt` INTEGER NOT NULL, `deviceId` INTEGER, PRIMARY KEY(`serverId`, `itemId`))",
+        "CREATE TABLE IF NOT EXISTS `reads` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `status` TEXT NOT NULL, `startedOn` TEXT, `finishedOn` TEXT, `formatHint` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
+        "CREATE INDEX IF NOT EXISTS `index_reads_serverId_workId` ON `reads` (`serverId`, `workId`)",
+        "CREATE TABLE IF NOT EXISTS `reviews` (`serverId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `ratingHalfStars` INTEGER, `body` TEXT NOT NULL, `isPrivate` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `workId`))",
+        "CREATE TABLE IF NOT EXISTS `collections` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, `parentId` INTEGER, `name` TEXT NOT NULL, `description` TEXT, `kind` TEXT NOT NULL, `ordered` INTEGER NOT NULL, `visibility` TEXT NOT NULL, `filterJson` TEXT, `coverWorkId` INTEGER, `position` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
+        "CREATE TABLE IF NOT EXISTS `collection_works` (`serverId` INTEGER NOT NULL, `collectionId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `collectionId`, `workId`))",
+        "CREATE INDEX IF NOT EXISTS `index_collection_works_serverId_workId` ON `collection_works` (`serverId`, `workId`)",
+        "CREATE TABLE IF NOT EXISTS `hidden_works` (`serverId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `workId`))",
+        "CREATE TABLE IF NOT EXISTS `annotations` (`serverId` INTEGER NOT NULL, `id` TEXT NOT NULL, `itemId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `locatorJson` TEXT NOT NULL, `page` INTEGER, `note` TEXT, `color` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
+        "CREATE INDEX IF NOT EXISTS `index_annotations_serverId_itemId` ON `annotations` (`serverId`, `itemId`)",
+        "CREATE TABLE IF NOT EXISTS `sync_state` (`serverId` INTEGER NOT NULL, `userId` INTEGER NOT NULL, `changesSince` INTEGER NOT NULL, `progressSince` INTEGER NOT NULL, `lastSyncAt` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `userId`))",
+        "CREATE TABLE IF NOT EXISTS `downloads` (`serverId` INTEGER NOT NULL, `userId` INTEGER NOT NULL, `itemId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT, `coverPath` TEXT, `state` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, `pageWidth` INTEGER NOT NULL, `error` TEXT, `createdAt` INTEGER NOT NULL, `completedAt` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `userId`, `itemId`))",
+        "CREATE INDEX IF NOT EXISTS `index_downloads_serverId_userId_state` ON `downloads` (`serverId`, `userId`, `state`)",
+    )
+
 /**
  * Servers and the signed-in session, plus a cache of what was loaded so the library can be browsed
  * offline. Phase 7 (downloads, outbox, sync) builds on this: add tables with a real [androidx.room.migration.Migration]
@@ -21,8 +39,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ItemEntity::class,
         ContinueEntity::class,
         OutboxEntity::class,
+        ProgressEntity::class,
+        ReadEntity::class,
+        ReviewEntity::class,
+        CollectionEntity::class,
+        CollectionWorkEntity::class,
+        HiddenWorkEntity::class,
+        AnnotationEntity::class,
+        SyncStateEntity::class,
+        DownloadEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -33,6 +60,10 @@ abstract class MoreaderDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
 
     abstract fun outbox(): OutboxDao
+
+    abstract fun personal(): PersonalDao
+
+    abstract fun downloads(): DownloadDao
 
     companion object {
         /** Comics (ADR 0012): volume and chapter numbers on works, reading direction, age rating, genres and tags on details. */
@@ -64,10 +95,19 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** Offline mirrors, sync cursors and downloads (phase 7, ADR 0015); the outbox learns to replace rows. */
+        val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `outbox` ADD COLUMN `dedupe_key` TEXT")
+                    MIGRATION_3_4_TABLES.forEach { db.execSQL(it) }
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         fun inMemory(context: Context): MoreaderDatabase =

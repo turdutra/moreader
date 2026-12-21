@@ -2,11 +2,14 @@ package app.moreader.ui.series
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.data.download.DownloadManager
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.toLoadError
+import app.moreader.ui.downloads.DownloadPrompt
+import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -107,9 +110,31 @@ data class SeriesDetailState(
 class SeriesDetailViewModel(
     private val repository: SeriesRepository,
     private val seriesId: Long,
+    downloads: DownloadManager? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SeriesDetailState())
     val state: StateFlow<SeriesDetailState> = _state
+
+    private val requester = downloads?.let { DownloadRequester(it, viewModelScope) }
+
+    /** The dialogs of "Download all" (size confirmation, result); null when idle or without downloads. */
+    val downloadPrompt: StateFlow<DownloadPrompt?> = requester?.prompt ?: MutableStateFlow(null)
+
+    /** Downloads every volume that has a readable (or audio) item, after asking with the total size. */
+    fun downloadAll() {
+        val works = _state.value.series
+            ?.volumes
+            ?.filter { !it.missing }
+            ?.map { it.workId }
+            .orEmpty()
+        if (works.isNotEmpty()) requester?.request(works)
+    }
+
+    val canDownload: Boolean get() = requester != null
+
+    fun confirmDownload() = requester?.confirm()
+
+    fun dismissDownload() = requester?.dismiss()
 
     init {
         refresh()

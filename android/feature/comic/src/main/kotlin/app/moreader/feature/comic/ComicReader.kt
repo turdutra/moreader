@@ -81,6 +81,8 @@ private sealed interface PagesState {
  *   follows the last page.
  * - [imageLoader] loads the pages; it must send the app's authentication.
  * - [title] is shown in the top bar.
+ * - [bookmarks]: a star in the top bar marks the current page (a second tap removes it) and a list button opens the
+ *   bookmarked pages. The reader stores nothing: [ComicBookmarks.onToggle] is the app's job (ADR 0014).
  */
 @Composable
 fun ComicReader(
@@ -95,6 +97,8 @@ fun ComicReader(
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
     title: String = "",
+    /** The bookmarks of this comic and how to change them; null hides the bookmark buttons. */
+    bookmarks: ComicBookmarks? = null,
 ) {
     val palette = settings.theme.palette()
     MaterialTheme(colorScheme = palette.colorScheme()) {
@@ -137,6 +141,7 @@ fun ComicReader(
                             imageLoader = imageLoader,
                             title = title,
                             palette = palette,
+                            bookmarks = bookmarks,
                         )
                     }
             }
@@ -177,12 +182,14 @@ private fun ReaderScaffold(
     imageLoader: ImageLoader,
     title: String,
     palette: ComicPalette,
+    bookmarks: ComicBookmarks?,
 ) {
     val count = pages.size
     // The page the reader is on (0-based). Survives rotation and a change of mode.
     var current by rememberSaveable { mutableIntStateOf((startPage - 1).coerceIn(0, count - 1)) }
     var chrome by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showBookmarks by rememberSaveable { mutableStateOf(false) }
     val latestPageChanged by rememberUpdatedState(onPageChanged)
     val natural = remember(source) { mutableStateMapOf<Int, IntSize>() }
     val density = LocalDensity.current.density
@@ -196,7 +203,10 @@ private fun ReaderScaffold(
     }
 
     SystemBarsEffect(hidden = !chrome, keepScreenOn = settings.keepScreenOn)
-    BackHandler(enabled = showSettings) { showSettings = false }
+    BackHandler(enabled = showSettings || showBookmarks) {
+        showSettings = false
+        showBookmarks = false
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthDp = maxWidth.value
@@ -219,9 +229,24 @@ private fun ReaderScaffold(
                 end = end,
                 title = title,
                 chrome = chrome,
-                onChromeChange = { chrome = it; if (!it) showSettings = false },
+                onChromeChange = {
+                    chrome = it
+                    if (!it) {
+                        showSettings = false
+                        showBookmarks = false
+                    }
+                },
                 showSettings = showSettings,
-                onShowSettings = { showSettings = it },
+                onShowSettings = {
+                    showSettings = it
+                    if (it) showBookmarks = false
+                },
+                bookmarks = bookmarks,
+                showBookmarks = showBookmarks,
+                onShowBookmarks = {
+                    showBookmarks = it
+                    if (it) showSettings = false
+                },
                 onSettingsChanged = onSettingsChanged,
                 onExit = onExit,
             )
@@ -245,6 +270,9 @@ private fun ReaderBody(
     onShowSettings: (Boolean) -> Unit,
     onSettingsChanged: (ComicSettings) -> Unit,
     onExit: () -> Unit,
+    bookmarks: ComicBookmarks?,
+    showBookmarks: Boolean,
+    onShowBookmarks: (Boolean) -> Unit,
 ) {
     val count = env.pages.size
     val nav = remember { PageNav() }
@@ -346,7 +374,20 @@ private fun ReaderBody(
         val enter = if (reducedMotion) EnterTransition.None else fadeIn()
         val exit = if (reducedMotion) ExitTransition.None else fadeOut()
         AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = enter, exit = exit) {
-            TopBar(title, palette, onBack = onExit, onSettings = { onShowSettings(!showSettings) })
+            TopBar(
+                title,
+                palette,
+                onBack = onExit,
+                onSettings = { onShowSettings(!showSettings) },
+                bookmark =
+                    bookmarks?.let {
+                        BookmarkButton(
+                            marked = (current + 1) in it.pages,
+                            onToggle = { it.onToggle(current + 1, count) },
+                            onList = { onShowBookmarks(!showBookmarks) },
+                        )
+                    },
+            )
         }
         AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = enter, exit = exit) {
             Column {
@@ -356,6 +397,18 @@ private fun ReaderBody(
                         palette = palette,
                         onChange = onSettingsChanged,
                         onClose = { onShowSettings(false) },
+                    )
+                }
+                if (showBookmarks && bookmarks != null) {
+                    BookmarksPanel(
+                        pages = bookmarks.pages,
+                        palette = palette,
+                        onGo = {
+                            nav.goTo(it - 1)
+                            onShowBookmarks(false)
+                        },
+                        onRemove = { bookmarks.onToggle(it, count) },
+                        onClose = { onShowBookmarks(false) },
                     )
                 }
                 BottomBar(env, current, rtl, onGoTo = { nav.goTo(it) })

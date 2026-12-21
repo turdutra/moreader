@@ -1,0 +1,345 @@
+package app.moreader.data.sync
+
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.CollectionEntity
+import app.moreader.data.db.CollectionWorkEntity
+import app.moreader.data.db.LibraryDao
+import app.moreader.data.db.PersonalDao
+import app.moreader.data.model.WorkSummary
+import app.moreader.data.repo.Mappers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.io.IOException
+
+/** A folder as the Folders screen shows it. */
+data class Folder(
+    val id: Long,
+    val parentId: Long?,
+    val name: String,
+    val description: String?,
+    /** A reading list: its works keep the order they were put in. */
+    val ordered: Boolean,
+    /** `smart` folders hold a saved filter, evaluated by the server; they cannot be filled by hand. */
+    val smart: Boolean,
+    val workCount: Int,
+    /** Created on this device and not yet known to the server. */
+    val pending: Boolean,
+)
+
+/** What went wrong with a folder change the app can refuse on its own. */
+class FolderException(
+    message: String,
+) : IllegalArgumentException(message)
+
+/**
+ * Folders and reading lists (ADR 0014), offline first: the tree and its works are mirrored in Room, every change is
+ * written there and queued. A folder made offline has a negative id until the server answers.
+ */
+class FolderRepository(
+    private val personal: PersonalDao,
+    private val library: LibraryDao,
+    private val writer: SyncWriter,
+    private val api: MoreaderApi,
+    private val mappers: Mappers,
+    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val cacheClock: () -> Long = System::currentTimeMillis,
+) {
+    private val serverId get() = writer.serverId
+    private val idLock = Mutex()
+
+    fun observeFolders(): Flow<List<Folder>> = personal.observeCollections(serverId).map { rows -> rows.map { it.toFolder() } }
+
+    /** What a smart folder held when the server last answered (its filter is evaluated there, nothing is mirrored). */
+    private val smartWorks = MutableStateFlow<Map<Long, List<WorkSummary>>>(emptyMap())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeWorks(collectionId: Long): Flow<List<WorkSummary>> =
+        personal
+            .observeCollections(serverId)
+            .map { rows -> rows.firstOrNull { it.id == collectionId }?.kind == "smart" }
+            .distinctUntilChanged()
+            .flatMapLatest { smart ->
+                if (smart) {
+                    smartWorks.map { it[collectionId].orEmpty() }
+                } else {
+                    personal.observeCollectionWorks(serverId, collectionId).flatMapLatest { members ->
+                        val ids = members.map { it.workId }
+                        library.observeWorksByIds(serverId, ids).map { rows ->
+                            val byId = rows.associateBy { it.id }
+                            members.mapNotNull { byId[it.workId]?.let(mappers::toModel) }
+                        }
+                    }
+                }
+            }
+
+    /** The ids of a folder's works, in the folder's order (cached or not). */
+    fun observeWorkIds(collectionId: Long): Flow<List<Long>> =
+        personal.observeCollectionWorks(serverId, collectionId).map { rows -> rows.map { it.workId } }
+
+    /** The folders (ids) the work is in. */
+    fun observeFoldersOf(workId: Long): Flow<Set<Long>> = personal.observeCollectionsOfWork(serverId, workId).map { it.toSet() }
+
+    suspend fun create(
+        name: String,
+        parentId: Long?,
+        ordered: Boolean = false,
+    ): Long {
+        val clean = cleanName(name)
+        if (parentId != null) {
+            val parent = personal.collection(serverId, parentId)
+            if (parent == null || parent.deleted || parent.kind == "smart") throw FolderException("That folder cannot hold folders.")
+            if (depthOf(parent) >= MAX_DEPTH) throw FolderException("Folders nest at most $MAX_DEPTH levels deep.")
+        }
+        val now = clock()
+        // Two folders made at the same moment must not get the same temporary id: one at a time.
+        return idLock.withLock {
+            val id = minOf(-1L, (personal.minCollectionId(serverId) ?: 0L) - 1)
+            val siblings = personal.collections(serverId).count { it.parentId == parentId }
+            personal.upsertCollection(
+                CollectionEntity(
+                    serverId,
+                    id,
+                    parentId,
+                    clean,
+                    null,
+                    "folder",
+                    ordered,
+                    "private",
+                    null,
+                    null,
+                    siblings.toLong(),
+                    now,
+                    now,
+                    false,
+                ),
+            )
+            writer.queue(
+                OutboxKinds.COLLECTION_CREATE,
+                CollectionCreateOp.serializer(),
+                CollectionCreateOp(id, clean, kind = "folder", ordered = ordered, parentId = parentId),
+            )
+            id
+        }
+    }
+
+    suspend fun rename(
+        id: Long,
+        name: String,
+    ) = update(id, "name", JsonPrimitive(cleanName(name))) { it.copy(name = cleanName(name)) }
+
+    suspend fun setOrdered(
+        id: Long,
+        ordered: Boolean,
+    ) = update(id, "ordered", JsonPrimitive(ordered)) { it.copy(ordered = ordered) }
+
+    suspend fun setDescription(
+        id: Long,
+        description: String?,
+    ) = update(id, "description", description?.let(::JsonPrimitive) ?: JsonNull) { it.copy(description = description) }
+
+    private suspend fun update(
+        id: Long,
+        field: String,
+        value: JsonElement,
+        change: (CollectionEntity) -> CollectionEntity,
+    ) {
+        val row = live(id)
+        personal.upsertCollection(change(row).copy(updatedAt = clock()))
+        writer.queue(
+            OutboxKinds.COLLECTION_UPDATE,
+            CollectionUpdateOp.serializer(),
+            CollectionUpdateOp(id, JsonObject(mapOf(field to value))),
+        )
+    }
+
+    /** Moves a folder into [parentId] (null: the top). Not into itself or one of its own subfolders. */
+    suspend fun move(
+        id: Long,
+        parentId: Long?,
+    ) {
+        val row = live(id)
+        if (parentId != null) {
+            val parent = live(parentId)
+            if (parent.kind == "smart") throw FolderException("A smart folder cannot hold folders.")
+            if (parentId == id || isInside(parentId, id)) throw FolderException("A folder cannot move into itself.")
+            if (depthOf(parent) + height(id) > MAX_DEPTH) throw FolderException("Folders nest at most $MAX_DEPTH levels deep.")
+        }
+        personal.upsertCollection(row.copy(parentId = parentId, updatedAt = clock()))
+        writer.queue(OutboxKinds.COLLECTION_MOVE, CollectionMoveOp.serializer(), CollectionMoveOp(id, parentId))
+    }
+
+    /** Deletes the folder and everything under it (the works stay in the library). */
+    suspend fun delete(id: Long) {
+        live(id)
+        val now = clock()
+        val all = personal.collections(serverId)
+        val doomed = mutableListOf(id)
+        var i = 0
+        while (i < doomed.size) {
+            val current = doomed[i++]
+            doomed += all.filter { it.parentId == current }.map { it.id }
+        }
+        for (d in doomed) {
+            all.firstOrNull { it.id == d }?.let { personal.upsertCollection(it.copy(deleted = true, updatedAt = now)) }
+            for (w in personal.collectionWorks(serverId, d)) personal.upsertCollectionWork(w.copy(deleted = true, updatedAt = now))
+        }
+        writer.queue(OutboxKinds.COLLECTION_DELETE, CollectionIdOp.serializer(), CollectionIdOp(id))
+    }
+
+    suspend fun addWorks(
+        id: Long,
+        workIds: List<Long>,
+    ) {
+        val row = live(id)
+        if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.")
+        val now = clock()
+        val existing = personal.collectionWorks(serverId, id)
+        var next = (existing.maxOfOrNull { it.position } ?: -1L) + 1
+        val fresh = workIds.distinct().filter { w -> existing.none { it.workId == w } }
+        for (w in fresh) {
+            personal.upsertCollectionWork(CollectionWorkEntity(serverId, id, w, next++, now, now, deleted = false))
+        }
+        if (fresh.isNotEmpty()) {
+            writer.queue(OutboxKinds.COLLECTION_WORKS_ADD, CollectionWorksOp.serializer(), CollectionWorksOp(id, fresh))
+        }
+    }
+
+    suspend fun removeWork(
+        id: Long,
+        workId: Long,
+    ) {
+        live(id)
+        val row = personal.collectionWork(serverId, id, workId) ?: return
+        if (row.deleted) return
+        personal.upsertCollectionWork(row.copy(deleted = true, updatedAt = clock()))
+        writer.queue(OutboxKinds.COLLECTION_WORKS_REMOVE, CollectionWorkRemoveOp.serializer(), CollectionWorkRemoveOp(id, workId))
+    }
+
+    /** Puts the works of a reading list in [orderedWorkIds] order (works not listed follow in their old order). */
+    suspend fun reorder(
+        id: Long,
+        orderedWorkIds: List<Long>,
+    ) {
+        val row = live(id)
+        if (!row.ordered) throw FolderException("Only a reading list has an order.")
+        val now = clock()
+        val members = personal.collectionWorks(serverId, id)
+        val rank = orderedWorkIds.withIndex().associate { it.value to it.index }
+        val sorted = members.sortedWith(compareBy({ rank[it.workId] ?: Int.MAX_VALUE }, { it.position }))
+        sorted.forEachIndexed { index, m ->
+            if (m.position !=
+                index.toLong()
+            ) {
+                personal.upsertCollectionWork(m.copy(position = index.toLong(), updatedAt = now))
+            }
+        }
+        writer.queue(
+            OutboxKinds.COLLECTION_ORDER,
+            CollectionWorksOp.serializer(),
+            CollectionWorksOp(id, sorted.map { it.workId }),
+            dedupeKey = "order:$id",
+        )
+    }
+
+    /**
+     * Loads the works of a folder from the server into the library cache so their titles and covers show (the
+     * membership itself comes with the changes feed). Silent when offline.
+     */
+    suspend fun refreshWorks(id: Long) {
+        if (id <= 0) return
+        try {
+            val smart = personal.collection(serverId, id)?.kind == "smart"
+            val shown = mutableListOf<WorkSummary>()
+            var offset = 0
+            while (true) {
+                val page = api.collectionWorks(id, PAGE, offset)
+                val now = cacheClock()
+                library.upsertWorks(page.items.map { mappers.toEntity(it, now) })
+                if (smart) shown += page.items.map { mappers.toModel(mappers.toEntity(it, now)) }
+                offset += page.items.size
+                if (page.items.isEmpty() || offset >= page.total) break
+            }
+            if (smart) smartWorks.value = smartWorks.value + (id to shown)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            // offline: what is cached shows
+        } catch (_: ApiException) {
+            // gone or not allowed: the next sync settles it
+        }
+    }
+
+    // ---- the tree ----
+
+    private suspend fun live(id: Long): CollectionEntity =
+        personal.collection(serverId, id)?.takeIf { !it.deleted } ?: throw FolderException("That folder is gone.")
+
+    private suspend fun depthOf(folder: CollectionEntity): Int {
+        var depth = 1
+        var parent = folder.parentId
+        val all = personal.collections(serverId).associateBy { it.id }
+        while (parent != null) {
+            depth++
+            parent = all[parent]?.parentId
+            if (depth > MAX_DEPTH + 1) break
+        }
+        return depth
+    }
+
+    private suspend fun height(id: Long): Int {
+        val all = personal.collections(serverId)
+
+        fun h(of: Long): Int = 1 + (all.filter { it.parentId == of }.maxOfOrNull { h(it.id) } ?: 0)
+        return h(id)
+    }
+
+    private suspend fun isInside(
+        candidate: Long,
+        ancestor: Long,
+    ): Boolean {
+        val all = personal.collections(serverId).associateBy { it.id }
+        var current: Long? = candidate
+        var guard = 0
+        while (current != null && guard++ <= MAX_DEPTH + 1) {
+            if (current == ancestor) return true
+            current = all[current]?.parentId
+        }
+        return false
+    }
+
+    private fun cleanName(name: String): String {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.length > 200) throw FolderException("A folder name is 1 to 200 characters.")
+        return clean
+    }
+
+    private suspend fun CollectionEntity.toFolder() =
+        Folder(
+            id = id,
+            parentId = parentId,
+            name = name,
+            description = description,
+            ordered = ordered,
+            smart = kind == "smart",
+            workCount = personal.countCollectionWorks(serverId, id),
+            pending = id < 0,
+        )
+
+    companion object {
+        const val MAX_DEPTH = 8
+        private const val PAGE = 200
+    }
+}

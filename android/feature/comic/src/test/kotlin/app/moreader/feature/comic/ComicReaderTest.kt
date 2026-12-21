@@ -73,6 +73,8 @@ class ComicReaderTest {
     private val settingsChanges = CopyOnWriteArrayList<ComicSettings>()
     private var exits = 0
     private var nexts = 0
+    private val toggled = CopyOnWriteArrayList<Pair<Int, Int>>()
+    private val bookmarkPages = mutableStateOf<List<Int>?>(null)
 
     private val imageLoader: ImageLoader =
         ImageLoader.Builder(context)
@@ -110,6 +112,13 @@ class ComicReaderTest {
                 onNext = if (withNext) ({ nexts += 1 }) else null,
                 imageLoader = imageLoader,
                 title = "Vol. 2",
+                bookmarks =
+                    bookmarkPages.value?.let { pages ->
+                        ComicBookmarks(pages) { page, count ->
+                            toggled.add(page to count)
+                            bookmarkPages.value = if (page in pages) pages - page else (pages + page).sorted()
+                        }
+                    },
             )
         }
         rule.waitForIdle()
@@ -476,6 +485,47 @@ class ComicReaderTest {
             rule.mainClock.autoAdvance = true
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }
+    }
+
+    @Test
+    fun withoutBookmarksTheBarHasNoBookmarkButtons() {
+        show()
+        rule.onNodeWithTag(TAG_BOOKMARK_TOGGLE).assertDoesNotExist()
+        rule.onNodeWithTag(TAG_BOOKMARK_LIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun theStarMarksTheCurrentPageAndTheListGoesThere() {
+        bookmarkPages.value = listOf(5)
+        show()
+        // page 1: not marked; the star asks the app to add it, with the page count
+        rule.onNodeWithContentDescription("Bookmark this page").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(1 to PAGES), toggled.toList())
+        // now it is marked: the star offers to remove it
+        rule.onNodeWithContentDescription("Remove the bookmark from this page").assertIsDisplayed()
+
+        rule.onNodeWithTag(TAG_BOOKMARK_LIST).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(TAG_BOOKMARKS).assertIsDisplayed()
+        rule.onNodeWithText("Page 5").assertIsDisplayed()
+        rule.onNodeWithText("Page 5").performClick()
+        settle()
+        assertShowing("Page 5 of 6")
+        rule.onNodeWithTag(TAG_BOOKMARKS).assertDoesNotExist()
+    }
+
+    @Test
+    fun aBookmarkCanBeRemovedFromTheList() {
+        bookmarkPages.value = listOf(2, 4)
+        show()
+        rule.onNodeWithTag(TAG_BOOKMARK_LIST).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Remove the bookmark on page 4").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(4 to PAGES), toggled.toList())
+        rule.onNodeWithText("Page 4").assertDoesNotExist()
+        rule.onNodeWithText("Page 2").assertIsDisplayed()
     }
 
     @Test

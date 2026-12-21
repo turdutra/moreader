@@ -8,6 +8,9 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -91,6 +94,7 @@ class MoreaderApi(
         offset: Int,
         query: String?,
         kind: ItemKind?,
+        includeHidden: Boolean = false,
     ): WorkPageDto =
         get(
             Endpoints.listWorks,
@@ -101,16 +105,23 @@ class MoreaderApi(
                     put("offset", offset.toString())
                     if (!query.isNullOrBlank()) put("q", query.trim())
                     if (kind != null && kind != ItemKind.Unknown) put("kind", kind.wire)
+                    if (includeHidden) put("include_hidden", "true")
                 },
         )
 
     suspend fun work(id: Long): WorkDetailDto = get(Endpoints.getWork, WorkDetailDto.serializer(), pathArgs = mapOf("id" to id.toString()))
 
-    suspend fun continueReading(limit: Int): List<ContinueEntryDto> =
+    suspend fun continueReading(
+        limit: Int,
+        includeHidden: Boolean = false,
+    ): List<ContinueEntryDto> =
         get(
             Endpoints.listContinue,
             ListSerializer(ContinueEntryDto.serializer()),
-            query = mapOf("limit" to limit.toString()),
+            query = buildMap {
+                put("limit", limit.toString())
+                if (includeHidden) put("include_hidden", "true")
+            },
         )
 
     suspend fun item(id: Long): ItemDetailDto = get(Endpoints.getItem, ItemDetailDto.serializer(), pathArgs = idArg(id))
@@ -260,6 +271,158 @@ class MoreaderApi(
         }
     }
 
+    // ---- phase 7: pulling the changes feeds ----
+
+    /** Reviews, reads, folders, hidden works and bookmarks changed at or after [since] (unix seconds). */
+    suspend fun changes(since: Long): ChangesInfoDto =
+        get(Endpoints.getMyChanges, ChangesInfoDto.serializer(), query = mapOf("since" to since.toString()))
+
+    /** The positions the server stored at or after [since]. */
+    suspend fun progressSince(since: Long): ProgressSyncDto =
+        get(Endpoints.listProgress, ProgressSyncDto.serializer(), query = mapOf("since" to since.toString()))
+
+    // ---- the user's own data (what the outbox sends) ----
+
+    suspend fun putReview(
+        workId: Long,
+        body: ReviewRequestDto,
+    ): ReviewInfoDto =
+        send(
+            Endpoints.putMyReview,
+            ReviewInfoDto.serializer(),
+            body = json.encodeToString(ReviewRequestDto.serializer(), body),
+            pathArgs = idArg(workId),
+        )
+
+    suspend fun deleteReview(workId: Long) = sendNoContent(Endpoints.deleteMyReview, pathArgs = idArg(workId))
+
+    suspend fun createRead(
+        workId: Long,
+        body: CreateReadRequestDto,
+    ): ReadInfoDto =
+        send(
+            Endpoints.createRead,
+            ReadInfoDto.serializer(),
+            body = json.encodeToString(CreateReadRequestDto.serializer(), body),
+            pathArgs = idArg(workId),
+        )
+
+    /** [fields] hold only what changes; a `JsonNull` clears a date or the hint (see [PatchFields.read]). */
+    suspend fun updateRead(
+        readId: Long,
+        fields: JsonObject,
+    ): ReadInfoDto =
+        send(Endpoints.updateRead, ReadInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(readId))
+
+    suspend fun deleteRead(readId: Long) = sendNoContent(Endpoints.deleteRead, pathArgs = idArg(readId))
+
+    suspend fun createCollection(body: CreateCollectionRequestDto): CollectionInfoDto =
+        send(
+            Endpoints.createCollection,
+            CollectionInfoDto.serializer(),
+            body = json.encodeToString(CreateCollectionRequestDto.serializer(), body),
+        )
+
+    suspend fun updateCollection(
+        id: Long,
+        fields: JsonObject,
+    ): CollectionInfoDto = send(Endpoints.updateCollection, CollectionInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
+
+    suspend fun deleteCollection(id: Long) = sendNoContent(Endpoints.deleteCollection, pathArgs = idArg(id))
+
+    /** [parentId] null moves it to the top level. */
+    suspend fun moveCollection(
+        id: Long,
+        parentId: Long?,
+    ): CollectionInfoDto =
+        send(
+            Endpoints.moveCollection,
+            CollectionInfoDto.serializer(),
+            body = JsonObject(mapOf("parent_id" to (parentId?.let(::JsonPrimitive) ?: JsonNull))).toString(),
+            pathArgs = idArg(id),
+        )
+
+    suspend fun setCollectionOrder(
+        id: Long,
+        workIds: List<Long>,
+    ) = sendNoContent(
+        Endpoints.setCollectionOrder,
+        body = json.encodeToString(WorkIdsDto.serializer(), WorkIdsDto(workIds)),
+        pathArgs = idArg(id),
+    )
+
+    suspend fun addCollectionWorks(
+        id: Long,
+        workIds: List<Long>,
+    ): AddedWorksDto =
+        send(
+            Endpoints.addCollectionWorks,
+            AddedWorksDto.serializer(),
+            body = json.encodeToString(WorkIdsDto.serializer(), WorkIdsDto(workIds)),
+            pathArgs = idArg(id),
+        )
+
+    suspend fun removeCollectionWork(
+        id: Long,
+        workId: Long,
+    ) = sendNoContent(Endpoints.removeCollectionWork, pathArgs = mapOf("id" to id.toString(), "work_id" to workId.toString()))
+
+    /** The works of a folder in its order, for the titles and covers (the membership itself comes with the changes feed). */
+    suspend fun collectionWorks(
+        id: Long,
+        limit: Int,
+        offset: Int,
+        includeHidden: Boolean = true,
+    ): WorkPageDto =
+        get(
+            Endpoints.listCollectionWorks,
+            WorkPageDto.serializer(),
+            pathArgs = idArg(id),
+            query = buildMap {
+                put("limit", limit.toString())
+                put("offset", offset.toString())
+                if (includeHidden) put("include_hidden", "true")
+            },
+        )
+
+    suspend fun hideWorks(workIds: List<Long>): HideResponseDto =
+        send(
+            Endpoints.hideWorks,
+            HideResponseDto.serializer(),
+            body = json.encodeToString(HideRequestDto.serializer(), HideRequestDto(workIds)),
+        )
+
+    suspend fun unhideWork(workId: Long) = sendNoContent(Endpoints.unhideWork, pathArgs = mapOf("work_id" to workId.toString()))
+
+    suspend fun createBookmark(
+        itemId: Long,
+        body: CreateBookmarkRequestDto,
+    ): BookmarkInfoDto =
+        send(
+            Endpoints.createItemBookmark,
+            BookmarkInfoDto.serializer(),
+            body = json.encodeToString(CreateBookmarkRequestDto.serializer(), body),
+            pathArgs = idArg(itemId),
+        )
+
+    suspend fun updateBookmark(
+        id: String,
+        fields: JsonObject,
+    ): BookmarkInfoDto = send(Endpoints.updateBookmark, BookmarkInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
+
+    suspend fun deleteBookmark(id: String) = sendNoContent(Endpoints.deleteBookmark, pathArgs = idArg(id))
+
+    private fun idArg(id: String) = mapOf("id" to id)
+
+    /** An operation whose answer is `204` (or has no body worth reading). */
+    private suspend fun sendNoContent(
+        endpoint: Endpoint,
+        pathArgs: Map<String, String> = emptyMap(),
+        body: String? = null,
+    ) {
+        execute(request(endpoint, pathArgs, body = body)).use { }
+    }
+
     private fun idArg(id: Long) = mapOf("id" to id.toString())
 
     /** Where a server-relative path such as a work's `cover_url` lives for this server. */
@@ -293,8 +456,8 @@ class MoreaderApi(
         for ((name, value) in pathArgs) path = path.replace("{$name}", value)
         val builder = Request.Builder().url(resolveOnBase(baseUrl, path, query)).header("Accept", "application/json")
         return if (body == null) {
-            check(endpoint.method == "GET") { "body missing for ${endpoint.method}" }
-            builder.get().build()
+            check(endpoint.method == "GET" || endpoint.method == "DELETE") { "body missing for ${endpoint.method}" }
+            if (endpoint.method == "GET") builder.get().build() else builder.delete().build()
         } else {
             builder.method(endpoint.method, body.toRequestBody(JSON_MEDIA)).build()
         }

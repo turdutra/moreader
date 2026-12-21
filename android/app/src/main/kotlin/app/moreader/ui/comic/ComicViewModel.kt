@@ -6,22 +6,32 @@ import app.moreader.audio.ProgressBodies
 import app.moreader.audio.ProgressSaver
 import app.moreader.comic.ApiPageSource
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.comic.LocalPageSource
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.download.DownloadManifest
+import app.moreader.data.download.LocalDownloads
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesOrder
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.toLoadError
+import app.moreader.data.sync.Bookmark
+import app.moreader.data.sync.BookmarkRepository
+import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.PageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 
 /** The volume after this one in the series, for the "Next" card at the end. */
 data class NextVolume(
@@ -66,6 +76,12 @@ class ComicViewModel(
     private val saveScope: CoroutineScope,
     private val itemId: Long,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Positions through Room and the outbox (offline first); null: straight to the API. */
+    private val progress: ProgressStore? = null,
+    /** Comics downloaded for offline reading: opened from there. */
+    private val downloads: LocalDownloads? = null,
+    /** Page bookmarks, offline first; null: the reader has none. */
+    private val bookmarkStore: BookmarkRepository? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow<ComicLoadState>(ComicLoadState.Loading)
     val state: StateFlow<ComicLoadState> = _state
@@ -73,7 +89,7 @@ class ComicViewModel(
     private val saver =
         ProgressSaver(
             scope = saveScope,
-            sink = { body -> api.putProgress(itemId, body) },
+            sink = { body -> if (progress != null) progress.put(itemId, body) else api.putProgress(itemId, body) },
             // The reader already debounces (2 s): every report goes out at once.
             intervalMs = 0,
             retryMs = RETRY_MS,
@@ -98,10 +114,39 @@ class ComicViewModel(
         }
     }
 
+    /** The bookmarked pages (1-based) of this comic, in page order. */
+    val bookmarks: Flow<List<Bookmark>> = bookmarkStore?.observe(itemId) ?: flowOf(emptyList())
+
+    val hasBookmarks: Boolean get() = bookmarkStore != null
+
+    /** Adds a bookmark on [page] (1-based), or removes the one there. */
+    fun toggleBookmark(
+        page: Int,
+        pages: Int,
+    ) {
+        val store = bookmarkStore ?: return
+        saveScope.launch { store.toggle(itemId, page, pages) }
+    }
+
+    private suspend fun savedPosition(local: Boolean): ProgressInfoDto? =
+        runCatching {
+            when {
+                progress == null -> api.progress(itemId)
+
+                // A downloaded comic opens without waiting for a server that may not answer.
+                local -> withTimeoutOrNull(LOCAL_WAIT_MS) { progress.get(itemId) } ?: progress.local(itemId)
+
+                else -> progress.get(itemId)
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+
     private suspend fun open(): ComicReady {
+        val dir = downloads?.directory(itemId)
+        val manifest = if (dir != null) downloads?.manifest(itemId)?.takeIf { it.kind == "comic" && it.pages.isNotEmpty() } else null
+        if (manifest != null && dir != null) return openLocal(manifest, dir)
         val item = api.item(itemId)
         val work = api.work(item.workId)
-        val progress = runCatching { api.progress(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        val progress = savedPosition(local = false)
         val seriesDetail = work.series?.let {
             runCatching { series.detail(it.id) }
                 .onFailure { e ->
@@ -115,6 +160,32 @@ class ComicViewModel(
         return ComicReady(
             title = work.title,
             source = ApiPageSource(api, itemId),
+            settings = settings,
+            startPage = startPage(progress),
+            next = next?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) },
+        )
+    }
+
+    /** From the downloaded copy: the pages are files, the work (title, series, direction) comes from the manifest. */
+    private suspend fun openLocal(
+        manifest: DownloadManifest,
+        dir: File,
+    ): ComicReady {
+        val work = manifest.work
+        val progress = savedPosition(local = true)
+        val seriesDetail = work?.series?.let {
+            withTimeoutOrNull(LOCAL_WAIT_MS) {
+                runCatching { series.detail(it.id) }.onFailure { e -> if (e is CancellationException) throw e }.getOrNull()
+            }
+        }
+        val workId = manifest.workId
+        val key = ComicSettingsStore.key(work?.series?.id, workId)
+        settingsKey = key
+        val settings = settingsStore.load(key) ?: ComicSettingsStore.initial(work?.readingDirection ?: seriesDetail?.readingDirection)
+        val next = seriesDetail?.let { SeriesOrder.nextAfter(it.volumes, workId) }
+        return ComicReady(
+            title = work?.title ?: manifest.item?.workTitle.orEmpty(),
+            source = LocalPageSource(dir, manifest.pages),
             settings = settings,
             startPage = startPage(progress),
             next = next?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) },
@@ -138,6 +209,7 @@ class ComicViewModel(
 
     companion object {
         private const val RETRY_MS = 15_000L
+        private const val LOCAL_WAIT_MS = 2_500L
 
         /** The page to open at: the saved one, or the first when there is none or the comic was finished. */
         fun startPage(saved: ProgressInfoDto?): Int {

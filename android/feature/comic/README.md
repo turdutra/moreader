@@ -21,6 +21,13 @@ ComicReader(
 )
 ```
 
+- **Bookmarks** (ADR 0014): pass `bookmarks = ComicBookmarks(pages = listOf(3, 17), onToggle = { page, pageCount -> ... })`
+  and the top bar gets a star (marks the current page, or removes the bookmark there) and a list button (a card with the
+  bookmarked pages: tap one to go there, the bin removes it). `pages` are 1-based, in page order. The module stores
+  nothing: `onToggle` is the app's job (the app writes Room and the outbox, so it works offline). `null` (the default)
+  hides both buttons.
+- A `PageSource` may serve files: `imageRequest` can return a `File` of a downloaded page (the app's `LocalPageSource`,
+  ADR 0015); equal arguments must still give equal models.
 - `onPageChanged` is not called on open, only when the reader moves; the page is 1-based, and in a
   double-page spread it is the last of the two in reading order. Wrap the saving in
   `rememberPageReporter { page, pages -> ... }`: it debounces (2 s) and flushes on `onPause` and when

@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
+import app.moreader.feature.comic.ComicBookmarks
 import app.moreader.feature.comic.ComicReader
 import app.moreader.feature.comic.rememberPageReporter
 import app.moreader.ui.common.CenteredProgress
@@ -42,6 +43,13 @@ fun ComicRoute(
             val comic = current.comic
             val reporter = rememberPageReporter { page, pages -> viewModel.onPage(page, pages) }
             val next = comic.next
+            val marked by viewModel.bookmarks.collectAsStateWithLifecycle(emptyList())
+            val bookmarks =
+                if (viewModel.hasBookmarks) {
+                    ComicBookmarks(marked.map { it.page }.distinct().sorted(), viewModel::toggleBookmark)
+                } else {
+                    null
+                }
             ComicReader(
                 source = comic.source,
                 settings = comic.settings,
@@ -54,6 +62,7 @@ fun ComicRoute(
                 imageLoader = imageLoader,
                 modifier = modifier,
                 title = comic.title,
+                bookmarks = bookmarks,
             )
         }
     }

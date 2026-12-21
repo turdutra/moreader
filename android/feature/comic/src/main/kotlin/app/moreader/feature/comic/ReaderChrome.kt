@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FilterChip
@@ -74,6 +76,8 @@ internal fun TopBar(
     onBack: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Null: this comic has no bookmarks. */
+    bookmark: BookmarkButton? = null,
 ) {
     Surface(
         modifier.testTag(TAG_TOP_BAR).fillMaxWidth(),
@@ -95,12 +99,32 @@ internal fun TopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (bookmark != null) {
+                IconButton(onClick = bookmark.onToggle, modifier = Modifier.testTag(TAG_BOOKMARK_TOGGLE)) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription =
+                            stringResource(if (bookmark.marked) R.string.comic_bookmark_remove_here else R.string.comic_bookmark_add),
+                        tint = if (bookmark.marked) palette.accent else palette.onBackground.copy(alpha = 0.7f),
+                    )
+                }
+                IconButton(onClick = bookmark.onList, modifier = Modifier.testTag(TAG_BOOKMARK_LIST)) {
+                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.comic_bookmarks))
+                }
+            }
             IconButton(onClick = onSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.comic_settings))
             }
         }
     }
 }
+
+/** The two bookmark buttons of the top bar: add or remove the one on this page, and open the list. */
+internal class BookmarkButton(
+    val marked: Boolean,
+    val onToggle: () -> Unit,
+    val onList: () -> Unit,
+)
 
 /** The page slider ("12 / 180") and the thumbnails strip. [current] and the jumps are 0-based. */
 @Composable
