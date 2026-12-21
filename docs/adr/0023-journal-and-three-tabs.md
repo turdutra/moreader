@@ -145,6 +145,24 @@ read or clipping the user may not see answers 404 (ADR 0014).
 - `GET /api/v1/me/journal/export.md?year=`: Markdown, per book its reads, rating, review and
   clippings (regions and pages by page number; images are a later step).
 
+### Library: counts for Series and Folders
+The chips filter books, so the Series and Folders views need counts per entry. Both list routes
+take the parameters of the works list (`kind`, `filter`, `library_id`, `include_hidden`) and count
+with the same conditions, from the same code: what the viewer may see, without gone books, and
+without hidden works and libraries unless `include_hidden=true`.
+- `GET /api/v1/series`: every entry has `work_count`, `matching_count` ("3 of 7"; equal to
+  `work_count` without chips) and `finished_count`. With `kind` or `filter`, only series with a
+  match are listed (and counted in `total`). `q` still searches series names.
+- `GET /api/v1/collections?counts=true` (implied by `kind`, `filter` or `library_id`): every folder,
+  smart ones included, has `work_count`, `matching_count` and `finished_count`; all folders stay
+  listed, with 0 where nothing matches. A normal folder counts its own works, not its
+  subfolders'. Without counts the answer is as before (`work_count` includes hidden works and is
+  null for smart folders). Opening a normal folder shows its hidden works, so pass
+  `include_hidden=true` for counts that agree with its contents.
+- Cost, measured at 10,000 books for a restricted user (optimised SQLite): about 85 ms per pass
+  over the series (a page takes two, for the rows and the total), one grouped query of about 50 ms
+  for 20 folders, and about 20 ms per smart folder (one scan of the books for every 50 of them).
+
 ### Gone books
 The purge of files missing for 30 days never deletes a book somebody has a read, a review or a
 clipping of (ADR 0014, amendment): it stays without files, in no catalogue, and only those people

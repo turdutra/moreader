@@ -9,8 +9,9 @@
 use sqlx::FromRow;
 
 use crate::access::Access;
-use crate::reads::SORT_DATE;
-use crate::works::{Contributor, Work};
+use crate::filter::Filter;
+use crate::reads::finished_sql;
+use crate::works::{Contributor, Work, WorkMatch, push_match};
 use crate::{Db, ItemKind, Result};
 
 /// Which series [`list`] returns. Empty fields do not filter.
@@ -22,6 +23,10 @@ pub struct SeriesFilter {
     pub library_id: Option<i64>,
     /// Count the works the viewer hid too (ADR 0014). Off by default.
     pub include_hidden: bool,
+    /// The chips of the works list: with one, only series with a matching work are listed, and
+    /// [`SeriesRow::matching_count`] counts the matches (also for `library_id`).
+    pub kind: Option<ItemKind>,
+    pub expr: Option<Filter>,
 }
 
 /// The condition for a work `w` of a series to count for this viewer: visible to them and, unless
@@ -41,6 +46,9 @@ pub struct SeriesRow {
     pub name: String,
     /// Works in the series.
     pub work_count: i64,
+    /// Of those, the works that match the filter's kind, expression and library (all of them
+    /// without any).
+    pub matching_count: i64,
     /// The first work, in reading order, that has a cover: the one that stands for the series.
     pub cover_work_id: Option<i64>,
     /// How many of its works the user finished (their latest read of the work is `finished`).
@@ -73,11 +81,8 @@ fn like_contains(text: &str) -> String {
 }
 
 fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filter: &SeriesFilter) {
-    // A series exists for the viewer only through works they may see.
-    qb.push(format!(
-        " WHERE EXISTS (SELECT 1 FROM works vw WHERE vw.series_id = s.id AND {})",
-        counts(access, filter.include_hidden, "vw")
-    ));
+    // That the series has a work the viewer may see is the join with `agg`.
+    qb.push(" WHERE 1");
     if let Some(library_id) = filter.library_id {
         qb.push(format!(
             " AND EXISTS (SELECT 1 FROM works lw JOIN items li ON li.work_id = lw.id \
@@ -95,25 +100,52 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filt
     }
 }
 
-/// The columns of [`SeriesRow`] for the series `s`, for the viewer.
-fn select_series(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, include_hidden: bool) {
-    let vis = counts(access, include_hidden, "w");
+/// `WITH agg AS (...)`: per series the viewer has a work of, the counts of [`SeriesRow`], from
+/// one pass over the works (in the order of the index on `series_id`).
+fn push_counts(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    access: &Access,
+    filter: &SeriesFilter,
+    only: Option<i64>,
+) {
+    qb.push(
+        "WITH agg AS (SELECT w.series_id AS id, COUNT(*) AS work_count, COUNT(*) FILTER (WHERE ",
+    );
+    let chips = WorkMatch {
+        library_id: filter.library_id,
+        kind: filter.kind,
+        expr: filter.expr.clone(),
+    };
+    push_match(qb, access, &chips);
     qb.push(format!(
-        "SELECT s.id, s.name,
-                (SELECT COUNT(*) FROM works w WHERE w.series_id = s.id AND {vis}) AS work_count,
-                (SELECT w.id FROM works w JOIN covers c ON c.work_id = w.id
-                 WHERE w.series_id = s.id AND {vis} ORDER BY {READING_ORDER} LIMIT 1) AS cover_work_id,
-                (SELECT COUNT(*) FROM works w WHERE w.series_id = s.id AND {vis} AND EXISTS (
-                    SELECT 1 FROM reads r
-                    WHERE r.user_id = {user_id}
-                      AND r.work_id = w.id AND r.deleted_at IS NULL AND r.status = 'finished'
-                      AND r.id = (SELECT id FROM reads
-                                  WHERE user_id = r.user_id AND work_id = r.work_id
-                                    AND deleted_at IS NULL
-                                  ORDER BY {SORT_DATE} DESC, id DESC LIMIT 1))) AS finished_count
-         FROM series s",
-        user_id = access.user_id
+        ") AS matching_count, COUNT(*) FILTER (WHERE {finished}) AS finished_count
+         FROM works w WHERE w.series_id IS NOT NULL AND {vis}",
+        finished = finished_sql(access.user_id, "w"),
+        vis = counts(access, filter.include_hidden, "w"),
     ));
+    if let Some(id) = only {
+        qb.push(" AND w.series_id = ").push_bind(id);
+    }
+    qb.push(" GROUP BY w.series_id) ");
+}
+
+/// `FROM` and `WHERE` for the series that match `filter`.
+fn push_series(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filter: &SeriesFilter) {
+    qb.push(" FROM series s JOIN agg ON agg.id = s.id");
+    if filter.kind.is_some() || filter.expr.is_some() {
+        qb.push(" AND agg.matching_count > 0");
+    }
+    push_filters(qb, access, filter);
+}
+
+/// The columns of [`SeriesRow`].
+fn select_series(access: &Access, include_hidden: bool) -> String {
+    format!(
+        "SELECT s.id, s.name, agg.work_count, agg.matching_count, agg.finished_count,
+                (SELECT w.id FROM works w JOIN covers c ON c.work_id = w.id
+                 WHERE w.series_id = s.id AND {vis} ORDER BY {READING_ORDER} LIMIT 1) AS cover_work_id",
+        vis = counts(access, include_hidden, "w")
+    )
 }
 
 /// One page of the series that match `filter`, by name (ignoring case), with how many match in
@@ -126,13 +158,16 @@ pub async fn list(
     offset: i64,
 ) -> Result<SeriesPage> {
     let mut tx = db.pool().begin().await?;
-    let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM series s");
-    push_filters(&mut count, access, filter);
+    let mut count = sqlx::QueryBuilder::new("");
+    push_counts(&mut count, access, filter, None);
+    count.push("SELECT COUNT(*)");
+    push_series(&mut count, access, filter);
     let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
 
     let mut page = sqlx::QueryBuilder::new("");
-    select_series(&mut page, access, filter.include_hidden);
-    push_filters(&mut page, access, filter);
+    push_counts(&mut page, access, filter, None);
+    page.push(select_series(access, filter.include_hidden));
+    push_series(&mut page, access, filter);
     page.push(" ORDER BY s.name COLLATE NOCASE, s.id LIMIT ")
         .push_bind(limit)
         .push(" OFFSET ")
@@ -149,17 +184,14 @@ pub async fn get(
     id: i64,
     include_hidden: bool,
 ) -> Result<Option<SeriesRow>> {
+    let filter = SeriesFilter {
+        include_hidden,
+        ..SeriesFilter::default()
+    };
     let mut qb = sqlx::QueryBuilder::new("");
-    select_series(&mut qb, access, include_hidden);
-    push_filters(
-        &mut qb,
-        access,
-        &SeriesFilter {
-            include_hidden,
-            ..SeriesFilter::default()
-        },
-    );
-    qb.push(" AND s.id = ").push_bind(id);
+    push_counts(&mut qb, access, &filter, Some(id));
+    qb.push(select_series(access, include_hidden));
+    push_series(&mut qb, access, &filter);
     Ok(qb.build_query_as().fetch_optional(db.pool()).await?)
 }
 
