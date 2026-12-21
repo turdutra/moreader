@@ -35,11 +35,22 @@ permissions:
 
 jobs:
   # The Android app (android/): ktlint, Android lint, unit and Robolectric tests, debug and unsigned release APKs to
-  # download from the run page. The API contract test reads openapi.json.
+  # download from the run page. The API contract test reads openapi.json. Three parts side by side: one after the
+  # other they took 16 minutes. `android-sign` needs all three.
   android:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: lint
+            tasks: ktlintCheck lint lintRelease
+          - part: test
+            tasks: test
+          - part: apk
+            tasks: assembleDebug assembleRelease
     defaults:
       run:
         working-directory: android
@@ -58,6 +69,17 @@ jobs:
             android/gradle/libs.versions.toml
             android/gradle/wrapper/gradle-wrapper.properties
             android/**/*.gradle.kts
+      # android/gradle.properties is sized for a small shared machine; the runner has 4 cores and 16 GB. The user's
+      # file wins over the project's.
+      - name: Use the runner's memory and cores
+        run: |
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'PROPS'
+          org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          kotlin.daemon.jvmargs=-Xmx3g
+          org.gradle.workers.max=4
+          org.gradle.parallel=true
+          PROPS
       # Accepts the SDK licences and installs what the build asks for (androidx needs compileSdk 37.1).
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
@@ -72,15 +94,17 @@ jobs:
       # No signing secrets here: this job runs the build scripts and plugins of every dependency, and
       # pull request code. The release APKs come out unsigned; `android-sign` signs them.
       # On a release tag the APKs get the tag's version (versionName and versionCode); else the one in server/Cargo.toml.
-      - run: ./gradlew --no-daemon ${VERSION_TAG:+-PmoreaderVersion="$VERSION_TAG"} ktlintCheck lint lintRelease test assembleDebug assembleRelease
+      - run: ./gradlew --no-daemon ${VERSION_TAG:+-PmoreaderVersion="$VERSION_TAG"} ${{ matrix.tasks }}
         env:
           VERSION_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'apk'
         with:
           name: moreader-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'apk'
         with:
           name: moreader-release-apk-unsigned
           path: |
@@ -90,7 +114,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: android-reports
+          name: android-reports-${{ matrix.part }}
           path: |
             android/app/build/reports/
             android/app/build/test-results/
