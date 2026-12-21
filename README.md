@@ -21,6 +21,7 @@ just web-check    # type-check the web client
 just test         # web client and server tests
 just lint         # formatting, lints, svelte-check, openapi.json and generated TS types up to date
 just openapi      # regenerate openapi.json and web/src/lib/api/schema.d.ts after changing the API
+just audit        # dependency checks as in CI (needs cargo-deny and the network)
 just fixtures     # download the public domain test library (about 10 MB)
 ```
 
@@ -31,9 +32,41 @@ a missing `web/build` a build error instead of embedding the placeholder.
 
 ## Run on TrueNAS
 
-Push to `main` on GitHub: the `image` workflow publishes `ghcr.io/<owner>/moreader:latest`.
-Then install [compose.yaml](compose.yaml) as a custom app (change the paths and the owner first).
-Reach it from phones over Tailscale (ADR 0005).
+The defaults assume a home NAS that you and your family reach over Tailscale
+([ADR 0005](docs/adr/0005-remote-access-tailscale.md), [ADR 0018](docs/adr/0018-deployment-defaults.md)).
+
+1. **Publish a release.** Push to `main` publishes `ghcr.io/<owner>/moreader:latest` (for testing);
+   a tag such as `v0.1.0` publishes `0.1.0` and `0.1`. [compose.yaml](compose.yaml) is pinned to
+   `0.1.0`, so that tag must exist before the first install.
+2. **Datasets.** The container runs as `568:568` (the TrueNAS `apps` user): it needs to read the
+   library datasets and to write the config dataset. It never writes to the libraries.
+3. **Install.** Change the image owner and the three host paths in [compose.yaml](compose.yaml), then
+   Apps → Discover Apps → ⋮ → Install via YAML.
+4. **Reach it.** The port is published on the NAS's loopback only, so nothing on the LAN can talk to
+   the server in plain HTTP. Put `tailscale serve` in front of it (HTTPS certificates must be enabled
+   for the tailnet):
+
+   ```sh
+   tailscale serve --bg http://127.0.0.1:8080   # then https://<nas>.<tailnet>.ts.net
+   ```
+
+   With the TrueNAS Tailscale app this needs *Host Network*. If you do not want `tailscale serve`,
+   replace `127.0.0.1` in `ports` with the NAS's Tailscale IP (`tailscale ip -4`), remove
+   `MOREADER_TRUST_PROXY`, and use `http://<that IP>:8080`. Do not publish `"8080:8080"`.
+5. **Create the admin** right away ([Accounts and first start](#accounts-and-first-start)).
+
+**Update:** read what changed, snapshot the config dataset, raise the version in compose.yaml and
+redeploy. **Roll back:** put the old version back; if the newer one migrated the database, restore the
+snapshot too (an older server does not open a newer database).
+
+**What the container may do:** run as an unprivileged user with no capabilities and no way to gain
+privileges, write to `/config` and a small in-memory `/tmp` and nowhere else, use at most 1 GiB of
+memory and 256 threads. The image holds the server binary on a distroless base: there is no shell to
+`docker exec` into. If the app is killed for running out of memory during a scan, raise `mem_limit`.
+
+**Coming from an earlier compose.yaml:** the port used to be open on every interface. Copy the new
+hardening and `ports` settings. If `/config` was ever written by a container running as root, give it
+back to the app user once: `chown -R 568:568 <config dataset>`.
 
 ## Configuration
 
@@ -52,6 +85,7 @@ Reach it from phones over Tailscale (ADR 0005).
 | `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`, `MOREADER_SMTP_FROM` | unset | The mail server for [Send to e-reader](#send-to-e-reader). Off without `MOREADER_SMTP_HOST`. `MOREADER_SMTP_FROM` (the sender, `books@example.org` or `Name <books@example.org>`) is required; user and password go together or not at all; the port defaults to 587. |
 | `MOREADER_SMTP_SECURITY` | `starttls` (`tls` on port 465) | `starttls`, `tls` (from the first byte) or `none` (a relay on your own network only). |
 | `MOREADER_SEND_MAX_MB` | `50` | The biggest file that may be mailed to an e-reader (1 to 1024). |
+| `MOREADER_PAGE_CACHE_MB` | `2048` | Disk the cache of comic pages (`<config>/cache/pages`) may use. |
 | `RUST_LOG` | `info` | Log level |
 
 ## Accounts and first start
@@ -235,7 +269,7 @@ ends it at once. An app password never works for the web or REST API, and the ac
 never accepted by the protocols below. Failed attempts are rate limited like logins (separate
 counters, so a misconfigured app cannot lock you out of the website).
 
-Use the address you reach moreader at (`http://truenas:8080`, or the `tailscale serve` name):
+Use the address you reach moreader at (the `tailscale serve` name, see [Run on TrueNAS](#run-on-truenas)):
 
 | App | Setting | Value |
 |-----|---------|-------|
