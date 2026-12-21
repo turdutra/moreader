@@ -86,10 +86,10 @@ class LibraryViewModel(
      * Only collected while the chip is on, and never touches the server.
      */
     val onThisPhone: StateFlow<List<WorkSummary>> =
-        onPhone
-            .flatMapLatest { on ->
+        combine(onPhone, books.map { it.showHidden }.distinctUntilChanged(), ::Pair)
+            .flatMapLatest { (on, showHidden) ->
                 if (on && local != null) {
-                    combine(local.onThisPhone(), localFilter) { all, (query, kind) -> all.matching(query, kind) }
+                    combine(local.onThisPhone(showHidden), localFilter) { all, (query, kind) -> all.matching(query, kind) }
                 } else {
                     flowOf(emptyList())
                 }

@@ -42,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -345,17 +347,28 @@ private fun WorkGrid(
     hiddenIds: Set<Long>,
     phoneBooks: List<WorkSummary>,
 ) {
-    // Server pages arrive by title; the phone books are placed among the ones loaded (see [mixEntries]).
+    // Server pages arrive by title; the phone books are placed among the ones loaded (see [mixEntries]). The places hold
+    // indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be shorter
+    // by the time they run (a refresh), and is only asked for an item that is still in it.
+    val snapshot = works.itemSnapshotList
     val entries =
         if (phoneBooks.isEmpty()) {
             null
         } else {
             mixEntries(
-                (0 until works.itemCount).map { works.peek(it)?.title.orEmpty() },
+                (0 until snapshot.size).map { snapshot[it]?.title.orEmpty() },
                 phoneBooks,
-                complete = works.itemCount == 0 || works.loadState.append.endOfPaginationReached,
+                complete = snapshot.isEmpty() || works.loadState.append.endOfPaginationReached,
             )
         }
+    // Books that land above the first one on screen move it down: Compose keeps following that item. A list that was at
+    // its top stays there.
+    val atTop by remember(
+        gridState,
+    ) { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
+    val wasAtTop = atTop
+    val places = entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.id }
+    LaunchedEffect(places) { if (wasAtTop) gridState.requestScrollToItem(0) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
         state = gridState,
@@ -378,20 +391,14 @@ private fun WorkGrid(
         } else {
             items(
                 count = entries.size,
-                key = {
-                    entries[it].let { e ->
-                        if (e.phone !=
-                            null
-                        ) {
-                            e.phone.id
-                        } else {
-                            works.peek(e.index)?.id ?: (Long.MIN_VALUE + e.index)
-                        }
-                    }
+                key = { position ->
+                    val e = entries[position]
+                    e.phone?.id ?: snapshot.getOrNull(e.index)?.id ?: (Long.MIN_VALUE + e.index)
                 },
             ) { position ->
                 val entry = entries[position]
-                val work = entry.phone ?: works[entry.index]
+                // Only asked for (which loads more pages near it) while it is still in the live list.
+                val work = entry.phone ?: if (entry.index < works.itemCount) works[entry.index] else snapshot.getOrNull(entry.index)
                 if (work != null) {
                     WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
                 }

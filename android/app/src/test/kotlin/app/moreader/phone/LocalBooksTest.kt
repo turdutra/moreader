@@ -3,6 +3,8 @@ package app.moreader.phone
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.db.HiddenLibraryEntity
+import app.moreader.data.db.HiddenWorkEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.download.DownloadState
@@ -79,6 +81,7 @@ class LocalBooksTest {
         id: Long,
         title: String,
         kinds: String,
+        libraries: String = "",
     ) = WorkEntity(
         a.serverId,
         id,
@@ -96,6 +99,7 @@ class LocalBooksTest {
         title.lowercase(),
         title.lowercase(),
         0,
+        libraryIds = libraries,
     )
 
     private fun download(
@@ -167,6 +171,57 @@ class LocalBooksTest {
                 assertEquals(listOf("Dune", "Emma", "The Phone & the Book"), titles(listed))
                 library.onQueryChange("emma")
                 assertEquals(listOf("Emma"), titles(withTimeout(5_000) { library.onThisPhone.first { it.size == 1 } }))
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test fun `hidden books and books only in unticked libraries are left out unless Show hidden is on`() =
+        runBlocking {
+            a.db.library().upsertWorks(
+                listOf(
+                    work(1, "Dune", ",epub,", ",1,"),
+                    work(2, "Emma", ",epub,", ",5,"),
+                    work(3, "Fable", ",epub,", ",1,5,"),
+                    work(4, "Gone", ",epub,", ",1,"),
+                ),
+            )
+            for ((item, id, title) in listOf(
+                Triple(11L, 1L, "Dune"),
+                Triple(21L, 2L, "Emma"),
+                Triple(31L, 3L, "Fable"),
+                Triple(41L, 4L, "Gone"),
+            )) {
+                a.db.downloads().upsert(download(item, id, "epub", title))
+            }
+            // Gone is hidden by the user; library 5 is unticked, which takes Emma (only there) and not Fable (also in 1).
+            a.db.personal().upsertHidden(HiddenWorkEntity(a.serverId, 4, 1, 1, false))
+            a.db.visibility().upsertHiddenLibraries(listOf(HiddenLibraryEntity(a.serverId, 5)))
+            phoneBook("book.epub")
+
+            assertEquals(listOf("Dune", "Fable", "The Phone & the Book"), titles(local.onThisPhone().first()))
+            assertEquals(
+                listOf("Dune", "Emma", "Fable", "Gone", "The Phone & the Book"),
+                titles(local.onThisPhone(includeHidden = true).first()),
+            )
+        }
+
+    @Test fun `the chip follows the Show hidden chip`() =
+        runBlocking {
+            a.db.library().upsertWorks(listOf(work(1, "Dune", ",epub,"), work(4, "Gone", ",epub,")))
+            a.db.downloads().upsert(download(11, 1, "epub", "Dune"))
+            a.db.downloads().upsert(download(41, 4, "epub", "Gone"))
+            a.db.personal().upsertHidden(HiddenWorkEntity(a.serverId, 4, 1, 1, false))
+            val library = LibraryViewModel(LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}), local = local)
+            library.onPhoneChange(true)
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                scope.launch { library.onThisPhone.collect {} }
+                assertEquals(listOf("Dune"), titles(withTimeout(5_000) { library.onThisPhone.first { it.isNotEmpty() } }))
+
+                library.onShowHiddenChange(true)
+
+                assertEquals(listOf("Dune", "Gone"), titles(withTimeout(5_000) { library.onThisPhone.first { it.size == 2 } }))
             } finally {
                 scope.cancel()
             }

@@ -36,6 +36,8 @@ class LocalBooks(
 ) {
     private val phone = db.phone()
     private val downloads = db.downloads()
+    private val hiddenWorks = db.personal().observeHiddenIds(serverId)
+    private val excludedWorks = db.visibility().observeExcludedWorks(serverId)
 
     private fun complete(rows: List<DownloadEntity>) = rows.filter { it.state == DownloadState.COMPLETE }
 
@@ -50,16 +52,23 @@ class LocalBooks(
         }.map { books -> books.map { it.toSummary() }.sortedForLibrary() }
             .distinctUntilChanged()
 
-    /** "On this phone": the server's books with a complete download, and the phone books. */
-    fun onThisPhone(): Flow<List<WorkSummary>> =
+    /**
+     * "On this phone": the server's books with a complete download, and the phone books. Like the Library's own grid it
+     * leaves out the books the user hid and those only in libraries they unticked, unless [includeHidden] ("Show
+     * hidden"); both are in Room.
+     */
+    fun onThisPhone(includeHidden: Boolean = false): Flow<List<WorkSummary>> =
         combine(
             phoneBooks(),
             downloads.observeAll(serverId, userId),
             phone.observeDownloadedWorks(serverId, userId),
-        ) { phoneBooks, rows, works ->
+            hiddenWorks,
+            excludedWorks,
+        ) { phoneBooks, rows, works, hidden, excluded ->
+            val left = if (includeHidden) emptySet() else hidden.toSet() + excluded.toSet()
             val cached = works.associateBy { it.id }
             val served =
-                complete(rows).groupBy { it.workId }.map { (workId, group) ->
+                complete(rows).groupBy { it.workId }.filterKeys { it !in left }.map { (workId, group) ->
                     val kinds = group.map { ItemKind.entries.firstOrNull { k -> k.wire == it.kind } ?: ItemKind.Unknown }.distinct()
                     val first = group.first()
                     val cover = group.firstNotNullOfOrNull { coverOf(it.itemId) }

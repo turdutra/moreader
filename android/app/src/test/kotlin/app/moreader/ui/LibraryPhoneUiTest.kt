@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
 import androidx.paging.PagingData
@@ -31,6 +32,7 @@ import app.moreader.ui.library.MixEntry
 import app.moreader.ui.library.mixEntries
 import app.moreader.ui.phone.PhoneBadgeTags
 import app.moreader.ui.theme.MoreaderTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -203,5 +205,61 @@ class LibraryPhoneUiTest {
     @Test fun `phone ids are not work ids`() {
         assertTrue(phone.all { PhoneIds.isPhone(it.id) })
         assertTrue(server.none { PhoneIds.isPhone(it.id) })
+    }
+
+    // ---- the grid while the server's list changes under the phone books ----
+
+    private fun serverBooks(count: Int) = (1..count).map { summary(it.toLong(), "Book %03d".format(it)) }
+
+    @Test fun `a grid that is at its top stays there when server books land above the first phone book`() {
+        // Phone books first (the server has not answered), then a page of the server's lands above them.
+        val flow = MutableStateFlow(PagingData.empty<WorkSummary>(sourceLoadStates = LoadStates(LoadState.Loading, loaded, loaded)))
+        rule.setContent {
+            MoreaderTheme {
+                LibraryContent(
+                    works = flow.collectAsLazyPagingItems(),
+                    continueItems = emptyList(),
+                    filtering = false,
+                    selectedWorkId = null,
+                    onRefresh = {},
+                    onOpenWork = {},
+                    phoneBooks = listOf(summary(-1, "Zebra"), summary(-2, "Zulu")),
+                )
+            }
+        }
+        rule.onNodeWithText("Zebra").assertIsDisplayed()
+
+        flow.value = PagingData.from(serverBooks(12), LoadStates(loaded, loaded, loaded))
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("work-1").assertIsDisplayed()
+        rule.onNodeWithText("Book 001").assertIsDisplayed()
+    }
+
+    @Test fun `a refresh that shrinks the list from 200 to 40 does not break the grid`() {
+        val flow = MutableStateFlow(PagingData.from(serverBooks(200), LoadStates(loaded, loaded, loaded)))
+        rule.setContent {
+            MoreaderTheme {
+                LibraryContent(
+                    works = flow.collectAsLazyPagingItems(),
+                    continueItems = emptyList(),
+                    filtering = false,
+                    selectedWorkId = null,
+                    onRefresh = {},
+                    onOpenWork = {},
+                    phoneBooks = listOf(summary(-1, "Book 150 on the phone"), summary(-2, "Book 190 on the phone")),
+                )
+            }
+        }
+        rule.onNodeWithTag("work-1").assertIsDisplayed()
+        // Scrolled far down, where the books that are about to go are.
+        rule.onNodeWithTag(LibraryTags.GRID).performScrollToIndex(150)
+
+        flow.value = PagingData.from(serverBooks(40), LoadStates(loaded, loaded, loaded))
+        rule.waitForIdle()
+
+        rule.onNodeWithTag(LibraryTags.GRID).assertIsDisplayed()
+        rule.onNodeWithTag(LibraryTags.GRID).performScrollToIndex(41)
+        rule.onNodeWithText("Book 190 on the phone").assertIsDisplayed()
     }
 }
