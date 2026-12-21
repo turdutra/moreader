@@ -6,6 +6,8 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
+pub use domain::normalise_person;
+
 /// Where a clue came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClueSource {
@@ -204,32 +206,6 @@ fn normalise_index(s: &str) -> String {
     } else {
         t.to_string()
     }
-}
-
-/// `Poe, Edgar Allan` becomes `Edgar Allan Poe`. Anything else is returned trimmed.
-pub fn normalise_person(name: &str) -> String {
-    let name =
-        collapse_spaces(name.trim_matches(|c: char| c == '-' || c == ',' || c.is_whitespace()));
-    let parts: Vec<&str> = name.split(',').map(str::trim).collect();
-    if parts.len() == 2
-        && !parts[0].is_empty()
-        && !parts[1].is_empty()
-        && word_count(parts[0]) <= 2
-        && word_count(parts[1]) <= 3
-        && !has_digit(&name)
-        && !is_suffix(parts[1])
-    {
-        format!("{} {}", parts[1], parts[0])
-    } else {
-        name
-    }
-}
-
-fn is_suffix(s: &str) -> bool {
-    matches!(
-        s.to_lowercase().trim_end_matches('.'),
-        "jr" | "sr" | "ii" | "iii" | "phd" | "md"
-    )
 }
 
 fn word_count(s: &str) -> usize {

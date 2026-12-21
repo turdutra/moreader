@@ -58,7 +58,7 @@ pub enum ScanState {
 pub struct ScanCounts {
     /// Works created for new items.
     pub new_works: u64,
-    /// New items that joined an existing work with the same ISBN or ASIN.
+    /// New items that joined an existing work (same ISBN or ASIN, or title and author).
     pub attached_items: u64,
     pub new_items: u64,
     pub new_files: u64,

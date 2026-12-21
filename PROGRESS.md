@@ -122,8 +122,21 @@
   the APKs automatically). Android signing key in deploy/android-signing/ (git-ignored) and in the
   `android-signing` environment (main + v* tags). Arthur's NAS still runs 0.1.0 (hence 404 on
   /api/v1/dictionaries in the app): he updates to 0.1.3.
+- 2026-12-21: formats are linked by title + author (branch t3/title-author-work-linking, ADR 0006
+  amendment): scan, one-off pass after migration 0015, admin "Merge duplicate books", splits
+  remembered. Not tried on Arthur's real library yet. The Android app has no button for it.
+  Review fixes (PR #4): the pass never drops a rating or review, the admin merge answers 409
+  while a scan runs, differing ISBNs and a one-sided series index keep works apart only within one
+  format (EPUB and MOBI with their own ISBNs link), and an ISBN join across audiences copies no
+  metadata.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
+- Queued: "Identify" (search the providers, pick the right book, apply) in the Android app, and
+  for non-admins too (Arthur, 2026-12-21): today identify/edit routes are AdminUser-only and the
+  app has no identify at all. Plan: a per-user permission "may identify books" (on by default,
+  admin can turn it off), only for works the user can see (404 otherwise), who/when recorded;
+  new ADR (changes ADR 0014's admin-only metadata editing).
+- Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
 - Also running (agents, started 2026-12-21 after installing mold + line-table debug info so four
   agents fit in RAM): linking items to works by title + author, accent-insensitive, with a one-off
   pass over existing works; "Identify" in the Android app and for non-admins (permission

@@ -35,6 +35,7 @@ pub mod invites;
 pub mod items;
 pub mod kosync;
 pub mod libraries;
+pub mod link;
 pub mod matching;
 pub mod progress;
 pub mod quarantine;
@@ -78,12 +79,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// The migrations in `migrations/`, embedded in the binary.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
-/// Fill in `name_key` for the rows `select` returns (those where it is still empty).
+/// Fill in the comparison key of the rows `select` returns (those where it is still missing).
 /// Cheap when there is nothing to do: one indexed lookup. Safe to repeat after a crash.
-async fn backfill_name_keys(
+async fn backfill_keys(
     pool: &SqlitePool,
     select: &'static str,
     update: &'static str,
+    key: fn(&str) -> String,
 ) -> Result<()> {
     let rows: Vec<(i64, String)> = sqlx::query_as(select).fetch_all(pool).await?;
     if rows.is_empty() {
@@ -92,7 +94,7 @@ async fn backfill_name_keys(
     let mut tx = pool.begin().await?;
     for (id, name) in rows {
         sqlx::query(update)
-            .bind(domain::normalize_name(&name))
+            .bind(key(&name))
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -193,16 +195,26 @@ impl Db {
     async fn migrated(pool: SqlitePool) -> Result<Self> {
         MIGRATOR.run(&pool).await?;
         // Rows from before migration 0002 have no name key yet (SQL cannot compute it).
-        backfill_name_keys(
+        backfill_keys(
             &pool,
             "SELECT id, name FROM authors WHERE name_key = ''",
             "UPDATE authors SET name_key = ? WHERE id = ?",
+            domain::normalize_name,
         )
         .await?;
-        backfill_name_keys(
+        backfill_keys(
             &pool,
             "SELECT id, name FROM series WHERE name_key = ''",
             "UPDATE series SET name_key = ? WHERE id = ?",
+            domain::normalize_name,
+        )
+        .await?;
+        // Rows from before migration 0015.
+        backfill_keys(
+            &pool,
+            "SELECT id, title FROM works WHERE title_key IS NULL",
+            "UPDATE works SET title_key = ? WHERE id = ?",
+            domain::link::title_key,
         )
         .await?;
         backfill_age_ratings(&pool).await?;

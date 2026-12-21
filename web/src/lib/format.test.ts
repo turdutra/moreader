@@ -8,6 +8,7 @@ import {
 	formatDuration,
 	groupCredits,
 	hueFromText,
+	linkSummary,
 	loginErrorMessage,
 	seriesLabel,
 	sortTracks,
@@ -121,6 +122,14 @@ describe('messages', () => {
 		);
 		expect(loginErrorMessage(new ApiError(429, 'too_many_attempts', 'raw', 10))).toContain(
 			'10 seconds'
+		);
+	});
+
+	it('says what merging the duplicates did', () => {
+		expect(linkSummary({ merged_works: 0, kept_apart: 0 })).toBe('Nothing to merge.');
+		expect(linkSummary({ merged_works: 1, kept_apart: 0 })).toBe('Merged 1 duplicate.');
+		expect(linkSummary({ merged_works: 3, kept_apart: 2 })).toBe(
+			'Merged 3 duplicates. 2 groups of look-alikes left for you to check.'
 		);
 	});
 
