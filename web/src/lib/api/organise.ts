@@ -109,6 +109,30 @@ export function listCollections(
 	);
 }
 
+/**
+ * Every folder with how many books it has and how many match the chips (`filter` is JSON text, as
+ * on the works list): `work_count`, `matching_count` and `finished_count`, smart folders included.
+ * The works I hid count too, as they show when the folder is opened.
+ */
+export function listCollectionCounts(
+	query: { filter?: string; libraryId?: number; signal?: AbortSignal } = {},
+	client: Api = api
+): Promise<CollectionInfo[]> {
+	return call(
+		client.GET('/api/v1/collections', {
+			params: {
+				query: {
+					counts: true,
+					filter: query.filter,
+					library_id: query.libraryId,
+					include_hidden: true
+				}
+			},
+			signal: query.signal
+		})
+	);
+}
+
 export function createCollection(body: NewCollection, client: Api = api): Promise<CollectionInfo> {
 	const { filter, ...rest } = body;
 	return call(

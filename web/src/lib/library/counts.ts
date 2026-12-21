@@ -1,4 +1,5 @@
-// Counting the books the chips match, per series and per folder.
+// The books the chips match inside one series or folder (their pages). The counts of the Series and
+// Folders views come from the server.
 import type { CollectionInfo } from '../api/organise';
 import { listWorks, type WorkSummary } from '../api/works';
 import { api, type Api } from '../api/client';
@@ -32,16 +33,6 @@ export async function matchingWorks(
 	return found;
 }
 
-/** How many of the books are in each series. */
-export function countBySeries(works: readonly WorkSummary[]): Map<number, number> {
-	const counts = new Map<number, number>();
-	for (const work of works) {
-		if (!work.series) continue;
-		counts.set(work.series.id, (counts.get(work.series.id) ?? 0) + 1);
-	}
-	return counts;
-}
-
 /**
  * The filter of the books inside a folder that the chips match: a smart folder is its own rules,
  * any other folder is `in_collection`.
@@ -53,17 +44,4 @@ export function folderFilter(
 	const own =
 		folder.kind === 'smart' ? (folder.filter ?? { all: [] }) : { in_collection: folder.id };
 	return chipFilter(chips, [own]);
-}
-
-/** Run `task` over `items`, at most `width` at a time. */
-export async function pooled<T>(
-	items: readonly T[],
-	width: number,
-	task: (item: T) => Promise<void>
-): Promise<void> {
-	let next = 0;
-	const worker = async () => {
-		while (next < items.length) await task(items[next++]);
-	};
-	await Promise.all(Array.from({ length: Math.min(width, items.length) }, worker));
 }

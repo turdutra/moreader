@@ -1,17 +1,15 @@
 <script lang="ts">
 	// The Folders view of the Library: every folder with how many of its books the chips match (0
-	// greyed, never removed). A smart folder's own rules show as locked chips.
+	// greyed, never removed), counted by the server. A smart folder's own rules show as locked
+	// chips.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onMount, untrack } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { LibrarySummary } from '../../api/libraries';
-	import { ageRatings, type CollectionInfo } from '../../api/organise';
-	import { listWorks } from '../../api/works';
+	import { ageRatings, listCollectionCounts, type CollectionInfo } from '../../api/organise';
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
-	import { folderFilter, pooled } from '../../library/counts';
-	import { chipsActive, type ViewState } from '../../library/view';
+	import { chipFilter, type ViewState } from '../../library/view';
 	import { describeCondition, parseFilter } from '../../organise/filter';
 	import { folders, loadFolders } from '../../organise/folders.svelte';
 	import { buildTree, type TreeNode } from '../../organise/tree';
@@ -22,9 +20,12 @@
 	let { filter, libraries }: { filter: ViewState; libraries: LibrarySummary[] } = $props();
 
 	let creating = $state(false);
-	const counts = new SvelteMap<number, number>();
+	/** The folders as the server counts them for the chips. */
+	let list = $state<CollectionInfo[]>([]);
+	let loading = $state(true);
 	let failure = $state<string | null>(null);
 
+	// The folder list is also what the "new folder" dialog chooses from.
 	onMount(() => void loadFolders());
 
 	function flatten(
@@ -39,7 +40,7 @@
 	}
 
 	const rows = $derived.by(() => {
-		const all = flatten(buildTree(folders.list));
+		const all = flatten(buildTree(list));
 		const wanted = filter.q.trim().toLocaleLowerCase();
 		return wanted === ''
 			? all
@@ -49,39 +50,40 @@
 	});
 
 	const carry = $derived(buildQuery({ kind: filter.kind, filter: filter.filter }));
-	const narrowed = $derived(chipsActive(filter) || filter.library !== null);
-
-	/** A plain folder says its count itself; a smart one, or any with chips, is asked. */
-	const asked = (f: CollectionInfo) => narrowed || f.kind === 'smart';
 
 	let generation = 0;
-	$effect(() => {
-		const list = folders.list;
-		const { kind, filter: custom, library } = filter;
+	let abort: AbortController | null = null;
+
+	async function load(narrowed: string | undefined, library: number | null) {
 		const mine = ++generation;
-		untrack(() => {
-			counts.clear();
-			failure = null;
-			void pooled(list.filter(asked), 4, async (folder) => {
-				if (mine !== generation) return;
-				try {
-					const page = await listWorks({
-						filter: JSON.stringify(folderFilter(folder, { kind, filter: custom })),
-						libraryId: library ?? undefined,
-						limit: 1
-					});
-					if (mine === generation) counts.set(folder.id, page.total);
-				} catch (e) {
-					if (mine === generation) failure = errorMessage(e);
-				}
+		abort?.abort();
+		const stop = (abort = new AbortController());
+		failure = null;
+		try {
+			const found = await listCollectionCounts({
+				filter: narrowed,
+				libraryId: library ?? undefined,
+				signal: stop.signal
 			});
+			if (mine === generation) list = found;
+		} catch (e) {
+			if (mine === generation) failure = errorMessage(e);
+		} finally {
+			if (mine === generation) loading = false;
+		}
+	}
+
+	onDestroy(() => abort?.abort());
+
+	$effect(() => {
+		const { kind, filter: custom, library } = filter;
+		untrack(() => {
+			const narrowed = chipFilter({ kind, filter: custom });
+			void load(narrowed === null ? undefined : JSON.stringify(narrowed), library);
 		});
 	});
 
-	function countOf(f: CollectionInfo): number | null {
-		if (asked(f)) return counts.get(f.id) ?? null;
-		return typeof f.work_count === 'number' ? f.work_count : null;
-	}
+	const countOf = (f: CollectionInfo): number | null => f.matching_count ?? f.work_count ?? null;
 
 	function rules(f: CollectionInfo): string[] {
 		const parsed = f.kind === 'smart' && f.filter ? parseFilter(f.filter) : null;
@@ -102,7 +104,7 @@
 {#if folders.error}<p class="alert" role="alert">{folders.error}</p>{/if}
 {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
 
-{#if folders.loading && !folders.loaded}
+{#if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if rows.length === 0}
 	<div class="card empty" data-testid="empty">

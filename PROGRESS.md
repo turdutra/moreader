@@ -128,7 +128,7 @@
   Review of PR #16 done: visiting a clipping or a moment never moves the saved position
   (`reader/visit.svelte.ts`; web rule, the app must match), review drafts are kept per book, and the
   should-fix items. Also fixed: changing a setting in the EPUB reader looped (also on `main`).
-  Later: adopt the server's per-series counts in the Series view.
+  The Series and Folders views use the server's counts (`matching_count`, `finished_count`).
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
