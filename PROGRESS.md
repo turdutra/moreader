@@ -137,6 +137,7 @@
   pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
   Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
   Room version 9: whichever merges second renumbers its migration.
+  The Series and Folders views use the server's counts (`matching_count`, `finished_count`).
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
