@@ -1206,7 +1206,10 @@
 			"saveMoment": "Salvar momento",
 			"momentAt": "Momento que termina em {time}",
 			"span": "Duração",
-			"lastSeconds": "Últimos {seconds} segundos"
+			"lastSeconds": "Últimos {seconds} segundos",
+			"visiting": "Vendo um recorte. Sua posição foi mantida.",
+			"continueHere": "Continuar daqui",
+			"backToPlace": "Voltar para onde eu estava"
 		}
 	},
 	"reader": {

@@ -26,6 +26,8 @@
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
+	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import VisitBanner from './VisitBanner.svelte';
 
 	interface Props {
 		itemId: number;
@@ -120,10 +122,32 @@
 		if (made) cropping = null;
 	}
 
+	/** Go back to a saved page without it counting as reading. */
+	function returnTo(n: number) {
+		tools.close();
+		flash = [];
+		region = null;
+		goTo(n);
+		tracking = false;
+		setTimeout(() => (tracking = true), 400);
+	}
+
+	/** A page turn of the user ends a visit, when there is a page to turn to. */
+	function turn(delta: 1 | -1) {
+		const next = clampPage(page + delta, pages);
+		if (next !== page) endVisit(itemId);
+		goTo(next);
+	}
+
 	/** Go to the place of a clipping: the quote flashed, the region outlined. */
 	function showClipping(at: Spot) {
 		const n = at.page !== null ? at.page + 1 : pdfPageOf(at.locator, pages);
 		if (n === null) return;
+		if (!visiting(itemId)) {
+			void saver?.flush();
+			const from = page;
+			startVisit(itemId, () => returnTo(from));
+		}
 		region = at.rect ? { page: clampPage(n, pages), rect: at.rect } : null;
 		showOn(n, at.locator ? textOf({ locator: at.locator }) : {});
 	}
@@ -393,12 +417,12 @@
 			case 'ArrowRight':
 			case 'PageDown':
 				event.preventDefault();
-				goTo(page + 1);
+				turn(1);
 				break;
 			case 'ArrowLeft':
 			case 'PageUp':
 				event.preventDefault();
-				goTo(page - 1);
+				turn(-1);
 				break;
 			case 'Home':
 				goTo(1);
@@ -430,7 +454,7 @@
 		const dy = event.clientY - start.y;
 		const fitsWidth = scroller.scrollWidth <= scroller.clientWidth + 1;
 		if (fitsWidth && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-			goTo(page + (dx < 0 ? 1 : -1));
+			turn(dx < 0 ? 1 : -1);
 		}
 	}
 
@@ -441,6 +465,8 @@
 		if (n !== null) {
 			tracking = false;
 			goTo(n);
+			// The user chose their newer position: whatever was being looked at is left.
+			endVisit(itemId);
 			setTimeout(() => (tracking = true), 400);
 		}
 	}
@@ -474,6 +500,9 @@
 				page = linked !== null ? clampPage(linked, pages) : (saved ?? 1);
 				pageText = String(page);
 				if (spot && linked !== null) {
+					// Looking at a clipping does not move the saved position.
+					const back = saved ?? 1;
+					startVisit(itemId, () => returnTo(back));
 					if (spot.rect) region = { page, rect: spot.rect };
 					const quote = spot.locator ? textOf({ locator: spot.locator }) : {};
 					if (quote.highlight) wanted = { page, quote };
@@ -504,6 +533,7 @@
 		clearTimeout(flashTimer);
 		clearTimeout(selectionTimer);
 		saver?.dispose();
+		endVisit(itemId);
 		void engine?.destroy();
 	});
 </script>
@@ -523,7 +553,7 @@
 				class="btn small secondary"
 				aria-label={t('common.previousPage')}
 				disabled={page <= 1}
-				onclick={() => goTo(page - 1)}
+				onclick={() => turn(-1)}
 			>
 				‹
 			</button>
@@ -543,7 +573,7 @@
 				class="btn small secondary"
 				aria-label={t('common.nextPage')}
 				disabled={page >= pages}
-				onclick={() => goTo(page + 1)}
+				onclick={() => turn(1)}
 			>
 				›
 			</button>
@@ -720,6 +750,7 @@
 		</div>
 
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
+		<div class="visit-slot"><VisitBanner {itemId} /></div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
 		{/if}
@@ -899,6 +930,15 @@
 	}
 	.box.purple {
 		background: var(--highlight-purple);
+	}
+
+	.visit-slot {
+		position: absolute;
+		top: 0.5rem;
+		left: 0;
+		right: 0;
+		z-index: 4;
+		pointer-events: none;
 	}
 
 	.outline {

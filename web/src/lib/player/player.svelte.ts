@@ -17,6 +17,7 @@ import { fileContentUrl, listItemFiles } from '../api/works';
 import { basename, errorMessage, sortTracks } from '../format';
 import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 import { audioLocator, audioPercent } from '../reader/locator';
+import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
 import { ListeningTracker, type ListeningChunk } from './listening';
 import { sleepDue, startSleep, type SleepSpec, type SleepTimer } from './sleepTimer';
 import {
@@ -85,6 +86,10 @@ let tracker: ListeningTracker | null = null;
 let outbox: { itemId: number; body: ListeningRequest }[] = [];
 let draining = false;
 let openToken = 0;
+/** Where the moment being played ends: playback stops there. */
+let momentEnd: number | null = null;
+/** The pause on the way back from a visit: nothing moved, so it saves nothing. */
+let quietPause = false;
 let sleepInterval: ReturnType<typeof setInterval> | undefined;
 let lastPositionStateAt = 0;
 const deviceKey = randomKey();
@@ -131,17 +136,25 @@ function el(): HTMLAudioElement {
 
 // ---- opening an audiobook ----
 
+/** A clipping's moment: `span` seconds from `at`. */
+export interface Moment {
+	at: number;
+	span: number;
+}
+
 /**
  * Load an audiobook into the player (resuming where the server says) and, with `autoplay`, start it.
- * Opening the one that is already loaded just plays it.
+ * Opening the one that is already loaded just plays it. With `moment` it is visited instead: that
+ * stretch plays and stops, and the saved position does not move (visit.svelte.ts).
  */
 export async function openAudio(
 	itemId: number,
-	options: { autoplay?: boolean; position?: number } = {}
+	options: { autoplay?: boolean; moment?: Moment } = {}
 ): Promise<void> {
 	const a = el();
+	const moment = options.moment;
 	if (player.itemId === itemId && player.status === 'ready') {
-		if (options.position !== undefined) seek(options.position);
+		if (moment) visitMoment(itemId, moment);
 		if (options.autoplay) await play();
 		return;
 	}
@@ -181,14 +194,16 @@ export async function openAudio(
 		player.coverUrl = item.cover_url ?? null;
 		player.trackCount = playable.length;
 
-		// A clipping's moment (`position`) wins over where listening stopped.
-		const start =
-			options.position !== undefined
-				? Math.min(Math.max(0, options.position), timeline.total || options.position)
-				: resumePosition(
-						timeline,
-						saved ? { position_s: saved.position_s, percent: saved.percent } : null
-					);
+		const resume = resumePosition(
+			timeline,
+			saved ? { position_s: saved.position_s, percent: saved.percent } : null
+		);
+		// A clipping's moment wins over where listening stopped, without replacing it.
+		const start = moment ? Math.min(Math.max(0, moment.at), timeline.total || moment.at) : resume;
+		if (moment) {
+			startVisit(itemId, () => returnTo(resume, false));
+			momentEnd = start + moment.span;
+		}
 		player.position = start;
 		refreshTimelineState();
 		saver = createProgressSaver(itemId, { delayMs: 15_000, maxWaitMs: 15_000 });
@@ -210,6 +225,38 @@ export async function openAudio(
 }
 
 let clientSeq = 0;
+
+/** Play a moment of the book that is loaded; what was being heard is saved first. */
+function visitMoment(itemId: number, moment: Moment): void {
+	if (!visiting(itemId)) {
+		// Only what really moved: a paused player must not stamp an old place as new.
+		if (player.playing) saveNow();
+		else void saver?.flush();
+		const from = player.position;
+		const wasPlaying = player.playing;
+		startVisit(itemId, () => returnTo(from, wasPlaying));
+	}
+	seek(moment.at);
+	momentEnd = clampPosition(timeline, moment.at) + moment.span;
+}
+
+/** "Back to where I was": called while still visiting, so nothing is saved on the way. */
+function returnTo(position: number, resume: boolean): void {
+	if (!resume && player.playing) {
+		quietPause = true;
+		pause();
+	}
+	seek(position);
+	if (resume) void play();
+}
+
+/** Listen on from here: the visit is over and the position counts again. */
+export function continueFromHere(): void {
+	endVisit(player.itemId);
+	momentEnd = null;
+	saveNow();
+	void play();
+}
 
 function refreshTimelineState(): void {
 	player.total = timeline.total;
@@ -247,6 +294,9 @@ async function closeCurrent(): Promise<void> {
 	}
 	saver = null;
 	tracker = null;
+	momentEnd = null;
+	// After the last save: nothing of a visit was stored.
+	endVisit(player.itemId);
 	clearSleep();
 	player.playing = false;
 	player.buffering = false;
@@ -311,6 +361,8 @@ export function seek(position: number): void {
 	if (!a || player.status !== 'ready') return;
 	const target = clampPosition(timeline, position);
 	const { index, offset } = locate(timeline, target);
+	// The listener moved: the moment no longer ends playback.
+	momentEnd = null;
 	player.position = target;
 	player.chapterIndex = chapterIndexAt(player.chapters, target);
 	tracker?.reset();
@@ -435,7 +487,8 @@ function wire(a: HTMLAudioElement): void {
 		player.playing = false;
 		player.buffering = false;
 		flushListening();
-		saveNow();
+		if (quietPause) quietPause = false;
+		else saveNow();
 		updateMediaPosition(true);
 		setMediaPlaybackState();
 	});
@@ -461,6 +514,11 @@ function onTime(): void {
 		const chunk = tracker?.tick(Date.now()) ?? null;
 		if (chunk) queueListening(chunk);
 		if (checkSleep()) return;
+		if (momentEnd !== null && position >= momentEnd) {
+			momentEnd = null;
+			pause();
+			return;
+		}
 		saveSoon();
 	}
 	updateMediaPosition(false);
@@ -497,7 +555,9 @@ function onEnded(): void {
 function currentBody(finished = false) {
 	const fileId = tracks[trackIndex]?.fileId ?? 0;
 	const total = player.total > 0 ? player.total : null;
-	const offset = audio && !Number.isNaN(audio.currentTime) ? audio.currentTime : 0;
+	// Until a newly loaded file has jumped there, the element still says 0.
+	const offset =
+		pendingOffset ?? (audio && !Number.isNaN(audio.currentTime) ? audio.currentTime : 0);
 	const position = finished && total !== null ? total : player.position;
 	return {
 		locator: audioLocator(fileId, position, offset, total),

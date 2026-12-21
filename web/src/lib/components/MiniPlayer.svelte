@@ -8,14 +8,16 @@
 	import { t } from '../i18n/index.svelte';
 	import { session } from '../session.svelte';
 	import type { ClippingEntry } from '../api/journal';
-	import { DEFAULT_SPAN_S, SPAN_CHOICES, momentClipping } from '../journal/clippings';
+	import { DEFAULT_SPAN_S, SPAN_CHOICES, momentClipping, spotOf } from '../journal/clippings';
 	import { saveClipping } from '../journal/saved.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
+	import VisitBanner from './VisitBanner.svelte';
 	import {
 		FORWARD_S,
 		REWIND_S,
 		SPEEDS,
 		closePlayer,
+		continueFromHere,
 		currentFileId,
 		forward,
 		goToChapter,
@@ -62,8 +64,12 @@
 	}
 
 	function playClipping(c: ClippingEntry) {
-		if (typeof c.position_s === 'number') seek(c.position_s);
-		if (!player.playing) void togglePlay();
+		const spot = spotOf(c);
+		if (player.itemId === null || spot.position === null) return;
+		void openAudio(player.itemId, {
+			autoplay: true,
+			moment: { at: spot.position, span: spot.span }
+		});
 	}
 
 	$effect(() => {
@@ -223,6 +229,8 @@
 			{#if store?.error}<span class="error" role="alert">{store.error}</span>{/if}
 		</form>
 	{/if}
+
+	<VisitBanner itemId={player.itemId} oncontinue={continueFromHere} />
 
 	{#if moment}
 		<form class="draft" onsubmit={saveMoment} aria-label={t('web.clippings.newMoment')}>

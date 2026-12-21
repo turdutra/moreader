@@ -38,8 +38,9 @@ export interface Spot {
 	/** Pages and regions of comics and PDFs, 0 is the first. */
 	page: number | null;
 	rect: ClippingRect | null;
-	/** Moments: where playing starts. */
+	/** Moments: where playing starts, and how long the moment is. */
 	position: number | null;
+	span: number;
 }
 
 export function spotOf(c: ClippingInfo): Spot {
@@ -48,7 +49,8 @@ export function spotOf(c: ClippingInfo): Spot {
 		locator: parseLocator(c.locator),
 		page: typeof c.page_index === 'number' ? c.page_index : null,
 		rect: c.rect ?? null,
-		position: typeof c.position_s === 'number' ? Math.max(0, c.position_s) : null
+		position: typeof c.position_s === 'number' ? Math.max(0, c.position_s) : null,
+		span: c.span_s ?? DEFAULT_SPAN_S
 	};
 }
 

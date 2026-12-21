@@ -56,11 +56,13 @@
 	} from '../reader/comic';
 	import { actionForTap } from '../reader/pageActions';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
+	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
 	import ComicThumbs from './ComicThumbs.svelte';
 	import ComicWebtoon from './ComicWebtoon.svelte';
 	import CropDialog from './CropDialog.svelte';
 	import Menu from './Menu.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
+	import VisitBanner from './VisitBanner.svelte';
 
 	interface Props {
 		itemId: number;
@@ -219,9 +221,21 @@
 		cropping = index;
 	}
 
+	/** Go back to a saved page without it counting as reading. */
+	function returnTo(index: number) {
+		region = null;
+		goTo(index);
+		tracking = false;
+	}
+
 	function jumpToClipping(c: ClippingEntry) {
 		const at = spotOf(c);
 		if (at.page === null) return;
+		if (!visiting(itemId)) {
+			void saver?.flush();
+			const from = pos;
+			startVisit(itemId, () => returnTo(from));
+		}
 		region = at.rect ? { page: at.page, rect: at.rect } : null;
 		goTo(at.page);
 	}
@@ -321,6 +335,7 @@
 		}
 		tracking = true;
 		if (mode === 'webtoon') {
+			// Next and previous end a visit when the page really changes (onWebtoonTurn).
 			if (action === 'first') goTo(0);
 			else if (action === 'last') goTo(count - 1);
 			else webtoon?.scrollScreen(action === 'next' ? 1 : -1);
@@ -335,7 +350,11 @@
 		}
 		const step = stepSpread(cur, spreads.length, action);
 		if (step.edge === 'end') ended = true;
-		else if (step.edge === null) pos = spreads[step.index][0];
+		else if (step.edge === null) {
+			// A page turn: the user reads on from here.
+			endVisit(itemId);
+			pos = spreads[step.index][0];
+		}
 	}
 
 	function onKeydown(event: KeyboardEvent) {
@@ -469,6 +488,8 @@
 		tracking = false;
 		goTo(index);
 		tracking = false;
+		// The user chose their newer position: whatever was being looked at is left.
+		endVisit(itemId);
 		setTimeout(() => (tracking = true), 400);
 	}
 
@@ -546,7 +567,10 @@
 				pages = list;
 				const linked =
 					spot?.page != null ? Math.min(Math.max(0, spot.page), list.length - 1) : null;
-				const start = linked ?? comicStartIndex(initial?.locator, list.length) ?? 0;
+				const resume = comicStartIndex(initial?.locator, list.length) ?? 0;
+				const start = linked ?? resume;
+				// Looking at a clipping does not move the saved position.
+				if (linked !== null) startVisit(itemId, () => returnTo(resume));
 				pos = start;
 				phase = 'ready';
 				await tick();
@@ -562,6 +586,7 @@
 			current = false;
 			motion.removeEventListener('change', onMotion);
 			saver?.dispose();
+			endVisit(itemId);
 			preloaded.clear();
 		};
 	});
@@ -662,6 +687,7 @@
 				{pages}
 				startIndex={pos}
 				onpage={onWebtoonPage}
+				onturn={() => endVisit(itemId)}
 				onhold={hold}
 				{region}
 				onuser={() => (tracking = true)}
@@ -751,6 +777,8 @@
 				<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 			</div>
 		{/if}
+
+		<div class="visit-slot"><VisitBanner {itemId} /></div>
 
 		{#if conflict}
 			<div class="banner" role="status">
@@ -1091,6 +1119,15 @@
 		outline: none;
 		user-select: none;
 		-webkit-user-select: none;
+	}
+
+	.visit-slot {
+		position: absolute;
+		top: 0.5rem;
+		left: 0;
+		right: 0;
+		z-index: 3;
+		pointer-events: none;
 	}
 
 	.outline {

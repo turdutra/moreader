@@ -96,7 +96,7 @@
 				initial = progress;
 				spot = linked && linked.item_id === id ? spotOf(linked) : null;
 				if (reader === 'audio' && spot?.position != null)
-					void openAudio(id, { autoplay: true, position: spot.position });
+					void openAudio(id, { autoplay: true, moment: { at: spot.position, span: spot.span } });
 				comicWork = loadedWork;
 				series = loadedSeries;
 				workLanguage = language;

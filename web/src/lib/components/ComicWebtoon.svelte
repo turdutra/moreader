@@ -17,6 +17,8 @@
 		onpage: (index: number) => void;
 		/** The reader did something themselves (scrolled, pressed a key): positions count now. */
 		onuser: () => void;
+		/** The user scrolled to another page (not layout, rotation or a jump). */
+		onturn?: () => void;
 		/** A finger held on a page. */
 		onhold?: (index: number) => void;
 		/** The region of an opened clipping. */
@@ -34,6 +36,7 @@
 		startIndex,
 		onpage,
 		onuser,
+		onturn,
 		ontoggle,
 		onhold,
 		region = null,
@@ -55,6 +58,11 @@
 	let retryTick = $state(0);
 	let restoring = true;
 	let frame = 0;
+	/** When the user last scrolled by hand, and the page in view then. */
+	let scrolledAt = -Infinity;
+	let inView = untrack(() => startIndex);
+	/** A flung strip keeps moving after the finger is gone. */
+	const SCROLL_MS = 3000;
 
 	const dpr = $derived(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
 	const width = $derived(
@@ -80,7 +88,10 @@
 		const list = items();
 		const tops = list.map((li) => li.offsetTop);
 		const heights = list.map((li) => li.offsetHeight);
-		onpage(visiblePage(tops, heights, scroller.scrollTop, scroller.clientHeight));
+		const index = visiblePage(tops, heights, scroller.scrollTop, scroller.clientHeight);
+		if (index !== inView && Date.now() - scrolledAt < SCROLL_MS) onturn?.();
+		inView = index;
+		onpage(index);
 	}
 
 	function onScroll() {
@@ -96,6 +107,23 @@
 		onuser();
 	}
 
+	/** Wheel, finger, keys or the scrollbar: a scroll that follows is the user's own. */
+	function userScroll() {
+		scrolledAt = Date.now();
+		userInput();
+	}
+
+	function onPointerDown(event: PointerEvent) {
+		// A press on the scroller itself is on its scrollbar (the strip is inside it).
+		if (event.target === scroller) userScroll();
+		else userInput();
+	}
+
+	function onKey(event: KeyboardEvent) {
+		if (/^(Arrow|Page| |Home|End)/.test(event.key)) userScroll();
+		else userInput();
+	}
+
 	function jump(index: number, smooth = false) {
 		const li = items()[Math.min(Math.max(0, index), pages.length - 1)];
 		if (!li || !scroller) return;
@@ -108,11 +136,13 @@
 	/** Scroll so that page `index` is at the top. */
 	export function scrollToPage(index: number, smooth = false) {
 		stopRestoring();
+		scrolledAt = -Infinity;
 		jump(index, smooth);
 	}
 
 	/** Scroll by most of a viewport (tap zones): `1` forward, `-1` back. */
 	export function scrollScreen(direction: 1 | -1) {
+		scrolledAt = Date.now();
 		scroller?.scrollBy({
 			top: direction * (scroller.clientHeight * 0.85),
 			behavior: reducedMotion ? 'instant' : 'smooth'
@@ -155,10 +185,11 @@
 	bind:clientWidth={viewW}
 	bind:clientHeight={viewH}
 	onscroll={onScroll}
-	onwheel={userInput}
+	onwheel={userScroll}
 	ontouchstart={userInput}
-	onpointerdown={userInput}
-	onkeydown={userInput}
+	ontouchmove={userScroll}
+	onpointerdown={onPointerDown}
+	onkeydown={onKey}
 	onclick={onClick}
 	role="region"
 	aria-label={t('web.comic.webtoonLabel')}

@@ -1206,7 +1206,10 @@
 			"saveMoment": "Save moment",
 			"momentAt": "Moment ending at {time}",
 			"span": "Length",
-			"lastSeconds": "Last {seconds} seconds"
+			"lastSeconds": "Last {seconds} seconds",
+			"visiting": "Looking at a clipping. Your place is kept.",
+			"continueHere": "Continue from here",
+			"backToPlace": "Back to where I was"
 		}
 	},
 	"reader": {
