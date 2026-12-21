@@ -379,33 +379,35 @@
 <h1 class="visually-hidden">{t('common.library')}</h1>
 
 <div class="head">
-	<form class="search" role="search" onsubmit={(e) => e.preventDefault()}>
-		<label class="visually-hidden" for="search">
-			{view === 'series'
-				? t('common.searchSeries')
-				: view === 'folders'
-					? t('web.library.searchFolders')
-					: t('web.library.searchLabel')}
-		</label>
-		<input
-			id="search"
-			type="search"
-			placeholder={view === 'series'
-				? t('common.searchSeriesPlaceholder')
-				: view === 'folders'
-					? t('web.library.searchFoldersPlaceholder')
-					: t('web.library.searchPlaceholder')}
-			autocomplete="off"
-			bind:this={searchInput}
-			bind:value={searchText}
-			oninput={onSearchInput}
-		/>
-		{#if view === 'books' && !loading && !error}
-			<span class="count muted" role="status">{t('common.books', { count: total })}</span>
-		{/if}
-	</form>
+	<div class="top">
+		<form class="search" role="search" onsubmit={(e) => e.preventDefault()}>
+			<label class="visually-hidden" for="search">
+				{view === 'series'
+					? t('common.searchSeries')
+					: view === 'folders'
+						? t('web.library.searchFolders')
+						: t('web.library.searchLabel')}
+			</label>
+			<input
+				id="search"
+				type="search"
+				placeholder={view === 'series'
+					? t('common.searchSeriesPlaceholder')
+					: view === 'folders'
+						? t('web.library.searchFoldersPlaceholder')
+						: t('web.library.searchPlaceholder')}
+				autocomplete="off"
+				bind:this={searchInput}
+				bind:value={searchText}
+				oninput={onSearchInput}
+			/>
+			{#if view === 'books' && !loading && !error}
+				<span class="count muted" role="status">{t('common.books', { count: total })}</span>
+			{/if}
+		</form>
 
-	<LibraryTabs active={view} {hrefs} folders={organise} />
+		<LibraryTabs active={view} {hrefs} folders={organise} />
+	</div>
 
 	<div class={['chips', { away: chipsHidden && !panelOpen }]} data-testid="chips">
 		{#each CHIPS as chip (chip.kind)}
@@ -643,16 +645,25 @@
 		position: sticky;
 		top: var(--header-h, 0px);
 		z-index: 8;
-		display: grid;
-		justify-items: start;
-		gap: 0.5rem;
 		margin-bottom: 1rem;
+		/* The space the chips leave when they are away lets the books through. */
 		pointer-events: none;
 	}
 
-	.head > :global(*) {
-		pointer-events: auto;
+	.top,
+	.chips {
+		position: relative;
 		background: var(--bg);
+		pointer-events: auto;
+	}
+
+	/* Above the chips, which slide away behind it. */
+	.top {
+		z-index: 1;
+		display: grid;
+		justify-items: start;
+		gap: 0.5rem;
+		padding-bottom: 0.5rem;
 	}
 
 	.search {

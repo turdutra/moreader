@@ -1189,7 +1189,7 @@
 			"noMatches": "No clippings match",
 			"emptyTitle": "No clippings yet",
 			"emptyBody": "Select text in a book, hold a page of a comic or PDF, or save a moment of an audiobook.",
-			"cropTitle": "Clip {page}",
+			"cropTitle": "Clip: {page}",
 			"cropHint": "Drag over the page to choose a part of it, or save the whole page.",
 			"cropArea": "Crop frame: the arrow keys move it, Shift and the arrows resize it",
 			"savePage": "Save page",

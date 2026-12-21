@@ -1189,7 +1189,7 @@
 			"noMatches": "Nenhum recorte corresponde",
 			"emptyTitle": "Ainda não há recortes",
 			"emptyBody": "Selecione um texto num livro, segure uma página de um quadrinho ou PDF, ou salve um momento de um audiolivro.",
-			"cropTitle": "Recortar {page}",
+			"cropTitle": "Recortar: {page}",
 			"cropHint": "Arraste sobre a página para escolher um trecho, ou salve a página inteira.",
 			"cropArea": "Moldura de recorte: as setas movem, Shift com as setas redimensiona",
 			"savePage": "Salvar página",

@@ -37,7 +37,11 @@
 	}
 </script>
 
-<article id="clip-{entry.id}" class={['card clip', entry.kind, { target }]} data-testid="clipping">
+<article
+	id="clip-{entry.id}"
+	class={['card clip', `kind-${entry.kind}`, { target }]}
+	data-testid="clipping"
+>
 	{#if entry.kind === 'quote'}
 		<button class="open quote" type="button" disabled={gone} onclick={onopen}>
 			<span class="words">{entry.quote}</span>
@@ -181,6 +185,9 @@
 
 	.thumb {
 		flex: 0 0 3.5rem;
+		width: 3.5rem;
+		min-width: 0;
+		overflow: hidden;
 	}
 
 	.play {

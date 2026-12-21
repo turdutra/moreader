@@ -4,7 +4,6 @@
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { listWorkClippings, type ClippingEntry } from '../api/journal';
-	import { formatClock } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import { clippingPlace } from '../journal/clippings';
 	import { openClipping } from '../journal/open';
@@ -55,7 +54,7 @@
 						? `${c.quote.slice(0, 60)}…`
 						: c.quote
 					: c.kind === 'moment'
-						? `▶ ${formatClock(c.position_s ?? 0)}`
+						? `▶ ${t('web.clippings.kind.moment')}`
 						: t(`web.clippings.kind.${c.kind}`),
 				detail: clippingPlace(c),
 				disabled: c.item_id == null
@@ -86,6 +85,6 @@
 		{up}
 		end
 	>
-		{#snippet icon()}<span aria-hidden="true" data-testid="clip-count">✂ {total}</span>{/snippet}
+		{#snippet icon()}<span aria-hidden="true" data-testid="clip-count">❝ {total}</span>{/snippet}
 	</Menu>
 {/if}

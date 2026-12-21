@@ -2,7 +2,7 @@
 	// "Clippings (N)" under a book's entry: collapsed, loaded when opened.
 	import { resolve } from '$app/paths';
 	import { listWorkClippings, type ClippingEntry } from '../../api/journal';
-	import { errorMessage, formatClock } from '../../format';
+	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
 	import { clippingPlace } from '../../journal/clippings';
 	import { openClipping } from '../../journal/open';
@@ -29,7 +29,7 @@
 
 	function kindText(c: ClippingEntry): string {
 		if (c.quote) return c.quote;
-		if (c.kind === 'moment') return `▶ ${formatClock(c.position_s ?? 0)}`;
+		if (c.kind === 'moment') return `▶ ${t('web.clippings.kind.moment')}`;
 		return t(`web.clippings.kind.${c.kind}`);
 	}
 </script>
