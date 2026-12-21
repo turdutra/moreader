@@ -479,7 +479,12 @@ async fn failures_are_rate_limited_by_address() {
 async fn unknown_fields_are_refused_when_creating_and_redeeming() {
     let (app, admin) = world().await;
     // A misspelled limit is an error, not an unrestricted invite.
-    let r = create(&app, &admin, json!({"expires_in_days": 7, "max_age": "Teen"})).await;
+    let r = create(
+        &app,
+        &admin,
+        json!({"expires_in_days": 7, "max_age": "Teen"}),
+    )
+    .await;
     assert!(r.status.is_client_error(), "{:?}", r.status);
     assert!(list(&app, &admin).await.is_empty());
 
@@ -499,4 +504,3 @@ async fn unknown_fields_are_refused_when_creating_and_redeeming() {
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
     assert_eq!(r.json["user"]["role"], "user");
 }
-
