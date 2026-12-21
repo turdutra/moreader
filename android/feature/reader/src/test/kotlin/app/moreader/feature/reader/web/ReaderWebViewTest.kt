@@ -85,6 +85,9 @@ class ReaderWebViewTest {
         for (path in listOf(
             "/reader/reader.js",
             "/reader/sanitize.js",
+            "/reader/marks.js",
+            "/foliate/search.js",
+            "/foliate/tts.js",
             "/foliate/view.js",
             "/foliate/epub.js",
             "/foliate/mobi.js",
@@ -124,6 +127,7 @@ class ReaderWebViewTest {
         }
         check("reader", "reader.js")
         check("reader", "sanitize.js")
+        check("reader", "marks.js")
         for (name in listOf(
             "view.js",
             "epub.js",
@@ -133,6 +137,8 @@ class ReaderWebViewTest {
             "overlayer.js",
             "progress.js",
             "text-walker.js",
+            "search.js",
+            "tts.js",
             "mobi.js",
             "fb2.js",
         )) {

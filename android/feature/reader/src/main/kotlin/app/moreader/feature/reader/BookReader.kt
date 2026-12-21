@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,10 +41,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,12 +62,23 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.marks.HighlightColor
+import app.moreader.feature.reader.marks.ReaderNotes
+import app.moreader.feature.reader.marks.ReaderSelection
+import app.moreader.feature.reader.marks.bookmarkAt
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.readium.ReadiumBook
 import app.moreader.feature.reader.readium.ReadiumReaderHost
+import app.moreader.feature.reader.speech.ReadAloud
+import app.moreader.feature.reader.speech.ReadAloudState
+import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import org.readium.r2.shared.util.Try
 import java.io.File
 
@@ -75,7 +89,10 @@ class ReaderBook(
     val title: String,
     /** The file's name on the server (`story.fb2.zip`): a zipped FB2 is only recognised by it. */
     val sourceName: String = format.fileName,
-)
+) {
+    /** Tells this book from another one: what reading aloud is tied to. */
+    val key: String get() = file.path
+}
 
 /** The position another device saved after ours, offered to the reader ("jump to it?"). */
 data class NewerPosition(
@@ -95,6 +112,10 @@ object ReaderTags {
     const val ERROR = "reader-error"
     const val NEWER_DIALOG = "reader-newer-dialog"
     const val EXTERNAL_DIALOG = "reader-external-dialog"
+    const val BOOKMARK = "reader-bookmark"
+    const val SEARCH = "reader-search-button"
+    const val MARKS = "reader-marks-button"
+    const val READ_ALOUD = "reader-read-aloud"
 }
 
 /**
@@ -104,6 +125,9 @@ object ReaderTags {
  * It knows nothing about the server. [onPosition] gets every new position (the app debounces and
  * saves it), [onFlush] is called when the screen pauses or closes so the last one is not lost, and
  * [newer] is a position another device saved while this one was open.
+ *
+ * Highlights and bookmarks show when [notes] is given (a PDF takes bookmarks only), the dictionary and translation
+ * of a selection when [lookup] is, and "read aloud" when [readAloud] is and the engine can (not for a PDF).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,13 +142,52 @@ fun BookReader(
     modifier: Modifier = Modifier,
     newer: NewerPosition? = null,
     onNewerAnswer: (accept: Boolean) -> Unit = {},
+    notes: ReaderNotes? = null,
+    lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
+    readAloud: ReadAloud? = null,
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
     val session = remember(book) { ReaderSession(book.format, book.title) }
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showMarks by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var hitIndex by remember { mutableStateOf<Int?>(null) }
+    var noteFor by remember { mutableStateOf<ReaderSelection?>(null) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var refused by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val marks by remember(notes) { notes?.marks ?: emptyFlow() }.collectAsStateWithLifecycle(emptyList())
+    val aloudState by remember(readAloud) { readAloud?.state ?: MutableStateFlow(ReadAloudState()) }
+        .collectAsStateWithLifecycle()
+    val aloud = aloudState.takeIf { it.bookKey == book.key }
+
+    fun save(add: suspend (ReaderNotes) -> String?) {
+        val target = notes ?: return
+        scope.launch { refused = add(target) }
+    }
+
+    fun endSearch() {
+        hitIndex = null
+        session.commands?.clearSearch()
+    }
+
+    fun showHit(index: Int) {
+        val hit = session.search.hits.getOrNull(index) ?: return
+        hitIndex = index
+        session.commands?.showHit(hit)
+    }
+
+    LaunchedEffect(session.commands, marks) { session.commands?.showMarks(marks) }
+    LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
+    LaunchedEffect(session.tappedMark) {
+        session.tappedMark?.let {
+            editing = it
+            session.tappedMark = null
+        }
+    }
 
     // Saves what is waiting when the screen pauses, and again when it goes away.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -146,10 +209,15 @@ fun BookReader(
         when {
             showSettings -> showSettings = false
             showContents -> showContents = false
+            session.selection != null -> session.commands?.clearSelection()
+            hitIndex != null -> endSearch()
             else -> onExit()
         }
     }
-    SystemBarsEffect(hidden = !session.chromeVisible && !showSettings && !showContents, keepScreenOn = prefs.keepScreenOn)
+    SystemBarsEffect(
+        hidden = !session.chromeVisible && !showSettings && !showContents && !showMarks && !showSearch,
+        keepScreenOn = prefs.keepScreenOn,
+    )
 
     MaterialTheme(colorScheme = chromeColorScheme(colors)) {
         Box(modifier.fillMaxSize().background(Color(colors.background)).testTag(ReaderTags.ROOT)) {
@@ -176,21 +244,110 @@ fun BookReader(
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
+                val bookmark = marks.bookmarkAt(session.position)
                 TopBar(
                     title = session.title,
                     hasContents = session.toc.isNotEmpty() || session.loading,
+                    bookmarked = bookmark != null,
+                    onBookmark =
+                        if (notes == null || session.position == null) {
+                            null
+                        } else {
+                            {
+                                val at = session.position
+                                if (bookmark != null) {
+                                    scope.launch { notes.remove(bookmark.id) }
+                                } else if (at != null) {
+                                    save { it.bookmark(at.toJson()) }
+                                }
+                            }
+                        },
                     onBack = onExit,
                     onContents = { showContents = true },
                     onSettings = { showSettings = true },
                 )
             }
-            AnimatedVisibility(
-                visible = session.chromeVisible && session.error == null,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
-                BottomBar(session)
+            val selection = session.selection
+            Column(Modifier.align(Alignment.BottomCenter)) {
+                if (hitIndex != null && selection == null && !showSearch) {
+                    SearchBar(
+                        index = hitIndex ?: 0,
+                        count = session.search.hits.size,
+                        onPrevious = { showHit((hitIndex ?: 0) - 1) },
+                        onNext = { showHit((hitIndex ?: 0) + 1) },
+                        onList = { showSearch = true },
+                        onClose = ::endSearch,
+                    )
+                }
+                if (aloud != null && selection == null) {
+                    ReadAloudBar(
+                        state = aloud,
+                        onToggle = { readAloud?.toggle() },
+                        onPrevious = { readAloud?.previous() },
+                        onNext = { readAloud?.next() },
+                        onSpeed = { readAloud?.setSpeed(it) },
+                        onVoice = { readAloud?.setVoice(it) },
+                        onStop = { readAloud?.stop() },
+                    )
+                } else {
+                    AnimatedVisibility(
+                        visible = session.chromeVisible && session.error == null && selection == null,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        val speech = session.speech
+                        BottomBar(
+                            session = session,
+                            onSearch = if (book.format != BookFormat.Pdf) ({ showSearch = true }) else null,
+                            onMarks = if (notes != null) ({ showMarks = true }) else null,
+                            onReadAloud =
+                                if (readAloud != null && book.format != BookFormat.Pdf) {
+                                    {
+                                        val create =
+                                            if (book.format == BookFormat.Epub) {
+                                                {
+                                                    ReadiumSpeech.create(
+                                                        context.applicationContext,
+                                                        book.file,
+                                                        session.position,
+                                                        session.title,
+                                                        speed = 1f,
+                                                        onStopRequested = readAloud::stop,
+                                                    )
+                                                }
+                                            } else {
+                                                speech
+                                            }
+                                        if (create != null) readAloud.start(book.key, create)
+                                    }
+                                } else {
+                                    null
+                                },
+                        )
+                    }
+                }
+            }
+            if (selection != null) {
+                SelectionPanel(
+                    selection = selection,
+                    language = session.language,
+                    onHighlight =
+                        if (notes == null) {
+                            null
+                        } else {
+                            { color ->
+                                save { it.highlight(selection.locator, color) }
+                                session.commands?.clearSelection()
+                            }
+                        },
+                    onNote = if (notes == null) null else ({ noteFor = selection }),
+                    onClose = { session.commands?.clearSelection() },
+                    modifier =
+                        Modifier
+                            .align(if (selection.lowerHalf) Alignment.TopCenter else Alignment.BottomCenter)
+                            .windowInsetsPadding(if (selection.lowerHalf) WindowInsets.statusBars else WindowInsets.navigationBars),
+                    lookup = lookup,
+                )
             }
         }
 
@@ -207,6 +364,80 @@ fun BookReader(
             ModalBottomSheet(onDismissRequest = { showSettings = false }, modifier = Modifier.testTag(ReaderSettingsTags.SHEET)) {
                 ReaderSettingsContent(prefs, book.format, session.fixedLayout, onPrefsChange)
             }
+        }
+        if (showSearch) {
+            ModalBottomSheet(onDismissRequest = { showSearch = false }) {
+                SearchList(
+                    state = session.search,
+                    onSearch = {
+                        hitIndex = null
+                        session.commands?.search(it)
+                    },
+                    onPick = {
+                        showSearch = false
+                        session.chromeVisible = false
+                        showHit(it)
+                    },
+                )
+            }
+        }
+        if (showMarks && notes != null) {
+            ModalBottomSheet(onDismissRequest = { showMarks = false }) {
+                MarksList(
+                    marks = marks,
+                    onOpen = {
+                        showMarks = false
+                        session.chromeVisible = false
+                        session.commands?.goToMark(it)
+                    },
+                    onEdit = { editing = it.id },
+                    onDelete = { mark -> scope.launch { notes.remove(mark.id) } },
+                    onExport = {
+                        showMarks = false
+                        notes.export()
+                    },
+                )
+            }
+        }
+        noteFor?.let { picked ->
+            MarkDialog(
+                title = stringResource(R.string.reader_note_new_title),
+                color = HighlightColor.Yellow,
+                note = "",
+                onSave = { color, note ->
+                    noteFor = null
+                    save { it.highlight(picked.locator, color ?: HighlightColor.Yellow, note) }
+                    session.commands?.clearSelection()
+                },
+                onDismiss = { noteFor = null },
+            )
+        }
+        marks.firstOrNull { it.id == editing }?.let { mark ->
+            MarkDialog(
+                title =
+                    stringResource(
+                        if (mark.highlight) R.string.reader_mark_edit_title else R.string.reader_bookmark_edit_title,
+                    ),
+                color = mark.color.takeIf { mark.highlight },
+                note = mark.note.orEmpty(),
+                onSave = { color, note ->
+                    editing = null
+                    scope.launch { notes?.edit(mark.id, color, note) }
+                },
+                onDismiss = { editing = null },
+                onDelete = {
+                    editing = null
+                    scope.launch { notes?.remove(mark.id) }
+                },
+            )
+        }
+        refused?.let { message ->
+            AlertDialog(
+                onDismissRequest = { refused = null },
+                title = { Text(stringResource(R.string.reader_refused_title)) },
+                text = { Text(message) },
+                confirmButton = { TextButton(onClick = { refused = null }) { Text(stringResource(R.string.reader_ok)) } },
+            )
         }
         session.externalUrl?.let { url ->
             AlertDialog(
@@ -283,6 +514,8 @@ private fun ReadiumBookHost(
 private fun TopBar(
     title: String,
     hasContents: Boolean,
+    bookmarked: Boolean,
+    onBookmark: (() -> Unit)?,
     onBack: () -> Unit,
     onContents: () -> Unit,
     onSettings: () -> Unit,
@@ -306,6 +539,15 @@ private fun TopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (onBookmark != null) {
+                IconButton(onClick = onBookmark, modifier = Modifier.testTag(ReaderTags.BOOKMARK)) {
+                    Icon(
+                        if (bookmarked) ReaderIcons.Bookmark else ReaderIcons.BookmarkOutline,
+                        contentDescription =
+                            stringResource(if (bookmarked) R.string.reader_bookmark_remove else R.string.reader_bookmark_add),
+                    )
+                }
+            }
             if (hasContents) {
                 IconButton(onClick = onContents, modifier = Modifier.testTag(ReaderTags.CONTENTS)) {
                     Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.reader_contents))
@@ -319,7 +561,12 @@ private fun TopBar(
 }
 
 @Composable
-private fun BottomBar(session: ReaderSession) {
+private fun BottomBar(
+    session: ReaderSession,
+    onSearch: (() -> Unit)?,
+    onMarks: (() -> Unit)?,
+    onReadAloud: (() -> Unit)?,
+) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val value = dragging ?: session.fraction
     val percent = (value * 100).toInt().coerceIn(0, 100)
@@ -351,6 +598,23 @@ private fun BottomBar(session: ReaderSession) {
                 },
                 modifier = Modifier.testTag(ReaderTags.SLIDER).semantics { contentDescription = description },
             )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                onSearch?.let {
+                    IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.SEARCH)) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.reader_search))
+                    }
+                }
+                onMarks?.let {
+                    IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.MARKS)) {
+                        Icon(ReaderIcons.Bookmark, contentDescription = stringResource(R.string.reader_marks))
+                    }
+                }
+                onReadAloud?.let {
+                    IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.READ_ALOUD)) {
+                        Icon(ReaderIcons.Speak, contentDescription = stringResource(R.string.reader_speak))
+                    }
+                }
+            }
         }
     }
 }

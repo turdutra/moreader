@@ -55,7 +55,7 @@ kotlin {
 
 // foliate-js lives once in the repository, in web/src/vendor/foliate-js (pinned, MIT, ADR 0010). The
 // WebView reader needs the same files, so they are copied into the APK's assets at build time instead
-// of being committed a second time. Only the modules the reader imports are copied (no PDF, comic, TTS).
+// of being committed a second time. Only the modules the reader imports are copied (no PDF, comic).
 abstract class CopyFoliateTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -80,6 +80,8 @@ abstract class CopyFoliateTask : DefaultTask() {
                 "text-walker.js",
                 "mobi.js",
                 "fb2.js",
+                "search.js",
+                "tts.js",
                 "vendor/zip.js",
                 "vendor/fflate.js",
                 "LICENSE",
@@ -145,6 +147,10 @@ dependencies {
     implementation(libs.readium.navigator)
     implementation(libs.readium.adapter.pdfium.document)
     implementation(libs.readium.adapter.pdfium.navigator)
+    // Read aloud (ADR 0020): Readium's TTS navigator on the Android voices.
+    api(libs.readium.navigator.media.tts)
+    // The player a speech engine presents to the media session.
+    api(libs.androidx.media3.common)
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.junit)

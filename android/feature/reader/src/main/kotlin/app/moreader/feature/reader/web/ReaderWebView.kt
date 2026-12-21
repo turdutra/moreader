@@ -2,7 +2,12 @@ package app.moreader.feature.reader.web
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect
 import android.net.Uri
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.WebMessageCompat
@@ -52,7 +57,7 @@ internal object ReaderWebView {
                 .addPathHandler(BookRequestPolicy.BOOK_PREFIX, BookFileHandler(bookName, bookFile, mimeType))
                 .build()
 
-        val webView = WebView(context)
+        val webView = SelectionWebView(context)
         lockDown(webView.settings)
         webView.setBackgroundColor(background)
         webView.isHapticFeedbackEnabled = false
@@ -104,5 +109,54 @@ internal object ReaderWebView {
         settings.builtInZoomControls = false
         settings.setSupportZoom(false)
         settings.textZoom = 100
+    }
+}
+
+/**
+ * A WebView without Android's copy/share toolbar over a selection (the reader shows its own panel): the selection and
+ * its handles stay, the action mode gets an empty menu.
+ */
+internal class SelectionWebView(
+    context: Context,
+) : WebView(context) {
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? = super.startActionMode(callback?.let(::EmptyMenu))
+
+    override fun startActionMode(
+        callback: ActionMode.Callback?,
+        type: Int,
+    ): ActionMode? = super.startActionMode(callback?.let(::EmptyMenu), type)
+
+    /** Passes [inner] on (WebView needs it to keep its selection), but shows none of its items. */
+    private class EmptyMenu(
+        private val inner: ActionMode.Callback,
+    ) : ActionMode.Callback2() {
+        override fun onCreateActionMode(
+            mode: ActionMode,
+            menu: Menu,
+        ): Boolean = inner.onCreateActionMode(mode, menu).also { menu.clear() }
+
+        override fun onPrepareActionMode(
+            mode: ActionMode,
+            menu: Menu,
+        ): Boolean {
+            inner.onPrepareActionMode(mode, menu)
+            menu.clear()
+            return true
+        }
+
+        override fun onActionItemClicked(
+            mode: ActionMode,
+            item: MenuItem,
+        ): Boolean = false
+
+        override fun onDestroyActionMode(mode: ActionMode) = inner.onDestroyActionMode(mode)
+
+        override fun onGetContentRect(
+            mode: ActionMode,
+            view: View,
+            outRect: Rect,
+        ) {
+            if (inner is ActionMode.Callback2) inner.onGetContentRect(mode, view, outRect) else super.onGetContentRect(mode, view, outRect)
+        }
     }
 }

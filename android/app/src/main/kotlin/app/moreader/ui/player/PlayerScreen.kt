@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
@@ -88,8 +89,13 @@ fun PlayerScreen(
     state: PlayerUiState,
     actions: PlayerActions,
     modifier: Modifier = Modifier,
+    /** Null where there are none to keep (a test of the transport alone). */
+    bookmarks: AudioBookmarks? = null,
 ) {
     var dialog by remember { mutableStateOf<PlayerDialog?>(null) }
+    // The time is taken when the dialog opens: the book goes on playing while the note is typed.
+    var newBookmarkAt by remember { mutableStateOf<Double?>(null) }
+    var editing by remember { mutableStateOf<AudioBookmark?>(null) }
     Scaffold(
         modifier = modifier.testTag(PlayerTags.FULL),
         containerColor = MaterialTheme.colorScheme.background,
@@ -120,7 +126,14 @@ fun PlayerScreen(
                 }
 
                 else -> {
-                    PlayerBody(state, actions, onDialog = { dialog = it })
+                    PlayerBody(
+                        state,
+                        actions,
+                        onDialog = { dialog = it },
+                        bookmarks = bookmarks,
+                        onNewBookmark = { newBookmarkAt = state.positionS },
+                        onEditBookmark = { editing = it },
+                    )
                 }
             }
         }
@@ -131,6 +144,28 @@ fun PlayerScreen(
         PlayerDialog.Skip -> SkipDialog(state, actions.onSkipSeconds) { dialog = null }
         null -> Unit
     }
+    newBookmarkAt?.let { at ->
+        BookmarkDialog(
+            positionS = at,
+            note = "",
+            onSave = {
+                bookmarks?.onAdd?.invoke(at, it)
+                newBookmarkAt = null
+            },
+            onDismiss = { newBookmarkAt = null },
+        )
+    }
+    editing?.let { bookmark ->
+        BookmarkDialog(
+            positionS = bookmark.positionS,
+            note = bookmark.note.orEmpty(),
+            onSave = {
+                bookmarks?.onEdit?.invoke(bookmark.id, it)
+                editing = null
+            },
+            onDismiss = { editing = null },
+        )
+    }
 }
 
 @Composable
@@ -138,6 +173,9 @@ private fun PlayerBody(
     state: PlayerUiState,
     actions: PlayerActions,
     onDialog: (PlayerDialog) -> Unit,
+    bookmarks: AudioBookmarks?,
+    onNewBookmark: () -> Unit,
+    onEditBookmark: (AudioBookmark) -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -233,6 +271,24 @@ private fun PlayerBody(
                     Text(sleepLabel(state), modifier = Modifier.padding(start = 6.dp))
                 }
                 TextButton(onClick = { onDialog(PlayerDialog.Skip) }) { Text(stringResource(R.string.player_skip_settings)) }
+            }
+        }
+        if (bookmarks != null) {
+            item {
+                OutlinedButton(onClick = onNewBookmark, modifier = Modifier.testTag(BookmarkTags.ADD)) {
+                    Text(stringResource(R.string.player_bookmark_add))
+                }
+            }
+            if (bookmarks.items.isNotEmpty()) {
+                item { BookmarksHeading(bookmarks.onExport) }
+                items(bookmarks.items, key = { it.id }) { bookmark ->
+                    BookmarkRow(
+                        bookmark,
+                        onOpen = { bookmarks.onOpen(bookmark.positionS) },
+                        onEdit = { onEditBookmark(bookmark) },
+                        onDelete = { bookmarks.onDelete(bookmark.id) },
+                    )
+                }
             }
         }
         if (state.chapters.isNotEmpty()) {

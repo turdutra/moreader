@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.reader.BookReader
 import app.moreader.feature.reader.ReaderBook
+import app.moreader.feature.reader.marks.ReaderNotes
+import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.message
 
@@ -32,6 +34,9 @@ fun ReaderScreen(
     viewModel: ReaderViewModel,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    notes: ReaderNotes? = null,
+    lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
+    readAloud: ReadAloud? = null,
 ) {
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
@@ -75,6 +80,9 @@ fun ReaderScreen(
                 modifier = modifier,
                 newer = newer,
                 onNewerAnswer = viewModel::answerNewer,
+                notes = notes,
+                lookup = lookup,
+                readAloud = readAloud,
             )
         }
     }

@@ -220,4 +220,5 @@ object PatchFields {
     val read = setOf("status", "started_on", "finished_on", "format_hint")
     val collection = setOf("name", "description", "ordered", "position", "cover_work_id", "visibility")
     val bookmark = setOf("color", "note")
+    val annotation = setOf("color", "note")
 }

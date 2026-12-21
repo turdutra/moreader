@@ -7,6 +7,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -16,6 +17,11 @@ import app.moreader.MoreaderApplication
 import app.moreader.R
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Keeps the audiobook playing in the background and shows it on the lock screen, in the
@@ -29,11 +35,22 @@ import com.google.common.util.concurrent.ListenableFuture
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var book: Pair<ExoPlayer, Player>? = null
+
+    /** The audiobook as the session sees it (one wrapper per ExoPlayer: closing the player makes a new one). */
+    private fun bookPlayer(manager: PlaybackManager): Player {
+        val exo = manager.player()
+        return book?.takeIf { it.first === exo }?.second ?: BookPlayer(exo, manager).also { book = exo to it }
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val manager = (application as MoreaderApplication).container.playback
-        val player = BookPlayer(manager.player(), manager)
+        val container = (application as MoreaderApplication).container
+        val manager = container.playback
+        val router = container.sessionRouter
+        // Reading aloud may be what started the service: then no audiobook player is made.
+        val player = router.speech.value ?: bookPlayer(manager)
         val open =
             PendingIntent.getActivity(
                 this,
@@ -72,6 +89,18 @@ class PlaybackService : MediaSessionService() {
                 .setChannelName(R.string.notification_channel_playback)
                 .build(),
         )
+        // The app drives the players itself and no controller of its own connects, so the session is handed to the
+        // service here: without this Media3 shows no notification and never moves to the foreground.
+        session?.let(::addSession)
+        scope.launch {
+            router.speech.collect { speech ->
+                val current = session ?: return@collect
+                // Only a loaded audiobook gets a player made for it.
+                val next =
+                    speech ?: if (manager.state.value.itemId != null) bookPlayer(manager) else return@collect
+                if (current.player !== next) current.player = next
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -82,7 +111,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        // The player outlives the service (the manager releases it on close); only the session goes.
+        // The players outlive the service (their owners release them); only the session goes.
+        scope.cancel()
         session?.release()
         session = null
         super.onDestroy()

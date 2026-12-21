@@ -58,6 +58,14 @@ object Endpoints {
     val updateBookmark = Endpoint("update_bookmark", "PATCH", "/api/v1/bookmarks/{id}")
     val deleteBookmark = Endpoint("delete_bookmark", "DELETE", "/api/v1/bookmarks/{id}")
 
+    // ---- reader 2 (ADR 0020): highlights and bookmarks, the Markdown export and the dictionaries ----
+    val createAnnotation = Endpoint("create_item_annotation", "POST", "/api/v1/items/{id}/annotations")
+    val updateAnnotation = Endpoint("update_annotation", "PATCH", "/api/v1/annotations/{id}")
+    val deleteAnnotation = Endpoint("delete_annotation", "DELETE", "/api/v1/annotations/{id}")
+    val exportAnnotations = Endpoint("export_work_annotations", "GET", "/api/v1/works/{id}/annotations/export.md")
+    val listDictionaries = Endpoint("list_dictionaries", "GET", "/api/v1/dictionaries")
+    val getDictionaryFile = Endpoint("download_dictionary", "GET", "/api/v1/dictionaries/{lang}/file")
+
     val all =
         listOf(
             info,
@@ -100,6 +108,12 @@ object Endpoints {
             createItemBookmark,
             updateBookmark,
             deleteBookmark,
+            createAnnotation,
+            updateAnnotation,
+            deleteAnnotation,
+            exportAnnotations,
+            listDictionaries,
+            getDictionaryFile,
         )
 }
 
@@ -154,5 +168,9 @@ object ApiSchemas {
             "HideResponse" to HideResponseDto.serializer().descriptor,
             "AddedWorks" to AddedWorksDto.serializer().descriptor,
             "CreateBookmarkRequest" to CreateBookmarkRequestDto.serializer().descriptor,
+            "CreateAnnotationRequest" to CreateAnnotationRequestDto.serializer().descriptor,
+            // The answers of the annotation routes: the same fields as a bookmark.
+            "AnnotationInfo" to BookmarkInfoDto.serializer().descriptor,
+            "DictionaryInfo" to DictionaryInfoDto.serializer().descriptor,
         )
 }

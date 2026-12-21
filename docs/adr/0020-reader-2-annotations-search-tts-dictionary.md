@@ -60,6 +60,23 @@ a media notification. No server work.
   plus the translation (Android: ML Kit; web: server translate if available). No whole-sentence
   line. Buttons: Highlight, Copy.
 
+## Implementation notes (2026-12-21, Android)
+No decision above is changed; this is what the Android implementation settled.
+
+- **PDF gets bookmarks only.** Readium 3.4.0's `PdfNavigatorFragment` implements neither `SelectableNavigator` nor
+  `DecorableNavigator` and extracts no text, so no highlights, search, read aloud or lookup.
+- **MOBI/AZW3/FB2 are read aloud** through foliate's `tts.js`: the page cuts blocks into sentences, the app speaks them
+  with `TextToSpeech`. It stops if the screen is recreated; EPUB (Readium's TTS navigator) does not.
+- **One media session.** `PlaybackService` shows either the audiobook player or the read-aloud one; starting one pauses
+  the other. The service now registers its session with `addSession`: nothing in the app connects a controller, so
+  Media3 would otherwise show no notification.
+- **Amendment to ADR 0013** ("the app talks to the page with JSON it built, never with book text"): a highlight made by
+  another client has no CFI, only the words it marked, so those words (and the search words the user types) are sent to
+  the foliate page as JSON string literals. They are compared with the chapter's text nodes and never parsed as markup
+  or code. Highlights made on Android carry a CFI and no text.
+- **Dictionary file:** the schema and lookup rules of `server/crates/dictionary` (`meta.format_version` 1) are mirrored
+  by `LocalDictionary`; change both together.
+
 ## Consequences
 - The web CSP is unchanged (no WebAssembly translation engine in the browser).
 - Wiktionary data is large (the English JSONL is gigabytes); building happens on the server or a

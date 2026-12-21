@@ -2,6 +2,7 @@ package app.moreader.data.api
 
 import app.moreader.data.model.ItemKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -226,11 +227,20 @@ class MoreaderApi(
         destination: File,
         ifNoneMatch: String? = null,
         onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): FileDownload =
+        download(Endpoints.getFileContent.path.replace("{id}", fileId.toString()), destination, ifNoneMatch, Long.MAX_VALUE, onProgress)
+
+    private suspend fun download(
+        path: String,
+        destination: File,
+        ifNoneMatch: String?,
+        maxBytes: Long,
+        onProgress: (bytes: Long, total: Long) -> Unit,
     ): FileDownload {
         val builder =
             Request
                 .Builder()
-                .url(resolveOnBase(baseUrl, Endpoints.getFileContent.path.replace("{id}", fileId.toString())))
+                .url(resolveOnBase(baseUrl, path))
                 .header("Accept", "*/*")
         if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
         val longClient = client
@@ -251,10 +261,13 @@ class MoreaderApi(
                         part.outputStream().use { output ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
+                                // The response is being read by hand: cancelling has to be noticed here.
+                                ensureActive()
                                 val n = input.read(buffer)
                                 if (n < 0) break
-                                output.write(buffer, 0, n)
                                 done += n
+                                if (done > maxBytes) throw IOException("The file is larger than $maxBytes bytes.")
+                                output.write(buffer, 0, n)
                                 onProgress(done, total)
                             }
                         }
@@ -269,6 +282,50 @@ class MoreaderApi(
             }
             FileDownload(notModified = false, etag = it.header("ETag"))
         }
+    }
+
+    // ---- reader 2 (ADR 0020) ----
+
+    suspend fun createAnnotation(
+        itemId: Long,
+        body: CreateAnnotationRequestDto,
+    ): BookmarkInfoDto =
+        send(
+            Endpoints.createAnnotation,
+            BookmarkInfoDto.serializer(),
+            body = json.encodeToString(CreateAnnotationRequestDto.serializer(), body),
+            pathArgs = idArg(itemId),
+        )
+
+    /** [fields] hold only what changes; `JsonNull` clears the note (see [PatchFields.annotation]). */
+    suspend fun updateAnnotation(
+        id: String,
+        fields: JsonObject,
+    ): BookmarkInfoDto = send(Endpoints.updateAnnotation, BookmarkInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
+
+    suspend fun deleteAnnotation(id: String) = sendNoContent(Endpoints.deleteAnnotation, pathArgs = idArg(id))
+
+    /** The server's Markdown of the user's annotations of a work, written to [destination]. */
+    suspend fun exportAnnotations(
+        workId: Long,
+        destination: File,
+    ) {
+        download(Endpoints.exportAnnotations.path.replace("{id}", workId.toString()), destination, null, MAX_EXPORT_BYTES) { _, _ -> }
+    }
+
+    suspend fun dictionaries(): List<DictionaryInfoDto> =
+        get(Endpoints.listDictionaries, ListSerializer(DictionaryInfoDto.serializer()))
+
+    /** The dictionary of [lang] as one SQLite file; [lang] must be a plain language code. */
+    suspend fun downloadDictionary(
+        lang: String,
+        destination: File,
+        ifNoneMatch: String? = null,
+        onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): FileDownload {
+        require(LANGUAGE_CODE.matches(lang)) { "not a language code" }
+        val path = Endpoints.getDictionaryFile.path.replace("{lang}", lang)
+        return download(path, destination, ifNoneMatch, MAX_DICTIONARY_BYTES, onProgress)
     }
 
     // ---- phase 7: pulling the changes feeds ----
@@ -528,8 +585,14 @@ class MoreaderApi(
         /** The server resizes to 1..4096 pixels. */
         const val MAX_PAGE_WIDTH = 4096
         const val MAX_ERROR_BODY = 64 * 1024
+
+        const val MAX_EXPORT_BYTES = 32L * 1024 * 1024
+        const val MAX_DICTIONARY_BYTES = 4L * 1024 * 1024 * 1024
     }
 }
+
+/** A language as dictionaries are named: `en`, `pt`, `pt-BR`, `zh-Hant`. It goes into a path and a file name. */
+val LANGUAGE_CODE = Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
 
 /** [etag] is what to send as `If-None-Match` next time. */
 data class FileDownload(

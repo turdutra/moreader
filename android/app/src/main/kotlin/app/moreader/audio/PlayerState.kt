@@ -71,6 +71,9 @@ interface PlaybackPort {
 
     fun dismissServerPosition()
 
+    /** The file of the loaded book that plays at [positionS] (for a bookmark), or null. */
+    fun fileIdAt(positionS: Double): Long? = null
+
     fun setSkipSeconds(
         back: Int,
         forward: Int,

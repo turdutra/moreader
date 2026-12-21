@@ -32,6 +32,11 @@ object OutboxKinds {
     const val BOOKMARK_UPDATE = "bookmark_update"
     const val BOOKMARK_DELETE = "bookmark_delete"
 
+    // Reader 2 (ADR 0020): highlights, and bookmarks of ebooks and audiobooks (comic bookmarks keep their own kinds).
+    const val ANNOTATION_CREATE = "annotation_create"
+    const val ANNOTATION_UPDATE = "annotation_update"
+    const val ANNOTATION_DELETE = "annotation_delete"
+
     /** The payload fields that hold a folder id, and the one that holds a read id (what a temporary id is replaced in). */
     val COLLECTION_ID_FIELDS = setOf("collection_id", "parent_id")
     val READ_ID_FIELDS = setOf("read_id")
@@ -141,5 +146,26 @@ data class BookmarkUpdateOp(
 
 @Serializable
 data class BookmarkIdOp(
+    val id: String,
+)
+
+@Serializable
+data class AnnotationCreateOp(
+    @SerialName("item_id") val itemId: Long,
+    val id: String,
+    val kind: String,
+    val locator: JsonObject,
+    val color: String? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class AnnotationUpdateOp(
+    val id: String,
+    val fields: JsonObject,
+)
+
+@Serializable
+data class AnnotationIdOp(
     val id: String,
 )

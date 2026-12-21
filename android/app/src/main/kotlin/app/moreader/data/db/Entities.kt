@@ -237,7 +237,7 @@ data class HiddenWorkEntity(
     val deleted: Boolean,
 )
 
-/** A bookmark (comic page; highlights and notes come later). The id is a UUID chosen by the client. */
+/** A highlight or bookmark (comic page, place in an ebook, time of an audiobook). The id is a UUID chosen by the client. */
 @Entity(tableName = "annotations", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "itemId")])
 data class AnnotationEntity(
     val serverId: Long,

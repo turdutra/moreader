@@ -86,6 +86,8 @@ class PlaybackManager(
     /** A request was answered 401: the argument is the [PlaybackSession.generation] that sent it. */
     private val onUnauthorized: (generation: Long) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Reading aloud has the session: closing the audiobook must not stop the service under it. */
+    private val keepService: () -> Boolean = { false },
 ) : PlaybackPort {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerUiState())
@@ -400,6 +402,16 @@ class PlaybackManager(
         _state.update { it.copy(serverPositionS = null) }
     }
 
+    override fun fileIdAt(positionS: Double): Long? {
+        val b = book ?: return null
+        val index = b.timeline.locate(b.timeline.clamp(positionS)).index
+        return b.tracks
+            .getOrNull(index)
+            ?.spec
+            ?.fileId
+            ?.takeIf { it > 0 }
+    }
+
     /** The position the service shows and the UI reads, in seconds on the whole book. */
     fun positionNow(): Double = exo?.let { it.currentPosition / 1000.0 } ?: _state.value.positionS
 
@@ -426,7 +438,7 @@ class PlaybackManager(
         exo?.release()
         exo = null
         _state.value = PlayerUiState()
-        context.stopService(Intent(context, PlaybackService::class.java))
+        if (!keepService()) context.stopService(Intent(context, PlaybackService::class.java))
         return pending
     }
 

@@ -3,8 +3,10 @@ package app.moreader
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
+import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
+import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
@@ -30,4 +32,7 @@ class AccountServices(
     val downloads: DownloadManager,
     val sync: SyncRepository,
     val mappers: Mappers,
+    /** Highlights and bookmarks of ebooks and audiobooks (ADR 0020). */
+    val annotations: AnnotationRepository,
+    val exporter: AnnotationExporter,
 )

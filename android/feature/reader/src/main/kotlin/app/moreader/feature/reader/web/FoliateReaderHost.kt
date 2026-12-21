@@ -24,8 +24,30 @@ import app.moreader.feature.reader.ReaderPalette
 import app.moreader.feature.reader.ReaderSession
 import app.moreader.feature.reader.foliateHint
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.marks.ReaderMark
+import app.moreader.feature.reader.marks.SearchHit
+import app.moreader.feature.reader.marks.SearchState
 import app.moreader.feature.reader.prefs.ReaderPrefs
+import app.moreader.feature.reader.speech.AndroidVoicebox
+import app.moreader.feature.reader.speech.SentenceSource
+import app.moreader.feature.reader.speech.SentenceSpeech
+import app.moreader.feature.reader.speech.SpokenSentence
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
+
+/** The page as the text source of reading aloud. */
+private fun pageSentences(run: (String) -> Unit): SentenceSource =
+    object : SentenceSource {
+        override fun start(request: Int) = run(FoliateCommands.speakStart(request))
+
+        override fun next(request: Int) = run(FoliateCommands.speakNext(request))
+
+        override fun previous(request: Int) = run(FoliateCommands.speakPrevious(request))
+
+        override fun mark(id: String) = run(FoliateCommands.speakMark(id))
+
+        override fun stop() = run(FoliateCommands.speakStop())
+    }
 
 /**
  * The reader for MOBI, AZW3 and FB2: foliate-js in a locked-down WebView (see [ReaderWebView]). The
@@ -56,6 +78,8 @@ internal fun FoliateReaderHost(
     }
 
     val first = remember(file) { arrayOfNulls<BookPosition>(1) }
+    val speech = remember(file) { arrayOfNulls<SentenceSpeech>(1) }
+    val searches = remember(file) { intArrayOf(0) }
 
     AndroidView(
         modifier = modifier.fillMaxSize(),
@@ -85,8 +109,19 @@ internal fun FoliateReaderHost(
                                 session.toc = event.toc
                                 session.rtl = event.rtl
                                 session.fixedLayout = event.fixedLayout
+                                session.language = event.language
                                 session.loading = false
                                 opened = true
+                                session.speech = {
+                                    speech[0]?.close()
+                                    val source = pageSentences(::run)
+                                    SentenceSpeech(
+                                        source = source,
+                                        title = session.title,
+                                        speed = 1f,
+                                        voicebox = { AndroidVoicebox(context, session.language, it) },
+                                    ).also { speech[0] = it }
+                                }
                             }
 
                             is FoliateEvent.Relocated -> {
@@ -101,6 +136,7 @@ internal fun FoliateReaderHost(
                                         totalProgression = event.totalProgression,
                                         cfi = event.cfi,
                                     )
+                                session.position = position
                                 // The first position is where the book opened: nothing was read yet.
                                 if (first[0] == null) {
                                     first[0] = position
@@ -120,6 +156,39 @@ internal fun FoliateReaderHost(
                             is FoliateEvent.Failed -> {
                                 session.loading = false
                                 session.error = ReaderError.Message(event.message)
+                            }
+
+                            is FoliateEvent.Selected -> {
+                                session.selection = event.selection
+                            }
+
+                            FoliateEvent.SelectionCleared -> {
+                                session.selection = null
+                            }
+
+                            is FoliateEvent.MarkTapped -> {
+                                session.tappedMark = event.id
+                            }
+
+                            is FoliateEvent.SearchResults -> {
+                                if (event.request == searches[0]) {
+                                    val hits = session.search.hits + event.hits
+                                    session.search =
+                                        session.search.copy(
+                                            hits = hits.take(SearchState.MAX_HITS),
+                                            truncated = hits.size >= SearchState.MAX_HITS,
+                                        )
+                                }
+                            }
+
+                            is FoliateEvent.SearchDone -> {
+                                if (event.request == searches[0]) {
+                                    session.search = session.search.copy(running = false, failed = event.failed)
+                                }
+                            }
+
+                            is FoliateEvent.Sentences -> {
+                                speech[0]?.deliver(event.request, event.sentences.map { SpokenSentence(it.id, it.text) })
                             }
                         }
                     },
@@ -144,10 +213,43 @@ internal fun FoliateReaderHost(
                     override fun goToFraction(fraction: Float) = run(FoliateCommands.goToFraction(fraction.toDouble()))
 
                     override fun goTo(position: BookPosition) = run(FoliateCommands.goToPosition(position))
+
+                    override fun showMarks(marks: List<ReaderMark>) = run(FoliateCommands.setMarks(marks))
+
+                    override fun goToMark(mark: ReaderMark) {
+                        val position = mark.position ?: return
+                        val cfi = position.cfi
+                        run(if (cfi != null) FoliateCommands.goToCfi(cfi) else FoliateCommands.goToPosition(position))
+                    }
+
+                    override fun clearSelection() {
+                        session.selection = null
+                        run(FoliateCommands.clearSelection())
+                    }
+
+                    override fun search(query: String) {
+                        searches[0]++
+                        session.search = SearchState(query = query, running = true)
+                        run(FoliateCommands.search(searches[0], query))
+                    }
+
+                    override fun clearSearch() {
+                        searches[0]++
+                        session.search = SearchState()
+                        run(FoliateCommands.clearSearch())
+                    }
+
+                    override fun showHit(hit: SearchHit) {
+                        val cfi = (hit.target["cfi"] as? JsonPrimitive)?.content ?: return
+                        run(FoliateCommands.goToCfi(cfi))
+                    }
                 }
             created.webView
         },
         onRelease = { view ->
+            speech[0]?.end()
+            speech[0] = null
+            session.speech = null
             session.commands = null
             holder[0] = null
             (view.parent as? ViewGroup)?.removeView(view)
@@ -165,8 +267,11 @@ internal fun FoliateReaderHost(
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_PAUSE -> holder[0]?.webView?.onPause()
+                    // Reading aloud goes on in the background and asks the page for the next sentences.
+                    Lifecycle.Event.ON_PAUSE -> if (speech[0]?.state?.value?.playing != true) holder[0]?.webView?.onPause()
+
                     Lifecycle.Event.ON_RESUME -> holder[0]?.webView?.onResume()
+
                     else -> Unit
                 }
             }

@@ -33,6 +33,8 @@ ProgressSaver.kt         5 s debounce, 30 s maximum wait, flush, retry on the ne
 readium/                 ReadiumBook (open from a file, sanitizing container, no-network HTTP client),
                          ReadiumReaderHost (the navigator fragment in Compose), preferences and locator mapping
 safety/MarkupSanitizer   the Kotlin twin of web/src/lib/reader/sanitize.ts (jsoup)
+marks/                   highlights, bookmarks, the selection and search hits, and the ReaderNotes the app implements
+speech/                  read aloud: Readium's TTS navigator (EPUB) and the sentence engine for foliate (MOBI/FB2)
 web/                     the foliate-js WebView: BookRequestPolicy, asset loader handlers, the bridge messages,
                          the commands sent to the page, the lock-down of the WebView settings
 src/main/assets/reader/  the page (index.html, reader.js = twin of web/src/lib/reader/epub.ts, sanitize.js)
@@ -42,6 +44,16 @@ build: copyFoliate       copies the needed files of web/src/vendor/foliate-js in
 foliate-js is **not** committed a second time: the Gradle task `copyFoliate` copies the modules the reader
 imports from `web/src/vendor/foliate-js` (pinned commit, ADR 0010) at build time, and fails if one is missing.
 A test checks that every module the page imports ends up in the assets.
+
+## Highlights, search, read aloud and the lookup panel (ADR 0020)
+
+`BookReader` takes three optional things from the app: `notes: ReaderNotes` (marks of this book and what to do with
+them), `lookup` (a composable shown for exactly the selected text) and `readAloud: ReadAloud` (which owns the engine,
+so that it outlives a rotation). Without them the reader behaves as before. PDF offers bookmarks only.
+
+The new bridge messages of the foliate page (selection, mark-tap, search results, sentences) are accepted only in
+exactly their documented shape (`FoliateMessages`, `Reader2BridgeTest`). Commands to the page are JSON built in
+`FoliateCommands`; a highlight made by another client has no CFI, so its quoted words are sent for the page to find.
 
 ## Tests
 
