@@ -1,12 +1,17 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { annotationsExportUrl, reader2Supported, type Annotation } from '../api/reader2';
+	import { audioBookmarkLocator, audioPositionOf } from '../annotations/list';
+	import { AnnotationStore } from '../annotations/store.svelte';
 	import { formatClock } from '../format';
+	import { session } from '../session.svelte';
 	import {
 		FORWARD_S,
 		REWIND_S,
 		SPEEDS,
 		closePlayer,
+		currentFileId,
 		forward,
 		goToChapter,
 		nextChapter,
@@ -20,12 +25,55 @@
 		togglePlay
 	} from '../player/player.svelte';
 	import { SLEEP_MINUTES, sleepLabel } from '../player/sleepTimer';
+	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import Cover from './Cover.svelte';
 
 	let expanded = $state(false);
 	let bar: HTMLElement | undefined = $state();
 	// While the thumb is dragged the slider shows the drag, not the playback position.
 	let dragging = $state<number | null>(null);
+
+	// Bookmarks (ADR 0020): loaded with each audiobook, on a server that has them.
+	let store = $state.raw<AnnotationStore | null>(null);
+	/** The bookmark being made: its time is the one at the press of the button. */
+	let draft = $state.raw<{ position: number; file: number | null } | null>(null);
+	let draftNote = $state('');
+	let saving = $state(false);
+	const bookmarks = $derived(store?.list.filter((a) => a.kind === 'bookmark') ?? []);
+
+	$effect(() => {
+		const id = player.itemId;
+		const on = reader2Supported(session.info);
+		untrack(() => {
+			draft = null;
+			store = id !== null && on ? new AnnotationStore(id) : null;
+			void store?.load();
+		});
+	});
+
+	function startBookmark() {
+		draft = { position: player.position, file: currentFileId() };
+		draftNote = '';
+	}
+
+	async function saveBookmark(event: SubmitEvent) {
+		event.preventDefault();
+		if (!store || !draft || saving) return;
+		saving = true;
+		const note = draftNote.trim();
+		const made = await store.add({
+			kind: 'bookmark',
+			locator: audioBookmarkLocator(draft.position, draft.file),
+			...(note ? { note } : {})
+		});
+		saving = false;
+		if (made) draft = null;
+	}
+
+	function jumpTo(a: Annotation) {
+		const position = audioPositionOf(a);
+		if (position !== null) seek(position);
+	}
 
 	const shown = $derived(dragging ?? player.position);
 	const sleepText = $derived(sleepLabel(player.sleep, player.clock));
@@ -92,6 +140,21 @@
 				</div>
 			</div>
 
+			{#if store && player.workId !== null}
+				<section aria-label="Bookmarks">
+					<AnnotationsPanel
+						list={bookmarks}
+						loading={store.loading}
+						error={store.error}
+						exportHref={annotationsExportUrl(player.workId)}
+						empty="No bookmarks yet."
+						onjump={jumpTo}
+						onupdate={(a, patch) => void store?.update(a.id, patch)}
+						ondelete={(a) => void store?.remove(a.id)}
+					/>
+				</section>
+			{/if}
+
 			{#if player.chapters.length > 0}
 				<ol class="chapters" aria-label="Chapters">
 					{#each player.chapters as c, i (i)}
@@ -110,6 +173,24 @@
 				</ol>
 			{/if}
 		</div>
+	{/if}
+
+	{#if draft}
+		<form class="draft" onsubmit={saveBookmark} aria-label="New bookmark">
+			<span>Bookmark at {formatClock(draft.position)}</span>
+			<input
+				aria-label="Note for the bookmark (optional)"
+				placeholder="Note (optional)"
+				maxlength="2000"
+				bind:value={draftNote}
+				onkeydown={(e) => e.key === 'Escape' && (draft = null)}
+			/>
+			<button class="btn small" type="submit" disabled={saving}>Save</button>
+			<button class="btn small secondary" type="button" onclick={() => (draft = null)}>
+				Cancel
+			</button>
+			{#if store?.error}<span class="error" role="alert">{store.error}</span>{/if}
+		</form>
 	{/if}
 
 	<div class="bar">
@@ -182,6 +263,19 @@
 		</div>
 
 		<div class="side">
+			{#if store}
+				<button
+					class="icon"
+					aria-label="Bookmark this moment"
+					title="Bookmark this moment"
+					disabled={player.status !== 'ready'}
+					onclick={startBookmark}
+				>
+					<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+						<path d="M6 3h12v18l-6-4-6 4z" />
+					</svg>
+				</button>
+			{/if}
 			<button
 				class="icon"
 				aria-expanded={expanded}
@@ -346,6 +440,31 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.4rem;
+	}
+
+	.draft {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+		max-width: 72rem;
+		margin: 0 auto;
+		padding: var(--space-2) clamp(0.75rem, 3vw, 1.5rem) 0;
+		font-size: var(--text-sm);
+	}
+
+	.draft input {
+		flex: 1 1 10rem;
+	}
+
+	.glyph {
+		width: 1.2rem;
+		height: 1.2rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linejoin: round;
+		vertical-align: middle;
 	}
 
 	.chip {

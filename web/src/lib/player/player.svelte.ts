@@ -323,6 +323,11 @@ export function skipBy(delta: number): void {
 	seek(skip(timeline, player.position, delta));
 }
 
+/** The file playing now (stored in a bookmark next to the time). */
+export function currentFileId(): number | null {
+	return tracks[trackIndex]?.fileId ?? null;
+}
+
 export function rewind(): void {
 	skipBy(-REWIND_S);
 }

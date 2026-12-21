@@ -88,6 +88,14 @@ says which one it expects). It is **not** part of `just test`; CI runs it as the
   maths, per-series settings, the `{type: "comic", page, pages}` locator) and `route.ts` (which
   reader opens which item kind) too. `epub.ts` (the only importer of foliate-js) and `pdf.ts` (the only importer of
   pdfjs-dist) are thin engines behind small interfaces.
+- Reader 2 (ADR 0020). `src/lib/api/reader2.ts`: annotations, dictionaries and translation, with
+  hand-written types until they are in `openapi.json` (`TODO(openapi)`); `reader2Supported(info)`
+  hides all of it on an older server. `src/lib/annotations/` (order, locators, the store),
+  `src/lib/dictionary/` (lookup state, target language), `src/lib/search/` and `src/lib/speech/`
+  (results, sentence queue) are pure and tested; `reader/textAnchor.ts` finds a quoted passage
+  again (highlights without a CFI, and every PDF highlight), `reader/tools.svelte.ts` is what the
+  ebook and PDF readers share. Search and read aloud run in the browser only. The highlight colours
+  are the `--highlight-*` tokens of `styles/tokens.css`.
 - `src/lib/player/`: the audio player. `timeline.ts`, `sleepTimer.ts`, `listening.ts` are pure and
   tested; `player.svelte.ts` owns the one `<audio>` element, the Media Session and the saving.
 - `src/vendor/foliate-js/`: vendored EPUB renderer at a pinned commit, not edited by hand (its

@@ -2,6 +2,9 @@
 // src/lib/reader/epub.ts uses. TypeScript resolves `view.js` to this file (a `.d.ts` beside a `.js`
 // wins), so the vendored JavaScript itself is never type-checked.
 
+import type { FoliateSearchResult } from '../../lib/search/results';
+import type { Overlayer } from './overlayer.js';
+
 export interface FoliateTocItem {
 	label: string;
 	href: string;
@@ -12,6 +15,7 @@ export interface FoliateSection {
 	/** The href of the section inside the EPUB. */
 	id: string;
 	linear?: string;
+	createDocument?: () => Document | Promise<Document>;
 }
 
 export interface FoliateTransformEvent extends CustomEvent {
@@ -35,6 +39,8 @@ export interface FoliateBook {
 }
 
 export interface FoliateLocation {
+	/** The visible part of the chapter. */
+	range?: Range;
 	fraction: number;
 	section: { current: number; total: number };
 	location: { current: number; next: number; total: number };
@@ -47,7 +53,18 @@ export interface FoliateRenderer extends HTMLElement {
 	setStyles?(css: string | [string, string]): void;
 	prev(distance?: number): Promise<void>;
 	next(distance?: number): Promise<void>;
-	getContents(): { index: number; doc: Document }[];
+	getContents(): { index: number; doc: Document; overlayer?: Overlayer }[];
+	scrollToAnchor(anchor: Range | number, select?: boolean): Promise<void>;
+	nextSection(): Promise<void>;
+}
+
+/** foliate's read-aloud helper over one chapter: each call answers with a block as SSML. */
+export interface FoliateTTS {
+	doc: Document;
+	start(): string | undefined;
+	next(): string | undefined;
+	from(range: Range): string | undefined;
+	setMark(mark: string): void;
 }
 
 export class View extends HTMLElement {
@@ -55,6 +72,19 @@ export class View extends HTMLElement {
 	renderer: FoliateRenderer;
 	lastLocation: FoliateLocation | null;
 	isFixedLayout: boolean;
+	language: { canonical?: string };
+	tts?: FoliateTTS | null;
+	initTTS(granularity: 'word' | 'sentence', highlight: (range: Range) => void): Promise<void>;
+	search(options: {
+		query: string;
+		defaultLocale?: string;
+		drawOptions?: { color?: string };
+	}): AsyncGenerator<FoliateSearchResult>;
+	clearSearch(): void;
+	getCFI(index: number, range?: Range): string;
+	resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range | Element | number };
+	getSectionFractions(): number[];
+	getProgressOf(index: number, range: Range): { tocItem?: FoliateTocItem | null };
 	open(book: File | Blob | string): Promise<void>;
 	close(): void;
 	init(options: { lastLocation?: unknown; showTextStart?: boolean }): Promise<void>;

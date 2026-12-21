@@ -262,12 +262,33 @@ test('the EPUB reader opens "Alice", turns pages and saves the progress', async 
 	await expect(page.getByRole('link', { name: /Continue at \d+%/ })).toBeVisible();
 });
 
+test('search inside the open book (no server part)', async () => {
+	await page.goto(`/read/${ids.aliceItem}`);
+	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+	await page.getByRole('button', { name: 'Search in this book' }).click();
+	const search = page.getByTestId('search-panel');
+	await search.getByRole('searchbox').fill('white rabbit');
+	await search.getByRole('searchbox').press('Enter');
+	await expect(search.getByText(/\d+ matches for “white rabbit”/)).toBeVisible({ timeout: 30_000 });
+	// Jump to a match, then close the panel: its outlines go with it.
+	await search.locator('ol li button').nth(2).click();
+	await expect(search.locator('ol li button').nth(2)).toHaveAttribute('aria-current', 'true');
+	await search.getByRole('searchbox').press('Escape');
+	await expect(search).toHaveCount(0);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+// TODO(reader 2): once the server has ADR 0020, add steps for highlights (select, colour, note,
+// Notes panel, Markdown export), ebook and audio bookmarks, and the dictionary popup with a
+// fixture dictionary.
+
 test('the PDF reader opens the generated PDF and saves the page', async () => {
 	await page.goto(`/read/${ids.pdfItem}`);
 	await expect(page.getByTestId('pdf-reader')).toBeVisible();
 	await expect(page.getByText('Opening the PDF…')).toBeHidden({ timeout: 30_000 });
 	await expect(page.getByRole('alert')).toHaveCount(0);
-	const canvas = page.locator('canvas');
+	// (the reader's own canvas: pdf.js keeps a hidden one in <body> to measure the text layer)
+	const canvas = page.getByTestId('pdf-reader').locator('canvas');
 	await expect(canvas).toBeVisible();
 	await expect(page.locator('.of')).toHaveText('/ 3');
 	// Something was drawn: the canvas has non-white pixels (the text of the page).

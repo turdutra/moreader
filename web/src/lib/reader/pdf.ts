@@ -4,6 +4,7 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import { findMatches, type SearchUpdate } from '../search/results';
 import { fitScale, limitScaleToPixels, type FitMode } from './pdfMath';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -29,6 +30,15 @@ export interface PdfEngine {
 	open(url: string): Promise<PdfInfo>;
 	/** Draw a page; resolves with the scale used (so the UI can show the zoom). A newer call cancels an older one. */
 	render(canvas: HTMLCanvasElement, page: number, view: PdfView): Promise<{ scale: number } | null>;
+	/**
+	 * Lay the page's text, transparent and selectable, into `container` over a canvas drawn at
+	 * `scale`. False when a newer call took over.
+	 */
+	renderText(container: HTMLElement, page: number, scale: number): Promise<boolean>;
+	/** The text of a page, a line break after each line. */
+	pageText(page: number): Promise<string>;
+	/** Search every page in order. */
+	search(query: string, signal: AbortSignal): AsyncGenerator<SearchUpdate>;
 	destroy(): Promise<void>;
 }
 
@@ -51,6 +61,17 @@ export function createPdfEngine(): PdfEngine {
 	let loading: ReturnType<typeof pdfjs.getDocument> | null = null;
 	let task: RenderTask | null = null;
 	let generation = 0;
+	let textLayer: InstanceType<typeof pdfjs.TextLayer> | null = null;
+	let textGeneration = 0;
+
+	async function pageText(pageNumber: number): Promise<string> {
+		if (!doc) return '';
+		const page = await doc.getPage(pageNumber);
+		const content = await page.getTextContent();
+		return content.items
+			.map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : ''))
+			.join('');
+	}
 
 	return {
 		async open(url) {
@@ -116,8 +137,51 @@ export function createPdfEngine(): PdfEngine {
 			return mine === generation ? { scale: wanted } : null;
 		},
 
+		async renderText(container, pageNumber, scale) {
+			if (!doc) return false;
+			const mine = (textGeneration += 1);
+			textLayer?.cancel();
+			const page = await doc.getPage(pageNumber);
+			if (mine !== textGeneration) return false;
+			container.replaceChildren();
+			// What pdf.js's own style sheet computes from the zoom.
+			container.style.setProperty('--total-scale-factor', String(scale * (page.userUnit || 1)));
+			container.style.setProperty('--scale-round-x', '1px');
+			container.style.setProperty('--scale-round-y', '1px');
+			const layer = new pdfjs.TextLayer({
+				textContentSource: page.streamTextContent(),
+				container,
+				viewport: page.getViewport({ scale })
+			});
+			textLayer = layer;
+			try {
+				await layer.render();
+			} catch (e) {
+				if (mine !== textGeneration) return false;
+				throw e;
+			}
+			return mine === textGeneration;
+		},
+
+		pageText,
+
+		async *search(query, signal) {
+			const pages = doc?.numPages ?? 0;
+			for (let n = 1; n <= pages; n += 1) {
+				if (signal.aborted) return;
+				const text = await pageText(n);
+				if (signal.aborted) return;
+				yield { hits: findMatches(text, query, n), progress: n / pages };
+			}
+		},
+
 		async destroy() {
 			generation += 1;
+			textGeneration += 1;
+			textLayer?.cancel();
+			textLayer = null;
+			// The canvas it keeps in <body> to measure text.
+			pdfjs.TextLayer.cleanup();
 			task?.cancel();
 			task = null;
 			doc = null;

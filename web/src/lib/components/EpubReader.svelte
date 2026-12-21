@@ -1,6 +1,9 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import type { ProgressInfo } from '../api/progress';
+	import { annotationsExportUrl, type Annotation } from '../api/reader2';
+	import type { SearchHit } from '../search/results';
+	import { session } from '../session.svelte';
 	import { errorMessage } from '../format';
 	import { resolvedTheme } from '../theme.svelte';
 	import {
@@ -27,6 +30,11 @@
 		themeColors,
 		type ReaderSettings
 	} from '../reader/settings';
+	import { ReaderTools } from '../reader/tools.svelte';
+	import AnnotationsPanel from './AnnotationsPanel.svelte';
+	import ReadAloudBar from './ReadAloudBar.svelte';
+	import SearchPanel from './SearchPanel.svelte';
+	import SelectionPopup from './SelectionPopup.svelte';
 
 	interface Props {
 		itemId: number;
@@ -38,12 +46,24 @@
 		initial: ProgressInfo | null;
 		/** Name and MIME type for foliate-js: MOBI, AZW3 and FB2 open here too (ADR 0012). */
 		fileHint?: FileHint;
+		/** For the annotation export, and the book's language when the file does not say. */
+		workId: number;
+		workLanguage?: string | null;
 	}
 
-	let { itemId, fileUrl, title, backHref, initial, fileHint }: Props = $props();
+	let {
+		itemId,
+		fileUrl,
+		title,
+		backHref,
+		initial,
+		fileHint,
+		workId,
+		workLanguage = null
+	}: Props = $props();
 
 	let host: HTMLElement | undefined = $state();
-	let engine: EpubEngine | null = null;
+	let engine = $state.raw<EpubEngine | null>(null);
 	let saver: ProgressSaver | null = null;
 
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
@@ -54,7 +74,7 @@
 	let where = $state('');
 	let tocHref = $state<string | null>(null);
 	let chrome = $state(true);
-	let panel = $state<'none' | 'toc' | 'settings'>('none');
+	let panel = $state<'none' | 'toc' | 'settings' | 'notes' | 'search'>('none');
 	// 'auto' follows the app's theme (system or the user's own choice), see lib/theme.svelte.ts.
 	const systemDark = $derived(resolvedTheme() === 'dark');
 	let settings = $state<ReaderSettings>(
@@ -63,6 +83,95 @@
 	let conflict = $state<ProgressInfo | null>(null);
 	// Positions are not saved until the saved one has been restored (opening must not overwrite it).
 	let tracking = false;
+
+	// --- annotations, search and read aloud (ADR 0020) ---
+	const tools = new ReaderTools({
+		itemId: untrack(() => itemId),
+		info: session.info,
+		language: () => engine?.language() ?? workLanguage,
+		clearSelection: () => engine?.clearSelection()
+	});
+	/** Changes with every page, for what depends on the page on screen. */
+	let pageTurns = $state(0);
+	/** The search panel keeps its results while it is out of the way. */
+	let searching = $state(false);
+	let searchPanel: SearchPanel | undefined = $state();
+	let aloud = $state(false);
+	let aloudBar: ReadAloudBar | undefined = $state();
+	let stageWidth = $state(0);
+	let stageHeight = $state(0);
+	const canSpeak = typeof speechSynthesis !== 'undefined';
+	const speech = $derived(canSpeak && phase === 'ready' ? (engine?.speech() ?? null) : null);
+
+	/** The bookmarks on the page on screen. */
+	const bookmarksHere = $derived.by(() => {
+		void pageTurns;
+		if (phase !== 'ready') return [];
+		return tools.bookmarks.filter((a) => {
+			const locator = parseLocator(a.locator);
+			return locator !== null && engine?.onPage(locator);
+		});
+	});
+
+	$effect(() => {
+		const marks = tools.marks;
+		if (phase === 'ready') engine?.setMarks(marks);
+	});
+
+	function toggleBookmark() {
+		if (phase !== 'ready') return;
+		void tools.toggleBookmark(bookmarksHere, () => engine?.pagePosition() ?? null);
+	}
+
+	/** The reader chose to go somewhere. */
+	async function goThere(move: () => Promise<void> | undefined) {
+		tools.close();
+		tracking = true;
+		await move();
+		aloudBar?.moved();
+	}
+
+	/** On a phone the side panel covers the page: get it out of the way after a jump. */
+	function uncover() {
+		if (window.matchMedia('(max-width: 36rem)').matches) panel = 'none';
+	}
+
+	async function jumpToAnnotation(a: Annotation) {
+		const locator = parseLocator(a.locator);
+		if (!locator) return;
+		uncover();
+		await goThere(() => engine?.show(locator));
+	}
+
+	async function jumpToHit(hit: SearchHit) {
+		const cfi = hit.cfi;
+		if (!cfi) return;
+		uncover();
+		await goThere(() => engine?.show({ href: '', locations: { cfi } }));
+	}
+
+	function openSearch() {
+		searching = true;
+		panel = 'search';
+		void tick().then(() => searchPanel?.focus());
+	}
+
+	function closeSearch() {
+		searching = false;
+		if (panel === 'search') panel = 'none';
+	}
+
+	function toggleAloud() {
+		if (aloud) {
+			aloud = false;
+			return;
+		}
+		tools.close();
+		tracking = true;
+		// Some browsers only speak if the first call comes straight from a tap.
+		speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+		aloud = true;
+	}
 
 	const colors = $derived(themeColors(settings.theme, systemDark));
 	const shownFraction = $derived(dragFraction ?? fraction);
@@ -80,6 +189,7 @@
 	});
 
 	function onRelocate(r: Relocation) {
+		pageTurns += 1;
 		fraction = r.fraction;
 		tocHref = r.tocHref;
 		where = r.tocLabel ?? '';
@@ -99,22 +209,33 @@
 
 	async function act(action: PageAction) {
 		if (action === 'toggle-chrome') {
+			// A tap with a popup open only closes it.
+			if (tools.close()) return;
 			chrome = !chrome;
 			if (!chrome) panel = 'none';
 			return;
 		}
-		tracking = true;
-		if (action === 'next') await engine?.next();
-		else await engine?.prev();
+		await goThere(() => (action === 'next' ? engine?.next() : engine?.prev()));
+	}
+
+	function escape() {
+		if (tools.close()) return;
+		if (panel === 'search') closeSearch();
+		else panel = 'none';
 	}
 
 	function onKeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
-		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
-		if (event.key === 'Escape') {
-			panel = 'none';
-			return;
+		if (event.key === 'Escape') return escape();
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+			event.preventDefault();
+			return openSearch();
 		}
+		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+		// Arrows and Space inside a panel or popup are theirs; Space presses a focused button.
+		if (target?.closest('.panel, .popup')) return;
+		if (event.key === ' ' && target?.closest('button, a')) return;
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const action = actionForKey(event.key, book?.rtl ?? false);
 		if (action) {
 			event.preventDefault();
@@ -123,17 +244,18 @@
 	}
 
 	async function goToToc(item: TocItem) {
-		tracking = true;
 		panel = 'none';
-		await engine?.goToHref(item.href);
+		await goThere(() => engine?.goToHref(item.href));
 	}
 
 	async function jumpToConflict() {
 		const current = conflict;
 		conflict = null;
 		if (!current) return;
+		tools.close();
 		tracking = false;
 		await engine?.restore(restoreTarget(parseLocator(current.locator)));
+		aloudBar?.moved();
 		setTimeout(() => (tracking = true), 400);
 	}
 
@@ -143,6 +265,9 @@
 		engine = instance;
 		instance.onRelocate(onRelocate);
 		instance.onAction((a) => void act(a));
+		instance.onCommand((c) => (c === 'escape' ? escape() : openSearch()));
+		instance.onSelection((s) => tools.select(s));
+		instance.onMarkClick((id, rect) => tools.openMark(id, rect));
 
 		void (async () => {
 			try {
@@ -162,6 +287,7 @@
 	});
 
 	onDestroy(() => {
+		tools.dispose();
 		saver?.dispose();
 		engine?.destroy();
 	});
@@ -180,6 +306,54 @@
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
 		<a class="back" href={backHref} aria-label="Back to the book">←</a>
 		<h1 class="title">{book?.title || title}</h1>
+		{#if tools.enabled}
+			<button
+				class="btn icon"
+				aria-pressed={bookmarksHere.length > 0}
+				aria-label={bookmarksHere.length > 0 ? 'Remove the bookmark' : 'Bookmark this page'}
+				title="Bookmark"
+				disabled={phase !== 'ready'}
+				onclick={toggleBookmark}
+				data-testid="bookmark-toggle"
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+					<path
+						d="M6 3h12v18l-6-4-6 4z"
+						fill={bookmarksHere.length > 0 ? 'currentColor' : 'none'}
+					/>
+				</svg>
+			</button>
+		{/if}
+		<button
+			class="btn icon"
+			aria-expanded={panel === 'search'}
+			aria-label="Search in this book"
+			title="Search (Ctrl+F)"
+			disabled={phase !== 'ready'}
+			onclick={() => (panel === 'search' ? closeSearch() : openSearch())}
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+				<circle cx="11" cy="11" r="6.5" fill="none" />
+				<path d="m16 16 4.5 4.5" />
+			</svg>
+		</button>
+		{#if speech}
+			<button class="btn icon" aria-pressed={aloud} aria-label="Read aloud" onclick={toggleAloud}>
+				<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+					<path d="M4 10v4h4l5 4V6l-5 4z" fill="none" />
+					<path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11" fill="none" />
+				</svg>
+			</button>
+		{/if}
+		{#if tools.enabled}
+			<button
+				class="btn"
+				aria-expanded={panel === 'notes'}
+				onclick={() => (panel = panel === 'notes' ? 'none' : 'notes')}
+			>
+				Notes
+			</button>
+		{/if}
 		<button
 			class="btn"
 			aria-expanded={panel === 'toc'}
@@ -196,8 +370,12 @@
 		</button>
 	</header>
 
-	<div class="stage">
+	<div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
 		<div class="host" bind:this={host}></div>
+		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
+		{#if tools.message && !tools.open}
+			<p class="toast" role="status">{tools.message}</p>
+		{/if}
 
 		{#if phase === 'loading'}
 			<p class="center" role="status">Opening the book…</p>
@@ -217,7 +395,32 @@
 			</div>
 		{/if}
 
-		{#if panel === 'toc'}
+		{#if searching}
+			<aside class="panel" aria-label="Search" hidden={panel !== 'search'}>
+				<SearchPanel
+					bind:this={searchPanel}
+					search={(query, signal) => engine!.search(query, signal)}
+					onjump={jumpToHit}
+					onclear={() => engine?.clearSearch()}
+					onclose={closeSearch}
+				/>
+			</aside>
+		{/if}
+
+		{#if panel === 'notes'}
+			<aside class="panel" aria-label="Highlights and bookmarks">
+				<AnnotationsPanel
+					list={tools.store.list}
+					loading={tools.store.loading}
+					error={tools.store.error}
+					exportHref={annotationsExportUrl(workId)}
+					empty="Nothing yet. Select words to highlight them, or bookmark a page."
+					onjump={jumpToAnnotation}
+					onupdate={(a, patch) => void tools.store.update(a.id, patch)}
+					ondelete={(a) => void tools.store.remove(a.id)}
+				/>
+			</aside>
+		{:else if panel === 'toc'}
 			<aside class="panel" aria-label="Table of contents">
 				{#snippet entries(items: TocItem[], depth: number)}
 					<ul style:--depth={depth}>
@@ -321,6 +524,15 @@
 		{/if}
 	</div>
 
+	{#if aloud && speech}
+		<ReadAloudBar
+			bind:this={aloudBar}
+			source={speech}
+			language={engine?.language() ?? workLanguage}
+			onclose={() => (aloud = false)}
+		/>
+	{/if}
+
 	<footer class="bar bottom" hidden={!chrome}>
 		<span class="where" title={where}>{where}</span>
 		<input
@@ -336,8 +548,7 @@
 			onchange={async (e) => {
 				const value = Number((e.currentTarget as HTMLInputElement).value) / 1000;
 				dragFraction = null;
-				tracking = true;
-				await engine?.goToFraction(value);
+				await goThere(() => engine?.goToFraction(value));
 			}}
 		/>
 		<span class="pct" aria-live="off">{percentText}</span>
@@ -394,6 +605,40 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.icon {
+		display: inline-grid;
+		place-items: center;
+		padding: 0.35rem 0.5rem;
+	}
+
+	.icon svg {
+		width: 1.2rem;
+		height: 1.2rem;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.toast {
+		position: absolute;
+		left: 50%;
+		bottom: 1rem;
+		transform: translateX(-50%);
+		margin: 0;
+		padding: 0.4rem 0.8rem;
+		border-radius: var(--radius-sm);
+		background: var(--surface-raised);
+		color: var(--text);
+		border: 1px solid var(--border);
+		box-shadow: var(--shadow-md);
+		z-index: 3;
+	}
+
+	.panel[hidden] {
+		display: none;
 	}
 
 	.stage {
@@ -555,6 +800,16 @@
 	@media (max-width: 30rem) {
 		.where {
 			display: none;
+		}
+
+		.bar.top {
+			flex-wrap: wrap;
+			gap: 0.35rem;
+		}
+
+		/* The title takes the first line, the buttons the next. */
+		.title {
+			flex: 1 1 70%;
 		}
 	}
 </style>
