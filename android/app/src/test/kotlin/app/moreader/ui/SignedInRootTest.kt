@@ -18,10 +18,14 @@ import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
+import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
+import app.moreader.data.phone.Media3AudioTags
+import app.moreader.data.phone.PhoneBooks
+import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
@@ -30,6 +34,7 @@ import app.moreader.support.AccountFixture
 import app.moreader.support.FakePlayback
 import app.moreader.support.FakeServer
 import app.moreader.support.Json
+import app.moreader.support.PhoneFixtures
 import app.moreader.support.TestHttp
 import app.moreader.support.await
 import app.moreader.support.services
@@ -43,6 +48,8 @@ import app.moreader.ui.journal.JournalTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.VolatileViewStore
+import app.moreader.ui.phone.PhoneBadgeTags
+import app.moreader.ui.phone.PhoneBookTags
 import app.moreader.ui.player.PlayerTags
 import app.moreader.ui.theme.MoreaderTheme
 import coil3.ImageLoader
@@ -99,13 +106,16 @@ class SignedInRootTest {
     ) = """{"id":$id,"title":"$title","authors":[{"id":1,"name":"Someone","role":"author"}],"items":[],"locked_fields":[],""" +
         """"created_at":1,"updated_at":2,"description":"About $title."}"""
 
-    private fun show(withDownloads: Boolean = false) {
+    private fun show(
+        withDownloads: Boolean = false,
+        phone: PhoneBooks? = null,
+    ) {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val context = ApplicationProvider.getApplicationContext<Context>()
         // With an account there is a Downloads tab (and its settings).
-        val account = if (withDownloads) account() else null
+        val account = if (withDownloads) fixture().services(phone) else null
         val libraryDb = fixture?.db ?: db
         val downloadSettings =
             DownloadSettingsStore(
@@ -132,6 +142,7 @@ class SignedInRootTest {
                 saveScope = scope,
                 onUnauthorized = {},
                 account = account,
+                phoneImporter = phone?.let { PhoneImporter(scope, it, { DownloadSettings() }, { 0 }, { null }, { null }) },
                 viewStore = views,
                 downloadSettings = downloadSettings.takeIf { withDownloads },
             )
@@ -207,6 +218,45 @@ class SignedInRootTest {
         rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).performClick()
         rule.onNodeWithText(string(R.string.downloads_settings)).performClick()
         rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a phone book is in the Library with its badge, the plus adds, the chip lists it, and it opens its page`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val phone = PhoneBooks(fixture().filesDir, fixture().db, Media3AudioTags(context), pdfCover = { null })
+        val added = runBlocking { phone.import(listOf(PhoneFixtures.source("book.epub")), 0, 0, false).added.single() }
+        show(withDownloads = true, phone = phone)
+
+        // By title among the server's books, after Emma; the server never had it.
+        rule.waitForText("Dune")
+        rule.waitForText("The Phone & the Book")
+        rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertIsDisplayed()
+        rule.onNodeWithTag(PhoneBadgeTags.BADGE, useUnmergedTree = true).assertIsDisplayed()
+
+        // The chip: only what is here.
+        rule.onNodeWithTag(LibraryTags.ON_PHONE).performClick()
+        rule.onNodeWithText("Dune").assertDoesNotExist()
+        rule.onNodeWithText("The Phone & the Book").assertIsDisplayed()
+
+        rule.onNodeWithTag("work-${-added.id}").performClick()
+        rule.onNodeWithTag(PhoneBookTags.SCREEN).assertIsDisplayed()
+        rule.onNodeWithTag(PhoneBookTags.PRIMARY).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the plus is only in the Books view`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val phone = PhoneBooks(fixture().filesDir, fixture().db, Media3AudioTags(context), pdfCover = { null })
+        show(withDownloads = true, phone = phone)
+        rule.waitForText("Dune")
+        rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertIsDisplayed()
+
+        rule.onNodeWithTag(LibraryTags.view(LibraryView.Series)).performClick()
+
+        rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertDoesNotExist()
+        rule.onNodeWithTag(LibraryTags.ON_PHONE).assertDoesNotExist()
     }
 
     @Test

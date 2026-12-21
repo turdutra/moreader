@@ -1,6 +1,6 @@
 # 0024: Books from the phone
 
-Status: accepted (2026-12-21); built in the Android app except the Library (see the amendment)
+Status: accepted (2026-12-21); built in the Android app (see the amendments)
 
 ## Context
 Arthur wants to read books on the phone that did not come from the server, in any format the app
@@ -72,6 +72,26 @@ folders of images cannot be added from the phone.
 **Finished and removal.** A phone book is finished when the user marks it so in Downloads (then "After finishing a book"
 applies). Removing it deletes the only copy moreader has, with its position, highlights and bookmarks; the dialogs say so.
 
-**Not built yet:** the Library's phone badge and "On this phone" filter, and the Library's own "Add" entry (today it is in
-the Downloads screen's top bar). Without a signed-in account a book can be added ("Open with moreader") but not listed or
-read until sign-in.
+Without a signed-in account a book can be added ("Open with moreader") but not listed or read until sign-in.
+
+## Amendment (2026-12-21): in the Library
+
+- **"On this phone" chip** (Books view): the server's books that have a complete download, and the phone books, with the
+  search and the format chips, in the Library's order (title). It is read **only from Room**: it never waits for the
+  server and is there when the server is away or hanging, which is what the offline view needs. The chips filter by
+  what is on the phone (a book with only its audiobook downloaded matches "Audio" and not "EPUB").
+- **Mixed into the Books view**, with a small phone badge on the cover. The server's list is paged by title, so the rule
+  is simple: *a phone book stands before the first loaded server book whose title sorts after its own*. Phone books that
+  sort after everything loaded so far wait until the list has been read to its end, so scrolling down reaches them in
+  their place; while no server book is loaded (still loading, error, away) all of them show. A search and the format
+  chips apply to them as to the rest. The mix is made by the grid over the loaded pages and the in-memory list, so the
+  server pager itself is untouched.
+- **Never twice:** a linked phone book is erased. While a link is cut short, the phone book remembers which server item
+  its link already made a download of (`linkedServerId`, `linkedItemId`, Room 11), and is left out of the lists as long
+  as that download exists; if the download goes, the phone book is the book again.
+- **Not in** Series, Folders or smart folders (their chips leave out the phone chip, and a phone book belongs to no
+  series or folder).
+- **"+"** in the Library's top row (Books view) starts the same "Add books from this phone" flow as the Downloads menu.
+- **A phone book's page** (a tap in the Library or the chip): cover, title, author, format and size, Read or Listen, its
+  clippings (kept on the phone, as the book's other marks), and a menu to mark it finished, look it up on the server
+  and remove it. The page is also what the Library's detail pane shows on a tablet.

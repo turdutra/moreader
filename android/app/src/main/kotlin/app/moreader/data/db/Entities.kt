@@ -422,4 +422,10 @@ data class PhoneBookEntity(
     @ColumnInfo(defaultValue = "0") val ownerUserId: Long = 0,
     /** When the user marked it as finished (milliseconds), 0 = not finished. */
     @ColumnInfo(defaultValue = "0") val finishedAt: Long = 0,
+    /**
+     * Set when a link to the server's copy has made its download (the item of that server): until the phone book is
+     * erased the Library shows the server's book, not this one too (0 = not linked).
+     */
+    @ColumnInfo(defaultValue = "0") val linkedServerId: Long = 0,
+    @ColumnInfo(defaultValue = "0") val linkedItemId: Long = 0,
 )

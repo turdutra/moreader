@@ -49,6 +49,7 @@ import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
 import app.moreader.data.phone.DownloadsAndPhoneBooks
+import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
@@ -379,6 +380,27 @@ class AppContainer(
             local = DownloadsAndPhoneBooks(downloads, phoneBooks),
             phoneLinker = phoneLinker,
             phoneBooks = phoneBooks,
+            localBooks =
+                LocalBooks(
+                    database,
+                    session.serverId,
+                    session.user.id,
+                    toModel = { mappers.toModel(it) },
+                    coverOf = { id ->
+                        downloads.coverFile(id)?.let {
+                            android.net.Uri
+                                .fromFile(it)
+                                .toString()
+                        }
+                    },
+                    phoneCoverOf = { id ->
+                        phoneBooks.coverFile(id)?.let {
+                            android.net.Uri
+                                .fromFile(it)
+                                .toString()
+                        }
+                    },
+                ),
             settings = settings,
         )
     }

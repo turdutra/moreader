@@ -100,4 +100,33 @@ class PortugueseUiTest {
         assertEquals("40%", context.getString(R.string.continue_item_percent, 40))
         assertEquals("Baixando 2 MB de 5 MB", context.getString(R.string.download_progress, "2 MB", "5 MB"))
     }
+
+    @Test fun `the books from the phone are in Portuguese in the Library`() {
+        rule.setContent {
+            MoreaderTheme {
+                androidx.compose.foundation.layout.Column {
+                    app.moreader.ui.library.LibraryTop(
+                        view = app.moreader.ui.library.LibraryView.Books,
+                        onViewChange = {},
+                        query = "",
+                        onQueryChange = {},
+                        kind = null,
+                        onKindChange = {},
+                        onPhoneChange = {},
+                        actions = {
+                            app.moreader.ui.library
+                                .AddBooksButton {}
+                        },
+                    )
+                    app.moreader.ui.library
+                        .LocalBooksContent(emptyList(), filtering = false, selectedWorkId = null, onOpenWork = {})
+                }
+            }
+        }
+
+        rule.onNodeWithText("Neste aparelho").assertIsDisplayed()
+        rule.onNodeWithText("Nada neste aparelho ainda").assertIsDisplayed()
+        assertEquals("Adicionar livros deste celular", context.getString(R.string.phone_add))
+        assertEquals("Página 3", context.getString(R.string.phone_clipping_page, 3))
+    }
 }

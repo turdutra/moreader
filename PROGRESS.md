@@ -125,6 +125,8 @@
   pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
   Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
   Room version 9: whichever merges second renumbers its migration.
+- 2026-12-21: Books from the phone in the Library (ADR 0024, "in the Library"): the "On this phone" chip (Room only),
+  phone books mixed into the Books view with a badge, "+" in the top row, the book's page; Room 11 (`linkedItemId`).
 
 - 2026-12-21: Journal, Clippings and three tabs, **Android** (branch `t3/android-journal-clippings-tabs`, not merged):
   Library · Journal · Downloads, Books/Series/Folders in the Library, the Journal (timeline built from Room, stats,

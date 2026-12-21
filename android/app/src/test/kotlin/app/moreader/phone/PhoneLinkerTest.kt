@@ -22,6 +22,7 @@ import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
 import app.moreader.support.expectThrows
+import app.moreader.support.services
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -723,5 +724,19 @@ class PhoneLinkerTest {
             } finally {
                 scope.cancel()
             }
+        }
+
+    @Test fun `a link cut short once the download exists shows the server's book, not both`() =
+        runBlocking {
+            val row = listened()
+            val local = a.services(books).localBooks!!
+            expectThrows<Killed> { dyingAt(LinkStep.Downloaded).link(row.itemId) }
+
+            assertEquals(listOf("Server title"), local.onThisPhone().first().map { it.title })
+            assertEquals(emptyList<String>(), local.phoneBooks().first().map { it.title })
+
+            // The download goes (removed, or access lost): the phone's copy is the book again.
+            a.downloads.deleteAll()
+            assertEquals(listOf("The Phone Sessions"), local.onThisPhone().first().map { it.title })
         }
 }

@@ -631,6 +631,13 @@
     <string name="downloads_blocked_dismiss">Close</string>
     <string name="background_restricted">Android restricts this app in the background: downloads wait until you open it.</string>
     <string name="background_app_settings">Open app settings</string>
+    <string name="phone_chip">On this phone</string>
+    <string name="phone_empty_title">Nothing on this phone yet</string>
+    <string name="phone_empty_body">Books you download or add from this phone are here, and open without the server.</string>
+    <string name="phone_book_clippings">Clippings</string>
+    <string name="phone_book_no_clippings">Nothing clipped from this book yet.</string>
+    <string name="phone_book_gone">This book is not on the phone any more.</string>
+    <string name="phone_clipping_page">Page %1$d</string>
     <string name="phone_add">Add books from this phone</string>
     <string name="phone_importing">Copying to moreader…</string>
     <string name="phone_importing_file">File %1$d of %2$d: %3$s</string>

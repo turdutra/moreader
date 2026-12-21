@@ -95,13 +95,15 @@ gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, 
 
 ## Books from the phone (ADR 0024)
 
-- **Add:** Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
+- **Add:** the "+" of the Library, Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
   another app. The file is copied into `filesDir/phone/<n>/`; the copy shows progress, can be cancelled and counts
   against the storage limit. "Check new phone books against my server" is in Download settings.
 - **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
   album, folder or name pattern make one book). Not CB7, CBT or folders of images.
-- **Where:** listed on the Downloads tab (remove, mark as finished, look up on the server). Signing out keeps them
-  unless you tick "Also remove them".
+- **Where:** in the Library among the server's books by title, with a phone badge, and under the "On this phone" chip
+  (that list also has the server's downloaded books and is read from Room alone, so it works with the server away); on the
+  Downloads tab (remove, mark as finished, look up on the server). A tap opens the book's own page. Signing out keeps
+  them unless you tick "Also remove them".
 - **Server:** see the amendment of ADR 0024 for what is sent (only fingerprints) and how a match becomes a download.
 
 Code: `data/phone/` (`PhoneBooks` import and catalogue, `Fingerprint`, `Metadata`, `ComicArchive`, `PhoneLinker`),

@@ -7,6 +7,8 @@ import androidx.paging.cachedIn
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
+import app.moreader.data.phone.LocalBooks
+import app.moreader.data.phone.LocalBooks.Companion.matching
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.MatchingWorks
 import app.moreader.data.sync.HiddenRepository
@@ -38,6 +40,8 @@ class LibraryViewModel(
     visibility: LibraryVisibilityRepository? = null,
     /** Which view comes back after a restart. */
     private val viewStore: LibraryViewStore = VolatileViewStore(),
+    /** What is on this phone, read from Room only; null when there is no account (ADR 0024). */
+    private val local: LocalBooks? = null,
 ) : ViewModel() {
     private val _view = MutableStateFlow(viewStore.lastView())
 
@@ -64,6 +68,39 @@ class LibraryViewModel(
     /** The works the user hid, for marking them when shown. */
     val hiddenIds: StateFlow<Set<Long>> =
         (hidden?.observeHiddenIds() ?: flowOf(emptySet())).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val hasLocal: Boolean get() = local != null
+
+    /** The "On this phone" chip of the Books view. */
+    val onPhone: StateFlow<Boolean> =
+        books.map { it.onPhone }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun onPhoneChange(value: Boolean) = update { it.copy(onPhone = value) }
+
+    /** Search and chip as the local lists use them: at once, the lists are small and in Room. */
+    private val localFilter: Flow<Pair<String, ItemKind?>> =
+        books.map { it.query.trim() to it.kind }.distinctUntilChanged()
+
+    /**
+     * "On this phone": the server's books with a complete download and the phone books, with the search and format chips.
+     * Only collected while the chip is on, and never touches the server.
+     */
+    val onThisPhone: StateFlow<List<WorkSummary>> =
+        onPhone
+            .flatMapLatest { on ->
+                if (on && local != null) {
+                    combine(local.onThisPhone(), localFilter) { all, (query, kind) -> all.matching(query, kind) }
+                } else {
+                    flowOf(emptyList())
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The phone books mixed into the Books view (not those the server's copy stands for), with the same search and chip. */
+    val phoneBooks: StateFlow<List<WorkSummary>> =
+        (
+            local?.let { source -> combine(source.phoneBooks(), localFilter) { all, (query, kind) -> all.matching(query, kind) } }
+                ?: flowOf(emptyList())
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun onViewChange(view: LibraryView) {
         _view.value = view
