@@ -682,6 +682,124 @@ abstract class DownloadDao {
     @Upsert
     abstract suspend fun upsert(row: DownloadEntity)
 
+    /** A request for several items is written whole or not at all. */
+    @Upsert
+    abstract suspend fun upsertAll(rows: List<DownloadEntity>)
+
+    // What changes after a row is made goes by column: a whole row written back from an earlier read would undo what
+    // happened meanwhile, and would bring back a row that was deleted. They answer with the number of rows changed.
+
+    @Query(
+        "UPDATE downloads SET state = :state, error = :error WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",
+    )
+    abstract suspend fun setState(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        state: String,
+        error: String?,
+    ): Int
+
+    /** An unfinished one goes back to the queue, for the reason given. */
+    @Query(
+        "UPDATE downloads SET state = 'queued', error = :error WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId AND state IN ('queued','running')",
+    )
+    abstract suspend fun queueAgain(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        error: String?,
+    ): Int
+
+    @Query(
+        "UPDATE downloads SET state = 'queued' WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId AND state = 'running'",
+    )
+    abstract suspend fun requeueStopped(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): Int
+
+    @Query(
+        "UPDATE downloads SET state = 'failed' WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId AND state != 'complete'",
+    )
+    abstract suspend fun giveUp(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): Int
+
+    @Query(
+        "UPDATE downloads SET state = 'complete', bytes = :bytes, totalBytes = :bytes, error = NULL, completedAt = :completedAt WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",
+    )
+    abstract suspend fun complete(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        bytes: Long,
+        completedAt: Long,
+    ): Int
+
+    @Query(
+        "UPDATE downloads SET runner = :runner WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",
+    )
+    abstract suspend fun setRunner(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        runner: String,
+    ): Int
+
+    /** Queued as a request of its own, with a WorkManager job. */
+    @Query(
+        "UPDATE downloads SET state = 'queued', error = NULL, batchId = 0, queuePos = 0, runner = 'work' WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",
+    )
+    abstract suspend fun queueAlone(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): Int
+
+    /** A complete one whose files are gone is fetched from the start. */
+    @Query(
+        "UPDATE downloads SET state = 'queued', error = NULL, batchId = 0, queuePos = 0, runner = 'work', bytes = 0 WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId AND state = 'complete'",
+    )
+    abstract suspend fun fetchAnew(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): Int
+
+    @Query(
+        "UPDATE downloads SET error = NULL WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId AND error = :error",
+    )
+    abstract suspend fun clearError(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        error: String,
+    ): Int
+
+    @Query(
+        "UPDATE downloads SET runner = :runner WHERE serverId = :serverId AND userId = :userId AND batchId = :batchId AND state IN ('queued','running')",
+    )
+    abstract suspend fun setBatchRunner(
+        serverId: Long,
+        userId: Long,
+        batchId: Long,
+        runner: String,
+    ): Int
+
+    /** What the user-initiated job of a request still owns waits its turn again. */
+    @Query(
+        "UPDATE downloads SET state = 'queued', error = NULL, runner = '' WHERE serverId = :serverId AND userId = :userId AND batchId = :batchId AND runner = 'job' AND state IN ('queued','running')",
+    )
+    abstract suspend fun releaseJob(
+        serverId: Long,
+        userId: Long,
+        batchId: Long,
+    ): Int
+
     // One column each: they are set while a transfer may be writing the rest of the row.
     @Query("UPDATE downloads SET openedAt = :openedAt WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
     abstract suspend fun setOpened(

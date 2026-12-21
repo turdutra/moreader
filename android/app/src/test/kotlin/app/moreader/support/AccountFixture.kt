@@ -53,6 +53,7 @@ class RecordingScheduler : DownloadScheduler {
         batchId: Long,
         bytes: Long,
     ): Boolean {
+        onScheduleBatch()
         if (!takesBatches) return false
         batches += batchId
         pendingBatches += batchId
@@ -66,12 +67,18 @@ class RecordingScheduler : DownloadScheduler {
         pendingBatches -= batchId
     }
 
+    /** Runs inside each call: a test cancels its caller there, between two writes of the manager. */
+    var onSchedule: () -> Unit = {}
+    var onScheduleBatch: () -> Unit = {}
+    var onCancel: () -> Unit = {}
+
     override fun schedule(
         serverId: Long,
         userId: Long,
         itemId: Long,
         expedited: Boolean,
     ) {
+        onSchedule()
         scheduled += Triple(serverId, userId, itemId)
         this.expedited += expedited
     }
@@ -87,6 +94,7 @@ class RecordingScheduler : DownloadScheduler {
         userId: Long,
         itemId: Long,
     ) {
+        onCancel()
         cancelled += itemId
     }
 

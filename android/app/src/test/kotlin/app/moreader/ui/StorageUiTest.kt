@@ -113,8 +113,9 @@ class StorageUiTest {
     }
 
     @Test fun `remove finished books says what it frees and waits for the confirmation`() {
-        val items = listOf(row(1, 1, 12_000_000), row(2, 2, 5_000_000))
-        show(DownloadsState(items, DownloadSettings(), 17_000_000, finishedWorks = setOf(1)))
+        // the queued second format of work 1 is not part of it
+        val items = listOf(row(1, 1, 12_000_000), row(2, 2, 5_000_000), row(3, 1, 7_000_000, DownloadState.QUEUED))
+        show(DownloadsState(items, DownloadSettings(), 24_000_000, finishedWorks = setOf(1)))
         rule.onNodeWithTag(DownloadsTags.MORE).performClick()
         rule.onNodeWithTag(DownloadsTags.REMOVE_FINISHED).performClick()
         val body =

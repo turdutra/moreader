@@ -146,6 +146,7 @@ class BatchTransferTest {
             a.downloads.enqueue(a.downloads.plan((1L..8L).toList()))
             spec = BatchSpec(1, 7, row(1).batchId)
             for (w in 1L..8L) fake.json("GET", "/api/v1/items/${books.item(w)}", """{"error":"busy","message":"later"}""", 503)
+            fake.json("GET", "/api/v1/info", """{"error":"busy","message":"later"}""", 503)
             assertTrue(transfer().run(spec))
             assertTrue("it stopped asking: ${environment.counts.size}", environment.counts.size in 3..4)
             assertTrue((1L..8L).all { row(it).runner == DownloadRunner.JOB && row(it).state == DownloadState.QUEUED })
@@ -228,6 +229,59 @@ class BatchTransferTest {
             first.await()
             second.await()
             assertEquals("the second found it complete", 1, books.fileRequests(1).size)
+        }
+
+    @Test fun `broken items at the head do not stop the rest while the server answers`() =
+        runBlocking {
+            books.add(5, 6, 7, 8)
+            a.downloads.deleteAll()
+            a.downloads.enqueue(a.downloads.plan((1L..8L).toList()))
+            spec = BatchSpec(1, 7, row(1).batchId)
+            for (w in 1L..5L) fake.json("GET", "/api/v1/items/${books.item(w)}", """{"error":"broken","message":"no"}""", 500)
+            fake.json("GET", "/api/v1/info", """{"name":"moreader","version":"0","setup_required":false}""")
+            assertTrue(transfer().run(spec))
+            assertTrue((6L..8L).all { row(it).state == DownloadState.COMPLETE })
+            assertTrue((1L..5L).all { row(it).state == DownloadState.QUEUED })
+        }
+
+    @Test fun `a job stopped and started again under the same id goes on, and only the new one reports`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val jobs = TransferJobs(environment, DownloadNotifications(context), scope)
+            val gate = Gate()
+            books.serve(1, before = { gate.pass() })
+            books.serve(2, before = { gate.pass() })
+            val first = CopyOnWriteArrayList<Boolean>()
+            val second = CopyOnWriteArrayList<Boolean>()
+            jobs.start(5, spec, {}, { first += it })
+            until { fake.requests.count { it.url.encodedPath.endsWith("/content") } == 2 }
+            jobs.stop(5)
+            jobs.start(5, spec, {}, { second += it })
+            gate.open()
+            until { second.isNotEmpty() }
+            assertEquals(listOf(false), second.toList())
+            assertTrue(first.isEmpty())
+            assertTrue((1L..4L).all { row(it).state == DownloadState.COMPLETE })
+            scope.cancel()
+        }
+
+    @Test fun `signing out stops the transfers of a user-initiated job before the files are cleared`() =
+        runBlocking {
+            val gate = Gate()
+            books.serve(1, before = { gate.pass() })
+            books.serve(2, before = { gate.pass() })
+            val run = async(Dispatchers.Default) { transfer().run(spec) }
+            until { fake.requests.count { it.url.encodedPath.endsWith("/content") } == 2 }
+
+            a.db.downloads().deleteAll()
+            a.scheduler.cancelAll()
+            withTimeout(5_000) { a.downloads.close() } // without waiting for the server
+            DownloadLayout.clear(filesDir)
+
+            assertFalse(withTimeout(5_000) { run.await() })
+            gate.open()
+            delay(300)
+            assertFalse(DownloadLayout.root(filesDir).exists())
         }
 
     @Test fun `the job shows its notification before it does anything`() =

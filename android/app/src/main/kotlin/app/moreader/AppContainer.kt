@@ -496,6 +496,8 @@ class AppContainer(
             BookCache.clear(context.cacheDir)
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
             runCatching { downloadScheduler.cancelAll() }
+            // Cancelling a job does not wait for it: a transfer still running would write files again after the clear.
+            synchronized(accountLock) { cachedAccount }?.downloads?.close()
             DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
             // The dictionaries came with this login, and the exports are its notes.

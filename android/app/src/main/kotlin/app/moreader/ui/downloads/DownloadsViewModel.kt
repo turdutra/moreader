@@ -10,12 +10,14 @@ import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.DownloadSort
 import app.moreader.data.download.DownloadState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DownloadsState(
     val items: List<DownloadEntity> = emptyList(),
@@ -32,7 +34,8 @@ data class DownloadsState(
     val finishedWorks: Set<Long> = emptySet(),
 ) {
     /** What "Remove finished books" takes. */
-    val finished: List<DownloadEntity> get() = items.filter { it.workId in finishedWorks }
+    val finished: List<DownloadEntity>
+        get() = items.filter { it.workId in finishedWorks && it.state == DownloadState.COMPLETE }
 }
 
 /**
@@ -84,8 +87,11 @@ class DownloadsViewModel(
 
     fun setWifiOnly(value: Boolean) {
         viewModelScope.launch {
-            settingsStore.setWifiOnly(value)
-            downloads.rescheduleWaiting()
+            // Leaving the screen between the two would keep the old jobs under the new rule.
+            withContext(NonCancellable) {
+                settingsStore.setWifiOnly(value)
+                downloads.rescheduleWaiting()
+            }
         }
     }
 

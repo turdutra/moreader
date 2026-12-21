@@ -201,7 +201,8 @@ WorkManager does not offer it, so `TransferJobService` is our own; it runs the s
   mid-transfer) it hands its items back to WorkManager, which already has the Wi-Fi callback and the periodic
   re-check. The request does not become user-initiated again by itself.
 - **Failures.** 8 real failures per item as before; a failed item is retried in the next run of the job (backoff).
-  A run stops asking after 3 failures in a row (the server is down).
+  After 3 failures in a row the job asks whether the server answers at all (`/api/v1/info`): if not, the run stops;
+  if it does, the items are at fault and the next ones go on, so a few broken items never hold back the rest.
 
 ### One owner per item
 `downloads.runner` says who runs an unfinished item: `job` (the user-initiated job), `work` (its own WorkManager job)
@@ -209,6 +210,13 @@ or empty (waiting its turn). A worker that finds it is not the owner does nothin
 that is deleted. Inside the process one lock per item keeps two transfers off the same file. At sign-in (and so after a
 reboot or a killed process) `repair` leaves a job that JobScheduler still has, and gives everything else unfinished
 without a job to WorkManager.
+
+### What survives leaving a screen, a removal and sign-out
+- Queueing, the Wi-Fi rule change, retry and removal finish even when the screen that asked goes (`NonCancellable`),
+  and the rows of a request are written in one transaction: no item is left owned by a job that was never asked for.
+- A removal deletes the row first, stops the running transfer, then deletes the directory under the item's lock.
+  After a row is created it only changes by column, so a late write cannot bring it back. Sign-out stops the
+  transfers and waits for them before it clears the files.
 
 ### Order and concurrency
 A request keeps the order the user reads in (`batchId`, `queuePos`): a series in the server's series order (volume,
@@ -218,12 +226,15 @@ The next starts when one completes, fails for good or is removed; an item in its
 Two requests each have their own 2.
 
 Asking again queues only what is neither complete, queued nor running. A failed item keeps its files: finished files
-are not requested again and a cut-off file continues with `Range`. An item that used up its attempts is now marked
+are not requested again and a cut-off file continues with `Range`. The storage check and the confirmation count only
+what is missing. An item that used up its attempts is now marked
 **failed** (before, it stayed "queued" with no job and "Download all" skipped it).
 
 ### Storage
 The Downloads tab shows the space used against the limit (or the free space), sorts by last opened, size or title, and
-has "Remove finished books" and "Remove all downloads" (both confirm and say what is freed). A book is *finished* when
+has "Remove finished books" and "Remove all downloads" (both confirm and say what is freed). A finished book loses
+only its **complete** downloads (also with Ask and Undo, looked at again when the removal happens): a format still
+arriving, or cut off, stays. A book is *finished* when
 its newest read is "finished" and none is open (a re-read is not finished).
 
 **After finishing a book** (device setting): **Ask** (default; dialog with "Don't ask again"), **Remove the download**

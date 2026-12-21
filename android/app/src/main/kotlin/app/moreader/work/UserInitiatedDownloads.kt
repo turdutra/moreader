@@ -40,7 +40,9 @@ class UserInitiatedJobs(
         if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
         if (!appVisible()) return false
         return try {
-            scheduler.schedule(info(spec, bytes)) == JobScheduler.RESULT_SUCCESS
+            // Asked for again, the job of this request is replaced; another request never is.
+            val id = jobOf(spec.batchId)?.id ?: freeId(spec.batchId)
+            scheduler.schedule(info(id, spec, bytes)) == JobScheduler.RESULT_SUCCESS
         } catch (e: RuntimeException) {
             // Refused (no permission, too many jobs, a manufacturer's rule): WorkManager takes over.
             Log.w(TAG, "No user-initiated job, using WorkManager", e)
@@ -51,6 +53,7 @@ class UserInitiatedJobs(
     @SuppressLint("SpecifyJobSchedulerIdRange") // see JOB_ID_BASE
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun info(
+        id: Int,
         spec: BatchSpec,
         bytes: Long,
     ): JobInfo {
@@ -61,7 +64,7 @@ class UserInitiatedJobs(
                 putLong(KEY_BATCH, spec.batchId)
             }
         return JobInfo
-            .Builder(jobId(spec.batchId), component)
+            .Builder(id, component)
             .setUserInitiated(true)
             // Not "unmetered": behind a VPN it may never be met. NetworkPolicy decides when the job runs.
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -76,11 +79,25 @@ class UserInitiatedJobs(
 
     private fun ours() = scheduler?.allPendingJobs.orEmpty().filter { it.service == component }
 
+    /** The job of [batchId], waiting or running. Ids are shared by many batches: the extras say whose it is. */
+    private fun jobOf(batchId: Long): JobInfo? = ours().firstOrNull { it.extras.getLong(KEY_BATCH) == batchId }
+
+    private fun freeId(batchId: Long): Int {
+        val taken = scheduler
+            ?.allPendingJobs
+            .orEmpty()
+            .map { it.id }
+            .toSet()
+        var id = jobId(batchId)
+        while (id in taken) id = jobId((id - JOB_ID_BASE + 1).toLong())
+        return id
+    }
+
     /** Whether the job of [batchId] is there, waiting or running. */
-    fun isPending(batchId: Long): Boolean = ours().any { it.id == jobId(batchId) }
+    fun isPending(batchId: Long): Boolean = jobOf(batchId) != null
 
     fun cancel(batchId: Long) {
-        if (isPending(batchId)) scheduler?.cancel(jobId(batchId))
+        jobOf(batchId)?.let { scheduler?.cancel(it.id) }
     }
 
     fun cancelAll() {
@@ -100,6 +117,7 @@ class UserInitiatedJobs(
         private const val JOB_ID_BASE = 0x4D52_0000
         private const val JOB_ID_SPAN = 0x1_0000
 
+        /** The id a batch's job gets when it is free. */
         fun jobId(batchId: Long): Int = JOB_ID_BASE + (batchId.mod(JOB_ID_SPAN))
 
         fun specOf(extras: PersistableBundle): BatchSpec? {

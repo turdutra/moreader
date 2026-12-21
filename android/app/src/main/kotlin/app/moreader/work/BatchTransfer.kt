@@ -59,8 +59,13 @@ class BatchTransfer(
             repeat(DownloadManager.BULK_CONCURRENCY) {
                 workers +=
                     launch(start = CoroutineStart.LAZY) {
-                        // A server that is down fails everything: stop asking and let the job's backoff wait.
-                        while (failuresInARow.get() < MAX_FAILURES_IN_A_ROW && !noWifi.get()) {
+                        while (!noWifi.get()) {
+                            // Several failures in a row. A server that is down fails everything: stop asking and let
+                            // the job's backoff wait. If it answers, the items are at fault: go on to the next ones.
+                            if (failuresInARow.get() >= MAX_FAILURES_IN_A_ROW) {
+                                if (!downloads.serverAnswers()) break
+                                failuresInARow.set(0)
+                            }
                             val next =
                                 queue.withLock {
                                     downloads.jobRows(spec.batchId).firstOrNull { it.itemId !in taken }?.also { taken += it.itemId }
@@ -146,8 +151,8 @@ class TransferJobs(
     ) {
         // Android wants it within seconds of onStartJob: before anything that suspends.
         notify(notifications.batch(null))
-        running[jobId] =
-            scope.launch {
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
                 val again =
                     try {
                         BatchTransfer(environment).run(spec) { notify(notifications.batch(it)) }
@@ -159,6 +164,8 @@ class TransferJobs(
                     }
                 finished(again)
             }
+        running.put(jobId, job)?.cancel()
+        job.start()
     }
 
     /** The system stops the job: what is on disk stays and the items are queued again. */

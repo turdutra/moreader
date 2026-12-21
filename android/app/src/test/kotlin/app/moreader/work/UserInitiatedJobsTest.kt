@@ -159,6 +159,25 @@ class UserInitiatedJobsTest {
             assertTrue(ours().isEmpty())
         }
 
+    @Test fun `two requests whose ids fall together get a job each, and are told apart`() {
+        val jobs = UserInitiatedJobs(context, appVisible = { true }, sdk = 34)
+        val first = 5L
+        val second = first + 0x1_0000
+        assertTrue(jobs.schedule(BatchSpec(1, 7, first), 10))
+        assertFalse(jobs.isPending(second))
+        jobs.cancel(second)
+        assertTrue("another request's job is not cancelled", jobs.isPending(first))
+
+        assertTrue(jobs.schedule(BatchSpec(1, 7, second), 10))
+        assertEquals(2, ours().size)
+        jobs.cancel(first)
+        assertFalse(jobs.isPending(first))
+        assertTrue(jobs.isPending(second))
+        // asked for again, the same job is replaced
+        assertTrue(jobs.schedule(BatchSpec(1, 7, second), 10))
+        assertEquals(1, ours().size)
+    }
+
     @Test fun `extras that are not ours start nothing`() {
         assertNull(UserInitiatedJobs.specOf(android.os.PersistableBundle()))
     }

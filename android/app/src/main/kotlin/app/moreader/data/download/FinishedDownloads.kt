@@ -52,6 +52,8 @@ class FinishedDownloads(
         val choice = preference()
         if (choice == AfterFinish.Keep) return@withLock
         val removal = downloads.removalOf(setOf(workId))
+        // Nothing of it is complete yet: nothing to ask about.
+        if (removal.itemIds.isEmpty()) return@withLock
         val entry = FinishedDownload(workId, rows.first().title, removal.itemIds, removal.bytes)
         if (choice == AfterFinish.Ask) asking.update { it + entry } else pending.update { it + entry }
     }
@@ -89,6 +91,7 @@ class FinishedDownloads(
         }
 
     private suspend fun delete(entry: FinishedDownload) {
-        entry.itemIds.forEach { downloads.delete(it) }
+        // Looked at again now: one that started over since the question is not thrown away.
+        entry.itemIds.forEach { downloads.deleteIfComplete(it) }
     }
 }
