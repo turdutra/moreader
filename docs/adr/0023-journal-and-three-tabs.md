@@ -1,6 +1,6 @@
 # 0023: Journal (Diário) and a three-tab layout
 
-Status: accepted (2026-12-21), not built yet
+Status: accepted (2026-12-21). Server built (see "API"); web and Android not yet.
 
 ## Context
 Reviews are private (ADR 0006 amendment), yet the book page shows them in its body next to the
@@ -75,8 +75,89 @@ be highlighted.
 - After saving: "Saved to your Journal · View". The reader menu shows "N clippings in this book".
 - In the Journal: a "Clippings (N)" strip under each book's entry, and a **Clippings** view (next to
   the timeline) with all clippings across books: filter by kind and book, search. The Markdown export
-  includes quotes, moments as timestamps and regions/pages as image files next to the Markdown.
+  includes quotes, moments as timestamps and regions/pages by page number (image files next to
+  the Markdown are a later step).
 - **Highlights are only highlights**: coloured markup in the text with an optional note, listed in the
   reader's own annotations panel, and **never** shown in the Journal or counted as clippings. Existing
   highlights stay highlights; a highlight offers "Save as clipping" to copy it into one.
 - Not now: sharing clippings as image cards.
+
+## API (server, migration 0016)
+`openapi.json` has the exact shapes. Every route is the signed-in user's own data; a book, item,
+read or clipping the user may not see answers 404 (ADR 0014).
+
+### Clippings
+| Route | |
+|---|---|
+| `POST /api/v1/items/{id}/clippings` | create: `{kind, id?, note?, ...}`; 201, or 200 if it exists already |
+| `GET /api/v1/works/{id}/clippings` | one book: `?kind=&q=&limit=&offset=` |
+| `GET /api/v1/me/clippings` | all books: `?kind=&work_id=&q=&limit=&offset=` |
+| `GET /api/v1/clippings/{id}` | **resolve a link** (`/journal/clippings/<id>`): the clipping, its book and the place |
+| `PATCH /api/v1/clippings/{id}` | `{note?, rect? (region), position_s?, span_s? (moment)}` |
+| `DELETE /api/v1/clippings/{id}` | 204 |
+
+| kind | items | send | open the reader with |
+|---|---|---|---|
+| `quote` | EPUB, MOBI, FB2, PDF | `locator` (Readium, `text.highlight` = the words) or `source_highlight_id` | `item_id` + `locator` |
+| `region` | comic, PDF | `page_index`, `rect` | comic: `locator`; PDF: `page_index`; outline `rect` |
+| `region` | EPUB, MOBI, FB2 (an image) | `locator`, `rect` | `locator` + `rect` |
+| `page` | comic, PDF | `page_index` | comic: `locator`; PDF: `page_index` |
+| `moment` | audio | `position_s`, `span_s?` (30) | `position_s` |
+
+- `page_index` is **0 for the first page** (as `/items/{id}/pages/{index}`); the comic `locator`
+  in answers has the 1-based `page` of progress and bookmarks. `rect` is `{x,y,w,h}` in 0..1 from
+  the top left. No image is stored: clients draw a region from the page.
+- A moment covers `position_s` to `position_s + span_s`. A client saving what was just heard sends
+  `position_s = now - span_s`.
+- "Save as clipping" on a highlight: `{kind: "quote", source_highlight_id}`. Saving the same
+  highlight twice returns the first clipping. The copy does not change with the highlight.
+- `id` is an optional client UUID (offline creation; a retry is harmless, a re-send after a delete
+  brings it back). `GET /me/changes` carries `clippings` (with `deleted`).
+- `item_id` is **null** when the file was purged (missing for 30 days): the text and note stay in
+  the Journal, with nothing to open. The change shows in `/me/changes`. See "Gone books".
+- `q` ignores case, accents and punctuation. Limits: quote 4 KiB, note 10 KiB, locator 16 KiB,
+  5000 per user and item.
+
+### Journal
+- `GET /api/v1/me/journal?year=&status=finished|abandoned&has_review=&q=&limit=&offset=&read=`
+  returns `{total, limit, offset, items, reading_now, reviews_without_read, years}`.
+  - An item is `{read, date, work, review, has_review, clippings, progress}`. Every finished or
+    abandoned read is an entry, newest first by `date` (end, else start, else creation); entries
+    with `date: null` are "Earlier", last. Group by month on the client; with
+    `read.date_precision = "month"` show no day.
+  - `review` is on one entry per book (the newest finished or abandoned read, else the open one);
+    `has_review` is on all of them.
+  - `read=<id>` (from `/journal?read=<id>`) returns the page that has that read; `offset` in the
+    answer says where it starts. 404 if it is not a read of yours.
+  - `reading_now`: open reads with status `reading`, with `progress` (`item_id`, `percent`) from
+    the most recently saved position. Not filtered.
+  - `reviews_without_read`: reviews of books with no read at all (ratings given from the book
+    page). Show them under "Earlier"; a `journal-review` gives them a read. Not paged.
+  - `q` matches title, author, review text, quotes and notes.
+  - Highlights are never here (amendment above); clippings are fetched per book on expand.
+- `GET /api/v1/me/journal/summary?year=&tz_offset_minutes=`: the stats strip, with `goal` (the
+  numbers of `GET /me/stats`, which stays for the full charts).
+- `POST /api/v1/works/{id}/journal-review` `{rating_half_stars?, body?, year?, month?,
+  format_hint?}` returns `{read, review}`: "I read this before". Year and month together, or
+  neither ("I don't remember"). `409 read_exists` if the book already has a finished or abandoned
+  read: then `PUT /works/{id}/review`.
+- `GET/PUT /api/v1/me/reading-goals/{year}` `{books}` (null removes it).
+- `GET /api/v1/me/journal/export.md?year=`: Markdown, per book its reads, rating, review and
+  clippings (regions and pages by page number; images are a later step).
+
+### Gone books
+The purge of files missing for 30 days never deletes a book somebody has a read, a review or a
+clipping of (ADR 0014, amendment): it stays without files, in no catalogue, and only those people
+see it, from their Journal (entries with `work.gone = true`, reads, review, clippings, export,
+cover). Do not link such an entry to a book page. A file for it again (the same ISBN or ASIN, or a
+merge) makes it an ordinary book; a file that only has the same title and author does not yet, and
+becomes a book of its own.
+
+### Reads with an inexact date
+`ReadInfo.date_precision` is `day` (default), `month` (`finished_on` is the 1st) or `unknown`
+(finished, both dates null). Changing the status or `finished_on` of such a read makes it `day`,
+unless `PATCH /reads/{id}` says `date_precision` itself (`day`, `month` or `unknown`); send `day`
+to make a month read exact on the very day it is stored as. A month read takes a `started_on` on
+any day up to the end of its month.
+Reads of unknown date sort as the oldest, belong to no year and are **not counted in statistics**
+(also not in "all time"); month reads count in their month.

@@ -663,27 +663,27 @@ pub struct Purged {
 /// Delete the items that have been missing since before `cutoff` (unix seconds) and have no file
 /// that is not missing, with their files and chapters, then the works that are left without
 /// items (their credits and cover rows go with them). Cover files on disk are not touched.
+///
+/// A work that any user has a read, a review or a clipping of (deleted ones included, so that
+/// offline clients still hear of the deletion) is **not** deleted: it stays as a "gone" work
+/// (`works.gone_at`, ADR 0023), in no catalogue, visible to those users from their Journal.
 pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
-    let mut tx = db.pool().begin().await?;
-    let work_ids: Vec<(i64,)> = sqlx::query_as(
-        "SELECT DISTINCT work_id FROM items
-         WHERE missing_since IS NOT NULL AND missing_since < ?1
-           AND NOT EXISTS (SELECT 1 FROM item_files f
-                           WHERE f.item_id = items.id AND f.missing_since IS NULL)",
-    )
+    // The item aliased `{i}` is one to delete.
+    let purgeable = |i: &str| {
+        format!(
+            "({i}.missing_since IS NOT NULL AND {i}.missing_since < ?1
+              AND NOT EXISTS (SELECT 1 FROM item_files f
+                              WHERE f.item_id = {i}.id AND f.missing_since IS NULL))"
+        )
+    };
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let work_ids: Vec<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT i.work_id FROM items i WHERE {}",
+        purgeable("i")
+    )))
     .bind(cutoff)
     .fetch_all(&mut *tx)
     .await?;
-    let items = sqlx::query(
-        "DELETE FROM items
-         WHERE missing_since IS NOT NULL AND missing_since < ?1
-           AND NOT EXISTS (SELECT 1 FROM item_files f
-                           WHERE f.item_id = items.id AND f.missing_since IS NULL)",
-    )
-    .bind(cutoff)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
     let ids = format!(
         "[{}]",
         work_ids
@@ -692,12 +692,44 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
             .collect::<Vec<_>>()
             .join(",")
     );
-    let works = sqlx::query(
-        "DELETE FROM works
+    // Before the items go: the libraries of the works that are about to become gone ones.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT OR IGNORE INTO gone_work_libraries (work_id, library_id)
+         SELECT i.work_id, i.library_id FROM items i
+         WHERE {}
+           AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id AND NOT {})
+           AND (EXISTS (SELECT 1 FROM reads r WHERE r.work_id = i.work_id)
+                OR EXISTS (SELECT 1 FROM reviews v WHERE v.work_id = i.work_id)
+                OR EXISTS (SELECT 1 FROM clippings c WHERE c.work_id = i.work_id))",
+        purgeable("i"),
+        purgeable("k")
+    )))
+    .bind(cutoff)
+    .execute(&mut *tx)
+    .await?;
+    let items = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM items WHERE {}",
+        purgeable("items")
+    )))
+    .bind(cutoff)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query(
+        "UPDATE works SET gone_at = unixepoch(), updated_at = unixepoch()
          WHERE id IN (SELECT value FROM json_each(?))
+           AND id IN (SELECT work_id FROM gone_work_libraries)
            AND NOT EXISTS (SELECT 1 FROM items WHERE items.work_id = works.id)",
     )
-    .bind(ids)
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+    let works = sqlx::query(
+        "DELETE FROM works
+         WHERE id IN (SELECT value FROM json_each(?)) AND gone_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM items WHERE items.work_id = works.id)",
+    )
+    .bind(&ids)
     .execute(&mut *tx)
     .await?
     .rows_affected();

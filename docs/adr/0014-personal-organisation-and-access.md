@@ -249,3 +249,23 @@ works). Normal folders list what was put in them. One function renders the rule
 client can apply it to its cache. `WorkSummary.library_ids` and `WorkDetail.library_ids` say which
 libraries hold an item of the work that the viewer may access (never one they may not), so the Android
 app applies the choice to its cache without asking library by library.
+
+## Amendment (2026-12-21): gone works (ADR 0023)
+The Journal promises to keep what a user wrote about a book. The purge of files missing for 30
+days therefore no longer deletes a work that any user has a read, review or clipping of (deleted
+ones included, so that offline clients hear of the deletion). The work stays with no items,
+marked `works.gone_at`, and the libraries of its last files are remembered
+(`gone_work_libraries`).
+
+**Who sees a gone work:** only a user who has their own read, review or clipping on it, and only
+through the routes about that data (Journal, history, statistics, reads, review, clippings,
+changes feed, export) and its cover. It is in no catalogue, for admins neither: works, series,
+folders, search, OPDS and the book page leave it out or answer 404. The age limit applies as
+before, the library restriction to the remembered libraries; a restriction can therefore hide a
+gone work from its owner, and a purge never shows anyone what they could not see before it.
+
+In `db::access`: `work_cond` (catalogue) excludes gone works; `own_work_cond` and
+`synced_work_cond` (the changes feed, where deleted rows count) add them for their keepers, and are
+for queries about the viewer's own rows only. An item arriving for the work (scan, merge) clears
+the mark. A clipping whose file was purged is checked against the library that file was in.
+

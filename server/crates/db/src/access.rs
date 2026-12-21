@@ -22,6 +22,14 @@
 //!   it never passes a limit, whatever `allow_unrated` says. An item inherits the rating of its
 //!   work. When an admin first sets a limit, `allow_unrated` defaults to off.
 //!
+//! # Gone works (ADR 0023)
+//! A work whose last file was purged, but that somebody has a read, review or clipping of, stays
+//! (`works.gone_at`). It is in **no catalogue**, for admins neither: [`Access::work_cond`] leaves
+//! it out. Only who keeps something on it sees it, and only through queries about their own
+//! reads, reviews and clippings, which use [`Access::own_work_cond`] (and
+//! [`Access::synced_work_cond`] for the changes feed). The library and age rules still apply,
+//! the former to the libraries its files were in.
+//!
 //! # The SQL fragments
 //! [`Access::work_cond`], [`Access::item_cond`], [`Access::not_hidden_cond`] and
 //! [`Access::shown_cond`] return a boolean
@@ -186,10 +194,10 @@ impl Access {
         Some(format!("({cond})"))
     }
 
-    /// A boolean SQL expression: is the `works` row aliased `w` visible to this user? `1` when the
-    /// user sees everything.
+    /// A boolean SQL expression: is the `works` row aliased `w` in this user's catalogue (they
+    /// may see it, and it is not a gone one)?
     pub fn work_cond(&self, w: &str) -> String {
-        let mut parts = Vec::new();
+        let mut parts = vec![format!("{w}.gone_at IS NULL")];
         if let Some(list) = self.library_list() {
             parts.push(if list.is_empty() {
                 "0".to_owned()
@@ -203,10 +211,61 @@ impl Access {
         if let Some(age) = self.age_cond(&format!("{w}.age_rating")) {
             parts.push(age);
         }
-        if parts.is_empty() {
-            "1".to_owned()
+        format!("({})", parts.join(" AND "))
+    }
+
+    /// The gone works (`w`) this user keeps something on; `tombstones`: deleted rows count too.
+    fn kept_cond(&self, w: &str, tombstones: bool) -> String {
+        let user = self.user_id;
+        let live = if tombstones {
+            ""
         } else {
-            format!("({})", parts.join(" AND "))
+            " AND k.deleted_at IS NULL"
+        };
+        let keeps = ["reads", "reviews", "clippings"]
+            .map(|table| {
+                format!(
+                    "EXISTS (SELECT 1 FROM {table} k WHERE k.user_id = {user} \
+                     AND k.work_id = {w}.id{live})"
+                )
+            })
+            .join(" OR ");
+        let mut parts = vec![format!("{w}.gone_at IS NOT NULL"), format!("({keeps})")];
+        if let Some(list) = self.library_list() {
+            parts.push(if list.is_empty() {
+                "0".to_owned()
+            } else {
+                format!(
+                    "EXISTS (SELECT 1 FROM gone_work_libraries gl WHERE gl.work_id = {w}.id \
+                     AND gl.library_id IN ({list}))"
+                )
+            });
+        }
+        if let Some(age) = self.age_cond(&format!("{w}.age_rating")) {
+            parts.push(age);
+        }
+        format!("({})", parts.join(" AND "))
+    }
+
+    /// For queries about the user's **own** reads, reviews and clippings, never for a
+    /// catalogue: the works of [`Self::work_cond`], and the gone ones they keep something on.
+    pub fn own_work_cond(&self, w: &str) -> String {
+        format!("({} OR {})", self.work_cond(w), self.kept_cond(w, false))
+    }
+
+    /// [`Self::own_work_cond`] for the changes feed: a deleted row still counts, so that the
+    /// deletion reaches offline devices.
+    pub fn synced_work_cond(&self, w: &str) -> String {
+        format!("({} OR {})", self.work_cond(w), self.kept_cond(w, true))
+    }
+
+    /// A boolean SQL expression: may the user use the library whose id is in the column `col`?
+    /// For rows that remember the library of a file that is gone.
+    pub(crate) fn library_cond(&self, col: &str) -> String {
+        match self.library_list() {
+            None => "1".to_owned(),
+            Some(list) if list.is_empty() => "0".to_owned(),
+            Some(list) => format!("{col} IN ({list})"),
         }
     }
 
@@ -274,6 +333,20 @@ impl Access {
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM works w WHERE w.id = ? AND {})",
             self.work_cond("w")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(work_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
+    /// [`Self::can_access_work`] for the routes about the user's own reads, reviews and
+    /// clippings ([`Self::own_work_cond`]): a gone work they keep something on counts.
+    pub async fn can_access_own_work(&self, db: &Db, work_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM works w WHERE w.id = ? AND {})",
+            self.own_work_cond("w")
         );
         let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(work_id)
@@ -451,13 +524,15 @@ mod tests {
 
     #[test]
     fn unrestricted_users_get_no_condition() {
-        assert_eq!(Access::unrestricted(1).work_cond("w"), "1");
+        // Nothing but "not a gone work" (ADR 0023), which is nobody's catalogue.
+        let none = "(w.gone_at IS NULL)";
+        assert_eq!(Access::unrestricted(1).work_cond("w"), none);
         assert_eq!(Access::unrestricted(1).item_cond("i"), "1");
-        assert_eq!(Access::admin(1).work_cond("w"), "1");
+        assert_eq!(Access::admin(1).work_cond("w"), none);
         let mut limited_admin = Access::admin(1);
         limited_admin.libraries = Some(vec![]);
         limited_admin.max_age_rank = Some(0);
-        assert_eq!(limited_admin.work_cond("w"), "1", "admins see everything");
+        assert_eq!(limited_admin.work_cond("w"), none, "admins see everything");
     }
 
     #[test]
@@ -474,7 +549,10 @@ mod tests {
             "{w}"
         );
         assert!(w.contains("lower(trim(x.age_rating)) IN ('"), "{w}");
-        assert!(!w.contains("IS NULL"), "no unrated when not allowed: {w}");
+        assert!(
+            !w.contains("age_rating IS NULL"),
+            "no unrated when not allowed: {w}"
+        );
         let i = a.item_cond("it");
         assert!(
             i.contains("it.library_id IN (3,5)") && i.contains("it.work_id"),
@@ -486,7 +564,7 @@ mod tests {
                 ..Access::unrestricted(1)
             }
             .work_cond("w")
-                == "(0)"
+                == "(w.gone_at IS NULL AND 0)"
         );
         assert!(a.not_hidden_cond("x").contains("hw.user_id = 7"));
     }

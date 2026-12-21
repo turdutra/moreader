@@ -335,6 +335,22 @@ impl World {
             )
             .await
             .unwrap();
+            let clipping = format!("clipping-{label}-0001");
+            db::clippings::add(
+                db,
+                kid_id,
+                comic_item,
+                &db::clippings::NewClipping {
+                    id: clipping.clone(),
+                    kind: "page",
+                    page_index: Some(0),
+                    note: Some(format!("note on {label}")),
+                    ..Default::default()
+                },
+                450,
+            )
+            .await
+            .unwrap();
             kosync::put_progress(
                 db,
                 &kosync::Progress {
@@ -418,6 +434,7 @@ impl World {
                 ("author", author_id.to_string()),
                 ("read", read.id.to_string()),
                 ("bookmark", bookmark),
+                ("clipping", clipping),
                 ("title", title),
                 ("author_name", author),
                 ("series_name", series),
@@ -942,13 +959,14 @@ const PROBES: &[Probe] = &[
         "GET",
         "/api/v1/me/changes",
         "/api/v1/me/changes",
-        &[WORK_ID, "{bookmark}"],
+        &[WORK_ID, "{bookmark}", "{clipping}"],
         &[
             WORK_ID,
             ITEM_ID,
             "\"item_id\":{comic_item}",
             "{title}",
             "{bookmark}",
+            "{clipping}",
         ],
     ),
     listing(
@@ -1136,6 +1154,102 @@ const PROBES: &[Probe] = &[
         "/api/v1/works/{work}/annotations/export.md",
         None,
         &[200],
+    ),
+    // --- clippings and the Journal (ADR 0023) --------------------------------------------------
+    direct(
+        "POST",
+        "/api/v1/items/{id}/clippings",
+        "/api/v1/items/{comic_item}/clippings",
+        Some("{\"kind\": \"page\", \"page_index\": 1}"),
+        &[201],
+    ),
+    direct(
+        "GET",
+        "/api/v1/works/{id}/clippings",
+        "/api/v1/works/{work}/clippings",
+        None,
+        &[200],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/clippings",
+        "/api/v1/me/clippings",
+        &["{clipping}", WORK_ID, TITLE],
+        &["{clipping}", WORK_ID, TITLE, "\"item_id\":{comic_item}"],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/clippings",
+        "/api/v1/me/clippings?work_id={work}&q=note",
+        &["{clipping}"],
+        &["{clipping}", TITLE],
+    ),
+    direct(
+        "GET",
+        "/api/v1/clippings/{id}",
+        "/api/v1/clippings/{clipping}",
+        None,
+        &[200],
+    ),
+    direct(
+        "PATCH",
+        "/api/v1/clippings/{id}",
+        "/api/v1/clippings/{clipping}",
+        Some("{\"note\": \"hi\"}"),
+        &[200],
+    ),
+    direct(
+        "DELETE",
+        "/api/v1/clippings/{id}",
+        "/api/v1/clippings/{clipping}",
+        None,
+        &[204],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/journal",
+        "/api/v1/me/journal",
+        &[TITLE, "review of allowed"],
+        &[TITLE, ID_TITLE, "{author_name}"],
+    ),
+    direct(
+        "GET",
+        "/api/v1/me/journal",
+        "/api/v1/me/journal?read={read}",
+        None,
+        &[200],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/journal/summary",
+        "/api/v1/me/journal/summary?year=2024",
+        &["\"books_finished\":1"],
+        &["\"books_finished\":2", "\"books_finished\":3"],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/journal/export.md",
+        "/api/v1/me/journal/export.md",
+        &[TITLE, "review of allowed", "note on allowed"],
+        &[TITLE, "{author_name}"],
+    ),
+    // The allowed book already has a finished read, so 409; the others must look missing.
+    direct(
+        "POST",
+        "/api/v1/works/{id}/journal-review",
+        "/api/v1/works/{work}/journal-review",
+        Some("{\"rating_half_stars\": 6}"),
+        &[409],
+    ),
+    exempt(
+        "GET",
+        "/api/v1/me/reading-goals/{year}",
+        "a number the user chose; no library data",
+    ),
+    exempt(
+        "PUT",
+        "/api/v1/me/reading-goals/{year}",
+        "a number the user chose; no library data",
     ),
     listing(
         "GET",
@@ -1534,6 +1648,7 @@ async fn run_with(probe: &Probe, opts: Opts) {
             }
             missing.insert("bookmark", "no-such-bookmark".to_owned());
             missing.insert("fingerprint", "v2:0-no-such-file".to_owned());
+            missing.insert("clipping", "no-such-clipping".to_owned());
             let nothing = w.send(probe, probe.path, &missing).await;
             assert_eq!(
                 nothing.status,
