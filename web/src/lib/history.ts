@@ -26,11 +26,12 @@ export function groupByYear(entries: ReadEntry[]): YearGroup[] {
 	return groups;
 }
 
+/** The message of each reading status: show it with `t()`. */
 export const STATUS_LABELS = {
-	want: 'Want to read',
-	reading: 'Reading',
-	finished: 'Finished',
-	abandoned: 'Abandoned'
+	want: 'common.wantToRead',
+	reading: 'common.reading',
+	finished: 'common.finished',
+	abandoned: 'common.abandoned'
 } as const;
 
 /** The years to offer in a filter: the ones with data, plus `current`, newest first. */

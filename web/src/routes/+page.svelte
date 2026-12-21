@@ -14,6 +14,7 @@
 	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
+	import { t, type MessageKey } from '../lib/i18n/index.svelte';
 	import { describeCondition, parseFilterText, withNeedsReview } from '../lib/organise/filter';
 	import { loadFolders, organisationOn } from '../lib/organise/folders.svelte';
 	import { afterHiddenChange } from '../lib/organise/hidden';
@@ -23,15 +24,15 @@
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
 
-	const SORTS: readonly { value: string; label: string }[] = [
-		{ value: '', label: 'Title A to Z' },
-		{ value: '-title', label: 'Title Z to A' },
-		{ value: 'added', label: 'Newest first' },
-		{ value: '-added', label: 'Oldest first' },
-		{ value: 'series', label: 'Series order' },
-		{ value: 'rating', label: 'My rating' },
-		{ value: 'last_read', label: 'Last read' }
-	];
+	const SORTS = [
+		{ value: '', label: 'web.library.sorts.titleAz' },
+		{ value: '-title', label: 'web.library.sorts.titleZa' },
+		{ value: 'added', label: 'web.library.sorts.newest' },
+		{ value: '-added', label: 'web.library.sorts.oldest' },
+		{ value: 'series', label: 'web.library.sorts.series' },
+		{ value: 'rating', label: 'web.library.sorts.rating' },
+		{ value: 'last_read', label: 'web.library.sorts.lastRead' }
+	] as const satisfies readonly { value: string; label: MessageKey }[];
 
 	// The filter lives in the URL (?q=&kind=&library=&filter=&sort=&hidden=) so it survives reloads
 	// and can be shared.
@@ -253,7 +254,7 @@
 		try {
 			await hideWorks(ids);
 			({ works, total } = afterHiddenChange({ works, total }, ids, true, filter.hidden === true));
-			note = `${ids.length} ${ids.length === 1 ? 'book is' : 'books are'} hidden from your library.`;
+			note = t('web.library.hiddenNote', { count: ids.length });
 			selected.clear();
 		} catch (e) {
 			actionError = errorMessage(e);
@@ -262,50 +263,50 @@
 </script>
 
 <svelte:head>
-	<title>Library · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('common.library') })}</title>
 </svelte:head>
 
-<h1 class="visually-hidden">Library</h1>
+<h1 class="visually-hidden">{t('common.library')}</h1>
 
 {#if !filtered}<ContinueRow />{/if}
 
 <LibraryTabs active="books" q={filter.q} library={filter.library} />
 
 <form class="toolbar" role="search" onsubmit={(e) => e.preventDefault()}>
-	<label class="visually-hidden" for="search">Search title, author or series</label>
+	<label class="visually-hidden" for="search">{t('web.library.searchLabel')}</label>
 	<input
 		id="search"
 		type="search"
-		placeholder="Search title or author…"
+		placeholder={t('web.library.searchPlaceholder')}
 		autocomplete="off"
 		bind:this={searchInput}
 		bind:value={searchText}
 		oninput={onSearchInput}
 	/>
 	{#if shownLibraries.length > 1}
-		<label class="visually-hidden" for="library">Library</label>
+		<label class="visually-hidden" for="library">{t('common.library')}</label>
 		<select id="library" value={filter.library ?? ''} onchange={onLibraryChange}>
-			<option value="">All libraries</option>
+			<option value="">{t('common.allLibraries')}</option>
 			{#each shownLibraries as library (library.id)}
 				<option value={library.id}>{library.name} ({library.work_count})</option>
 			{/each}
 		</select>
 	{/if}
-	<label class="visually-hidden" for="kind">Format</label>
+	<label class="visually-hidden" for="kind">{t('common.format')}</label>
 	<select id="kind" value={filter.kind ?? ''} onchange={onKindChange}>
-		<option value="">All formats</option>
+		<option value="">{t('common.allFormats')}</option>
 		<option value="epub">EPUB</option>
 		<option value="pdf">PDF</option>
-		<option value="audio">Audiobooks</option>
-		<option value="comic">Comics and manga</option>
+		<option value="audio">{t('common.audiobooks')}</option>
+		<option value="comic">{t('common.comicsAndManga')}</option>
 		<option value="mobi">MOBI / AZW3</option>
 		<option value="fb2">FB2</option>
 	</select>
 	{#if organise}
-		<label class="visually-hidden" for="sort">Sort</label>
+		<label class="visually-hidden" for="sort">{t('common.sort')}</label>
 		<select id="sort" value={filter.sort ?? ''} onchange={onSortChange}>
 			{#each SORTS as s (s.value)}
-				<option value={s.value}>{s.label}</option>
+				<option value={s.value}>{t(s.label)}</option>
 			{/each}
 		</select>
 		<label class="check">
@@ -314,7 +315,7 @@
 				checked={filter.hidden === true}
 				onchange={(e) => navigate({ hidden: e.currentTarget.checked })}
 			/>
-			Show hidden
+			{t('common.showHidden')}
 		</label>
 		{#if isAdmin && (toReview > 0 || filter.review)}
 			<label class="check">
@@ -323,7 +324,7 @@
 					checked={filter.review === true}
 					onchange={(e) => navigate({ review: e.currentTarget.checked })}
 				/>
-				Needs review ({toReview})
+				{t('web.library.needsReviewCount', { count: toReview })}
 			</label>
 		{/if}
 		<button
@@ -333,7 +334,9 @@
 			aria-controls="filter-panel"
 			onclick={() => (panelOpen = !panelOpen)}
 		>
-			Filters{appliedFilter ? ` (${appliedFilter.parts.length || 1})` : ''}
+			{appliedFilter
+				? t('web.library.filtersCount', { count: appliedFilter.parts.length || 1 })
+				: t('common.filters')}
 		</button>
 		<button
 			class="btn secondary small"
@@ -341,19 +344,18 @@
 			aria-pressed={selectMode}
 			onclick={() => (selectMode ? stopSelecting() : (selectMode = true))}
 		>
-			{selectMode ? 'Done selecting' : 'Select'}
+			{selectMode ? t('web.library.doneSelecting') : t('web.library.select')}
 		</button>
 	{/if}
 	{#if !loading && !error}
 		<span class="count muted" role="status">
-			{total}
-			{total === 1 ? 'book' : 'books'}
+			{t('common.books', { count: total })}
 		</span>
 	{/if}
 </form>
 
 {#if organise && panelOpen}
-	<section class="card panel" id="filter-panel" aria-label="Filters">
+	<section class="card panel" id="filter-panel" aria-label={t('common.filters')}>
 		<FilterBuilder
 			initial={appliedJson}
 			{libraries}
@@ -362,7 +364,7 @@
 		/>
 		<div class="row">
 			<button class="btn" type="button" disabled={!builder.valid} onclick={applyBuilder}>
-				Apply
+				{t('common.apply')}
 			</button>
 			<button
 				class="btn secondary"
@@ -370,53 +372,55 @@
 				disabled={!builder.valid || builder.json === null}
 				onclick={() => (savingSmart = true)}
 			>
-				Save as smart folder…
+				{t('common.saveSmartFolder')}
 			</button>
 			<button class="btn secondary" type="button" onclick={() => (panelOpen = false)}>
-				Close
+				{t('common.close')}
 			</button>
 		</div>
 	</section>
 {:else if organise && appliedFilter}
 	<p class="applied" data-testid="applied-filter">
 		<span class="muted">
-			Showing books matching {appliedFilter.match === 'any' ? 'any' : 'all'} of:
+			{appliedFilter.match === 'any' ? t('web.library.matchingAny') : t('web.library.matchingAll')}
 		</span>
 		{#each appliedFilter.parts as part, i (i)}<span class="chip">{part}</span>{/each}
-		{#if appliedFilter.parts.length === 0}<span class="chip">a custom filter</span>{/if}
+		{#if appliedFilter.parts.length === 0}<span class="chip">
+				{t('web.library.customFilter')}
+			</span>{/if}
 		<button class="btn secondary small" type="button" onclick={() => (panelOpen = true)}>
-			Edit
+			{t('common.edit')}
 		</button>
 		<button class="btn secondary small" type="button" onclick={() => (savingSmart = true)}>
-			Save as smart folder…
+			{t('common.saveSmartFolder')}
 		</button>
 		<button class="btn secondary small" type="button" onclick={() => navigate({ filter: null })}>
-			Clear filter
+			{t('common.clearFilter')}
 		</button>
 	</p>
 {/if}
 
 {#if error}
 	<p class="alert" role="alert">{error}</p>
-	<p><button class="btn secondary" onclick={reload}>Try again</button></p>
+	<p><button class="btn secondary" onclick={reload}>{t('common.retry')}</button></p>
 {:else}
 	{#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
 	{#if note}<p class="alert ok" role="status">{note}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if works.length === 0}
 		<div class="card empty" data-testid="empty">
 			{#if filtered}
-				<h2>No matches</h2>
-				<p class="muted">No book fits this search.</p>
-				<button class="btn secondary" onclick={clearFilter}>Clear search</button>
+				<h2>{t('web.library.noMatches')}</h2>
+				<p class="muted">{t('web.library.noMatchesBody')}</p>
+				<button class="btn secondary" onclick={clearFilter}>{t('common.clearSearch')}</button>
 			{:else if isAdmin}
-				<h2>Your library is empty</h2>
-				<p class="muted">Add a library folder, then scan it to find your books.</p>
-				<a class="btn" href={resolve('/admin')}>Add a library</a>
+				<h2>{t('web.library.emptyAdminTitle')}</h2>
+				<p class="muted">{t('web.library.emptyAdminBody')}</p>
+				<a class="btn" href={resolve('/admin')}>{t('web.library.addLibrary')}</a>
 			{:else}
-				<h2>No books yet</h2>
-				<p class="muted">Ask an administrator to add a library.</p>
+				<h2>{t('web.library.emptyTitle')}</h2>
+				<p class="muted">{t('web.library.emptyBody')}</p>
 			{/if}
 		</div>
 	{:else}
@@ -440,24 +444,24 @@
 		/>
 		<div bind:this={sentinel} class="sentinel">
 			{#if loadingMore}
-				<p class="muted" role="status">Loading more…</p>
+				<p class="muted" role="status">{t('common.loadingMore')}</p>
 			{:else if hasMore}
-				<button class="btn secondary" onclick={loadMore}>Load more</button>
+				<button class="btn secondary" onclick={loadMore}>{t('common.loadMore')}</button>
 			{/if}
 		</div>
 	{/if}
 {/if}
 
 {#if selectMode}
-	<div class="bulk" role="region" aria-label="Selected books">
-		<span role="status">{selected.size} selected</span>
+	<div class="bulk" role="region" aria-label={t('web.library.selectedBooks')}>
+		<span role="status">{t('common.selected', { count: selected.size })}</span>
 		<button
 			class="btn small"
 			type="button"
 			disabled={selected.size === 0}
 			onclick={() => (addingSelected = true)}
 		>
-			Add to folder…
+			{t('common.addToFolder')}
 		</button>
 		<button
 			class="btn secondary small"
@@ -465,23 +469,25 @@
 			disabled={selected.size === 0}
 			onclick={hideSelected}
 		>
-			Hide
+			{t('web.library.hide')}
 		</button>
 		<button
 			class="btn secondary small"
 			type="button"
 			onclick={() => works.forEach((w) => selected.add(w.id))}
 		>
-			Select all shown
+			{t('common.selectAll')}
 		</button>
-		<button class="btn secondary small" type="button" onclick={stopSelecting}>Done</button>
+		<button class="btn secondary small" type="button" onclick={stopSelecting}>
+			{t('common.done')}
+		</button>
 	</div>
 {/if}
 
 {#if addingSelected}
 	<AddToFolderDialog
 		workIds={[...selected]}
-		what={selected.size === 1 ? '1 book' : `${selected.size} books`}
+		what={t('common.books', { count: selected.size })}
 		onclose={() => (addingSelected = false)}
 		ondone={(message) => {
 			note = message;
@@ -497,7 +503,7 @@
 		{libraries}
 		ageRatings={ageRatings(session.info)}
 		onclose={() => (savingSmart = false)}
-		onsaved={(saved) => (note = `Saved the smart folder “${saved.name}”.`)}
+		onsaved={(saved) => (note = t('web.library.savedSmart', { name: saved.name }))}
 	/>
 {/if}
 

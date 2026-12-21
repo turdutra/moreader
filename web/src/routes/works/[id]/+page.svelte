@@ -14,6 +14,7 @@
 	import Chips from '../../../lib/components/Chips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import { errorMessage, groupCredits, joinNames } from '../../../lib/format';
+	import { t } from '../../../lib/i18n/index.svelte';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
 	import { session } from '../../../lib/session.svelte';
@@ -113,14 +114,14 @@
 	<title>{work ? `${work.title} · moreader` : 'moreader'}</title>
 </svelte:head>
 
-<p><a href={resolve('/')}>← Library</a></p>
+<p><a href={resolve('/')}>{t('web.book.backLibrary')}</a></p>
 
 {#if loading}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if notFound}
 	<div class="card">
-		<h1>Book not found</h1>
-		<p class="muted">It may have been removed from the library.</p>
+		<h1>{t('web.book.notFound')}</h1>
+		<p class="muted">{t('web.series.removed')}</p>
 	</div>
 {:else if error}
 	<p class="alert" role="alert">{error}</p>
@@ -137,7 +138,7 @@
 				version={work.updated_at}
 			/>
 			{#if isAdmin && work.match_state === 'needs_review'}
-				<span class="review-badge" data-testid="needs-review">Needs review</span>
+				<span class="review-badge" data-testid="needs-review">{t('common.needsReview')}</span>
 			{/if}
 		</div>
 
@@ -147,10 +148,14 @@
 
 			{#if groups.authors.length > 0}<p class="credit">{joinNames(groups.authors)}</p>{/if}
 			{#if groups.narrators.length > 0}
-				<p class="credit muted">Narrated by {joinNames(groups.narrators)}</p>
+				<p class="credit muted">
+					{t('web.book.narratedBy', { names: joinNames(groups.narrators) })}
+				</p>
 			{/if}
 			{#if groups.translators.length > 0}
-				<p class="credit muted">Translated by {joinNames(groups.translators)}</p>
+				<p class="credit muted">
+					{t('web.book.translatedBy', { names: joinNames(groups.translators) })}
+				</p>
 			{/if}
 			{#if work.series || comic?.volume_number != null || comic?.chapter_number != null}
 				<p class="credit">
@@ -161,10 +166,14 @@
 						{/if}
 					{/if}
 					{#if comic?.volume_number != null}
-						<span class="muted">Volume {formatNumber(comic.volume_number)}</span>
+						<span class="muted">
+							{t('web.book.volume', { number: formatNumber(comic.volume_number) })}
+						</span>
 					{/if}
 					{#if comic?.chapter_number != null}
-						<span class="muted">Chapter {formatNumber(comic.chapter_number)}</span>
+						<span class="muted">
+							{t('web.book.chapter', { number: formatNumber(comic.chapter_number) })}
+						</span>
 					{/if}
 				</p>
 			{/if}
@@ -172,13 +181,15 @@
 			<div class="chips">
 				<Chips
 					items={comic?.age_rating ? [comic.age_rating] : []}
-					label="Age rating"
+					label={t('web.series.ageRating')}
 					tone="accent"
 				/>
-				<Chips items={comic?.genres ?? []} label="Genres" />
-				<Chips items={comic?.tags ?? []} label="Tags" />
-				<Chips items={facts} label="Language and year" />
-				{#if mine.hidden}<span class="hidden-badge" data-testid="hidden-badge">Hidden</span>{/if}
+				<Chips items={comic?.genres ?? []} label={t('web.series.genres')} />
+				<Chips items={comic?.tags ?? []} label={t('web.series.tags')} />
+				<Chips items={facts} label={t('web.book.languageYear')} />
+				{#if mine.hidden}<span class="hidden-badge" data-testid="hidden-badge">
+						{t('web.work.hiddenBadge')}
+					</span>{/if}
 			</div>
 
 			{#key work.id}
@@ -196,7 +207,7 @@
 
 			{#if mine.folders.length > 0}
 				<p class="folders">
-					<span class="muted">In my folders:</span>
+					<span class="muted">{t('web.book.inFolders')}</span>
 					{#each mine.folders as f, i (f.id)}
 						<a href={resolve('/folders/[id]', { id: String(f.id) })}>{f.name}</a>{i <
 						mine.folders.length - 1

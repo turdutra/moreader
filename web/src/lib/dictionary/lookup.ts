@@ -3,6 +3,7 @@
 // with a short delay, and an answer for an older selection is never shown. Pure (timers and
 // requests are handed in).
 import type { DictionaryInfo, TranslateRequest } from '../api/reader2';
+import { errorMessage } from '../format';
 import { normalizeLookup, type DictEntry } from './entries';
 import { baseLanguage } from './language';
 
@@ -100,7 +101,7 @@ export function createLookup(deps: LookupDeps) {
 			const entries = normalizeLookup(await deps.lookup(source, q, target));
 			if (mine === run) set({ dictionary: 'ready', entries });
 		} catch (e) {
-			if (mine === run) set({ dictionary: 'error', problem: (e as Error).message });
+			if (mine === run) set({ dictionary: 'error', problem: errorMessage(e) });
 		}
 	}
 
@@ -109,7 +110,7 @@ export function createLookup(deps: LookupDeps) {
 			const translated = await deps.translateText({ text: q, source, target });
 			if (mine === run) set({ translation: 'ready', translated });
 		} catch (e) {
-			if (mine === run) set({ translation: 'error', problem: (e as Error).message });
+			if (mine === run) set({ translation: 'error', problem: errorMessage(e) });
 		}
 	}
 

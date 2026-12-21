@@ -59,7 +59,18 @@ sealed interface FoliateEvent {
 
     data class Failed(
         val message: String,
-    ) : FoliateEvent
+        /** Which of our errors this is (null: the engine's own words, in [message]). */
+        val code: String? = null,
+        /** The HTTP status or the engine's reason that goes with [code]. */
+        val detail: String = "",
+    ) : FoliateEvent {
+        companion object {
+            const val CRASHED = "crashed"
+            const val UNREADABLE = "unreadable"
+            const val UNAVAILABLE = "unavailable"
+            const val CANNOT_OPEN = "cannot-open"
+        }
+    }
 
     /** Text was selected, or the selection changed. */
     data class Selected(
@@ -154,7 +165,11 @@ object FoliateMessages {
             }
 
             "error" -> {
-                FoliateEvent.Failed(obj.string("message").orEmpty().take(300))
+                FoliateEvent.Failed(
+                    message = obj.string("message").orEmpty().take(300),
+                    code = obj.string("code"),
+                    detail = obj.string("detail").orEmpty().take(300),
+                )
             }
 
             "selection" -> {

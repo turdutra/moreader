@@ -54,6 +54,7 @@ import app.moreader.data.net.ServerUrlResult
 import app.moreader.data.repo.LoadError
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.message
+import app.moreader.ui.common.serverText
 import okhttp3.HttpUrl
 
 object OnboardingTags {
@@ -365,9 +366,17 @@ private fun urlProblemText(problem: UrlProblem): String =
 
         is UrlProblem.Unreachable -> {
             when (val error = problem.error) {
-                LoadError.Offline -> stringResource(R.string.url_error_offline, problem.address)
-                is LoadError.Server -> stringResource(R.string.url_error_server, "${error.status} ${error.message}".trim())
-                else -> error.message()
+                LoadError.Offline -> {
+                    stringResource(R.string.url_error_offline, problem.address)
+                }
+
+                is LoadError.Server -> {
+                    stringResource(R.string.url_error_server, "${error.status} ${serverText(error.code, error.message)}".trim())
+                }
+
+                else -> {
+                    error.message()
+                }
             }
         }
     }
@@ -401,7 +410,7 @@ private fun loginProblemText(problem: LoginProblem): String =
         }
 
         is LoginProblem.Other -> {
-            stringResource(R.string.login_error_other, problem.message)
+            stringResource(R.string.login_error_other, serverText(problem.code, problem.message))
         }
 
         LoginProblem.Unexpected -> {

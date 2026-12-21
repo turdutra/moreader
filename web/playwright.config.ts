@@ -17,6 +17,8 @@ export default defineConfig({
 			name: 'chromium',
 			use: {
 				...devices['Desktop Chrome'],
+				// The tests look for the English text; the language follows the browser's.
+				locale: 'en-US',
 				// The audio test starts playback from a script-driven click; let Chromium play
 				// without insisting on a "real" user gesture, and do not need an audio device.
 				launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] }

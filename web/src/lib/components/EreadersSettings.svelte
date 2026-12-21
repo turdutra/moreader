@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { createEreader, deleteEreader, listEreaders, type Ereader } from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 
 	let ereaders = $state<Ereader[]>([]);
 	let loading = $state(true);
@@ -59,16 +60,13 @@
 </script>
 
 <section class="card" aria-labelledby="ereaders-h" data-testid="ereaders">
-	<h2 id="ereaders-h">E-readers</h2>
-	<p class="muted">
-		Send a book to your Kindle or another e-reader by e-mail. Add its address here (for a Kindle:
-		its “Send to Kindle” address, and allow this server’s sender in your Amazon account).
-	</p>
+	<h2 id="ereaders-h">{t('web.ereaders.heading')}</h2>
+	<p class="muted">{t('web.ereaders.intro')}</p>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if ereaders.length === 0}
-		<p class="muted">No e-reader yet.</p>
+		<p class="muted">{t('web.ereaders.none')}</p>
 	{:else}
 		<ul class="list">
 			{#each ereaders as e (e.id)}
@@ -78,23 +76,27 @@
 						<div class="muted small">{e.email}</div>
 					</div>
 					{#if confirming === e.id}
-						<div class="row" role="group" aria-label="Confirm removing {e.name}">
-							<span>Remove {e.name}?</span>
+						<div
+							class="row"
+							role="group"
+							aria-label={t('web.ereaders.confirmGroup', { name: e.name })}
+						>
+							<span>{t('web.ereaders.confirmQuestion', { name: e.name })}</span>
 							<button
 								class="btn danger small"
 								type="button"
 								disabled={removing === e.id}
 								onclick={() => remove(e)}
 							>
-								Remove
+								{t('common.remove')}
 							</button>
 							<button class="btn secondary small" type="button" onclick={() => (confirming = null)}>
-								Cancel
+								{t('common.cancel')}
 							</button>
 						</div>
 					{:else}
 						<button class="btn secondary small" type="button" onclick={() => (confirming = e.id)}>
-							Remove<span class="visually-hidden"> {e.name}</span>
+							{t('common.remove')}<span class="visually-hidden"> {e.name}</span>
 						</button>
 					{/if}
 				</li>
@@ -103,14 +105,14 @@
 	{/if}
 
 	<form onsubmit={add}>
-		<h3>Add an e-reader</h3>
+		<h3>{t('web.ereaders.addHeading')}</h3>
 		<div class="fields">
 			<label class="field">
-				Name
+				{t('common.name')}
 				<input bind:value={name} maxlength="100" required placeholder="Kindle" autocomplete="off" />
 			</label>
 			<label class="field">
-				E-mail address
+				{t('web.ereaders.email')}
 				<input
 					type="email"
 					bind:value={email}
@@ -121,7 +123,7 @@
 				/>
 			</label>
 		</div>
-		<div><button class="btn" type="submit" disabled={saving}>Add e-reader</button></div>
+		<div><button class="btn" type="submit" disabled={saving}>{t('web.ereaders.add')}</button></div>
 		{#if formError}<p class="alert" role="alert">{formError}</p>{/if}
 	</form>
 </section>

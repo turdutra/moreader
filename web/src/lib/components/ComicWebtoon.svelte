@@ -3,6 +3,7 @@
 	// "in view" (lib/reader/comic.ts `visiblePage`) is reported to the reader, which saves it.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { pageUrl, type ComicPage } from '../api/comics';
+	import { t } from '../i18n/index.svelte';
 	import { aspectRatioOf, requestWidth, visiblePage } from '../reader/comic';
 
 	interface Props {
@@ -152,7 +153,7 @@
 	onkeydown={userInput}
 	onclick={onClick}
 	role="region"
-	aria-label="Comic pages, vertical scroll"
+	aria-label={t('web.comic.webtoonLabel')}
 	tabindex="-1"
 	data-testid="comic-webtoon"
 >
@@ -166,7 +167,7 @@
 				>
 					{#if failed[i]}
 						<p class="fail" role="alert">
-							Page {i + 1} did not load.
+							{t('web.comic.notLoaded', { page: i + 1 })}
 							<button
 								class="btn small"
 								onclick={() => {
@@ -174,13 +175,13 @@
 									retryTick += 1;
 								}}
 							>
-								Try again
+								{t('common.retry')}
 							</button>
 						</p>
 					{:else}
 						<img
 							src={pageUrl(itemId, page.index, width)}
-							alt="Page {i + 1}"
+							alt={t('common.pageN', { page: i + 1 })}
 							loading={Math.abs(i - start) <= 1 ? 'eager' : 'lazy'}
 							decoding="async"
 							onload={() => onImageLoad(i)}

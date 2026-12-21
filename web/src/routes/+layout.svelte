@@ -6,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import MiniPlayer from '../lib/components/MiniPlayer.svelte';
 	import UserMenu from '../lib/components/UserMenu.svelte';
+	import { t } from '../lib/i18n/index.svelte';
 	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
 	import { organisationOn, resetFolders } from '../lib/organise/folders.svelte';
@@ -87,21 +88,21 @@
 </svelte:head>
 
 {#if session.phase === 'loading'}
-	<p class="status" role="status">Connecting…</p>
+	<p class="status" role="status">{t('web.layout.connecting')}</p>
 {:else if session.phase === 'error'}
 	<div class="status">
-		<p class="error" role="alert">Cannot reach the server: {session.error}</p>
-		<button class="btn" onclick={() => loadSession()}>Try again</button>
+		<p class="error" role="alert">{t('web.layout.cannotReach', { error: session.error ?? '' })}</p>
+		<button class="btn" onclick={() => loadSession()}>{t('common.retry')}</button>
 	</div>
 {:else if redirect}
-	<p class="status" role="status">Redirecting…</p>
+	<p class="status" role="status">{t('web.layout.redirecting')}</p>
 {:else}
 	<header bind:this={headerEl}>
 		{#if !bare && session.user}
 			<button
 				type="button"
 				class="menu-toggle"
-				aria-label="Menu"
+				aria-label={t('web.nav.menu')}
 				aria-expanded={menuOpen}
 				aria-controls="main-nav"
 				onclick={() => (menuOpen = !menuOpen)}
@@ -120,42 +121,42 @@
 			<span class="wordmark">moreader</span>
 		</a>
 		{#if !bare && session.user}
-			<nav id="main-nav" aria-label="Main" class:open={menuOpen}>
+			<nav id="main-nav" aria-label={t('web.nav.main')} class:open={menuOpen}>
 				<a href={resolve('/')} aria-current={page.url.pathname === '/' ? 'page' : undefined}>
-					Library
+					{t('common.library')}
 				</a>
 				<a
 					href={resolve('/series')}
 					aria-current={page.url.pathname.startsWith('/series') ? 'page' : undefined}
 				>
-					Series
+					{t('common.series')}
 				</a>
 				{#if folders}
 					<a
 						href={resolve('/folders')}
 						aria-current={page.url.pathname.startsWith('/folders') ? 'page' : undefined}
 					>
-						Folders
+						{t('common.folders')}
 					</a>
 				{/if}
 				<a
 					href={resolve('/history')}
 					aria-current={page.url.pathname === '/history' ? 'page' : undefined}
 				>
-					History
+					{t('web.nav.history')}
 				</a>
 				<a
 					href={resolve('/stats')}
 					aria-current={page.url.pathname === '/stats' ? 'page' : undefined}
 				>
-					Stats
+					{t('web.nav.stats')}
 				</a>
 				{#if isAdmin}
 					<a
 						href={resolve('/admin')}
 						aria-current={page.url.pathname === '/admin' ? 'page' : undefined}
 					>
-						Admin
+						{t('common.admin')}
 					</a>
 				{/if}
 			</nav>

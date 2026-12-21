@@ -26,6 +26,7 @@ internal fun blockedResponse(): WebResourceResponse =
     WebResourceResponse("text/plain", "utf-8", 403, "Blocked", COMMON_HEADERS, ByteArrayInputStream(ByteArray(0)))
 
 private fun notFoundResponse(): WebResourceResponse =
+    // i18n-ignore: the reason phrase of an HTTP answer to the page, not shown.
     WebResourceResponse("text/plain", "utf-8", 404, "Not found", COMMON_HEADERS, ByteArrayInputStream(ByteArray(0)))
 
 /** The MIME type of the files the page is made of; anything else is not served at all. */

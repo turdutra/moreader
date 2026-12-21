@@ -1,6 +1,8 @@
 // Pure helpers for star ratings. A rating is stored in half stars: 1 (half a star) to 10 (five
 // stars); 0 means "no rating" in the widget (the API uses null).
 
+import { t } from './i18n/index.svelte';
+
 export const MAX_HALF_STARS = 10;
 
 /** `7` -> `3.5`, `10` -> `5`, `1` -> `0.5`. */
@@ -10,9 +12,9 @@ export function starsText(halfStars: number): string {
 
 /** A sentence for screen readers and tooltips: `Rated 3.5 out of 5`. */
 export function ratingLabel(halfStars: number | null | undefined): string {
-	if (!halfStars) return 'Not rated';
+	if (!halfStars) return t('common.notRated');
 	const n = halfStars / 2;
-	return `Rated ${starsText(halfStars)} out of 5 ${n === 1 ? 'star' : 'stars'}`;
+	return t(n === 1 ? 'web.rating.one' : 'web.rating.out', { stars: starsText(halfStars) });
 }
 
 /** Keep a value inside 0 to 10 and make it a whole number of half stars. */

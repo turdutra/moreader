@@ -1,16 +1,17 @@
 <script lang="ts">
+	import { t, type MessageKey } from '../i18n/index.svelte';
 	import { THEME_PREFERENCES, type ThemePreference } from '../theme';
 	import { setThemePreference, theme } from '../theme.svelte';
 
-	const labels: Record<ThemePreference, string> = {
-		system: 'System',
-		light: 'Light',
-		dark: 'Dark'
-	};
+	const labels = {
+		system: 'common.themeSystem',
+		light: 'common.themeLight',
+		dark: 'common.themeDark'
+	} as const satisfies Record<ThemePreference, MessageKey>;
 </script>
 
 <fieldset class="picker">
-	<legend class="visually-hidden">Colour theme</legend>
+	<legend class="visually-hidden">{t('web.settings.colourTheme')}</legend>
 	{#each THEME_PREFERENCES as value (value)}
 		<label class={{ selected: theme.preference === value }}>
 			<input
@@ -20,7 +21,7 @@
 				checked={theme.preference === value}
 				onchange={() => setThemePreference(value)}
 			/>
-			{labels[value]}
+			{t(labels[value])}
 		</label>
 	{/each}
 </fieldset>

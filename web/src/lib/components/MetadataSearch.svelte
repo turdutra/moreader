@@ -3,6 +3,7 @@
 	import { applyCandidate, searchCandidates, type CandidateInfo } from '../api/metadata';
 	import type { WorkDetail } from '../api/works';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import CandidateCard from './CandidateCard.svelte';
 
 	interface Props {
@@ -64,15 +65,15 @@
 <div class="search">
 	<form onsubmit={search}>
 		<label class="field">
-			Title
+			{t('common.title')}
 			<input bind:value={q} maxlength="200" />
 		</label>
 		<label class="field">
-			Author
+			{t('common.author')}
 			<input bind:value={by} maxlength="200" />
 		</label>
 		<button class="btn" type="submit" disabled={searching}>
-			{searching ? 'Searching…' : 'Search'}
+			{searching ? t('common.searching') : t('common.search')}
 		</button>
 	</form>
 
@@ -83,7 +84,7 @@
 
 	{#if results !== null}
 		{#if results.length === 0}
-			<p class="muted">Nothing found. Try fewer words, or only the title.</p>
+			<p class="muted">{t('web.metasearch.nothing')}</p>
 		{:else}
 			<div class="results">
 				{#each results as candidate (`${candidate.provider}/${candidate.external_id}`)}

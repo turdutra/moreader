@@ -31,6 +31,7 @@ object FoliateCommands {
         start: BookPosition?,
         prefs: ReaderPrefs,
         systemDark: Boolean,
+        unsafeNote: String? = null,
     ): String =
         call(
             "open",
@@ -40,6 +41,8 @@ object FoliateCommands {
                 put("mimeType", hint.mimeType)
                 put("restore", restoreJson(start?.restoreTarget(useCfi = true)))
                 put("settings", settings(prefs, systemDark))
+                // What the page shows for a chapter it cannot clean, in the app's language.
+                if (unsafeNote != null) put("unsafeNote", unsafeNote)
             },
         )
 

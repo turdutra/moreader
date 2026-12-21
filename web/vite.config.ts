@@ -42,6 +42,7 @@ export default defineConfig({
 	test: {
 		include: ['src/**/*.{test,spec}.ts'],
 		environment: 'node',
+		setupFiles: ['src/test-setup.ts'],
 		// theme.test.ts reads the token and font style sheets as text (`?raw`); by default vitest
 		// turns every .css import into an empty string.
 		css: { include: [/src\/styles\//] }

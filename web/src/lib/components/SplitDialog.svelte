@@ -4,6 +4,7 @@
 	import { splitItem } from '../api/metadata';
 	import { formatsOf, type LoadedItem } from '../bookPage';
 	import { basename, errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import Modal from './Modal.svelte';
 
 	interface Props {
@@ -39,10 +40,10 @@
 	}
 </script>
 
-<Modal title="Split a format into its own book" {onclose}>
+<Modal title={t('web.split.title')} {onclose}>
 	<form onsubmit={split}>
 		<fieldset>
-			<legend class="visually-hidden">Format to move</legend>
+			<legend class="visually-hidden">{t('web.split.move')}</legend>
 			{#each formats as format (format.item.id)}
 				<label>
 					<input type="radio" name="format" value={String(format.item.id)} bind:group={chosen} />
@@ -57,9 +58,9 @@
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		<div class="row">
 			<button class="btn" type="submit" disabled={busy || chosen === ''}>
-				Split into its own book
+				{t('web.split.button')}
 			</button>
-			<button class="btn secondary" type="button" onclick={onclose}>Cancel</button>
+			<button class="btn secondary" type="button" onclick={onclose}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Modal>

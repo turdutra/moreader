@@ -50,6 +50,7 @@ sealed interface InviteProblem {
 
     data class Other(
         val message: String,
+        val code: String? = null,
     ) : InviteProblem
 
     data object Unexpected : InviteProblem
@@ -198,7 +199,7 @@ class InviteViewModel(
                     e.code == "invalid_username" -> InviteProblem.BadUsername
                     e.status == 429 -> InviteProblem.TooManyAttempts(e.retryAfterSeconds)
                     e.status == 503 -> InviteProblem.ServerBusy
-                    else -> InviteProblem.Other(e.message.orEmpty())
+                    else -> InviteProblem.Other(e.message.orEmpty(), e.code)
                 }
             }
 

@@ -7,6 +7,7 @@
 	import { listEreaders, sendFileToEreader, type Ereader } from '../api/organise';
 	import type { FileInfo } from '../api/works';
 	import { basename, errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { sendFailureMessage } from '../organise/send';
 	import Modal from './Modal.svelte';
 
@@ -39,7 +40,7 @@
 			const name = await sendFileToEreader(Number(fileId), Number(ereaderId));
 			result = {
 				ok: true,
-				text: `Sent to ${name || 'your e-reader'}. It can take a few minutes to arrive.`
+				text: t('web.sendDialog.sent', { name: name || t('web.sendDialog.yourEreader') })
 			};
 		} catch (e) {
 			result = {
@@ -52,20 +53,20 @@
 	}
 </script>
 
-<Modal title="Send to e-reader" {onclose}>
+<Modal title={t('common.sendToEreaderTitle')} {onclose}>
 	<form onsubmit={send}>
 		{#if loadError}
 			<p class="alert" role="alert">{loadError}</p>
 		{:else if ereaders === null}
-			<p class="muted" role="status">Loading…</p>
+			<p class="muted" role="status">{t('common.loading')}</p>
 		{:else if ereaders.length === 0}
 			<p class="muted">
-				You have not added an e-reader yet. Add its address in
-				<a href={resolve('/settings')}>Settings</a>.
+				{t('web.sendDialog.noneBefore')}
+				<a href={resolve('/settings')}>{t('common.settings')}</a>.
 			</p>
 		{:else}
 			<label class="field">
-				Send to
+				{t('common.sendTo')}
 				<select bind:value={ereaderId}>
 					{#each ereaders as e (e.id)}
 						<option value={String(e.id)}>{e.name} ({e.email})</option>
@@ -74,7 +75,7 @@
 			</label>
 			{#if files.length > 1}
 				<label class="field">
-					File
+					{t('common.file')}
 					<select bind:value={fileId}>
 						{#each files as f (f.id)}
 							<option value={String(f.id)}>{basename(f.path)}</option>
@@ -82,7 +83,7 @@
 					</select>
 				</label>
 			{/if}
-			<div><button class="btn" type="submit" disabled={busy}>Send</button></div>
+			<div><button class="btn" type="submit" disabled={busy}>{t('common.send')}</button></div>
 		{/if}
 		{#if result}
 			<p class={['alert', { ok: result.ok }]} role={result.ok ? 'status' : 'alert'}>

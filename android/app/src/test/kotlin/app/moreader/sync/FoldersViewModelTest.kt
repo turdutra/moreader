@@ -1,5 +1,6 @@
 package app.moreader.sync
 
+import app.moreader.R
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.ui.folders.FolderViewModel
@@ -69,7 +70,7 @@ class FoldersViewModelTest {
 
             vm.move(fantasy, order) // into its own subfolder
             val refusal = vm.until { s -> s.message }
-            assertTrue(refusal.contains("itself"))
+            assertEquals(R.string.folder_refused_into_itself, refusal.textRes)
 
             vm.delete(fantasy)
             vm.until { s -> s.rows.takeIf { it.isEmpty() } }

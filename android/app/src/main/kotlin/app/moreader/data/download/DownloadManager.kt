@@ -3,6 +3,7 @@ package app.moreader.data.download
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.serverErrorRes
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
@@ -320,7 +321,7 @@ class DownloadManager(
             val manifest = prepare(row, dir)
             val result = fetchAll(row, manifest, dir, onProgress)
             if (result != null) return result
-            if (!verify(itemId)) return fail(row, "The files on disk do not match what the server listed.", retry = true)
+            if (!verify(itemId)) return fail(row, DownloadError.FILES_MISMATCH, retry = true)
             val now = clock()
             val bytes = DownloadLayout.sizeOf(dir)
             dao.upsert(row.copy(state = DownloadState.COMPLETE, bytes = bytes, totalBytes = bytes, error = null, completedAt = now))
@@ -332,7 +333,7 @@ class DownloadManager(
             when {
                 e.isUnauthorized -> {
                     onUnauthorized()
-                    fail(row, "Signed out.", retry = true)
+                    fail(row, DownloadError.SIGNED_OUT, retry = true)
                 }
 
                 e.status == 404 || e.status == 403 -> {
@@ -341,11 +342,11 @@ class DownloadManager(
                 }
 
                 e.status in 400..499 && e.status != 408 && e.status != 429 -> {
-                    fail(row, e.message.orEmpty(), retry = false)
+                    fail(row, e.storedError(), retry = false)
                 }
 
                 else -> {
-                    fail(row, e.message.orEmpty(), retry = true)
+                    fail(row, e.storedError(), retry = true)
                 }
             }
         } catch (e: IOException) {
@@ -354,7 +355,7 @@ class DownloadManager(
                 requeueStopped(itemId)
                 currentCoroutineContext().ensureActive()
             }
-            fail(row, e.message ?: "Network error", retry = true)
+            fail(row, (e as? DownloadException)?.code ?: e.message ?: DownloadError.NETWORK, retry = true)
         }
     }
 
@@ -608,3 +609,6 @@ class DownloadManager(
         private const val REPORT_MS = 500L
     }
 }
+
+/** The server's code when the screens have words for it, else what it said. */
+private fun ApiException.storedError(): String = code?.takeIf { serverErrorRes(it) != null } ?: message.orEmpty()

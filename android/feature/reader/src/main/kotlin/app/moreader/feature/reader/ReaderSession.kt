@@ -1,5 +1,6 @@
 package app.moreader.feature.reader
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,9 +54,15 @@ internal interface ReaderCommands {
 
 /** Why the book is not shown. */
 internal sealed interface ReaderError {
-    /** The engine's own words ("This book is protected by DRM."). */
+    /** The engine's own words, when we have no sentence of ours for them (English). */
     data class Message(
         val text: String,
+    ) : ReaderError
+
+    /** A sentence of ours, worded in the app's language where it is shown. */
+    data class Resource(
+        @param:StringRes val id: Int,
+        val args: List<Any> = emptyList(),
     ) : ReaderError
 
     /** The phone's Android System WebView cannot do what the MOBI/FB2 reader needs. */

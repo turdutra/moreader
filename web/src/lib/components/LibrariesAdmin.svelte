@@ -9,14 +9,15 @@
 		type LibraryKind
 	} from '../api/admin';
 	import { errorMessage } from '../format';
+	import { t, type MessageKey } from '../i18n/index.svelte';
 	import Quarantine from './Quarantine.svelte';
 	import ScanControl from './ScanControl.svelte';
 
-	const KIND_LABELS: Record<LibraryKind, string> = {
-		mixed: 'Mixed',
-		ebooks: 'Ebooks',
-		audiobooks: 'Audiobooks',
-		comics: 'Comics'
+	const KIND_LABELS: Record<LibraryKind, MessageKey> = {
+		mixed: 'common.mixed',
+		ebooks: 'common.ebooks',
+		audiobooks: 'common.audiobooks',
+		comics: 'common.comics'
 	};
 
 	let libraries = $state<LibraryInfo[]>([]);
@@ -131,16 +132,15 @@
 </script>
 
 <section class="card" aria-labelledby="libraries-h">
-	<h2 id="libraries-h">Libraries</h2>
+	<h2 id="libraries-h">{t('common.libraries')}</h2>
 	<p class="muted">
-		A library is a folder as the server sees it (for example <code>/books</code>). Deleting a
-		library never touches the files, and works only while it has no items.
+		{t('web.libraries.intro1')} <code>/books</code>{t('web.libraries.intro2')}
 	</p>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if libraries.length === 0}
-		<p class="muted">No library yet. Add the first one below.</p>
+		<p class="muted">{t('web.libraries.noneYet')}</p>
 	{:else}
 		<ul class="list">
 			{#each libraries as library (library.id)}
@@ -149,30 +149,32 @@
 						<form class="edit" onsubmit={(e) => save(e, library)}>
 							<div class="fields">
 								<label class="field">
-									Name
+									{t('common.name')}
 									<input required maxlength="100" bind:value={editName} />
 								</label>
 								<label class="field">
-									Folder
+									{t('web.libraries.folder')}
 									<input required bind:value={editRoot} />
 								</label>
 								<label class="field">
-									Contents
+									{t('web.libraries.contents')}
 									<select bind:value={editKind}>
 										{#each Object.entries(KIND_LABELS) as [value, label] (value)}
-											<option {value}>{label}</option>
+											<option {value}>{t(label)}</option>
 										{/each}
 									</select>
 								</label>
 							</div>
 							<label class="check">
 								<input type="checkbox" bind:checked={editLookups} />
-								Look up book details online (titles and authors are sent to the providers)
+								{t('web.libraries.lookups')}
 							</label>
 							<div class="row">
-								<button class="btn small" type="submit" disabled={saving}>Save</button>
+								<button class="btn small" type="submit" disabled={saving}>
+									{t('common.save')}
+								</button>
 								<button class="btn secondary small" type="button" onclick={() => (editing = null)}>
-									Cancel
+									{t('common.cancel')}
 								</button>
 							</div>
 							{#if editError}<p class="alert" role="alert">{editError}</p>{/if}
@@ -180,11 +182,14 @@
 					{:else}
 						<div class="what">
 							<strong>{library.name}</strong>
-							<span class="kind">{KIND_LABELS[library.kind_hint ?? 'mixed']}</span>
-							{#if !library.metadata_lookups}<span class="kind">No online lookups</span>{/if}
+							<span class="kind">{t(KIND_LABELS[library.kind_hint ?? 'mixed'])}</span>
+							{#if !library.metadata_lookups}<span class="kind">
+									{t('web.libraries.noLookups')}
+								</span>{/if}
 							<div class="muted small">
-								<code>{library.root}</code> · {library.item_count}
-								{library.item_count === 1 ? 'item' : 'items'}
+								<code>{library.root}</code> · {t('web.libraries.items', {
+									count: library.item_count
+								})}
 							</div>
 						</div>
 						<div class="actions">
@@ -194,33 +199,35 @@
 								onfinished={scanFinished}
 							/>
 							{#if confirming === library.id}
-								<div class="row" role="group" aria-label="Confirm deleting {library.name}">
-									<span>Delete {library.name}?</span>
+								<div
+									class="row"
+									role="group"
+									aria-label={t('web.libraries.confirmGroup', { name: library.name })}
+								>
+									<span>{t('web.libraries.confirmQuestion', { name: library.name })}</span>
 									<button
 										class="btn danger small"
 										disabled={deleting}
 										onclick={() => remove(library)}
 									>
-										Delete
+										{t('common.delete')}
 									</button>
 									<button class="btn secondary small" onclick={() => (confirming = null)}>
-										Cancel
+										{t('common.cancel')}
 									</button>
 								</div>
 							{:else}
 								<div class="row">
 									<button class="btn secondary small" onclick={() => startEdit(library)}>
-										Edit<span class="visually-hidden"> {library.name}</span>
+										{t('common.edit')}<span class="visually-hidden"> {library.name}</span>
 									</button>
 									<button
 										class="btn secondary small"
 										disabled={library.item_count > 0}
-										title={library.item_count > 0
-											? 'Only an empty library can be deleted'
-											: undefined}
+										title={library.item_count > 0 ? t('web.libraries.onlyEmpty') : undefined}
 										onclick={() => (confirming = library.id)}
 									>
-										Delete<span class="visually-hidden"> {library.name}</span>
+										{t('common.delete')}<span class="visually-hidden"> {library.name}</span>
 									</button>
 								</div>
 							{/if}
@@ -232,30 +239,37 @@
 	{/if}
 
 	<form class="add" onsubmit={create}>
-		<h3>Add a library</h3>
+		<h3>{t('web.libraries.addHeading')}</h3>
 		<div class="fields">
 			<label class="field">
-				Name
-				<input required maxlength="100" placeholder="Books" bind:value={name} />
+				{t('common.name')}
+				<input
+					required
+					maxlength="100"
+					placeholder={t('web.libraries.namePlaceholder')}
+					bind:value={name}
+				/>
 			</label>
 			<label class="field">
-				Folder
+				{t('web.libraries.folder')}
 				<input required placeholder="/books" bind:value={root} />
 			</label>
 			<label class="field">
-				Contents
+				{t('web.libraries.contents')}
 				<select bind:value={kind}>
 					{#each Object.entries(KIND_LABELS) as [value, label] (value)}
-						<option {value}>{label}</option>
+						<option {value}>{t(label)}</option>
 					{/each}
 				</select>
 			</label>
 		</div>
 		<label class="check">
 			<input type="checkbox" bind:checked={lookups} />
-			Look up book details online (titles and authors are sent to the providers)
+			{t('web.libraries.lookups')}
 		</label>
-		<div><button class="btn" type="submit" disabled={creating}>Add library</button></div>
+		<div>
+			<button class="btn" type="submit" disabled={creating}>{t('common.addLibraryButton')}</button>
+		</div>
 		{#if createError}<p class="alert" role="alert">{createError}</p>{/if}
 	</form>
 </section>

@@ -20,7 +20,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.api.serverErrorRes
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.download.DownloadError
 import app.moreader.data.download.DownloadState
 import app.moreader.data.download.EnqueueResult
 import app.moreader.ui.common.formatBytes
@@ -69,7 +71,7 @@ fun DownloadControl(
 
             DownloadState.FAILED -> {
                 Text(
-                    stringResource(R.string.download_failed, row.error.orEmpty()),
+                    stringResource(R.string.download_failed, downloadErrorText(row.error)),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -102,6 +104,22 @@ fun DownloadControl(
             }
         }
     }
+}
+
+/** Why a download failed: our words for a code, the message as it came otherwise. */
+@Composable
+fun downloadErrorText(error: String?): String {
+    val res =
+        when (error) {
+            DownloadError.FILES_MISMATCH -> R.string.download_error_files_mismatch
+            DownloadError.SIGNED_OUT -> R.string.download_error_signed_out
+            DownloadError.NETWORK -> R.string.download_error_network
+            DownloadError.RESUME_REFUSED -> R.string.download_error_resume_refused
+            DownloadError.STOPPED_EARLY -> R.string.download_error_stopped_early
+            DownloadError.SIZE_MISMATCH -> R.string.download_error_size_mismatch
+            else -> serverErrorRes(error)
+        }
+    return res?.let { stringResource(it) } ?: error.orEmpty()
 }
 
 /** Why a queued download has not started. */
@@ -176,7 +194,7 @@ fun DownloadPromptDialog(
             val text =
                 when (val r = prompt.result) {
                     is EnqueueResult.Queued -> {
-                        pluralStringResource(R.plurals.download_queued, r.count, r.count)
+                        pluralStringResource(R.plurals.download_queued_items, r.count, r.count)
                     }
 
                     EnqueueResult.NothingToDo -> {

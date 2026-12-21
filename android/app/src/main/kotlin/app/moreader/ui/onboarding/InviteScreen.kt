@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.net.ServerUrl
+import app.moreader.ui.common.serverText
 
 object InviteTags {
     const val LINK_FIELD = "invite-link"
@@ -231,7 +232,7 @@ private fun problemText(problem: InviteProblem): String =
         }
 
         is InviteProblem.Other -> {
-            stringResource(R.string.invite_error_other, problem.message)
+            stringResource(R.string.invite_error_other, serverText(problem.code, problem.message))
         }
 
         InviteProblem.Unexpected -> {

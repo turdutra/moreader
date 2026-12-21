@@ -1,6 +1,7 @@
 <script lang="ts">
 	// "Books | Series" above the library and series lists. Each tab is its own page, so the choice
 	// lives in the URL; the search text and the library filter carry over.
+	import { t } from '../i18n/index.svelte';
 	import { libraryHref } from '../url';
 	import { seriesHref } from '../series';
 
@@ -16,10 +17,12 @@
 	const seriesTo = $derived(seriesHref({ q, library }));
 </script>
 
-<nav class="tabs" aria-label="Library view">
+<nav class="tabs" aria-label={t('web.tabs.libraryView')}>
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- in-app paths with a query string -->
-	<a href={booksTo} aria-current={active === 'books' ? 'page' : undefined}>Books</a>
-	<a href={seriesTo} aria-current={active === 'series' ? 'page' : undefined}>Series</a>
+	<a href={booksTo} aria-current={active === 'books' ? 'page' : undefined}>{t('web.tabs.books')}</a>
+	<a href={seriesTo} aria-current={active === 'series' ? 'page' : undefined}>
+		{t('common.series')}
+	</a>
 	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 </nav>
 

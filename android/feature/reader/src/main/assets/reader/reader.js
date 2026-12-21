@@ -12,6 +12,9 @@ import { isMarkupType, sanitizeMarkup } from './sanitize.js'
 import { contextOf, findQuote, sentencesOf } from './marks.js'
 
 const host = document.getElementById('host')
+// The sentence for a chapter that cannot be cleaned; `open` brings it in the app's language.
+let note
+
 const post = message => {
   try {
     window.moreaderHost.postMessage(JSON.stringify(message))
@@ -366,15 +369,19 @@ async function restore(target) {
   }
 }
 
-async function open({ url, fileName, mimeType, restore: target, settings }) {
+// An error the app words in its own language (`code`); `message` is for the log.
+const failure = (code, message, detail = '') => Object.assign(new Error(message), { code, detail })
+
+async function open({ url, fileName, mimeType, restore: target, settings, unsafeNote }) {
+  if (unsafeNote) note = unsafeNote
   try {
     let response
     try {
       response = await fetch(url)
     } catch {
-      throw new Error('Cannot read the book file.')
+      throw failure('unreadable', 'Cannot read the book file.')
     }
-    if (!response.ok) throw new Error(`The book file is not available (${response.status}).`)
+    if (!response.ok) throw failure('unavailable', 'The book file is not available.', response.status)
     const file = new File([await response.blob()], fileName, { type: mimeType })
 
     const v = document.createElement('foliate-view')
@@ -388,7 +395,7 @@ async function open({ url, fileName, mimeType, restore: target, settings }) {
     } catch (e) {
       v.remove()
       view = null
-      throw new Error(e instanceof Error && e.message ? `Cannot open this book: ${e.message}` : 'Cannot open this book.')
+      throw failure('cannot-open', 'Cannot open this book.', e instanceof Error ? e.message : '')
     }
     const { book } = v
     rtl = book.dir === 'rtl'
@@ -402,7 +409,7 @@ async function open({ url, fileName, mimeType, restore: target, settings }) {
       const detail = event.detail
       if (!isMarkupType(detail.type)) return
       const type = detail.type
-      detail.data = Promise.resolve(detail.data).then(data => (typeof data === 'string' ? sanitizeMarkup(data, type) : data))
+      detail.data = Promise.resolve(detail.data).then(data => (typeof data === 'string' ? sanitizeMarkup(data, type, note) : data))
     })
 
     v.addEventListener('load', event => onSectionLoaded(event.detail.doc, event.detail.index))
@@ -422,7 +429,12 @@ async function open({ url, fileName, mimeType, restore: target, settings }) {
     post({ type: 'opened', title: titleOf(book), toc: toToc(book.toc), rtl, fixedLayout: fixed, language: languageOf(book) })
     await restore(target)
   } catch (e) {
-    post({ type: 'error', message: e instanceof Error ? e.message : 'Cannot open this book.' })
+    post({
+      type: 'error',
+      message: e instanceof Error ? e.message : 'Cannot open this book.',
+      code: e?.code,
+      detail: String(e?.detail ?? ''),
+    })
   }
 }
 

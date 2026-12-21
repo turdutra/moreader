@@ -1,4 +1,5 @@
 // Pure helpers for metadata matching and the work editor: no network, no DOM.
+import { t, type MessageKey } from './i18n/index.svelte';
 import type { WorkEdit } from './api/metadata';
 import type { WorkDetail } from './api/works';
 import { groupCredits } from './format';
@@ -104,7 +105,7 @@ export function buildEdit(work: WorkDetail, form: EditForm, unlock: string[] = [
 	const orNull = (text: string) => (text.trim() === '' ? null : text.trim());
 
 	if (changed('title')) {
-		if (form.title.trim() === '') errors.push('The title cannot be empty.');
+		if (form.title.trim() === '') errors.push(t('web.metadata.titleEmpty'));
 		else edit.title = form.title.trim();
 	}
 	if (changed('subtitle')) edit.subtitle = orNull(form.subtitle);
@@ -117,7 +118,7 @@ export function buildEdit(work: WorkDetail, form: EditForm, unlock: string[] = [
 		const text = form.publishedYear.trim();
 		if (text === '') edit.published_year = null;
 		else if (!/^\d{1,4}$/.test(text) || Number(text) < 1) {
-			errors.push('The year is a number such as 1965.');
+			errors.push(t('web.metadata.yearNumber'));
 		} else edit.published_year = Number(text);
 	}
 
@@ -125,10 +126,10 @@ export function buildEdit(work: WorkDetail, form: EditForm, unlock: string[] = [
 		const name = form.seriesName.trim();
 		const indexText = form.seriesIndex.trim();
 		if (name === '') {
-			if (indexText !== '') errors.push('Give the series a name, or clear its position.');
+			if (indexText !== '') errors.push(t('web.metadata.seriesName'));
 			else edit.series = null;
 		} else if (indexText !== '' && !Number.isFinite(Number(indexText))) {
-			errors.push('The position in the series is a number such as 2 or 2.5.');
+			errors.push(t('web.metadata.seriesIndex'));
 		} else {
 			edit.series = { name, index: indexText === '' ? null : Number(indexText) };
 		}
@@ -187,20 +188,23 @@ export function candidateDetails(c: {
 export function matchResultText(result: string, message?: string | null): string {
 	switch (result) {
 		case 'applied':
-			return `Matched${message ? `: ${message}` : ''}.`;
+			return message ? t('web.metadata.matchedWith', { message }) : t('web.metadata.matched');
 		case 'needs_review':
-			return 'No clear match: it needs review. See Identify for the best candidates.';
+			return t('web.metadata.needsReview');
 		case 'no_providers':
-			return 'No metadata provider is enabled on this server.';
+			return t('web.metadata.noProviders');
 		default:
-			return `Could not reach the providers${message ? `: ${message}` : ''}. Try again later.`;
+			return message
+				? t('web.metadata.unreachableWith', { message })
+				: t('web.metadata.unreachable');
 	}
 }
 
-export const MATCH_STATE_LABELS: Record<string, string> = {
-	unmatched: 'Not matched yet',
-	auto_matched: 'Matched automatically',
-	needs_review: 'Needs review',
-	confirmed: 'Matched by you',
-	no_match: 'Marked as having no match'
+/** The message of each match state: show it with `t()`. */
+export const MATCH_STATE_LABELS: Record<string, MessageKey> = {
+	unmatched: 'web.metadata.unmatched',
+	auto_matched: 'web.metadata.autoMatched',
+	needs_review: 'common.needsReview',
+	confirmed: 'common.matchedByUser',
+	no_match: 'web.metadata.noMatch'
 };

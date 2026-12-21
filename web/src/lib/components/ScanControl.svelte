@@ -3,6 +3,13 @@
 	import { onMount } from 'svelte';
 	import { getScanStatus, scanLibrary, type ScanStatus } from '../api/admin';
 	import { errorMessage, formatTimestamp, summaryCounts } from '../format';
+	import { hasMessage, t } from '../i18n/index.svelte';
+
+	/** The count of a scan under its name in the current language. */
+	function countName(label: string): string {
+		const key = `web.scan.count.${label.replaceAll(' ', '_')}`;
+		return hasMessage(key) ? t(key) : label;
+	}
 
 	interface Props {
 		libraryId: number;
@@ -65,38 +72,42 @@
 <div class="scan">
 	<div class="row">
 		<button class="btn secondary small" disabled={starting || active} onclick={() => start()}>
-			{active ? 'Scanning…' : 'Scan now'}<span class="visually-hidden"> {libraryName}</span>
+			{active ? t('web.scan.scanning') : t('web.scan.now')}<span class="visually-hidden">
+				{libraryName}
+			</span>
 		</button>
 		<button
 			class="btn secondary small"
 			disabled={starting || active}
-			title="Read every file again, not only new and changed ones. Slow on a large library."
+			title={t('web.scan.fullTitle')}
 			onclick={() => start(true)}
 		>
-			Full rescan<span class="visually-hidden"> {libraryName}</span>
+			{t('web.scan.full')}<span class="visually-hidden"> {libraryName}</span>
 		</button>
 		{#if status}
 			<span class="state {status.state}" role="status" data-testid="scan-state">
-				{status.state}
+				{t(`web.scan.state.${status.state}`)}
 			</span>
 		{/if}
 	</div>
 
 	{#if status && !active && typeof status.last_finished === 'number'}
 		<p class="muted detail">
-			Last scan finished {formatTimestamp(status.last_finished)}
+			{t('web.scan.lastFinished', { when: formatTimestamp(status.last_finished) })}
 			{#if counts.length > 0}
 				·
 				{#each counts as [label, value], i (label)}
-					{i > 0 ? ', ' : ''}{value} {label}
+					{i > 0 ? ', ' : ''}{value} {countName(label)}
 				{/each}
 			{/if}
 		</p>
 	{:else if status && !active}
-		<p class="muted detail">Not scanned yet.</p>
+		<p class="muted detail">{t('web.scan.never')}</p>
 	{/if}
 	{#if status?.last_error}
-		<p class="alert detail" role="alert">Last scan failed: {status.last_error}</p>
+		<p class="alert detail" role="alert">
+			{t('web.scan.failed', { error: status.last_error })}
+		</p>
 	{/if}
 	{#if error}<p class="alert detail" role="alert">{error}</p>{/if}
 </div>

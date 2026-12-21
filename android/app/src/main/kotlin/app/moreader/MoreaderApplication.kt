@@ -1,6 +1,8 @@
 package app.moreader
 
 import android.app.Application
+import android.content.res.Configuration
+import app.moreader.i18n.AppLocales
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -14,7 +16,14 @@ class MoreaderApplication :
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything reads a string: notifications and background work use this context.
+        AppLocales.apply(this)
         container = AppContainer(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppLocales.apply(this)
     }
 
     /** Covers load through the app's one HTTP client: bearer token, cleartext guard, no redirects. */

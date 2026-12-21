@@ -14,10 +14,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.R
 import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderError
 import app.moreader.feature.reader.ReaderPalette
@@ -65,6 +67,7 @@ internal fun FoliateReaderHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val unsafeNote = stringResource(R.string.reader_unsafe_section)
     val systemDark = isSystemInDarkTheme()
     val latestPrefs by rememberUpdatedState(prefs)
     val latestDark by rememberUpdatedState(systemDark)
@@ -100,6 +103,7 @@ internal fun FoliateReaderHost(
                                         start,
                                         latestPrefs,
                                         latestDark,
+                                        unsafeNote = unsafeNote,
                                     ),
                                 )
                             }
@@ -155,7 +159,7 @@ internal fun FoliateReaderHost(
 
                             is FoliateEvent.Failed -> {
                                 session.loading = false
-                                session.error = ReaderError.Message(event.message)
+                                session.error = event.toReaderError()
                             }
 
                             is FoliateEvent.Selected -> {
@@ -279,3 +283,31 @@ internal fun FoliateReaderHost(
         onDispose { lifecycle.removeObserver(observer) }
     }
 }
+
+/** Our words for the errors the page names; its own words for the rest. */
+private fun FoliateEvent.Failed.toReaderError(): ReaderError =
+    when (code) {
+        FoliateEvent.Failed.CRASHED -> {
+            ReaderError.Resource(R.string.reader_error_crashed)
+        }
+
+        FoliateEvent.Failed.UNREADABLE -> {
+            ReaderError.Resource(R.string.reader_error_file_unreadable)
+        }
+
+        FoliateEvent.Failed.UNAVAILABLE -> {
+            ReaderError.Resource(R.string.reader_error_file_unavailable, listOf(detail))
+        }
+
+        FoliateEvent.Failed.CANNOT_OPEN -> {
+            if (detail.isEmpty()) {
+                ReaderError.Resource(R.string.reader_error_cannot_open)
+            } else {
+                ReaderError.Resource(R.string.reader_error_cannot_open_why, listOf(detail))
+            }
+        }
+
+        else -> {
+            ReaderError.Message(message)
+        }
+    }

@@ -1,5 +1,6 @@
 // What a list of works looks like after hiding or unhiding some of them (ADR 0014). Hidden works
 // are not in the list unless "Show hidden" is on, and then they are marked. Pure and tested.
+import { t } from '../i18n/index.svelte';
 import type { OrganisedWork } from '../api/organise';
 
 export interface WorkList {
@@ -30,5 +31,5 @@ export function afterHiddenChange(
 
 /** The label of the hide button. */
 export function hideLabel(hidden: boolean): string {
-	return hidden ? 'Unhide' : 'Hide from my library';
+	return hidden ? t('common.unhide') : t('common.hide');
 }

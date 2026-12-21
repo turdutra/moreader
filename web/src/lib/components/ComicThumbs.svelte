@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The thumbnail strip of the comic reader: one small image per page, the current one marked.
 	import { pageUrl, type ComicPage } from '../api/comics';
+	import { t } from '../i18n/index.svelte';
 	import { aspectRatioOf } from '../reader/comic';
 
 	interface Props {
@@ -31,13 +32,13 @@
 	});
 </script>
 
-<ul class="thumbs" bind:this={strip} dir={rtl ? 'rtl' : 'ltr'} aria-label="Pages">
+<ul class="thumbs" bind:this={strip} dir={rtl ? 'rtl' : 'ltr'} aria-label={t('web.comic.thumbs')}>
 	{#each pages as page, i (page.index)}
 		<li>
 			<button
 				class="thumb"
 				data-page={i}
-				aria-label="Go to page {i + 1}"
+				aria-label={t('web.comic.goTo', { page: i + 1 })}
 				aria-current={current.includes(i) ? 'true' : undefined}
 				onclick={() => onselect(i)}
 			>

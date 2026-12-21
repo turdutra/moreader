@@ -7,6 +7,7 @@
 	import { audioPositionOf } from '../annotations/list';
 	import { AnnotationStore } from '../annotations/store.svelte';
 	import type { LoadedItem } from '../bookPage';
+	import { t } from '../i18n/index.svelte';
 	import { openAudio, seek } from '../player/player.svelte';
 	import { kindLabel, readerFor } from '../reader/route';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
@@ -45,20 +46,20 @@
 	}
 </script>
 
-<Modal title="Notes and highlights" {onclose}>
+<Modal title={t('common.notesTitle')} {onclose}>
 	{#if total > 0}
 		<div>
 			<!-- A file download from the server, not a page of the app. -->
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 			<a class="btn small secondary" href={annotationsExportUrl(workId)} download>
-				Export Markdown
+				{t('web.notes.exportMarkdown')}
 			</a>
 		</div>
 	{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if shown.length === 0}
-		<p class="muted">Nothing yet. Highlight text or add a bookmark while reading or listening.</p>
+		<p class="muted">{t('web.notes.empty')}</p>
 	{:else}
 		{#each shown as { item, store } (item.id)}
 			<section aria-label={kindLabel(item.kind)}>

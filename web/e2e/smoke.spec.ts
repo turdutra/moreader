@@ -1268,6 +1268,28 @@ test('an invite link makes one account, and only one', async ({ browser }) => {
 	await expect(invites.getByRole('list', { name: 'Open invites' })).toHaveCount(0);
 });
 
+test('the language can be changed to Portuguese and back', async () => {
+	await page.goto('/settings');
+	await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('pt-BR');
+	// The page follows at once.
+	await expect(page.getByRole('heading', { name: 'Configurações', level: 1 })).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+	await expect(page.getByRole('heading', { name: 'Alterar senha' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Biblioteca' })).toBeVisible();
+
+	// The choice stays after a reload.
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+	await expect(page.getByPlaceholder('Buscar título ou autor…')).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /\d+ livros?/ })).toBeVisible();
+
+	// Back to what the browser says (the tests run in en-US).
+	await page.goto('/settings');
+	await page.getByRole('combobox', { name: 'Idioma', exact: true }).selectOption('');
+	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
 test('admin, then log out', async () => {
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toBeVisible();

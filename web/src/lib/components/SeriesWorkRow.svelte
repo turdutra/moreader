@@ -2,6 +2,7 @@
 	// One work in the series list: its numbers and title, progress, and the buttons.
 	import { resolve } from '$app/paths';
 	import type { SeriesWork } from '../api/comics';
+	import { t } from '../i18n/index.svelte';
 	import { entryLabel, isFinishedWork, workPercent } from '../series';
 	import Cover from './Cover.svelte';
 
@@ -38,18 +39,18 @@
 		</a>
 		<div class="state">
 			{#if finished}
-				<span class="done">Finished</span>
+				<span class="done">{t('common.finished')}</span>
 			{:else if percent > 0}
 				<span class="muted">{Math.round(percent)}%</span>
 			{:else}
-				<span class="muted">Unread</span>
+				<span class="muted">{t('common.unread')}</span>
 			{/if}
-			{#if work.missing}<span class="flag">missing</span>{/if}
+			{#if work.missing}<span class="flag">{t('common.missing')}</span>{/if}
 		</div>
 		<span
 			class="meter"
 			role="progressbar"
-			aria-label="Progress of {work.title}"
+			aria-label={t('web.series.progressOf', { title: work.title })}
 			aria-valuemin="0"
 			aria-valuemax="100"
 			aria-valuenow={Math.round(finished ? 100 : percent)}
@@ -61,17 +62,21 @@
 		{#if readHref}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
 			<a class="btn small" href={readHref}>
-				{finished ? 'Read again' : percent > 0 ? 'Continue' : 'Read'}
+				{finished
+					? t('web.series.readAgain')
+					: percent > 0
+						? t('common.continue')
+						: t('common.read')}
 			</a>
 		{/if}
 		{#if !finished}
 			<button
 				class="btn secondary small"
 				disabled={busy}
-				aria-label="Mark {label || work.title} as finished"
+				aria-label={t('web.series.markNamed', { name: label || work.title })}
 				onclick={() => onfinish(work)}
 			>
-				Mark finished
+				{t('web.series.mark')}
 			</button>
 		{/if}
 	</div>

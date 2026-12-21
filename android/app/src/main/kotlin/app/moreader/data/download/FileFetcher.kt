@@ -76,7 +76,7 @@ class FileFetcher(
                     etagFile.delete()
                 }
             }
-            throw IOException("The server keeps refusing to resume the download.")
+            throw DownloadException(DownloadError.RESUME_REFUSED, "The server keeps refusing to resume the download.")
         }
 
     private class RestartException : Exception()
@@ -214,7 +214,7 @@ class FileFetcher(
             if (announced >= 0 &&
                 done - have != announced
             ) {
-                throw IOException("The download stopped early (${done - have} of $announced bytes).")
+                throw DownloadException(DownloadError.STOPPED_EARLY, "The download stopped early (${done - have} of $announced bytes).")
             }
         }
     }
@@ -229,7 +229,7 @@ class FileFetcher(
         val size = part.length()
         if (expectedSize > 0 && size != expectedSize) {
             if (size > expectedSize) part.delete() // too long: start again next time
-            throw IOException("The file has $size bytes, the server listed $expectedSize.")
+            throw DownloadException(DownloadError.SIZE_MISMATCH, "The file has $size bytes, the server listed $expectedSize.")
         }
         if (!part.renameTo(dest)) {
             part.copyTo(dest, overwrite = true)

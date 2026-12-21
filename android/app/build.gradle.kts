@@ -79,9 +79,18 @@ android {
         buildConfig = true
     }
 
+    // The app switches language itself (i18n/README.md): a bundle must not leave the other language out.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     lint {
         abortOnError = true
         warningsAsErrors = false
+        // Every string ships in English and Portuguese (i18n/README.md).
+        error += setOf("MissingTranslation", "ExtraTranslation")
         lintConfig = file("lint.xml")
         checkReleaseBuilds = true
         // targetSdk 36 is a deliberate choice (behaviour changes of 37 get tested first, see README).

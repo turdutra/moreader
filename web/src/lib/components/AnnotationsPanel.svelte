@@ -4,6 +4,7 @@
 	import { HIGHLIGHT_COLORS, type Annotation, type AnnotationPatch } from '../api/reader2';
 	import { highlightColor, placeLabel, textOf } from '../annotations/list';
 	import { formatTimestamp } from '../format';
+	import { t } from '../i18n/index.svelte';
 
 	interface Props {
 		list: Annotation[];
@@ -52,12 +53,12 @@
 		<!-- A file download from the server, not a page of the app. -->
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 		<a class="btn small secondary export" href={exportHref} download data-sveltekit-reload>
-			Export Markdown
+			{t('web.notes.exportMarkdown')}
 		</a>
 	{/if}
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if list.length === 0}
 		<p class="muted">{empty}</p>
 	{:else}
@@ -71,20 +72,25 @@
 						<button
 							type="button"
 							class="btn small secondary"
-							aria-label="Delete the {a.kind} at {placeLabel(a)}"
+							aria-label={t('web.reader.deleteAt', {
+								kind: t(
+									a.kind === 'bookmark' ? 'web.reader.kindBookmark' : 'web.reader.kindHighlight'
+								),
+								place: placeLabel(a)
+							})}
 							onclick={() => remove(a)}
 						>
-							{confirming === a.id ? 'Delete with note?' : 'Delete'}
+							{confirming === a.id ? t('web.reader.confirmDeleteNote') : t('common.delete')}
 						</button>
 					</div>
 					{#if a.kind === 'highlight'}
 						<blockquote class={highlightColor(a.color)}>{textOf(a).highlight ?? ''}</blockquote>
-						<div class="swatches" role="group" aria-label="Colour">
+						<div class="swatches" role="group" aria-label={t('reader.colour')}>
 							{#each HIGHLIGHT_COLORS as color (color)}
 								<button
 									type="button"
 									class={['swatch', color]}
-									aria-label={color}
+									aria-label={t(`common.color.${color}`)}
 									aria-pressed={highlightColor(a.color) === color}
 									onclick={() => onupdate(a, { color })}
 								></button>
@@ -94,16 +100,19 @@
 						<p class="snippet muted">{textOf(a).after}…</p>
 					{/if}
 					<label>
-						<span class="visually-hidden">Note at {placeLabel(a)}</span>
+						<span class="visually-hidden">{t('web.reader.noteAt', { place: placeLabel(a) })}</span>
 						<textarea
 							rows={a.note ? 2 : 1}
 							maxlength="4000"
-							placeholder="Add a note"
+							placeholder={t('web.reader.addNote')}
 							value={a.note ?? ''}
 							onchange={(e) => saveNote(a, e.currentTarget.value)}></textarea>
 					</label>
 					<div class="date muted">
-						{a.kind === 'bookmark' ? 'Bookmark' : 'Highlight'} · {formatTimestamp(a.created_at, '')}
+						{a.kind === 'bookmark' ? t('common.bookmark') : t('common.highlight')} · {formatTimestamp(
+							a.created_at,
+							''
+						)}
 					</div>
 				</li>
 			{/each}

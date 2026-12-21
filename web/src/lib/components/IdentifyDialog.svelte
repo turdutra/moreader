@@ -12,6 +12,7 @@
 	} from '../api/metadata';
 	import type { WorkDetail } from '../api/works';
 	import { errorMessage, groupCredits, joinNames, joinText, basename } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { MATCH_STATE_LABELS, matchResultText } from '../metadata';
 	import { kindLabel } from '../reader/route';
 	import CandidateCard from './CandidateCard.svelte';
@@ -68,14 +69,14 @@
 	function apply(candidate: CandidateInfo) {
 		void run(async () => {
 			await applyCandidate(work.id, candidate.provider, candidate.external_id);
-			done('Metadata applied. Fields you locked were left alone.');
+			done(t('web.identify.applied'));
 		});
 	}
 
 	function noMatch() {
 		void run(async () => {
 			await markNoMatch(work.id);
-			done('Marked as having no match.');
+			done(t('web.identify.markedNoMatch'));
 		});
 	}
 
@@ -93,9 +94,9 @@
 	}
 </script>
 
-<Modal title="Identify “{work.title}”" wide {onclose}>
+<Modal title={t('web.identify.title', { title: work.title })} wide {onclose}>
 	{#if info}
-		<p class="muted">{MATCH_STATE_LABELS[info.state ?? 'unmatched']}</p>
+		<p class="muted">{t(MATCH_STATE_LABELS[info.state ?? 'unmatched'])}</p>
 		<ul class="where muted">
 			{#each info.items as item (item.id)}
 				<li>
@@ -103,7 +104,10 @@
 					<code>{item.library}: {item.path}</code>
 					{#if item.files_count > 1}
 						<span>
-							({item.files_count} files, e.g. {joinText(item.files.map(basename).slice(0, 2))})
+							{t('web.identify.filesExample', {
+								count: item.files_count,
+								examples: joinText(item.files.map(basename).slice(0, 2))
+							})}
 						</span>
 					{/if}
 				</li>
@@ -111,17 +115,17 @@
 		</ul>
 
 		{#if info.candidates.length > 0}
-			<h3>Candidates</h3>
+			<h3>{t('web.identify.candidates')}</h3>
 			<div class="candidates">
 				{#each info.candidates as candidate (`${candidate.provider}/${candidate.external_id}`)}
 					<CandidateCard {candidate} {busy} onuse={apply} />
 				{/each}
 			</div>
 		{:else}
-			<p class="muted">No candidates are stored for this book.</p>
+			<p class="muted">{t('web.identify.none')}</p>
 		{/if}
 	{:else if !error}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{/if}
 
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -130,14 +134,14 @@
 	<div class="row">
 		{#if !searching}
 			<button class="btn secondary small" type="button" onclick={() => (searching = true)}>
-				Search by hand
+				{t('web.identify.byHand')}
 			</button>
 		{/if}
 		<button class="btn secondary small" type="button" disabled={busy} onclick={again}>
-			Try again
+			{t('common.retry')}
 		</button>
 		<button class="btn secondary small" type="button" disabled={busy} onclick={noMatch}>
-			No match
+			{t('common.noMatch')}
 		</button>
 	</div>
 
@@ -147,7 +151,7 @@
 			title={work.title}
 			{author}
 			autoSearch
-			onapplied={() => done('Metadata applied. Fields you locked were left alone.')}
+			onapplied={() => done(t('web.identify.applied'))}
 		/>
 	{/if}
 </Modal>

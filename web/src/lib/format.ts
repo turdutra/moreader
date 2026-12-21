@@ -1,5 +1,6 @@
 // Pure helpers for showing values.
 import { ApiError } from './api/client';
+import { intlLocale, serverErrorText, t } from './i18n/index.svelte';
 import type { ContributorInfo, FileInfo } from './api/works';
 
 /** Seconds as `h:mm` (rounded to the minute): 3725 -> `1:02`. */
@@ -36,18 +37,25 @@ export function formatBytes(bytes: number): string {
 		value /= 1024;
 		unit += 1;
 	}
-	return unit === 0 ? `${value} B` : `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+	if (unit === 0) return `${value} B`;
+	const digits = value >= 100 ? 0 : 1;
+	const number = value.toLocaleString(intlLocale(), {
+		minimumFractionDigits: digits,
+		maximumFractionDigits: digits,
+		useGrouping: false
+	});
+	return `${number} ${units[unit]}`;
 }
 
 /** A Unix-seconds or ISO timestamp as a local date and time; `fallback` when unknown. */
 export function formatTimestamp(
 	value: number | string | null | undefined,
-	fallback = 'never'
+	fallback = t('common.never')
 ): string {
 	if (value === null || value === undefined || value === '') return fallback;
 	const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
 	if (Number.isNaN(date.getTime())) return fallback;
-	return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	return date.toLocaleString(intlLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 /** The last part of a relative path: `Dune/01.mp3` -> `01.mp3`. */
@@ -110,42 +118,41 @@ export function hueFromText(text: string): number {
 /** `45 seconds`, `2 minutes`, `1 hour`: a wait time for people. */
 export function waitText(seconds: number): string {
 	const s = Math.max(1, Math.ceil(seconds));
-	if (s < 90) return `${s} second${s === 1 ? '' : 's'}`;
+	if (s < 90) return t('common.duration.seconds', { count: s });
 	const minutes = Math.ceil(s / 60);
-	if (minutes < 90) return `${minutes} minute${minutes === 1 ? '' : 's'}`;
-	const hours = Math.ceil(minutes / 60);
-	return `${hours} hour${hours === 1 ? '' : 's'}`;
+	if (minutes < 90) return t('common.duration.minutes', { count: minutes });
+	return t('common.duration.hours', { count: Math.ceil(minutes / 60) });
 }
 
 /** A sentence for an error, for the person using the page. */
 export function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) {
-		if (error.status === 0) return 'Cannot reach the server. Check your connection and try again.';
+		if (error.status === 0) return t('common.error.unreachable');
 		if (error.status === 429) {
 			return error.retryAfter === null
-				? 'Too many attempts. Wait a little and try again.'
-				: `Too many attempts. Try again in ${waitText(error.retryAfter)}.`;
+				? t('common.error.tooManyAttempts')
+				: t('common.error.tooManyAttemptsIn', { wait: waitText(error.retryAfter) });
 		}
 		if (error.status === 503) {
 			return error.retryAfter === null
-				? 'The server is busy. Try again in a moment.'
-				: `The server is busy. Try again in ${waitText(error.retryAfter)}.`;
+				? t('common.error.busy')
+				: t('common.error.busyIn', { wait: waitText(error.retryAfter) });
 		}
-		return error.message;
+		return serverErrorText(error.code, error.message);
 	}
 	return error instanceof Error ? error.message : String(error);
 }
 
 /** Message for a failed login (a 401 is a wrong username or password). */
 export function loginErrorMessage(error: unknown): string {
-	if (error instanceof ApiError && error.status === 401) return 'Wrong username or password.';
+	if (error instanceof ApiError && error.status === 401) return t('common.error.wrongCredentials');
 	return errorMessage(error);
 }
 
 /** Message for a failed password change (403 `wrong_password`). */
 export function passwordErrorMessage(error: unknown): string {
 	if (error instanceof ApiError && error.code === 'wrong_password') {
-		return 'The current password is wrong.';
+		return t('common.error.wrongPassword');
 	}
 	return errorMessage(error);
 }

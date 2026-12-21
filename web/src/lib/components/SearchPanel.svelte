@@ -3,6 +3,7 @@
 	// through them, the arrow keys move in the list. Nothing is sent to the server.
 	import { onDestroy, tick } from 'svelte';
 	import { stepIndex, type SearchHit, type SearchUpdate } from '../search/results';
+	import { t } from '../i18n/index.svelte';
 	import { runSearch } from '../search/run';
 
 	interface Props {
@@ -29,7 +30,10 @@
 	let listEl: HTMLElement | undefined = $state();
 
 	const summary = $derived(
-		`${full ? `The first ${hits.length} matches` : hits.length === 1 ? '1 match' : `${hits.length} matches`} for “${asked}”`
+		t(full ? 'web.reader.matchesFirst' : 'web.reader.matches', {
+			count: hits.length,
+			query: asked
+		})
 	);
 
 	export function focus(): void {
@@ -64,7 +68,7 @@
 				full = state.full;
 			});
 		} catch {
-			if (!mine.signal.aborted) failure = 'The search failed.';
+			if (!mine.signal.aborted) failure = t('web.reader.searchFailed');
 		}
 		if (controller === mine) running = false;
 	}
@@ -115,16 +119,21 @@
 			bind:this={input}
 			bind:value={query}
 			type="search"
-			aria-label="Search in this book"
-			placeholder="Search in this book"
+			aria-label={t('reader.searchInBook')}
+			placeholder={t('reader.searchInBook')}
 			autocomplete="off"
 		/>
-		<button class="btn small" type="submit">Search</button>
+		<button class="btn small" type="submit">{t('common.search')}</button>
 	</form>
 	<div class="status" role="status">
 		{#if running}
-			<span>Searching… {Math.round(progress * 100)}% · {hits.length} found</span>
-			<button type="button" class="btn small secondary" onclick={cancel}>Stop</button>
+			<span>
+				{t('reader.searchingFound', {
+					percent: Math.round(progress * 100),
+					found: hits.length
+				})}
+			</span>
+			<button type="button" class="btn small secondary" onclick={cancel}>{t('reader.stop')}</button>
 		{:else if failure}
 			<span>{failure}</span>
 		{:else if asked !== ''}
@@ -138,14 +147,14 @@
 				class="btn small secondary"
 				onclick={() => choose(stepIndex(active, -1, hits.length))}
 			>
-				Previous
+				{t('reader.previous')}
 			</button>
 			<button
 				type="button"
 				class="btn small secondary"
 				onclick={() => choose(stepIndex(active, 1, hits.length))}
 			>
-				Next
+				{t('reader.next')}
 			</button>
 			<span class="muted">{active + 1 || '–'} / {hits.length}</span>
 		</div>

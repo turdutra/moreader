@@ -2,6 +2,7 @@
 	// One candidate from a metadata provider, to compare with the book and choose.
 	import type { CandidateInfo } from '../api/metadata';
 	import { joinText } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { candidateDetails, scoreLevel, scorePercent } from '../metadata';
 
 	interface Props {
@@ -11,7 +12,7 @@
 		onuse: (candidate: CandidateInfo) => void;
 	}
 
-	let { candidate, busy = false, label = 'Use this', onuse }: Props = $props();
+	let { candidate, busy = false, label, onuse }: Props = $props();
 
 	let coverFailed = $state(false);
 	const showCover = $derived(!!candidate.cover_url && !coverFailed);
@@ -33,20 +34,20 @@
 				onerror={() => (coverFailed = true)}
 			/>
 		{:else}
-			<span class="none" aria-hidden="true">no cover</span>
+			<span class="none" aria-hidden="true">{t('web.candidate.noCover')}</span>
 		{/if}
 	</div>
 	<div class="body">
 		<div class="head">
 			<h3>{candidate.title}</h3>
-			<span class="score {scoreLevel(candidate.score)}" title="How well it fits">
+			<span class="score {scoreLevel(candidate.score)}" title={t('web.candidate.fit')}>
 				{scorePercent(candidate.score)}
 			</span>
 		</div>
 		{#if candidate.subtitle}<p class="sub">{candidate.subtitle}</p>{/if}
 		{#if candidate.authors.length > 0}<p class="line">{joinText(candidate.authors)}</p>{/if}
 		{#if candidate.narrators.length > 0}
-			<p class="line muted">Narrated by {joinText(candidate.narrators)}</p>
+			<p class="line muted">{t('web.book.narratedBy', { names: joinText(candidate.narrators) })}</p>
 		{/if}
 		{#if series}<p class="line muted">{series}</p>{/if}
 		<p class="line muted small">{candidateDetails(candidate)}</p>
@@ -60,7 +61,9 @@
 			<!-- Plain text only: never {@html}. -->
 			<p class="desc">{candidate.description}</p>
 		{/if}
-		<button class="btn small" disabled={busy} onclick={() => onuse(candidate)}>{label}</button>
+		<button class="btn small" disabled={busy} onclick={() => onuse(candidate)}>
+			{label ?? t('web.candidate.use')}
+		</button>
 	</div>
 </article>
 

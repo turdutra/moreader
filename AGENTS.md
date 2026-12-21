@@ -29,6 +29,8 @@ propose a new ADR instead.
   until it has one.
 - Database changes go only through new files in `server/crates/db/migrations/`. Never edit a
   migration that has already been merged.
+- User-visible text lives in `i18n/en.json` and `i18n/pt-BR.json` (run `just i18n`); every change
+  ships both languages; see `i18n/README.md` for the syntax and the glossary.
 - `domain` does no IO. Providers, the filesystem and the DB stay behind traits or in their own crates.
 - Library folders are mounted read-only. The server never writes to, moves or deletes book files.
 - Every feature or bug fix comes with a test. Integration tests use the `fixtures/` library.

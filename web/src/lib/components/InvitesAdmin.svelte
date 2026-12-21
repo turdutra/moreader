@@ -12,6 +12,7 @@
 		type InviteInfo
 	} from '../api/invites';
 	import { errorMessage, formatTimestamp } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { accessSummary, accessWarning, patchOf, type AccessForm } from '../organise/access';
 	import { copyText } from '../reader/clipboard';
 	import AccessFields from './AccessFields.svelte';
@@ -82,9 +83,7 @@
 	}
 
 	async function copy() {
-		copied = (await copyText(link ?? ''))
-			? 'Copied.'
-			: 'Could not copy: select the link and copy it by hand.';
+		copied = (await copyText(link ?? '')) ? t('common.copied') : t('web.invites.copyFailed');
 	}
 
 	async function revoke(invite: InviteInfo) {
@@ -99,20 +98,20 @@
 </script>
 
 <div class="invites" data-testid="invites">
-	<h3>Invite links</h3>
+	<h3>{t('web.invites.heading')}</h3>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 
 	{#if link}
 		<div class="panel">
 			<label class="field">
-				Invite link
+				{t('web.invites.link')}
 				<input readonly value={link} onfocus={(e) => e.currentTarget.select()} />
 			</label>
-			<p class="muted small">Send it to one person: it makes one account. It is shown only now.</p>
+			<p class="muted small">{t('web.invites.onlyOnce')}</p>
 			<div class="row">
-				<button class="btn small" type="button" onclick={copy}>Copy</button>
+				<button class="btn small" type="button" onclick={copy}>{t('common.copy')}</button>
 				<button class="btn secondary small" type="button" onclick={() => (link = null)}>
-					Done
+					{t('common.done')}
 				</button>
 				{#if copied}<span class="muted small" role="status">{copied}</span>{/if}
 			</div>
@@ -120,48 +119,52 @@
 	{/if}
 
 	{#if creating}
-		<form class="panel" onsubmit={create} aria-label="New invite link">
+		<form class="panel" onsubmit={create} aria-label={t('web.invites.newLink')}>
 			<label class="field">
-				Expires after
+				{t('web.invites.expiresAfter')}
 				<select bind:value={days}>
 					{#each INVITE_DAYS as d (d)}
-						<option value={d}>{d === 1 ? '1 day' : `${d} days`}</option>
+						<option value={d}>{t('web.invites.days', { count: d })}</option>
 					{/each}
 				</select>
 			</label>
 			<details>
-				<summary>Limit what they see</summary>
+				<summary>{t('web.invites.limit')}</summary>
 				<div class="fields">
 					<AccessFields bind:form name="invite" {libraries} {ageRatings} />
 				</div>
 			</details>
 			{#if warning}<p class="alert warning">{warning}</p>{/if}
 			<div class="row">
-				<button class="btn small" type="submit" disabled={busy}>Create link</button>
+				<button class="btn small" type="submit" disabled={busy}>
+					{t('web.invites.createLink')}
+				</button>
 				<button class="btn secondary small" type="button" onclick={() => (creating = false)}>
-					Cancel
+					{t('common.cancel')}
 				</button>
 			</div>
 		</form>
 	{:else}
 		<div>
-			<button class="btn secondary small" type="button" onclick={start}>Create invite link</button>
+			<button class="btn secondary small" type="button" onclick={start}>
+				{t('web.invites.createInvite')}
+			</button>
 		</div>
 	{/if}
 
 	{#if openInvites.length > 0}
-		<ul class="list" aria-label="Open invites">
+		<ul class="list" aria-label={t('web.invites.openInvites')}>
 			{#each openInvites as invite (invite.id)}
 				<li>
 					<div>
-						<div>Expires {formatTimestamp(invite.expires_at)}</div>
+						<div>{t('web.invites.expires', { when: formatTimestamp(invite.expires_at) })}</div>
 						<div class="muted small">
-							Made by {invite.created_by} · {summary(invite)}
+							{t('web.invites.madeBy', { name: invite.created_by, summary: summary(invite) })}
 						</div>
 					</div>
 					<button class="btn secondary small" type="button" onclick={() => revoke(invite)}>
-						Revoke<span class="visually-hidden">
-							the invite that expires {formatTimestamp(invite.expires_at)}
+						{t('web.invites.revoke')}<span class="visually-hidden">
+							{t('web.invites.revokeHidden', { when: formatTimestamp(invite.expires_at) })}
 						</span>
 					</button>
 				</li>

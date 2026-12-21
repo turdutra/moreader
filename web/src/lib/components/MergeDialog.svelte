@@ -3,6 +3,7 @@
 	import { mergeWorks } from '../api/metadata';
 	import { listWorks, type WorkDetail, type WorkSummary } from '../api/works';
 	import { errorMessage, groupCredits, joinNames } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import Modal from './Modal.svelte';
 
 	interface Props {
@@ -47,10 +48,10 @@
 		void run(async () => {
 			if (into === 'other') {
 				await mergeWorks(other.id, [work.id]);
-				onmerged(other.id, `“${work.title}” was merged into “${other.title}”.`);
+				onmerged(other.id, t('web.merge.merged', { from: work.title, into: other.title }));
 			} else {
 				await mergeWorks(work.id, [other.id]);
-				onmerged(work.id, `“${other.title}” was merged into this book.`);
+				onmerged(work.id, t('web.merge.mergedHere', { from: other.title }));
 			}
 			onclose();
 		});
@@ -62,21 +63,20 @@
 	}
 </script>
 
-<Modal title="Merge into…" {onclose}>
-	<p class="muted">
-		Find the other copy of this book. The files of one move into the other, which keeps its title
-		and details; the emptied book is deleted. This cannot be undone.
-	</p>
+<Modal title={t('web.book.mergeInto')} {onclose}>
+	<p class="muted">{t('web.merge.intro')}</p>
 	<form class="row" onsubmit={search}>
 		<label class="field grow">
-			<span>Search the library</span>
-			<input bind:value={query} placeholder="Title or author" />
+			<span>{t('common.searchLibrary')}</span>
+			<input bind:value={query} placeholder={t('common.titleOrAuthor')} />
 		</label>
-		<button class="btn" type="submit" disabled={busy || query.trim() === ''}>Search</button>
+		<button class="btn" type="submit" disabled={busy || query.trim() === ''}>
+			{t('common.search')}
+		</button>
 	</form>
 	{#if results !== null}
 		{#if results.length === 0}
-			<p class="muted">No other book matches.</p>
+			<p class="muted">{t('web.merge.none')}</p>
 		{:else}
 			<ul>
 				{#each results as w (w.id)}
@@ -94,10 +94,10 @@
 	{#if target}
 		<div class="row">
 			<button class="btn danger" type="button" disabled={busy} onclick={() => merge('other')}>
-				Merge this book into “{target.title}”
+				{t('web.merge.thisInto', { title: target.title })}
 			</button>
 			<button class="btn secondary" type="button" disabled={busy} onclick={() => merge('this')}>
-				Merge “{target.title}” into this book
+				{t('web.merge.intoThis', { title: target.title })}
 			</button>
 		</div>
 	{/if}

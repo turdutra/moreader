@@ -144,7 +144,7 @@ private fun DownloadRow(
                 Text(
                     when (row.state) {
                         DownloadState.COMPLETE -> stringResource(R.string.download_done, formatBytes(row.bytes))
-                        DownloadState.FAILED -> stringResource(R.string.download_failed, row.error.orEmpty())
+                        DownloadState.FAILED -> stringResource(R.string.download_failed, downloadErrorText(row.error))
                         DownloadState.RUNNING -> downloadProgressText(row)
                         else -> queuedText(row)
                     },

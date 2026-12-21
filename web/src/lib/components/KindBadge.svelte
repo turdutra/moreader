@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { ItemKind } from '../api/works';
+	import { t } from '../i18n/index.svelte';
 
 	let { kinds, missing = false }: { kinds: ItemKind[]; missing?: boolean } = $props();
 
@@ -21,8 +22,10 @@
 </script>
 
 <span class="badges">
-	<span class="badge {label}" data-testid="kind-badge">{label}</span>
-	{#if missing}<span class="badge missing" data-testid="missing-badge">missing</span>{/if}
+	<span class="badge {label}" data-testid="kind-badge">{t(`web.badge.${label}`)}</span>
+	{#if missing}<span class="badge missing" data-testid="missing-badge">
+			{t('web.badge.missing')}
+		</span>{/if}
 </span>
 
 <style>
