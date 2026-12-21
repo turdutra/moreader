@@ -4,6 +4,8 @@
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { pageUrl, type ComicPage } from '../api/comics';
 	import { t } from '../i18n/index.svelte';
+	import type { ClippingRect } from '../api/journal';
+	import { longPress } from '../journal/longPress';
 	import { aspectRatioOf, requestWidth, visiblePage } from '../reader/comic';
 
 	interface Props {
@@ -15,6 +17,10 @@
 		onpage: (index: number) => void;
 		/** The reader did something themselves (scrolled, pressed a key): positions count now. */
 		onuser: () => void;
+		/** A finger held on a page. */
+		onhold?: (index: number) => void;
+		/** The region of an opened clipping. */
+		region?: { page: number; rect: ClippingRect } | null;
 		/** A tap in the middle toggles the bars. */
 		ontoggle: () => void;
 		reducedMotion?: boolean;
@@ -29,6 +35,8 @@
 		onpage,
 		onuser,
 		ontoggle,
+		onhold,
+		region = null,
 		reducedMotion = false,
 		end
 	}: Props = $props();
@@ -180,6 +188,7 @@
 						</p>
 					{:else}
 						<img
+							{@attach longPress({ onhold: () => onhold?.(i) })}
 							src={pageUrl(itemId, page.index, width)}
 							alt={t('common.pageN', { page: i + 1 })}
 							loading={Math.abs(i - start) <= 1 ? 'eager' : 'lazy'}
@@ -187,6 +196,16 @@
 							onload={() => onImageLoad(i)}
 							onerror={() => (failed[i] = true)}
 						/>
+						{#if region?.page === i && loaded[i]}
+							<div
+								class="outline"
+								data-testid="clip-region"
+								style:left="{region.rect.x * 100}%"
+								style:top="{region.rect.y * 100}%"
+								style:width="{region.rect.w * 100}%"
+								style:height="{region.rect.h * 100}%"
+							></div>
+						{/if}
 					{/if}
 				</li>
 			{/each}
@@ -214,7 +233,15 @@
 
 	li {
 		display: block;
+		position: relative;
 		line-height: 0;
+	}
+
+	.outline {
+		position: absolute;
+		pointer-events: none;
+		border: 3px solid var(--comic-link);
+		border-radius: 3px;
 	}
 
 	li.pending {

@@ -4,12 +4,14 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import ClipToast from '../lib/components/ClipToast.svelte';
 	import MiniPlayer from '../lib/components/MiniPlayer.svelte';
 	import UserMenu from '../lib/components/UserMenu.svelte';
 	import { t } from '../lib/i18n/index.svelte';
+	import { viewMemory } from '../lib/library/view';
 	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
-	import { organisationOn, resetFolders } from '../lib/organise/folders.svelte';
+	import { resetFolders } from '../lib/organise/folders.svelte';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
 	import { initTheme } from '../lib/theme.svelte';
 
@@ -21,8 +23,15 @@
 	onMount(startSession);
 
 	const isAdmin = $derived(session.user?.role === 'admin');
-	/** Folders exist on this server (ADR 0014). */
-	const folders = $derived(organisationOn());
+	/** Books, series, folders and a book's own pages are all the Library (ADR 0023). */
+	const inLibrary = $derived(/^\/($|series(\/|$)|folders(\/|$)|works\/)/.test(page.url.pathname));
+	const inJournal = $derived(/^\/journal(\/|$)/.test(page.url.pathname));
+	// The Library link goes back to the view (and search) you left (ADR 0023).
+	const libraryLink = $derived.by(() => {
+		void page.url;
+		return viewMemory.href();
+	});
+	let headerHeight = $state(0);
 
 	// Where this visitor must go instead of the current page (null: stay).
 	const redirect = $derived(
@@ -77,7 +86,10 @@
 
 	// The next person to sign in must not see the folder list of the last one.
 	$effect(() => {
-		if (session.phase === 'ready' && session.user === null) resetFolders();
+		if (session.phase === 'ready' && session.user === null) {
+			resetFolders();
+			viewMemory.clear();
+		}
 	});
 </script>
 
@@ -97,7 +109,7 @@
 {:else if redirect}
 	<p class="status" role="status">{t('web.layout.redirecting')}</p>
 {:else}
-	<header bind:this={headerEl}>
+	<header bind:this={headerEl} bind:offsetHeight={headerHeight}>
 		{#if !bare && session.user}
 			<button
 				type="button"
@@ -121,35 +133,13 @@
 			<span class="wordmark">moreader</span>
 		</a>
 		{#if !bare && session.user}
-			<nav id="main-nav" aria-label={t('web.nav.main')} class:open={menuOpen}>
-				<a href={resolve('/')} aria-current={page.url.pathname === '/' ? 'page' : undefined}>
+			<nav id="main-nav" aria-label={t('web.nav.main')} class={{ open: menuOpen }}>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
+				<a href={libraryLink} aria-current={inLibrary ? 'page' : undefined}>
 					{t('common.library')}
 				</a>
-				<a
-					href={resolve('/series')}
-					aria-current={page.url.pathname.startsWith('/series') ? 'page' : undefined}
-				>
-					{t('common.series')}
-				</a>
-				{#if folders}
-					<a
-						href={resolve('/folders')}
-						aria-current={page.url.pathname.startsWith('/folders') ? 'page' : undefined}
-					>
-						{t('common.folders')}
-					</a>
-				{/if}
-				<a
-					href={resolve('/history')}
-					aria-current={page.url.pathname === '/history' ? 'page' : undefined}
-				>
-					{t('web.nav.history')}
-				</a>
-				<a
-					href={resolve('/stats')}
-					aria-current={page.url.pathname === '/stats' ? 'page' : undefined}
-				>
-					{t('web.nav.stats')}
+				<a href={resolve('/journal')} aria-current={inJournal ? 'page' : undefined}>
+					{t('web.nav.journal')}
 				</a>
 				{#if isAdmin}
 					<a
@@ -164,13 +154,14 @@
 		{/if}
 	</header>
 
-	<main>
+	<main style:--header-h="{headerHeight}px">
 		{@render children()}
 	</main>
 
 	{#if session.user && player.itemId !== null}
 		<MiniPlayer />
 	{/if}
+	{#if session.user}<ClipToast />{/if}
 {/if}
 
 <style>

@@ -137,10 +137,11 @@ function el(): HTMLAudioElement {
  */
 export async function openAudio(
 	itemId: number,
-	options: { autoplay?: boolean } = {}
+	options: { autoplay?: boolean; position?: number } = {}
 ): Promise<void> {
 	const a = el();
 	if (player.itemId === itemId && player.status === 'ready') {
+		if (options.position !== undefined) seek(options.position);
 		if (options.autoplay) await play();
 		return;
 	}
@@ -180,10 +181,14 @@ export async function openAudio(
 		player.coverUrl = item.cover_url ?? null;
 		player.trackCount = playable.length;
 
-		const start = resumePosition(
-			timeline,
-			saved ? { position_s: saved.position_s, percent: saved.percent } : null
-		);
+		// A clipping's moment (`position`) wins over where listening stopped.
+		const start =
+			options.position !== undefined
+				? Math.min(Math.max(0, options.position), timeline.total || options.position)
+				: resumePosition(
+						timeline,
+						saved ? { position_s: saved.position_s, percent: saved.percent } : null
+					);
 		player.position = start;
 		refreshTimelineState();
 		saver = createProgressSaver(itemId, { delayMs: 15_000, maxWaitMs: 15_000 });

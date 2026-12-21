@@ -1,29 +1,32 @@
 <script lang="ts">
-	// "Books | Series" above the library and series lists. Each tab is its own page, so the choice
-	// lives in the URL; the search text and the library filter carry over.
+	// "Books · Series · Folders": the three views of the Library (ADR 0023). Each link carries what
+	// that view had last.
 	import { t } from '../i18n/index.svelte';
-	import { libraryHref } from '../url';
-	import { seriesHref } from '../series';
+	import type { LibraryView } from '../library/view';
 
 	interface Props {
-		active: 'books' | 'series';
-		q?: string;
-		library?: number | null;
+		active: LibraryView;
+		hrefs: Record<LibraryView, string>;
+		/** Folders exist on this server. */
+		folders?: boolean;
 	}
 
-	let { active, q = '', library = null }: Props = $props();
+	let { active, hrefs, folders = true }: Props = $props();
 
-	const booksTo = $derived(libraryHref({ q, kind: null, library }));
-	const seriesTo = $derived(seriesHref({ q, library }));
+	const views = $derived<{ id: LibraryView; label: string }[]>([
+		{ id: 'books', label: t('web.tabs.books') },
+		{ id: 'series', label: t('common.series') },
+		...(folders ? [{ id: 'folders' as const, label: t('common.folders') }] : [])
+	]);
 </script>
 
 <nav class="tabs" aria-label={t('web.tabs.libraryView')}>
-	<!-- eslint-disable svelte/no-navigation-without-resolve -- in-app paths with a query string -->
-	<a href={booksTo} aria-current={active === 'books' ? 'page' : undefined}>{t('web.tabs.books')}</a>
-	<a href={seriesTo} aria-current={active === 'series' ? 'page' : undefined}>
-		{t('common.series')}
-	</a>
-	<!-- eslint-enable svelte/no-navigation-without-resolve -->
+	{#each views as view (view.id)}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- in-app paths -->
+		<a href={hrefs[view.id]} aria-current={active === view.id ? 'page' : undefined}>
+			{view.label}
+		</a>
+	{/each}
 </nav>
 
 <style>
@@ -32,7 +35,6 @@
 		border: 1px solid var(--border);
 		border-radius: 8px;
 		overflow: hidden;
-		margin-bottom: 1rem;
 	}
 
 	a {

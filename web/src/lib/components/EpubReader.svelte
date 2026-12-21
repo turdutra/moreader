@@ -5,6 +5,8 @@
 	import type { SearchHit } from '../search/results';
 	import { session } from '../session.svelte';
 	import { errorMessage } from '../format';
+	import type { ClippingEntry } from '../api/journal';
+	import { spotOf, type Spot } from '../journal/clippings';
 	import { resolvedTheme } from '../theme.svelte';
 	import {
 		createEpubEngine,
@@ -33,6 +35,7 @@
 	import { ReaderTools } from '../reader/tools.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
+	import ReaderClippings from './ReaderClippings.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import { t } from '../i18n/index.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
@@ -50,6 +53,8 @@
 		/** For the annotation export, and the book's language when the file does not say. */
 		workId: number;
 		workLanguage?: string | null;
+		/** Opened from a clipping: go there instead of the saved position. */
+		spot?: Spot | null;
 	}
 
 	let {
@@ -60,7 +65,8 @@
 		initial,
 		fileHint,
 		workId,
-		workLanguage = null
+		workLanguage = null,
+		spot = null
 	}: Props = $props();
 
 	let host: HTMLElement | undefined = $state();
@@ -139,6 +145,13 @@
 
 	async function jumpToAnnotation(a: Annotation) {
 		const locator = parseLocator(a.locator);
+		if (!locator) return;
+		uncover();
+		await goThere(() => engine?.show(locator));
+	}
+
+	async function jumpToClipping(c: ClippingEntry) {
+		const locator = spotOf(c).locator;
 		if (!locator) return;
 		uncover();
 		await goThere(() => engine?.show(locator));
@@ -278,6 +291,8 @@
 				phase = 'ready';
 				const target = initial ? restoreTarget(parseLocator(initial.locator)) : null;
 				await instance.restore(target);
+				// Shown before positions count: looking at a clipping does not move the bookmark.
+				if (spot?.locator) await instance.show(spot.locator);
 				// Late relocations from the restore itself must not count as reading.
 				setTimeout(() => (tracking = true), 400);
 			} catch (e) {
@@ -362,6 +377,7 @@
 				{t('common.notes')}
 			</button>
 		{/if}
+		<ReaderClippings {workId} {itemId} onjump={(c) => void jumpToClipping(c)} />
 		<button
 			class="btn"
 			aria-expanded={panel === 'toc'}

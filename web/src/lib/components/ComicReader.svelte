@@ -21,6 +21,11 @@
 	} from '../organise/bookmarks';
 	import { organisationOn } from '../organise/folders.svelte';
 	import { errorMessage } from '../format';
+	import type { ClippingEntry, ClippingRect } from '../api/journal';
+	import { pageClipping, spotOf, type Spot } from '../journal/clippings';
+	import { longPress } from '../journal/longPress';
+	import { WHOLE_PAGE, containBox } from '../journal/rect';
+	import { saveClipping } from '../journal/saved.svelte';
 	import {
 		aspectRatioOf,
 		buildSpreads,
@@ -53,6 +58,9 @@
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import ComicThumbs from './ComicThumbs.svelte';
 	import ComicWebtoon from './ComicWebtoon.svelte';
+	import CropDialog from './CropDialog.svelte';
+	import Menu from './Menu.svelte';
+	import ReaderClippings from './ReaderClippings.svelte';
 
 	interface Props {
 		itemId: number;
@@ -68,6 +76,8 @@
 		next?: { href: string; label: string } | null;
 		/** The series page, if the work belongs to a series. */
 		seriesHref?: string | null;
+		/** Opened from a clipping: its page instead of the saved position. */
+		spot?: Spot | null;
 	}
 
 	let {
@@ -79,7 +89,8 @@
 		seriesId = null,
 		direction: workDirection = null,
 		next = null,
-		seriesHref = null
+		seriesHref = null,
+		spot = null
 	}: Props = $props();
 
 	function storage(): Storage | null {
@@ -154,6 +165,97 @@
 			aspect: pageAspect(pages[shown[0] ?? 0])
 		})
 	);
+
+	// --- clippings (ADR 0023) ---
+	/** The page (0-based) whose region is being chosen. */
+	let cropping = $state<number | null>(null);
+	let saving = $state(false);
+	/** The region of the clipping that was opened. */
+	let region = $state.raw<{ page: number; rect: ClippingRect } | null>(
+		untrack(() => (spot?.rect && spot.page !== null ? { page: spot.page, rect: spot.rect } : null))
+	);
+	/** Where its outline is, inside the spread. */
+	let outline = $state.raw<{ left: number; top: number; width: number; height: number } | null>(
+		null
+	);
+
+	async function savePage(index: number, rect: ClippingRect, note = '') {
+		saving = true;
+		const made = await saveClipping(itemId, pageClipping(index, rect, note));
+		saving = false;
+		if (made) cropping = null;
+	}
+
+	/** One "Save page" and "Save region" per page on screen. */
+	const saveItems = $derived(
+		shown.flatMap((i) => [
+			{
+				id: `page:${i}`,
+				label:
+					shown.length > 1
+						? t('web.clippings.savePageN', { page: i + 1 })
+						: t('web.clippings.savePage')
+			},
+			{
+				id: `region:${i}`,
+				label:
+					shown.length > 1
+						? t('web.clippings.saveRegionN', { page: i + 1 })
+						: t('web.clippings.saveRegionMenu')
+			}
+		])
+	);
+
+	function chooseSave(id: string) {
+		const [what, at] = id.split(':');
+		if (what === 'page') void savePage(Number(at), WHOLE_PAGE);
+		else cropping = Number(at);
+	}
+
+	/** A finger held on a page opens the crop frame for it. */
+	function hold(index: number) {
+		suppressClicks();
+		touchStart = null;
+		cropping = index;
+	}
+
+	function jumpToClipping(c: ClippingEntry) {
+		const at = spotOf(c);
+		if (at.page === null) return;
+		region = at.rect ? { page: at.page, rect: at.rect } : null;
+		goTo(at.page);
+	}
+
+	/** Keep the outline over the region while the image changes size. */
+	function outlined(index: number) {
+		return (node: HTMLImageElement) => {
+			const wanted = region;
+			if (!wanted || wanted.page !== index) return;
+			const place = () => {
+				const drawn = containBox(
+					{ width: node.offsetWidth, height: node.offsetHeight },
+					node.naturalWidth,
+					node.naturalHeight
+				);
+				outline = {
+					left: node.offsetLeft + drawn.left + wanted.rect.x * drawn.width,
+					top: node.offsetTop + drawn.top + wanted.rect.y * drawn.height,
+					width: wanted.rect.w * drawn.width,
+					height: wanted.rect.h * drawn.height
+				};
+			};
+			const observer =
+				typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place());
+			observer?.observe(node);
+			node.addEventListener('load', place);
+			place();
+			return () => {
+				observer?.disconnect();
+				node.removeEventListener('load', place);
+				outline = null;
+			};
+		};
+	}
 
 	function pageAspect(page: ComicPage | undefined): number | undefined {
 		return page?.width && page?.height ? page.width / page.height : undefined;
@@ -238,6 +340,8 @@
 
 	function onKeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
+		// The crop dialog has its own keys.
+		if (cropping !== null) return;
 		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
 		// Space on a focused button presses it; it must not also turn the page.
 		if (event.key === ' ' && target?.closest('button, a')) return;
@@ -440,7 +544,9 @@
 				if (!current) return;
 				if (list.length === 0) throw new Error(t('web.comic.noPages'));
 				pages = list;
-				const start = comicStartIndex(initial?.locator, list.length) ?? 0;
+				const linked =
+					spot?.page != null ? Math.min(Math.max(0, spot.page), list.length - 1) : null;
+				const start = linked ?? comicStartIndex(initial?.locator, list.length) ?? 0;
 				pos = start;
 				phase = 'ready';
 				await tick();
@@ -518,6 +624,17 @@
 					: t('common.bookmarks')}
 			</button>
 		{/if}
+		<Menu
+			label={t('web.clippings.saveMenu')}
+			sections={[{ id: 'save', items: saveItems }]}
+			onselect={chooseSave}
+			disabled={phase !== 'ready' || saving}
+			buttonClass="btn"
+			end
+		>
+			{#snippet icon()}<span aria-hidden="true">✂</span>{/snippet}
+		</Menu>
+		<ReaderClippings {workId} {itemId} onjump={jumpToClipping} />
 		<button
 			class="btn"
 			aria-expanded={panel === 'pages'}
@@ -545,6 +662,8 @@
 				{pages}
 				startIndex={pos}
 				onpage={onWebtoonPage}
+				onhold={hold}
+				{region}
 				onuser={() => (tracking = true)}
 				ontoggle={() => act('toggle-chrome')}
 				{reducedMotion}
@@ -592,6 +711,8 @@
 								</p>
 							{:else}
 								<img
+									{@attach longPress({ onhold: () => hold(i) })}
+									{@attach outlined(i)}
 									src={pageUrl(itemId, pages[i].index, imgWidth)}
 									alt={t('common.pageN', { page: i + 1 })}
 									draggable="false"
@@ -603,6 +724,16 @@
 								/>
 							{/if}
 						{/each}
+						{#if region && outline && shown.includes(region.page)}
+							<div
+								class="outline"
+								data-testid="clip-region"
+								style:left="{outline.left}px"
+								style:top="{outline.top}px"
+								style:width="{outline.width}px"
+								style:height="{outline.height}px"
+							></div>
+						{/if}
 					</div>
 				{/key}
 			</div>
@@ -822,6 +953,16 @@
 	<span class="visually-hidden" role="status" aria-live="polite">{where}</span>
 </div>
 
+{#if cropping !== null}
+	<CropDialog
+		src={pageUrl(itemId, pages[cropping].index, 1400)}
+		label={t('common.pageN', { page: cropping + 1 })}
+		busy={saving}
+		onsave={(rect, note) => cropping !== null && void savePage(cropping, rect, note)}
+		onclose={() => (cropping = null)}
+	/>
+{/if}
+
 {#snippet endCard()}
 	<div class="end" bind:this={endEl} role="region" aria-label={t('web.comic.endOf', { title })}>
 		<p>{t('web.comic.reachedEnd', { title })}</p>
@@ -952,7 +1093,15 @@
 		-webkit-user-select: none;
 	}
 
+	.outline {
+		position: absolute;
+		pointer-events: none;
+		border: 3px solid var(--comic-link);
+		border-radius: 3px;
+	}
+
 	.spread {
+		position: relative;
 		margin: auto;
 		flex: none;
 		display: flex;

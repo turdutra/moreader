@@ -11,6 +11,8 @@
 	} from '../../../lib/api/progress';
 	import { fileContentUrl, getWork, listItemFiles, type FileInfo } from '../../../lib/api/works';
 	import { listAnnotations, reader2Supported } from '../../../lib/api/reader2';
+	import { getClipping } from '../../../lib/api/journal';
+	import { spotOf, type Spot } from '../../../lib/journal/clippings';
 	import { session } from '../../../lib/session.svelte';
 	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
 	import ComicReader from '../../../lib/components/ComicReader.svelte';
@@ -30,6 +32,8 @@
 	let series = $state<SeriesDetail | null>(null);
 	/** For ebooks and PDFs: the work's language (dictionary, read aloud). Best effort. */
 	let workLanguage = $state<string | null>(null);
+	/** Opened from a clipping (`?clipping=<id>`): where in the book. */
+	let spot = $state.raw<Spot | null>(null);
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
@@ -38,6 +42,7 @@
 		const id = Number(page.params.itemId);
 		// `?annotation=<id>`: open at that highlight or bookmark instead of the saved position.
 		const wanted = page.url.searchParams.get('annotation');
+		const clip = page.url.searchParams.get('clipping');
 		let current = true;
 		item = null;
 		file = null;
@@ -45,6 +50,7 @@
 		comicWork = null;
 		series = null;
 		workLanguage = null;
+		spot = null;
 		error = null;
 		notFound = false;
 		loading = true;
@@ -55,11 +61,13 @@
 		}
 		(async () => {
 			try {
-				const [detail, files, saved, marks] = await Promise.all([
+				const [detail, files, saved, marks, linked] = await Promise.all([
 					getItem(id),
 					listItemFiles(id),
 					getProgress(id).catch(() => null),
-					wanted ? listAnnotations(id).catch(() => []) : Promise.resolve([])
+					wanted ? listAnnotations(id).catch(() => []) : Promise.resolve([]),
+					// A link to a clipping that is gone opens the book where it was left.
+					clip ? getClipping(clip).catch(() => null) : Promise.resolve(null)
 				]);
 				const mark = marks.find((a) => a.id === wanted);
 				const progress = mark
@@ -86,6 +94,9 @@
 				item = detail;
 				file = files.find((f) => !f.missing) ?? null;
 				initial = progress;
+				spot = linked && linked.item_id === id ? spotOf(linked) : null;
+				if (reader === 'audio' && spot?.position != null)
+					void openAudio(id, { autoplay: true, position: spot.position });
 				comicWork = loadedWork;
 				series = loadedSeries;
 				workLanguage = language;
@@ -114,7 +125,11 @@
 	const seriesHref = $derived(series ? resolve('/series/[id]', { id: String(series.id) }) : null);
 
 	const backHref = $derived(
-		item ? resolve('/works/[id]', { id: String(item.work_id) }) : resolve('/')
+		spot
+			? resolve('/journal/clippings/[id]', { id: spot.id })
+			: item
+				? resolve('/works/[id]', { id: String(item.work_id) })
+				: resolve('/')
 	);
 </script>
 
@@ -153,6 +168,7 @@
 				{initial}
 				workId={item.work_id}
 				{workLanguage}
+				{spot}
 			/>
 		{/key}
 	{:else if reader === 'comic'}
@@ -167,6 +183,7 @@
 				direction={comicWork?.reading_direction ?? series?.reading_direction ?? null}
 				next={upcoming}
 				{seriesHref}
+				{spot}
 			/>
 		{/key}
 	{:else if reader === 'pdf'}
@@ -179,6 +196,7 @@
 				{initial}
 				workId={item.work_id}
 				{workLanguage}
+				{spot}
 			/>
 		{/key}
 	{:else if reader === 'unsupported'}

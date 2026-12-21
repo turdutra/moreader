@@ -7,6 +7,10 @@
 	import { formatClock } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import { session } from '../session.svelte';
+	import type { ClippingEntry } from '../api/journal';
+	import { DEFAULT_SPAN_S, SPAN_CHOICES, momentClipping } from '../journal/clippings';
+	import { saveClipping } from '../journal/saved.svelte';
+	import ReaderClippings from './ReaderClippings.svelte';
 	import {
 		FORWARD_S,
 		REWIND_S,
@@ -42,11 +46,32 @@
 	let saving = $state(false);
 	const bookmarks = $derived(store?.list.filter((a) => a.kind === 'bookmark') ?? []);
 
+	// "Save moment" (ADR 0023): what was just heard, up to the press of the button.
+	let moment = $state.raw<{ at: number } | null>(null);
+	let span = $state<number>(DEFAULT_SPAN_S);
+	let momentNote = $state('');
+
+	async function saveMoment(event: SubmitEvent) {
+		event.preventDefault();
+		const itemId = player.itemId;
+		if (!moment || itemId === null || saving) return;
+		saving = true;
+		const made = await saveClipping(itemId, momentClipping(moment.at, span, momentNote));
+		saving = false;
+		if (made) moment = null;
+	}
+
+	function playClipping(c: ClippingEntry) {
+		if (typeof c.position_s === 'number') seek(c.position_s);
+		if (!player.playing) void togglePlay();
+	}
+
 	$effect(() => {
 		const id = player.itemId;
 		const on = reader2Supported(session.info);
 		untrack(() => {
 			draft = null;
+			moment = null;
 			store = id !== null && on ? new AnnotationStore(id) : null;
 			void store?.load();
 		});
@@ -199,6 +224,31 @@
 		</form>
 	{/if}
 
+	{#if moment}
+		<form class="draft" onsubmit={saveMoment} aria-label={t('web.clippings.newMoment')}>
+			<span>{t('web.clippings.momentAt', { time: formatClock(moment.at) })}</span>
+			<label>
+				<span class="visually-hidden">{t('web.clippings.span')}</span>
+				<select bind:value={span}>
+					{#each SPAN_CHOICES as s (s)}
+						<option value={s}>{t('web.clippings.lastSeconds', { seconds: s })}</option>
+					{/each}
+				</select>
+			</label>
+			<input
+				aria-label={t('web.player.noteLabel')}
+				placeholder={t('web.player.notePlaceholder')}
+				maxlength="2000"
+				bind:value={momentNote}
+				onkeydown={(e) => e.key === 'Escape' && (moment = null)}
+			/>
+			<button class="btn small" type="submit" disabled={saving}>{t('common.save')}</button>
+			<button class="btn small secondary" type="button" onclick={() => (moment = null)}>
+				{t('common.cancel')}
+			</button>
+		</form>
+	{/if}
+
 	<div class="bar">
 		{#if player.workId !== null}
 			<a class="art" href={resolve('/works/[id]', { id: String(player.workId) })} tabindex="-1">
@@ -279,6 +329,28 @@
 		</div>
 
 		<div class="side">
+			<button
+				class="icon"
+				aria-label={t('web.clippings.saveMoment')}
+				title={t('web.clippings.saveMoment')}
+				disabled={player.status !== 'ready'}
+				onclick={() => {
+					moment = { at: player.position };
+					momentNote = '';
+					draft = null;
+				}}
+			>
+				✂
+			</button>
+			{#if player.workId !== null && player.itemId !== null}
+				<ReaderClippings
+					workId={player.workId}
+					itemId={player.itemId}
+					onjump={playClipping}
+					buttonClass="clip-menu"
+					up
+				/>
+			{/if}
 			{#if store}
 				<button
 					class="icon"
@@ -399,6 +471,16 @@
 
 	.time:last-child {
 		text-align: right;
+	}
+
+	.side :global(.clip-menu) {
+		min-width: 2.4rem;
+		height: 2.4rem;
+		border: 0;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--text);
+		cursor: pointer;
 	}
 
 	.icon {
