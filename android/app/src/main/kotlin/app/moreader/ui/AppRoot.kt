@@ -211,6 +211,7 @@ fun AppRoot(container: AppContainer) {
                             languages = container.languages,
                             openBooks = container.openBooks,
                             phoneImporter = container.phoneImporter,
+                            checkForUpdates = { container.updates.checkManually() },
                         )
                     }
                 SignedInRoot(
@@ -401,6 +402,8 @@ class SignedInDeps(
     val openBooks: OpenBooks? = null,
     /** Copies books from the phone into the app (ADR 0024); null in tests that add none. */
     val phoneImporter: PhoneImporter? = null,
+    /** "Check for updates" in the account menu; null in tests that need none. */
+    val checkForUpdates: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -549,6 +552,7 @@ fun SignedInRoot(
                             } else {
                                 { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
                             },
+                        onCheckUpdates = deps.checkForUpdates,
                         detailPane = { id ->
                             if (id == null) {
                                 MessageState(stringResource(R.string.select_book), null)
@@ -1257,6 +1261,7 @@ private fun LibraryScaffold(
     onSignOut: () -> Unit,
     onOpenLanguages: (() -> Unit)?,
     onOpenLibraries: (() -> Unit)?,
+    onCheckUpdates: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -1296,6 +1301,15 @@ private fun LibraryScaffold(
                         onClick = {
                             menuOpen = false
                             onOpenLanguages()
+                        },
+                    )
+                }
+                if (onCheckUpdates != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_check_updates)) },
+                        onClick = {
+                            menuOpen = false
+                            onCheckUpdates()
                         },
                     )
                 }
