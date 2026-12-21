@@ -3,6 +3,7 @@ package app.moreader.data.sync
 import app.moreader.data.api.ApiJson
 import app.moreader.data.db.AnnotationEntity
 import app.moreader.data.db.PersonalDao
+import app.moreader.data.phone.PhoneIds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonNull
@@ -85,10 +86,18 @@ class AnnotationRepository(
 ) {
     private val serverId get() = writer.serverId
 
-    /** The marks of [itemId] that are not deleted, oldest first. */
-    fun observe(itemId: Long): Flow<List<Mark>> = personal.observeAnnotations(serverId, itemId).map { rows -> rows.map { it.toMark() } }
+    /** Whose rows an item's marks are: a book from the phone (ADR 0024) keeps its own, which are never sent. */
+    private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
 
-    suspend fun list(itemId: Long): List<Mark> = personal.annotations(serverId, itemId).map { it.toMark() }
+    private suspend fun rowOf(id: String): AnnotationEntity? =
+        personal.annotation(serverId, id) ?: personal.annotation(PhoneIds.SERVER_ID, id)
+
+    /** The marks of [itemId] that are not deleted, oldest first. */
+    fun observe(
+        itemId: Long,
+    ): Flow<List<Mark>> = personal.observeAnnotations(ownerOf(itemId), itemId).map { rows -> rows.map { it.toMark() } }
+
+    suspend fun list(itemId: Long): List<Mark> = personal.annotations(ownerOf(itemId), itemId).map { it.toMark() }
 
     suspend fun highlight(
         itemId: Long,
@@ -132,13 +141,14 @@ class AnnotationRepository(
         note: String?,
     ): MarkResult {
         if (locator.toString().toByteArray().size > MAX_LOCATOR_BYTES) return MarkResult.Refused(MarkRefusal.LocatorTooLarge)
-        if (personal.annotations(serverId, itemId).size >= MAX_PER_ITEM) return MarkResult.Refused(MarkRefusal.TooMany)
+        if (personal.annotations(ownerOf(itemId), itemId).size >= MAX_PER_ITEM) return MarkResult.Refused(MarkRefusal.TooMany)
         val id = newId()
         val now = clock()
         val text = note.clean()
         personal.upsertAnnotation(
-            AnnotationEntity(serverId, id, itemId, kind, locator.toString(), null, text, color, now, now, deleted = false),
+            AnnotationEntity(ownerOf(itemId), id, itemId, kind, locator.toString(), null, text, color, now, now, deleted = false),
         )
+        if (PhoneIds.isPhone(itemId)) return MarkResult.Added(id)
         writer.queue(
             OutboxKinds.ANNOTATION_CREATE,
             AnnotationCreateOp.serializer(),
@@ -153,11 +163,12 @@ class AnnotationRepository(
         color: String?,
         note: String?,
     ) {
-        val row = personal.annotation(serverId, id)?.takeIf { !it.deleted } ?: return
+        val row = rowOf(id)?.takeIf { !it.deleted } ?: return
         val text = note.clean()
         val newColor = color ?: row.color
         if (newColor == row.color && text == row.note) return
         personal.upsertAnnotation(row.copy(color = newColor, note = text, updatedAt = clock()))
+        if (row.serverId == PhoneIds.SERVER_ID) return
         val fields =
             buildJsonObject {
                 if (newColor != row.color && newColor != null) put("color", newColor)
@@ -167,8 +178,9 @@ class AnnotationRepository(
     }
 
     suspend fun remove(id: String) {
-        val row = personal.annotation(serverId, id)?.takeIf { !it.deleted } ?: return
+        val row = rowOf(id)?.takeIf { !it.deleted } ?: return
         personal.upsertAnnotation(row.copy(deleted = true, updatedAt = clock()))
+        if (row.serverId == PhoneIds.SERVER_ID) return
         writer.queue(OutboxKinds.ANNOTATION_DELETE, AnnotationIdOp.serializer(), AnnotationIdOp(id))
     }
 

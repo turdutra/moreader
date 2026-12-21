@@ -92,6 +92,8 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.model.WorkItem
+import app.moreader.data.phone.PhoneIds
+import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
@@ -112,11 +114,12 @@ import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
-import app.moreader.ui.downloads.BackgroundDownloadsSection
 import app.moreader.ui.downloads.DownloadPromptDialog
 import app.moreader.ui.downloads.DownloadRequester
+import app.moreader.ui.downloads.DownloadSettingsDialog
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
+import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.downloads.DownloadsViewModel
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.NotificationPrompt
@@ -146,6 +149,8 @@ import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.phone.PhoneImportHost
+import app.moreader.ui.phone.SignOutDialog
 import app.moreader.ui.player.AudioBookmark
 import app.moreader.ui.player.AudioBookmarks
 import app.moreader.ui.player.MiniPlayer
@@ -182,6 +187,8 @@ fun AppRoot(container: AppContainer) {
 
             is SessionState.SignedOut -> {
                 OnboardingRoute(container.sessions, current, pendingInvite, inviteTaken)
+                // "Open with moreader" works signed out too: the book is copied, and there after signing in.
+                PhoneImportHost(container.phoneImporter, onOpen = null)
             }
 
             is SessionState.SignedIn -> {
@@ -203,6 +210,7 @@ fun AppRoot(container: AppContainer) {
                             readAloud = container.readAloud,
                             languages = container.languages,
                             openBooks = container.openBooks,
+                            phoneImporter = container.phoneImporter,
                             checkForUpdates = { container.updates.checkManually() },
                         )
                     }
@@ -392,6 +400,8 @@ class SignedInDeps(
     val languages: LanguageServices? = null,
     /** What the readers have open: its download is not removed under it. */
     val openBooks: OpenBooks? = null,
+    /** Copies books from the phone into the app (ADR 0024); null in tests that add none. */
+    val phoneImporter: PhoneImporter? = null,
     /** "Check for updates" in the account menu; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
 )
@@ -440,6 +450,7 @@ fun SignedInRoot(
         val account = deps.account ?: return@LaunchedEffect
         delay(STARTUP_CLEANUP_DELAY_MS)
         account.downloads.removePending()
+        account.phoneBooks?.removePending()
     }
 
     // A new choice of libraries reached the server: what it listed before is stale.
@@ -475,6 +486,52 @@ fun SignedInRoot(
         }
     }
 
+    /** A book from the phone (ADR 0024), or the server book it was linked to. */
+    fun openLocal(
+        itemId: Long,
+        kind: String,
+        title: String,
+    ) {
+        val itemKind = ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown
+        when {
+            itemKind == ItemKind.Audio -> {
+                listen(itemId)
+            }
+
+            itemKind == ItemKind.Comic -> {
+                readComic(itemId)
+            }
+
+            itemKind.toBookFormat() != null -> {
+                navController.navigate("read-book/$itemId/$kind?title=${android.net.Uri.encode(title)}") { launchSingleTop = true }
+            }
+        }
+    }
+
+    var signingOut by rememberSaveable { mutableStateOf(false) }
+    if (signingOut) {
+        SignOutDialog(
+            books = deps.account?.phoneBooks,
+            onSignOut = { removePhoneBooks ->
+                scope.launch {
+                    if (removePhoneBooks) {
+                        if (player.itemId?.let(PhoneIds::isPhone) == true) deps.playback.close()
+                        deps.account?.phoneBooks?.deleteAll()
+                    }
+                    onSignOut()
+                }
+            },
+            onDismiss = { signingOut = false },
+        )
+    }
+    deps.phoneImporter?.let { PhoneImportHost(it, onOpen = ::openLocal) }
+    // "Download settings", from the account menu and the gear of the Downloads tab.
+    var downloadSettings by rememberSaveable { mutableStateOf(false) }
+    val settingsAccount = deps.account?.takeIf { deps.downloadSettings != null }
+    if (downloadSettings && settingsAccount != null) {
+        DownloadSettingsDialog(settingsAccount, deps.downloadSettings!!) { downloadSettings = false }
+    }
+
     fun openVolume(volume: SeriesVolume) {
         if (volume.isComic && volume.readable) readComic(volume.itemId!!) else navController.navigate("book/${volume.workId}")
     }
@@ -488,7 +545,7 @@ fun SignedInRoot(
                         viewModel = libraryViewModel,
                         twoPane = twoPane,
                         onOpenWork = ::openWork,
-                        onSignOut = { scope.launch { onSignOut() } },
+                        onSignOut = { signingOut = true },
                         onOpenLanguages =
                             if (deps.languages == null) {
                                 null
@@ -502,6 +559,12 @@ fun SignedInRoot(
                                 { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
                             },
                         onCheckUpdates = deps.checkForUpdates,
+                        onDownloadSettings =
+                            if (deps.account != null && deps.downloadSettings != null) {
+                                { downloadSettings = true }
+                            } else {
+                                null
+                            },
                         detailPane = { id ->
                             if (id == null) {
                                 MessageState(stringResource(R.string.select_book), null)
@@ -683,17 +746,47 @@ fun SignedInRoot(
                             viewModel(
                                 key = "downloads-${session.serverId}-${session.user.id}-${session.signedInAt}",
                                 factory =
-                                    viewModelFactory { initializer { DownloadsViewModel(account.downloads, deps.downloadSettings!!) } },
+                                    viewModelFactory {
+                                        initializer {
+                                            DownloadsViewModel(
+                                                account.downloads,
+                                                deps.downloadSettings!!,
+                                                account.phoneBooks,
+                                                account.finished,
+                                                account.phoneLinker,
+                                            )
+                                        }
+                                    },
                             )
                         val state by viewModel.state.collectAsStateWithLifecycle()
                         Scaffold(
                             containerColor = MaterialTheme.colorScheme.background,
-                            topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_downloads)) }) },
+                            topBar = {
+                                TopAppBar(
+                                    title = { Text(stringResource(R.string.tab_downloads)) },
+                                    actions = {
+                                        DownloadsTopActions(
+                                            state,
+                                            deps.phoneImporter,
+                                            onSettings = { downloadSettings = true },
+                                            onCheck = viewModel::check,
+                                            onRemoveFinished = viewModel::removeFinished,
+                                            onRemoveAll = viewModel::deleteAll,
+                                        )
+                                    },
+                                )
+                            },
                         ) { padding ->
                             DownloadsScreen(
                                 state = state,
                                 coverUrl = { row ->
-                                    account.downloads.coverFile(row.itemId)?.let {
+                                    val local =
+                                        if (PhoneIds.isPhone(row.itemId)) {
+                                            account.phoneBooks?.coverFile(row.itemId)
+                                        } else {
+                                            account.downloads.coverFile(row.itemId)
+                                        }
+                                    local?.let {
                                         android.net.Uri
                                             .fromFile(it)
                                             .toString()
@@ -702,20 +795,23 @@ fun SignedInRoot(
                                 },
                                 actions =
                                     DownloadsActions(
-                                        onWifiOnly = viewModel::setWifiOnly,
-                                        onLimitGb = viewModel::setLimitGb,
-                                        onComicWidth = viewModel::setComicWidth,
                                         onDelete = viewModel::delete,
-                                        onDeleteAll = viewModel::deleteAll,
                                         onRetry = viewModel::retry,
-                                        onCheck = viewModel::check,
-                                        onOpen = { navController.navigate("book/${it.workId}") },
+                                        onOpen = {
+                                            if (PhoneIds.isPhone(it.itemId)) {
+                                                openLocal(it.itemId, it.kind, it.title)
+                                            } else {
+                                                navController.navigate("book/${it.workId}")
+                                            }
+                                        },
                                         onSort = viewModel::setSort,
-                                        onAfterFinish = viewModel::setAfterFinish,
-                                        onRemoveFinished = viewModel::removeFinished,
+                                        onPhoneFinished = viewModel::setPhoneBookFinished,
+                                        onLookUp = viewModel::lookUp,
+                                        onDismissLinkResult = viewModel::dismissLinkResult,
+                                        onDismissCheck = viewModel::dismissCheck,
+                                        onOpenSettings = { downloadSettings = true },
                                     ),
                                 modifier = Modifier.padding(padding),
-                                background = { BackgroundDownloadsSection() },
                             )
                         }
                     }
@@ -781,7 +877,7 @@ fun SignedInRoot(
                                             deps.saveScope,
                                             itemId,
                                             progress = deps.account?.progress,
-                                            downloads = deps.account?.downloads,
+                                            downloads = deps.account?.local,
                                             bookmarkStore = deps.account?.bookmarks,
                                         )
                                     }
@@ -1180,6 +1276,7 @@ private fun LibraryScaffold(
     onOpenLanguages: (() -> Unit)?,
     onOpenLibraries: (() -> Unit)?,
     onCheckUpdates: (() -> Unit)?,
+    onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -1219,6 +1316,15 @@ private fun LibraryScaffold(
                         onClick = {
                             menuOpen = false
                             onOpenLanguages()
+                        },
+                    )
+                }
+                if (onDownloadSettings != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.downloads_settings)) },
+                        onClick = {
+                            menuOpen = false
+                            onDownloadSettings()
                         },
                     )
                 }

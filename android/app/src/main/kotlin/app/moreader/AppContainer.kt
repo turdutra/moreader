@@ -29,6 +29,7 @@ import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.export.PhoneNotes
 import app.moreader.data.lang.DictionaryFiles
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
@@ -41,6 +42,13 @@ import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.phone.DownloadsAndPhoneBooks
+import app.moreader.data.phone.Media3AudioTags
+import app.moreader.data.phone.PhoneBooks
+import app.moreader.data.phone.PhoneIds
+import app.moreader.data.phone.PhoneImporter
+import app.moreader.data.phone.PhoneLinker
+import app.moreader.data.phone.PhoneOwner
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
@@ -141,7 +149,7 @@ class AppContainer(
     private fun currentPlaybackSession(): PlaybackSession? =
         (sessions.state.value as? SessionState.SignedIn)?.session?.let {
             val account = account(it)
-            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.downloads)
+            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.local)
         }
 
     /** What a repository does on a 401: end the session, unless a newer login has replaced [session] meanwhile. */
@@ -198,6 +206,25 @@ class AppContainer(
     /** What the readers and the player have open: its download is not removed under it. */
     val openBooks = OpenBooks()
     private val fetcher by lazy { FileFetcher(httpClient) }
+    // ---- books from the phone (ADR 0024): the device's, not an account's ----
+
+    val phoneBooks: PhoneBooks by lazy {
+        PhoneBooks(context.filesDir, database, Media3AudioTags(context), isOpen = openBooks::isOpen)
+    }
+
+    val phoneImporter: PhoneImporter by lazy {
+        PhoneImporter(
+            scope = appScope,
+            books = phoneBooks,
+            settings = { downloadSettings.current() },
+            otherBytes = { currentAccount()?.downloads?.usedBytes() ?: 0 },
+            link = { currentAccount()?.phoneLinker },
+            owner = { signedIn()?.let { PhoneOwner(it.serverId, it.user.id) } },
+        )
+    }
+
+    private fun signedIn(): ActiveSession? = (sessions.state.value as? SessionState.SignedIn)?.session
+
     private val accountLock = Any()
     private var cachedAccount: AccountServices? = null
 
@@ -234,12 +261,14 @@ class AppContainer(
                 settings = { downloadSettings.current() },
                 onUnauthorized = onUnauthorized,
                 isOpen = openBooks::isOpen,
+                otherBytes = { phoneBooks.usedBytes() },
             )
         val finished =
             FinishedDownloads(
                 downloads,
                 preference = { downloadSettings.current().afterFinish },
                 remember = { downloadSettings.setAfterFinish(it) },
+                phone = phoneBooks,
             )
         val libraries = LibraryVisibilityRepository(database.visibility(), writer, api)
         val sync =
@@ -254,6 +283,19 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 onUnauthorized = onUnauthorized,
+            )
+        val phoneLinker =
+            PhoneLinker(
+                api = api,
+                books = phoneBooks,
+                downloads = downloads,
+                db = database,
+                writer = writer,
+                fetcher = fetcher,
+                scratch = context.cacheDir.resolve("phone_link"),
+                isOpen = openBooks::isOpen,
+                onUnauthorized = onUnauthorized,
+                stillSignedIn = { signedIn()?.generation == session.generation },
             )
         return AccountServices(
             session = session,
@@ -270,8 +312,22 @@ class AppContainer(
             sync = sync,
             mappers = mappers,
             annotations = AnnotationRepository(database.personal(), writer),
-            exporter = AnnotationExporter(api, context.cacheDir) { outboxRunner.drainNow(ignoreBackoff = true) },
+            exporter =
+                AnnotationExporter(
+                    api,
+                    context.cacheDir,
+                    flush = { outboxRunner.drainNow(ignoreBackoff = true) },
+                    phoneNotes = { itemId ->
+                        phoneBooks.get(itemId)?.let { book ->
+                            val marks = AnnotationRepository(database.personal(), writer).list(itemId)
+                            PhoneNotes(book.title, book.author, marks)
+                        }
+                    },
+                ),
             libraries = libraries,
+            local = DownloadsAndPhoneBooks(downloads, phoneBooks),
+            phoneLinker = phoneLinker,
+            phoneBooks = phoneBooks,
         )
     }
 
@@ -284,7 +340,12 @@ class AppContainer(
     suspend fun syncNow(): SyncResult? {
         val account = currentAccount() ?: return null
         val result = syncGate.withLock { account.sync.sync() }
-        if (result is SyncResult.Offline) runCatching { SyncScheduler.onceWhenOnline(context) }
+        if (result is SyncResult.Offline) {
+            runCatching { SyncScheduler.onceWhenOnline(context) }
+        } else {
+            // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
+            account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks }
+        }
         return result
     }
 
@@ -442,6 +503,17 @@ class AppContainer(
         watchWifi()
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
         appScope.launch { openBooks.follow { currentAccount()?.downloads } }
+        appScope.launch { followPhoneBooks() }
+    }
+
+    /** As [follow] does for downloads: when a book from the phone was opened, and its removal when it closes. */
+    private suspend fun followPhoneBooks() {
+        var before = emptySet<Long>()
+        openBooks.open.collect { now ->
+            for (id in (now - before).filter(PhoneIds::isPhone)) phoneBooks.markOpened(id)
+            if ((before - now).any(PhoneIds::isPhone)) phoneBooks.removePending()
+            before = now
+        }
     }
 
     /** Downloads waiting for Wi-Fi start as soon as it is there, while the process lives (else the periodic job). */
@@ -487,7 +559,7 @@ class AppContainer(
             api = account.api,
             booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
             onUnauthorized = unauthorizedHandler(session),
-            downloads = account.downloads,
+            downloads = account.local,
             progress = account.progress,
         )
     }

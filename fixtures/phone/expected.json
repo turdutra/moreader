@@ -1,0 +1,66 @@
+{
+  "files": {
+    "book.epub": "v2:2050-3e80b7a823e552e49eb86cbbf897800cc57441d21e31a24b0b9a71c648841486",
+    "book.fb2": "v2:645-9ba585ed58f5be7754711e18e5c2d25ce58a2a56d72bc67847b0a8116934aa26",
+    "book.mobi": "v2:526-a331aba1dd9f4f26208de05de9e579c8d0f424ff9df7376eee1184f21eda5d86",
+    "comic.cbr": "v2:184-1ece0d1696042e7b7b57be06a3d999129a6eb20cb7b2ba079dfc071de7fa21ec",
+    "comic.cbz": "v2:1179-8fe282cca74c093dd65f756c9eac99bca9a7a98c70c04a64c342b5a00736ea88",
+    "doc.pdf": "v2:495-abce076216c7244dca6f83b3b78c9ba47e9588446fbbfd8b40971c0df90421ea",
+    "track1-retagged.mp3": "v2:mp3:16680-3bc5ac29f9aa9782ba958b94451e1b29db208648b8235a2101ee5639502c21b4",
+    "track1.mp3": "v2:mp3:16680-3bc5ac29f9aa9782ba958b94451e1b29db208648b8235a2101ee5639502c21b4",
+    "track2.mp3": "v2:mp3:12510-6110d2f1035bff026f27686e720a8307f7f754baee15355a5a71726662871154",
+    "zipped.fb2.zip": "v2:763-19dff5c660a8dcea73bd84298ee7ae07c033cebbb7e458dc4a238be4cbd23c31"
+  },
+  "generated": [
+    {
+      "fingerprint": "v2:300000-484e783a15d74b28025560fcb69a42f31d7d440ad8b243585e2396cc5d8c7cb1",
+      "len": 300000,
+      "name": "big.azw3"
+    },
+    {
+      "fingerprint": "v2:65536-545fe3a1f8c8e9dd6b63cc289e89587058e2dcc1e328ea1edb9de5624e967fe9",
+      "len": 65536,
+      "name": "exact-chunk.pdf"
+    },
+    {
+      "fingerprint": "v2:131072-b09ea030c86de050ef191d2688c494b32e08779c6028456dcc2248e5c40c395f",
+      "len": 131072,
+      "name": "two-chunks.cbz"
+    },
+    {
+      "fingerprint": "v2:100000-bab05a4dd60d60fc2cc1626d0f7fd1fe6fedfa63a84a69033cba58b18084b195",
+      "len": 100000,
+      "name": "mid.epub"
+    },
+    {
+      "fingerprint": "v2:0-c7cc86af4bfb230e82812a1b9ac3f3c9c808ae500981cbe2fa14512e5f7cceac",
+      "len": 0,
+      "name": "empty.fb2"
+    },
+    {
+      "fingerprint": "v2:mp3:300000-d4337d8f77cb3871fc652007020e5a045e790a709576581ed9654a32a230ee73",
+      "id3v1": true,
+      "id3v2": 70000,
+      "len": 300000,
+      "name": "big.mp3"
+    },
+    {
+      "ape": 300,
+      "fingerprint": "v2:mp3:200000-699c776dbcbf5a7a0a77fd6e4811a0aa3a77ff124cf418631c83639c6a31eb73",
+      "id3v2": 10,
+      "len": 200000,
+      "name": "ape.mp3"
+    },
+    {
+      "fingerprint": "v2:mp3:300000-d4337d8f77cb3871fc652007020e5a045e790a709576581ed9654a32a230ee73",
+      "len": 300000,
+      "name": "BIG.MP3"
+    },
+    {
+      "fingerprint": "v2:300110-83eae1a71a391b956793b56aeb716bb6bb02e4a0c8336b2e8334464e7d551174",
+      "id3v2": 100,
+      "len": 300000,
+      "name": "not-an-mp3.m4b"
+    }
+  ]
+}

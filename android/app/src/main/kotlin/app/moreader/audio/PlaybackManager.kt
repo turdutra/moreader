@@ -24,6 +24,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.LocalDownloads
 import app.moreader.data.net.forStreaming
+import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.ProgressStore
@@ -525,6 +526,8 @@ class PlaybackManager(
     internal fun queueListening(chunk: ListeningChunk): Job? {
         val id = book?.itemId ?: return null
         val signedIn = session ?: return null
+        // Nothing about a book that is only on this phone goes to the server (ADR 0024).
+        if (PhoneIds.isPhone(id)) return null
         return appScope.launch { listeningOutbox.enqueue(signedIn.serverId, signedIn.userId, id, chunk) }
     }
 

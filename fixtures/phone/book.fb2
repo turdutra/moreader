@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <author><first-name>Лев</first-name><last-name>Пример</last-name></author>
+      <book-title>Телефонная книга</book-title>
+      <coverpage><image l:href="#cover.png"/></coverpage>
+    </title-info>
+  </description>
+  <body><section><p>Привет.</p></section></body>
+  <binary id="cover.png" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAABQAAAAeCAIAAACjcKk8AAAAHklEQVR42mNo0jhBNmIY1TyqeVTzqOZRzaOah7NmAJ07Y17OY5f9AAAAAElFTkSuQmCC</binary>
+</FictionBook>

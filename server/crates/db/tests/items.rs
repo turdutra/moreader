@@ -1483,3 +1483,33 @@ async fn set_pages_changes_the_count_and_only_touches_updated_at_when_it_differs
     );
     items::set_pages(&db, 999, 1, 1).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_file_is_found_by_its_fingerprint_while_it_is_on_disk_and_visible() {
+    let db = new_db().await;
+    let work_id = new_work(&db).await;
+    let files = vec![
+        file("b/a.mp3", "fa", Some(1)),
+        file("b/b.mp3", "fb", Some(2)),
+    ];
+    let item_id = items::insert(&db, &item(work_id, ItemKind::Audio, "b", files))
+        .await
+        .unwrap();
+    let stored = items::files(&db, item_id).await.unwrap();
+    let all = db::access::Access::unrestricted(1);
+
+    let found = items::find_visible_by_fingerprint(&db, &all, "fb").await;
+    assert_eq!(found.unwrap(), Some((stored[1].id, item_id, 1000)));
+    let none = items::find_visible_by_fingerprint(&db, &all, "nope").await;
+    assert_eq!(none.unwrap(), None);
+    let mut nothing = db::access::Access::unrestricted(1);
+    nothing.libraries = Some(vec![]);
+    let hidden = items::find_visible_by_fingerprint(&db, &nothing, "fb").await;
+    assert_eq!(hidden.unwrap(), None, "a library the user may not use");
+
+    items::mark_file_missing(&db, stored[1].id, 100)
+        .await
+        .unwrap();
+    let gone = items::find_visible_by_fingerprint(&db, &all, "fb").await;
+    assert_eq!(gone.unwrap(), None, "the file is not on disk");
+}

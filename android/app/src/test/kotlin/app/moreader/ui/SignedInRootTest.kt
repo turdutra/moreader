@@ -10,17 +10,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.AccountServices
 import app.moreader.R
 import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.download.DownloadSettingsStore
+import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
+import app.moreader.support.AccountFixture
 import app.moreader.support.FakePlayback
 import app.moreader.support.FakeServer
 import app.moreader.support.Json
@@ -29,6 +33,8 @@ import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.detail.DetailTags
+import app.moreader.ui.downloads.DownloadSettingsTags
+import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.player.PlayerTags
 import app.moreader.ui.theme.MoreaderTheme
 import coil3.ImageLoader
@@ -39,6 +45,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -55,6 +62,9 @@ class SignedInRootTest {
     private val fake = FakeServer()
     private lateinit var db: MoreaderDatabase
     private var signOuts = 0
+
+    @get:Rule val folder = TemporaryFolder()
+    private var fixture: AccountFixture? = null
     private val playback = FakePlayback()
 
     @Before fun setUp() {
@@ -67,6 +77,7 @@ class SignedInRootTest {
     }
 
     @After fun tearDown() {
+        fixture?.close()
         db.close()
         fake.stop()
     }
@@ -77,11 +88,19 @@ class SignedInRootTest {
     ) = """{"id":$id,"title":"$title","authors":[{"id":1,"name":"Someone","role":"author"}],"items":[],"locked_fields":[],""" +
         """"created_at":1,"updated_at":2,"description":"About $title."}"""
 
-    private fun show() {
+    private fun show(withDownloads: Boolean = false) {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val context = ApplicationProvider.getApplicationContext<Context>()
+        // With an account there is a Downloads tab (and its settings).
+        val account = if (withDownloads) account() else null
+        val downloadSettings =
+            DownloadSettingsStore(
+                PreferenceDataStoreFactory.create(scope = scope) {
+                    File.createTempFile("downloads", ".preferences_pb").also { it.delete() }
+                },
+            )
         val deps =
             SignedInDeps(
                 api = http.api(fake.baseUrl),
@@ -100,6 +119,8 @@ class SignedInRootTest {
                 ),
                 saveScope = scope,
                 onUnauthorized = {},
+                account = account,
+                downloadSettings = downloadSettings.takeIf { withDownloads },
             )
         rule.setContent {
             MoreaderTheme {
@@ -144,6 +165,51 @@ class SignedInRootTest {
 
         rule.onNodeWithTag("work-2").performClick()
         rule.waitForText("About Emma.")
+    }
+
+    private fun account(): AccountServices {
+        val a = AccountFixture(fake, folder.newFolder("files"))
+        fixture = a
+        return AccountServices(
+            session = a.session(),
+            api = a.api,
+            db = a.db,
+            writer = a.writer,
+            progress = a.progress,
+            shelf = a.shelf,
+            hidden = a.hidden,
+            folders = a.folders,
+            bookmarks = a.bookmarks,
+            downloads = a.downloads,
+            finished = a.finished,
+            sync = a.sync,
+            mappers = a.mappers,
+            annotations = a.annotations,
+            exporter = AnnotationExporter(a.api, folder.newFolder("cache"), flush = {}),
+            libraries = a.libraries,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the gear of the Downloads tab and the account menu open the download settings`() {
+        show(withDownloads = true)
+        rule.waitForText("Dune")
+
+        rule.onNodeWithTag("tab-${R.string.tab_downloads}").performClick()
+        rule.waitForText(string(R.string.downloads_empty))
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertDoesNotExist()
+        rule.onNodeWithTag(DownloadsTags.GEAR).performClick()
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
+        rule.onNodeWithTag(DownloadsTags.WIFI).assertIsDisplayed()
+        rule.onNodeWithTag(DownloadSettingsTags.BACK).performClick()
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertDoesNotExist()
+
+        rule.onNodeWithTag("tab-${R.string.tab_library}").performClick()
+        rule.waitForText("Dune")
+        rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).performClick()
+        rule.onNodeWithText(string(R.string.downloads_settings)).performClick()
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
     }
 
     @Test

@@ -1,10 +1,12 @@
 package app.moreader.ui.downloads
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,12 +44,15 @@ object BackgroundTags {
     const val NOT_NOW = "background-not-now"
     const val NOTIFICATIONS = "background-notification-settings"
     const val BATTERY = "background-battery-settings"
+    const val APP = "background-app-settings"
 }
 
 /** What the system says about downloads running while the app is not on screen. */
 data class BackgroundState(
     val batteryExempt: Boolean,
     val notificationsOn: Boolean,
+    /** The user (or the maker's software) restricted the app in the background: downloads wait. */
+    val restricted: Boolean = false,
 )
 
 /**
@@ -123,7 +128,12 @@ fun NotificationPromptDialog(prompt: NotificationPrompt) {
 fun BackgroundDownloadsSection() {
     val context = LocalContext.current
 
-    fun read() = BackgroundState(isBatteryExempt(context), NotificationManagerCompat.from(context).areNotificationsEnabled())
+    fun read() =
+        BackgroundState(
+            isBatteryExempt(context),
+            NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            isBackgroundRestricted(context),
+        )
     var state by remember { mutableStateOf(read()) }
     // Back from the system settings, the answers may be different.
     LifecycleResumeEffect(context) {
@@ -133,6 +143,11 @@ fun BackgroundDownloadsSection() {
     BackgroundDownloadsCard(
         state = state,
         onBatterySettings = { context.openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+        onAppSettings = {
+            context.openSettings(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+            )
+        },
         onNotificationSettings = {
             context.openSettings(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
@@ -140,6 +155,10 @@ fun BackgroundDownloadsSection() {
         },
     )
 }
+
+fun isBackgroundRestricted(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
 
 private fun Context.openSettings(intent: Intent) {
     try {
@@ -154,6 +173,7 @@ fun BackgroundDownloadsCard(
     state: BackgroundState,
     onBatterySettings: () -> Unit,
     onNotificationSettings: () -> Unit,
+    onAppSettings: () -> Unit = {},
 ) {
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -161,6 +181,12 @@ fun BackgroundDownloadsCard(
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.background_title), style = MaterialTheme.typography.titleSmall)
+            if (state.restricted) {
+                Text(stringResource(R.string.background_restricted), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onAppSettings, modifier = Modifier.testTag(BackgroundTags.APP)) {
+                    Text(stringResource(R.string.background_app_settings))
+                }
+            }
             Text(
                 stringResource(if (state.batteryExempt) R.string.background_exempt else R.string.background_optimised),
                 style = MaterialTheme.typography.bodyMedium,

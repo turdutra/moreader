@@ -35,6 +35,7 @@ import app.moreader.R
 import app.moreader.data.download.FinishedDownload
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
+import app.moreader.data.phone.PhoneIds
 import app.moreader.ui.common.formatBytes
 import kotlinx.coroutines.launch
 
@@ -62,7 +63,9 @@ fun FinishedDownloadsHost(
     }
     val snackbar = remember { SnackbarHostState() }
     val next = undo.firstOrNull()
-    val message = stringResource(R.string.finished_removed, next?.title.orEmpty())
+    val removed =
+        if (next?.itemIds?.all(PhoneIds::isPhone) == true) R.string.phone_finished_removed else R.string.finished_removed
+    val message = stringResource(removed, next?.title.orEmpty())
     val undoLabel = stringResource(R.string.finished_undo)
     LaunchedEffect(next) {
         if (next == null) return@LaunchedEffect
@@ -81,10 +84,15 @@ private fun FinishedDialog(
     AlertDialog(
         // Back or a tap outside keeps the files and changes no setting.
         onDismissRequest = { onAnswer(false, false) },
-        title = { Text(stringResource(R.string.finished_ask_title)) },
+        title = {
+            val phone = entry.itemIds.all(PhoneIds::isPhone)
+            Text(stringResource(if (phone) R.string.phone_remove_title else R.string.finished_ask_title))
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.finished_ask_body, entry.title, formatBytes(entry.bytes)))
+                val body =
+                    if (entry.itemIds.all(PhoneIds::isPhone)) R.string.phone_finished_ask_body else R.string.finished_ask_body
+                Text(stringResource(body, entry.title, formatBytes(entry.bytes)))
                 Row(
                     Modifier
                         .fillMaxWidth()

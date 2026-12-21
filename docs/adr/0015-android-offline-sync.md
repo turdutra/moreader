@@ -176,7 +176,7 @@ the public SDK, so the last row looks at all networks of the device instead.
 ### What the user is told
 - Before the first download on Android 13+ without the notification permission: what it is for, then the system's
   question. The download starts whatever the answer.
-- Downloads tab, "Background downloads": whether the app is exempt from battery optimisation, a button to the system's
+- Download settings (the gear of the Downloads tab; on the tab itself until 2026-12-21), "Background downloads": whether the app is exempt from battery optimisation, a button to the system's
   list (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, not the direct request dialog: the user decides there), whether
   notifications are off, and a note that some manufacturers kill background apps (dontkillmyapp.com, as text).
 
