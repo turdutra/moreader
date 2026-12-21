@@ -596,7 +596,7 @@
         <item quantity="many">%1$d recortes neste livro</item>
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
-    <string name="server_error_read_exists">Este livro já tem uma leitura terminada ou abandonada. Edite a resenha.</string>
+    <string name="server_error_read_exists">Este livro já está no seu diário: escreva a resenha lá.</string>
     <string name="draft_discard_title">Descartar o que você escreveu?</string>
     <string name="draft_discard">Descartar</string>
     <string name="draft_keep">Continuar escrevendo</string>
@@ -688,4 +688,23 @@
         <item quantity="other">%1$d livros adicionados deste celular continuam nele.</item>
     </plurals>
     <string name="sign_out_remove_phone_books">Remover também</string>
+    <string name="setup_title">Boas-vindas ao moreader</string>
+    <string name="setup_intro">Algumas escolhas para a sua conta. Você pode mudá-las depois nas configurações.</string>
+    <string name="setup_app_language">Idioma do app</string>
+    <string name="setup_appearance">Aparência</string>
+    <string name="setup_translate_into">Traduzir para</string>
+    <string name="setup_dictionaries">Dicionários</string>
+    <string name="setup_dictionaries_hint">“Continuar” baixa os marcados.</string>
+    <string name="setup_no_dictionaries">O servidor ainda não tem dicionários.</string>
+    <string name="setup_dictionaries_failed">Não foi possível carregar a lista de dicionários. Você pode baixá-los depois em Idiomas.</string>
+    <string name="setup_continue">Continuar</string>
+    <string name="setup_skip">Pular</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Escuro</string>
+    <string name="menu_appearance">Aparência</string>
+    <string name="appearance_title">Aparência</string>
+    <string name="appearance_close">Fechar</string>
+    <string name="languages_on_account">Escolhido na sua conta</string>
+    <string name="setup_model_hint">“Continuar” também baixa o modelo de tradução deste idioma.</string>
 </resources>

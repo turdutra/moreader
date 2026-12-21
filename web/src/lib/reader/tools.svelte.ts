@@ -20,6 +20,7 @@ import {
 	textOf
 } from '../annotations/list';
 import { AnnotationStore } from '../annotations/store.svelte';
+import { saveClipping } from '../journal/saved.svelte';
 import { baseLanguage, loadTargetLanguage, safeStorage } from '../dictionary/language';
 import { EMPTY_LOOKUP, createLookup, type LookupState } from '../dictionary/lookup';
 import { copyText } from './clipboard';
@@ -166,6 +167,32 @@ export class ReaderTools {
 		if (this.selection && this.selection.text !== selected.text) return;
 		this.close();
 		if (withNote) this.editing = { id: made.id, rect: selected.rect, focusNote: true };
+	}
+
+	/**
+	 * "Save as clipping" (ADR 0023): the selection, or a copy of the highlight being edited. The
+	 * highlight stays what it is.
+	 */
+	async saveAsClipping(): Promise<void> {
+		const selected = this.selection;
+		const edited = this.edited;
+		if (this.busy || (!selected && !edited)) return;
+		if (
+			selected &&
+			byteLength(selected.locator.text?.highlight ?? selected.text) > MAX_HIGHLIGHT_BYTES
+		) {
+			this.message = t('web.reader.tooMuchText');
+			return;
+		}
+		this.busy = true;
+		const made = await saveClipping(
+			this.options.itemId,
+			edited && !selected
+				? { kind: 'quote', source_highlight_id: edited.id }
+				: { kind: 'quote', locator: selected!.locator as unknown as Record<string, never> }
+		);
+		this.busy = false;
+		if (made) this.close();
 	}
 
 	async recolor(color: HighlightColor): Promise<void> {

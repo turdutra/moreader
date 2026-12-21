@@ -26,7 +26,7 @@ import app.moreader.i18n.AppLocales
 
 /** "App language: System / English / Português (Brasil)", at the top of the Languages screen. */
 @Composable
-internal fun AppLanguageRow() {
+internal fun AppLanguageRow(onChosen: (AppLanguage) -> Unit = {}) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     var current by remember { mutableStateOf(AppLocales.current(context)) }
@@ -47,6 +47,7 @@ internal fun AppLanguageRow() {
                         onClick = {
                             open = false
                             current = language
+                            onChosen(language)
                             AppLocales.set(context, language)
                         },
                     )

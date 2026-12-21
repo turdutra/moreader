@@ -1,6 +1,7 @@
 package app.moreader.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -87,6 +88,7 @@ import app.moreader.audio.PlaybackPort
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.OpenBooks
@@ -119,6 +121,8 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.feature.reader.speech.ReadAloud
+import app.moreader.i18n.AppLanguage
+import app.moreader.i18n.AppLocales
 import app.moreader.ui.annotations.ExportDialog
 import app.moreader.ui.annotations.ExportViewModel
 import app.moreader.ui.annotations.ItemNotes
@@ -197,6 +201,12 @@ import app.moreader.ui.series.SeriesListScreen
 import app.moreader.ui.series.SeriesListViewModel
 import app.moreader.ui.settings.LibrariesScreen
 import app.moreader.ui.settings.LibrariesViewModel
+import app.moreader.ui.setup.AppearanceDialog
+import app.moreader.ui.setup.FirstLoginGate
+import app.moreader.ui.setup.SetupActions
+import app.moreader.ui.setup.SetupScreen
+import app.moreader.ui.setup.SetupViewModel
+import app.moreader.ui.theme.AppearanceStore
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
@@ -247,19 +257,82 @@ fun AppRoot(container: AppContainer) {
                             viewStore = container.viewStore,
                             pictureCache = container.pictureCache,
                             phoneImporter = container.phoneImporter,
+                            appearance = container.appearance,
                             checkForUpdates = { container.updates.checkManually() },
                         )
                     }
-                SignedInRoot(
-                    session = current.session,
-                    createRepository = { container.libraryRepository(current.session) },
-                    onSignOut = { container.sessions.signOut() },
-                    deps = deps,
-                )
+                val account = checkNotNull(deps.account)
+                FirstLoginGate(
+                    repository = account.settings,
+                    login = current.session.signedInAt,
+                    setup = { SetupRoute(current.session, account, container) },
+                ) {
+                    SignedInRoot(
+                        session = current.session,
+                        createRepository = { container.libraryRepository(current.session) },
+                        onSignOut = { container.sessions.signOut() },
+                        deps = deps,
+                    )
+                }
                 if (pendingInvite != null) SignedInInviteNotice(onDismiss = inviteTaken)
             }
         }
     }
+}
+
+/** The first-login setup (ADR 0025). */
+@Composable
+private fun SetupRoute(
+    session: ActiveSession,
+    account: AccountServices,
+    container: AppContainer,
+) {
+    val context = LocalContext.current
+    val languages = container.languages
+    val viewModel: SetupViewModel =
+        viewModel(
+            key = "setup-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory =
+                viewModelFactory {
+                    initializer {
+                        SetupViewModel(
+                            api = account.api,
+                            settings = account.settings,
+                            dictionaries = languages.dictionaries,
+                            downloads = languages.downloads,
+                            translator = languages.translator,
+                            prefs = languages.prefs,
+                            appearanceStore = container.appearance,
+                            originalLanguage = AppLocales.current(context),
+                            shownLanguage = shownLanguage(context),
+                            onUnauthorized = container.unauthorizedHandler(session),
+                        )
+                    }
+                },
+        )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    SetupScreen(
+        state,
+        SetupActions(
+            onLanguage = {
+                viewModel.pickLanguage(it)
+                AppLocales.set(context, it)
+            },
+            onAppearance = viewModel::pickAppearance,
+            onTarget = viewModel::pickTarget,
+            onDictionary = viewModel::toggleDictionary,
+            onContinue = viewModel::finish,
+            onSkip = { viewModel.skip { AppLocales.set(context, it) } },
+        ),
+    )
+}
+
+/** The language the screen is in: ours that matches the choice or, without one, the phone's. */
+private fun shownLanguage(context: Context): AppLanguage {
+    val choice = AppLocales.current(context)
+    if (choice != AppLanguage.System) return choice
+    val phone = context.resources.configuration.locales[0]
+    return if (AppLanguage.of(phone.toLanguageTag()) == AppLanguage.Portuguese) AppLanguage.Portuguese else AppLanguage.English
 }
 
 /** An invite link was opened while somebody is signed in: it cannot be used now. */
@@ -447,6 +520,8 @@ class SignedInDeps(
     val pictureCache: PictureCache = PictureCache(),
     /** Copies books from the phone into the app (ADR 0024); null in tests that add none. */
     val phoneImporter: PhoneImporter? = null,
+    /** Light or dark; null in tests that need none. */
+    val appearance: AppearanceStore? = null,
     /** "Check for updates" in the account menu; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
 )
@@ -644,6 +719,18 @@ fun SignedInRoot(
         Box(Modifier.weight(1f).then(if (showMini || showTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
             NavHost(navController, startDestination = ROUTE_LIBRARY) {
                 composable(ROUTE_LIBRARY) {
+                    var choosingAppearance by rememberSaveable { mutableStateOf(false) }
+                    val appearance = deps.appearance
+                    if (choosingAppearance && appearance != null) {
+                        val current by appearance.state.collectAsStateWithLifecycle()
+                        AppearanceDialog(
+                            current = current,
+                            onChoose = { chosen ->
+                                deps.saveScope.launch { deps.account?.settings?.save(SettingsChange(appearance = chosen.wire)) }
+                            },
+                            onDismiss = { choosingAppearance = false },
+                        )
+                    }
                     LibraryScaffold(
                         session = session,
                         viewModel = libraryViewModel,
@@ -655,6 +742,12 @@ fun SignedInRoot(
                                 null
                             } else {
                                 { navController.navigate(ROUTE_LANGUAGES) { launchSingleTop = true } }
+                            },
+                        onOpenAppearance =
+                            if (deps.account == null || deps.appearance == null) {
+                                null
+                            } else {
+                                { choosingAppearance = true }
                             },
                         onOpenLibraries =
                             if (deps.account == null) {
@@ -1609,6 +1702,7 @@ private fun LanguagesRoute(
                             languages.translator,
                             languages.prefs,
                             deps.onUnauthorized,
+                            deps.account?.settings,
                         )
                     }
                 },
@@ -1624,6 +1718,7 @@ private fun LanguagesRoute(
             onDeleteDictionary = viewModel::deleteDictionary,
             onDownloadModel = viewModel::downloadModel,
             onDeleteModel = viewModel::deleteModel,
+            onAppLanguage = viewModel::setAppLanguage,
         ),
     )
 }
@@ -1803,6 +1898,7 @@ private fun LibraryScaffold(
     onOpenLibraries: (() -> Unit)?,
     seriesView: @Composable (Modifier) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
+    onOpenAppearance: (() -> Unit)?,
     onCheckUpdates: (() -> Unit)?,
     onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
@@ -1853,6 +1949,15 @@ private fun LibraryScaffold(
                         onClick = {
                             menuOpen = false
                             onDownloadSettings()
+                        },
+                    )
+                }
+                if (onOpenAppearance != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_appearance)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenAppearance()
                         },
                     )
                 }

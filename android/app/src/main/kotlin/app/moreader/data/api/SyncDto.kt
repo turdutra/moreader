@@ -140,6 +140,21 @@ data class ChangesInfoDto(
     val resync: Boolean = false,
     /** The libraries the user unticked, the whole list every time; null from a server that does not send it. */
     @SerialName("hidden_libraries") val hiddenLibraries: List<Long>? = null,
+    /** The account's settings (ADR 0025), the current ones every time; null from a server that does not send them. */
+    val settings: AccountSettingsDto? = null,
+)
+
+/**
+ * The account's settings (ADR 0025): `GET /me/settings`. A null language, appearance or translation language was
+ * never chosen: the device keeps its own.
+ */
+@Serializable
+data class AccountSettingsDto(
+    val dictionaries: List<String>,
+    @SerialName("setup_done") val setupDone: Boolean,
+    @SerialName("ui_language") val uiLanguage: String? = null,
+    val appearance: String? = null,
+    @SerialName("translation_target") val translationTarget: String? = null,
 )
 
 /** A library the user may use. */
@@ -241,4 +256,5 @@ object PatchFields {
     val bookmark = setOf("color", "note")
     val annotation = setOf("color", "note")
     val clipping = setOf("note", "rect", "position_s", "span_s")
+    val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done")
 }

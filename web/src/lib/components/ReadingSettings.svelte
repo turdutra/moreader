@@ -1,13 +1,15 @@
 <script lang="ts">
-	// Settings > Reading: the language translations are shown in. Saved on this device.
+	// Settings > Reading: the language translations are shown in and the dictionaries wanted on
+	// your devices. Saved with the account (ADR 0025).
+	import { account, chooseDictionaries, chooseTranslationTarget } from '../account.svelte';
 	import {
 		TARGET_LANGUAGES,
 		languageName,
 		loadTargetLanguage,
-		safeStorage,
-		saveTargetLanguage
+		safeStorage
 	} from '../dictionary/language';
 	import { locale, t } from '../i18n/index.svelte';
+	import DictionaryChoices from './DictionaryChoices.svelte';
 
 	const browser = typeof navigator === 'undefined' ? [] : navigator.languages;
 	let target = $state(loadTargetLanguage(safeStorage(), browser));
@@ -26,7 +28,7 @@
 			value={target}
 			onchange={(e) => {
 				target = e.currentTarget.value;
-				saveTargetLanguage(safeStorage(), target);
+				void chooseTranslationTarget(target);
 			}}
 		>
 			{#each choices as code (code)}
@@ -35,6 +37,12 @@
 		</select>
 		<span class="hint">{t('web.settings.translateHelp')}</span>
 	</label>
+	{#if account.settings}
+		<DictionaryChoices
+			selected={account.settings.dictionaries}
+			onchange={(languages) => void chooseDictionaries(languages)}
+		/>
+	{/if}
 </section>
 
 <style>

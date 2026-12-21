@@ -26,6 +26,7 @@ import { isMarkupType, sanitizeMarkup, stripActiveContent } from './sanitize';
 import { epubCss, marginGap, marginMaxInline, type ReaderSettings } from './settings';
 import { EPUB_TYPE, type Locator, type RestoreTarget } from './locator';
 import { quoteOf, sameText } from './textAnchor';
+import { isSwipe, noInput, userTurned } from './turn';
 
 /** Words selected in the book. `rect` is in the coordinates of the element the book is shown in. */
 export interface SelectionInfo {
@@ -76,6 +77,11 @@ export interface Relocation {
 	cfi: string | null;
 	tocLabel: string | null;
 	tocHref: string | null;
+	/**
+	 * The user turned the page with their own hand (a swipe, or scrolling), as opposed to layout,
+	 * rotation, settings or a jump. Page turns through `next`/`prev` are known to the caller.
+	 */
+	turned?: boolean;
 }
 
 /** The name and MIME type the downloaded bytes are given (see `bookFileHint`). */
@@ -169,6 +175,10 @@ export function createEpubEngine(): EpubEngine {
 	/** What is drawn in each chapter's overlay, to take away what was deleted. */
 	const drawn = new WeakMap<Overlayer, Set<string>>();
 	let sectionIndex = 0;
+	/** What the user's hands did, to tell their page turns from the engine's own moves. */
+	const input = noInput();
+	let touched: { x: number; y: number } | null = null;
+	let lastPlace = '';
 	let selectionTimer: ReturnType<typeof setTimeout> | undefined;
 	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 	let searchRun = 0;
@@ -301,7 +311,35 @@ export function createEpubEngine(): EpubEngine {
 		selectionListeners.forEach((l) => l(found));
 	}
 
+	/** Watch touches and scrolling, in the book's frames and on the engine's own scroller. */
+	function watchInput(target: EventTarget): void {
+		const options = { passive: true, capture: true };
+		const point = (e: Event) => {
+			const t = (e as TouchEvent).changedTouches[0];
+			return { x: t.screenX, y: t.screenY };
+		};
+		target.addEventListener('touchstart', (e) => (touched = point(e)), options);
+		target.addEventListener(
+			'touchmove',
+			(e) => {
+				input.scrolledAt = Date.now();
+				if (touched && isSwipe(touched, point(e))) input.swipedAt = Date.now();
+			},
+			options
+		);
+		target.addEventListener(
+			'touchend',
+			(e) => {
+				if (touched && isSwipe(touched, point(e))) input.swipedAt = Date.now();
+				touched = null;
+			},
+			options
+		);
+		target.addEventListener('wheel', () => (input.scrolledAt = Date.now()), options);
+	}
+
 	function onSectionLoaded(doc: Document): void {
+		watchInput(doc);
 		// Was something selected or a highlight's editor open when the tap began?
 		let hadSelection = false;
 		doc.addEventListener('keydown', (e) => {
@@ -466,6 +504,9 @@ export function createEpubEngine(): EpubEngine {
 			v.style.height = '100%';
 			element.append(v);
 			view = v;
+			watchInput(v);
+			// The scrollbar of the scrolled layout: a press on it reaches us, one in a chapter does not.
+			v.addEventListener('pointerdown', () => (input.scrolledAt = Date.now()));
 			try {
 				await v.open(file);
 			} catch (e) {
@@ -524,10 +565,13 @@ export function createEpubEngine(): EpubEngine {
 			// first), so `lastLocation` is already current when this one runs.
 			guardRender(v.renderer);
 			v.renderer.addEventListener('relocate', (event) => {
-				const detail = (event as CustomEvent<{ fraction?: number }>).detail;
+				const detail = (event as CustomEvent<{ fraction?: number; reason?: string }>).detail;
 				const loc = v.lastLocation;
 				if (!loc) return;
 				const r = relocation(v, detail.fraction, loc);
+				const place = r.cfi ?? String(r.fraction);
+				r.turned = userTurned(detail.reason, input, Date.now(), place !== lastPlace);
+				lastPlace = place;
 				sectionIndex = r.sectionIndex;
 				relocateListeners.forEach((l) => l(r));
 				// What was selected moved with the page.

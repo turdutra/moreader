@@ -14,6 +14,10 @@
 		icon?: Snippet;
 		buttonClass?: string;
 		disabled?: boolean;
+		/** Line the menu up with the button's right edge (a button at the right of a bar). */
+		end?: boolean;
+		/** Open above the button (the player at the bottom of the screen). */
+		up?: boolean;
 		/** Open at first (tests). */
 		initialOpen?: boolean;
 	}
@@ -25,6 +29,8 @@
 		icon,
 		buttonClass = 'btn secondary',
 		disabled = false,
+		end = false,
+		up = false,
 		initialOpen = false
 	}: Props = $props();
 
@@ -97,7 +103,7 @@
 		{#if icon}{@render icon()}{:else}{label} <span aria-hidden="true">▾</span>{/if}
 	</button>
 	{#if open}
-		<div class="sheet" role="menu" aria-label={label} bind:this={list}>
+		<div class={['sheet', { end, up }]} role="menu" aria-label={label} bind:this={list}>
 			{#each sections as section, i (section.id)}
 				{#if i > 0}<div class="divider" role="separator"></div>{/if}
 				<div role="group" aria-label={section.label}>
@@ -122,7 +128,11 @@
 							<button
 								class="entry"
 								type="button"
-								role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+								role={item.checked === undefined
+									? 'menuitem'
+									: item.toggle
+										? 'menuitemcheckbox'
+										: 'menuitemradio'}
 								aria-checked={item.checked}
 								tabindex="-1"
 								disabled={item.disabled}
@@ -165,8 +175,20 @@
 		box-shadow: var(--shadow-lg);
 	}
 
+	.sheet.end {
+		left: auto;
+		right: 0;
+	}
+
+	.sheet.up {
+		top: auto;
+		bottom: calc(100% + 0.3rem);
+	}
+
 	@media (max-width: 36rem) {
-		.sheet {
+		.sheet,
+		.sheet.end,
+		.sheet.up {
 			position: fixed;
 			top: auto;
 			right: 1rem;

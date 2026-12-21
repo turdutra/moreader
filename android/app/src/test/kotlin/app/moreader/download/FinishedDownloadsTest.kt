@@ -1,6 +1,5 @@
 package app.moreader.download
 
-import android.app.Application
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.download.AfterFinish
 import app.moreader.data.download.DownloadLayout
@@ -13,6 +12,7 @@ import app.moreader.data.sync.ReadDraft
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeBooks
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import app.moreader.ui.downloads.orderDownloads
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -37,7 +37,7 @@ import java.io.File
 
 /** "After finishing a book", "Remove finished books", sizes, and never removing what is open. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class FinishedDownloadsTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()

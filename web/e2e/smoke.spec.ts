@@ -1,7 +1,7 @@
 // Browser smoke test of the whole stack, one signed-in browser session for all the steps (they
 // build on each other): log in, browse, search, library filter; read an EPUB and a PDF (progress
 // is saved); play the MP3 audiobook in the mini player; rate, review and finish a book, then see
-// it in /history and /stats; open /inbox; create and revoke an app password and fetch /opds with
+// it in the Journal (/history and /stats lead there); open /inbox; create and revoke an app password and fetch /opds with
 // it; the organisation features of ADR 0014 (hide and unhide, folders, reading lists, smart folders,
 // comic bookmarks, what a restricted user may see, no send-to-e-reader without SMTP); settings and
 // admin; an invite link that makes one account; log out. Every step fails on any console error (which is where Chromium reports
@@ -57,13 +57,27 @@ function watchErrors(
 	return problems;
 }
 
-async function logIn(page: Page, username = user, secret = password) {
+/** Fill in the login form of a visitor without a session. */
+async function submitLogin(page: Page, username: string, secret: string) {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/login/);
 	await page.getByLabel('Username').fill(username);
 	await page.getByLabel('Password').fill(secret);
 	await page.getByRole('button', { name: 'Log in' }).click();
-	await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeAttached();
+}
+
+/** A new account is shown the first-login setup (ADR 0025): skip it if it is there. */
+async function skipSetup(page: Page) {
+	const skip = page.getByRole('button', { name: 'Skip' });
+	const library = page.getByRole('heading', { name: 'Library', level: 1 });
+	await expect(skip.or(library).first()).toBeAttached();
+	if (await skip.isVisible()) await skip.click();
+	await expect(library).toBeAttached();
+}
+
+async function logIn(page: Page, username = user, secret = password) {
+	await submitLogin(page, username, secret);
+	await skipSetup(page);
 }
 
 interface Ids {
@@ -138,6 +152,38 @@ async function progressOf(page: Page, itemId: number) {
 		locator: { locations?: { position?: number; totalProgression?: number } };
 	};
 }
+
+/** Put a saved position on the server, as another reading session would have, and read it back. */
+async function setProgress(
+	on: Page,
+	itemId: number,
+	position: { locator: object; percent: number; position_s?: number }
+) {
+	const response = await on.request.put(`/api/v1/items/${itemId}/progress`, {
+		headers: CSRF,
+		data: { ...position, updated_at: Math.floor(Date.now() / 1000) }
+	});
+	expect(response.status(), await response.text()).toBe(200);
+	return progressOf(on, itemId);
+}
+
+/** A rotated phone: the layout changes, the reader does not. */
+async function rotate(on: Page) {
+	const size = on.viewportSize()!;
+	await on.setViewportSize({ width: size.height, height: size.width });
+	await on.waitForTimeout(600);
+	await on.setViewportSize(size);
+	await on.waitForTimeout(600);
+}
+
+async function newClipping(on: Page, itemId: number, data: object): Promise<string> {
+	const made = await on.request.post(`/api/v1/items/${itemId}/clippings`, { headers: CSRF, data });
+	expect(made.status(), await made.text()).toBe(201);
+	return (await made.json()).id as string;
+}
+
+/** Longer than the saver waits before it sends (1.5 s). */
+const SAVE_WAIT_MS = 2500;
 
 let context: BrowserContext;
 let page: Page;
@@ -410,22 +456,245 @@ test('rate, review and finish a book', async () => {
 	expect(list[0].status).toBe('finished');
 });
 
-test('history and stats show the finished book', async () => {
+test('the Journal shows the finished book with its review; the old addresses lead to it', async () => {
 	await page.goto('/history');
-	await expect(page.getByRole('heading', { name: 'Reading history', level: 1 })).toBeVisible();
-	await expect(page.getByRole('status').filter({ hasText: /\d+ reads?/ })).toHaveText('1 read');
-	await expect(page.getByRole('link', { name: /Alice/ })).toBeVisible();
+	await expect(page).toHaveURL(/\/journal$/);
+	await expect(page.getByRole('heading', { name: 'Journal', level: 1 })).toBeVisible();
+	const entry = page.getByTestId('journal-entry').filter({ hasText: /Alice/ });
+	await expect(entry).toContainText('A fine book about a rabbit hole.');
+	await expect(entry.getByRole('img', { name: /4\.5/ })).toBeVisible();
+	await expect(page.getByTestId('strip-finished')).toHaveText('1');
 
 	await page.goto('/stats');
-	await expect(page.getByRole('heading', { name: 'Reading stats', level: 1 })).toBeVisible();
-	await page.getByRole('button', { name: 'All time' }).click();
+	await expect(page).toHaveURL(/\/journal\?stats=1$/);
+	const charts = page.getByTestId('stats-charts');
+	await charts.getByRole('button', { name: 'All time' }).click();
 	const total = (label: string) =>
-		page.locator('dl.totals .card').filter({ has: page.getByText(label, { exact: true }) });
+		charts.locator('dl.totals .card').filter({ has: page.getByText(label, { exact: true }) });
 	await expect(total('Books finished').locator('dd').first()).toHaveText('1');
 	await expect(total('Average rating').locator('dd').first()).toContainText('4.5');
 	await expect(total('Average rating')).toContainText('1 rating');
-	// The charts are drawn (no empty-state card).
-	await expect(page.getByRole('heading', { name: 'Nothing to count yet' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Hide stats' }).click();
+	await expect(charts).toHaveCount(0);
+
+	// The book page's one line opens that entry.
+	await page.goto(`/works/${ids.aliceWork}`);
+	await page.getByRole('region', { name: 'Your review' }).getByRole('link').click();
+	await expect(page).toHaveURL(/\/journal\?read=\d+$/);
+	await expect(page.getByTestId('journal-entry').filter({ hasText: /Alice/ })).toHaveClass(
+		/target/
+	);
+});
+
+test('a review written from the book page of an unread book lands in the Journal editor', async () => {
+	const book = (await listTitles(page.request)).find((w) => /frankenstein/i.test(w.title))!;
+	await page.goto(`/works/${book.id}`);
+	const menu = await openMenu(page, 'Book menu');
+	await menu.getByRole('menuitem', { name: 'Write a review…' }).click();
+	await expect(page).toHaveURL(new RegExp(`/journal\\?book=${book.id}&edit=1`));
+	const editor = page.getByRole('form', { name: `Your review of ${book.title}` });
+	await expect(editor.getByRole('group', { name: 'When did you read it?' })).toBeVisible();
+	await editor.getByLabel("I don't remember").check();
+	await editor.getByRole('textbox').fill('Read long ago, still good.');
+	await editor.getByRole('button', { name: 'Save' }).click();
+
+	await expect(page).toHaveURL(/\/journal\?read=\d+$/);
+	const entry = page.getByTestId('journal-entry').filter({ hasText: book.title });
+	await expect(entry).toContainText('Read long ago, still good.');
+	await expect(page.getByRole('heading', { name: 'Earlier' })).toBeVisible();
+	const reads = await (await page.request.get(`/api/v1/works/${book.id}/reads`)).json();
+	expect(reads[0]).toMatchObject({ status: 'finished', date_precision: 'unknown' });
+
+	// Back goes to the book page, which now shows the line.
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`/works/${book.id}$`));
+	await expect(page.getByRole('region', { name: 'Your review' })).toContainText('still good');
+});
+
+test('a quote saved in the EPUB reader is in Clippings and opens the reader at its place', async () => {
+	await page.goto(`/read/${ids.aliceItem}`);
+	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+	const chapter = () => page.frames().find((f) => f.url().startsWith('blob:'));
+	await expect.poll(() => chapter()?.locator('p').count() ?? 0).toBeGreaterThan(0);
+	// The last long paragraph of the chapter on screen: not where the book is left open.
+	const words = await chapter()!.evaluate(() => {
+		const long = [...document.querySelectorAll('p')].filter(
+			(p) => (p.textContent ?? '').trim().length > 40
+		);
+		const paragraph = long[long.length - 1] ?? document.querySelector('p')!;
+		const range = document.createRange();
+		range.selectNodeContents(paragraph);
+		const selection = document.defaultView!.getSelection()!;
+		selection.removeAllRanges();
+		selection.addRange(range);
+		return selection.toString().replace(/\s+/g, ' ').trim();
+	});
+	expect(words.length).toBeGreaterThan(10);
+	await page
+		.getByTestId('selection-popup')
+		.getByRole('button', { name: 'Save as clipping' })
+		.click();
+	const toast = page.getByTestId('clip-toast');
+	await expect(toast).toContainText('Saved to your Journal');
+	await expect(page.getByRole('button', { name: '1 clipping in this book' })).toBeVisible();
+	await toast.getByRole('link', { name: 'View' }).click();
+
+	await expect(page).toHaveURL(/\/journal\/clippings\/[0-9a-f-]+$/);
+	const card = page.getByTestId('clipping');
+	await expect(card).toHaveCount(1);
+	const opening = words.slice(0, 30);
+	await expect(card).toContainText(opening);
+	const address = new URL(page.url()).pathname;
+
+	await card.getByRole('button', { name: new RegExp(opening.slice(0, 10)) }).click();
+	await expect(page).toHaveURL(new RegExp(`/read/${ids.aliceItem}\\?clipping=`));
+	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	// The quoted words are on the screen.
+	await expect
+		.poll(
+			async () => {
+				const frame = chapter();
+				if (!frame) return false;
+				const box = await (await frame.frameElement()).boundingBox();
+				const at = await frame.evaluate((start) => {
+					const p = [...document.querySelectorAll('p')].find((el) =>
+						(el.textContent ?? '').replace(/\s+/g, ' ').trim().startsWith(start)
+					);
+					const rect = p?.getClientRects()[0];
+					return rect ? { x: rect.left, y: rect.top } : null;
+				}, opening);
+				const size = page.viewportSize()!;
+				if (!box || !at) return false;
+				const x = box.x + at.x;
+				return x >= -1 && x < size.width;
+			},
+			{ timeout: 20_000 }
+		)
+		.toBe(true);
+	// The reader's back arrow returns to the clipping.
+	await expect(page.getByRole('link', { name: 'Back to the book' })).toHaveAttribute(
+		'href',
+		address
+	);
+});
+
+test('visiting a clipping does not move the saved position: ebook', async () => {
+	const clip = (await (await page.request.get('/api/v1/me/clippings?kind=quote')).json()).items[0]
+		.id as string;
+	const middle = { locator: { href: '', locations: { totalProgression: 0.5 } }, percent: 50 };
+	const saved = await setProgress(page, ids.aliceItem, middle);
+	const opened = () => expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+
+	// Opened from a link: taps, other settings and a rotation, then leaving.
+	await page.goto(`/read/${ids.aliceItem}?clipping=${clip}`);
+	await opened();
+	const banner = page.getByTestId('visit-banner');
+	await expect(banner).toBeVisible();
+	// Well after the moment from which reading counts.
+	await page.waitForTimeout(1000);
+	await page.getByRole('button', { name: 'Aa' }).click();
+	await page.getByRole('button', { name: 'Larger text' }).click();
+	await page.getByRole('button', { name: 'Smaller text' }).click();
+	await page.getByRole('button', { name: 'Aa' }).click();
+	await rotate(page);
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await expect(banner).toBeVisible();
+	await page.goto('/journal');
+	await page.waitForTimeout(500);
+	expect(await progressOf(page, ids.aliceItem)).toEqual(saved);
+
+	// A page turn is reading on: the visit ends and the new place counts.
+	await page.goto(`/read/${ids.aliceItem}?clipping=${clip}`);
+	await opened();
+	await page.waitForTimeout(1000);
+	await page.keyboard.press('ArrowRight');
+	await expect(banner).toHaveCount(0);
+	await expect.poll(async () => (await progressOf(page, ids.aliceItem))?.percent).not.toBe(50);
+
+	// Reading aloud from the visited place is reading on too.
+	await setProgress(page, ids.aliceItem, middle);
+	await page.goto(`/read/${ids.aliceItem}?clipping=${clip}`);
+	await opened();
+	await page.waitForTimeout(1000);
+	await expect(banner).toBeVisible();
+	const aloud = page.getByRole('button', { name: 'Read aloud' });
+	await aloud.click();
+	await expect(banner).toHaveCount(0);
+	await expect.poll(async () => (await progressOf(page, ids.aliceItem))?.percent).not.toBe(50);
+	await aloud.click();
+
+	// A jump from inside the book, and back to where I was.
+	await setProgress(page, ids.aliceItem, middle);
+	await page.goto(`/read/${ids.aliceItem}`);
+	await opened();
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	// Whatever opening the book may have saved: this is where I am when I jump.
+	const before = await progressOf(page, ids.aliceItem);
+	await page.getByRole('button', { name: '1 clipping in this book' }).click();
+	await page.getByRole('menuitem').first().click();
+	await expect(banner).toBeVisible();
+	await rotate(page);
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await banner.getByRole('button', { name: 'Back to where I was' }).click();
+	await expect(banner).toHaveCount(0);
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await page.goto('/journal');
+	await page.waitForTimeout(500);
+	expect(await progressOf(page, ids.aliceItem)).toEqual(before);
+});
+
+test('a review draft survives filters, a reload and a change in another tab', async () => {
+	await page.goto('/journal');
+	const entry = page.getByTestId('journal-entry').filter({ hasText: /Alice/ });
+	await entry.getByRole('button', { name: /Edit review/ }).click();
+	const editor = entry.getByRole('form');
+	await editor.getByRole('textbox').fill('Half a thought');
+	await page.getByLabel('With review only').check();
+	await expect(editor).toHaveCount(0);
+	await expect(entry.getByTestId('draft')).toBeVisible();
+	await page.reload();
+	await entry.getByRole('button', { name: 'Continue writing' }).click();
+	await expect(editor.getByRole('textbox')).toHaveValue('Half a thought');
+
+	const review = `/api/v1/works/${ids.aliceWork}/review`;
+	const write = (body: string) =>
+		page.request.put(review, { headers: CSRF, data: { rating_half_stars: 9, body } });
+	await write('Changed on the phone.');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor.getByTestId('changed-elsewhere')).toContainText('Changed on the phone.');
+	expect((await (await page.request.get(review)).json()).body).toBe('Changed on the phone.');
+	await editor.getByRole('button', { name: 'Cancel' }).click();
+	await editor.getByRole('button', { name: 'Discard' }).click();
+	await expect(editor).toHaveCount(0);
+	await expect(entry.getByTestId('draft')).toHaveCount(0);
+	await write('A fine book about a rabbit hole.');
+});
+
+test('a linked review without a read is at the top of a long Journal', async () => {
+	const books = await listTitles(page.request);
+	const long = books.find((w) => /frankenstein/i.test(w.title))!;
+	const loose = books.find((w) => w.title === 'The Raven')!;
+	const added: number[] = [];
+	for (let i = 0; i < 51; i += 1) {
+		const made = await page.request.post(`/api/v1/works/${long.id}/reads`, {
+			headers: CSRF,
+			data: { status: 'finished', finished_on: '2020-01-01' }
+		});
+		expect(made.status(), await made.text()).toBe(201);
+		added.push((await made.json()).id as number);
+	}
+	const review = `/api/v1/works/${loose.id}/review`;
+	await page.request.put(review, { headers: CSRF, data: { body: 'Never dated.' } });
+
+	await page.goto(`/journal?book=${loose.id}`);
+	await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
+	const card = page.locator(`#book-${loose.id}`);
+	await expect(card).toContainText('Never dated.');
+	await expect(card).toBeInViewport();
+
+	await page.request.delete(review, { headers: CSRF });
+	for (const id of added) await page.request.delete(`/api/v1/reads/${id}`, { headers: CSRF });
 });
 
 test('there is no Inbox; the admin finds books that need review in the library', async () => {
@@ -556,13 +825,23 @@ async function newFolder(page: Page, name: string, inside?: string): Promise<num
 	return folderIdOf(page);
 }
 
+/** An entry of the library's "⋯" menu. */
+async function viewOption(on: Page, role: 'menuitem' | 'menuitemcheckbox', name: string) {
+	// The chips row is away after scrolling down (a tall page scrolls when a card's menu is
+	// used): scroll back up, as a user does.
+	await on.evaluate(() => window.scrollTo(0, 0));
+	await expect(on.getByTestId('chips')).not.toHaveClass(/away/);
+	await on.getByRole('button', { name: 'View options' }).click();
+	await on.getByRole(role, { name }).click();
+}
+
 let comic: { work: number; item: number; title: string } | undefined;
 
 test('hide a book: it disappears, "Show hidden" brings it back, unhide', async () => {
 	const hiddenTitle = await titleOf(page.request, ids.aliceWork);
 	expect(hiddenTitle).not.toBe('');
 	const total = (await listTitles(page.request)).length;
-	await page.goto('/');
+	await page.goto('/?view=books');
 	const cards = page.getByTestId('work-card');
 	await expect(cards).toHaveCount(total);
 	const card = cards.filter({ hasText: hiddenTitle });
@@ -585,7 +864,7 @@ test('hide a book: it disappears, "Show hidden" brings it back, unhide', async (
 	await expect(page.getByTestId('hidden-badge')).toHaveCount(0);
 
 	// "Show hidden" lists it again, marked and dimmed.
-	await page.getByLabel('Show hidden').check();
+	await viewOption(page, 'menuitemcheckbox', 'Show hidden');
 	await expect(page).toHaveURL(/[?&]hidden=1/);
 	await expect(cards).toHaveCount(total);
 	await expect(card.getByTestId('hidden-badge')).toBeVisible();
@@ -601,9 +880,20 @@ test('hide a book: it disappears, "Show hidden" brings it back, unhide', async (
 	expect(
 		((await (await page.request.get('/api/v1/me/hidden')).json()).items as unknown[]).length
 	).toBe(0);
-	await page.getByLabel('Show hidden').uncheck();
+	await viewOption(page, 'menuitemcheckbox', 'Show hidden');
 	await expect(page).not.toHaveURL(/hidden=/);
 	await expect(cards).toHaveCount(total);
+
+	// In a short window the chips slide away on the way down; the keyboard brings them back.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: size.width, height: 420 });
+	await page.mouse.wheel(0, 600);
+	const chips = page.getByTestId('chips');
+	await expect(chips).toHaveClass(/away/);
+	await chips.getByRole('button', { name: 'Audiobooks' }).focus();
+	await expect(chips).toHaveCSS('opacity', '1');
+	await page.setViewportSize(size);
+	await page.evaluate(() => window.scrollTo(0, 0));
 });
 
 test('folders: a folder and a subfolder, two books by multi-select, reading order, move, delete', async () => {
@@ -614,7 +904,11 @@ test('folders: a folder and a subfolder, two books by multi-select, reading orde
 
 	// --- A folder, a subfolder inside it, and a third folder to move the subfolder to --------------
 	await page.goto('/folders');
-	await expect(page.getByRole('heading', { name: 'Folders', level: 1 })).toBeVisible();
+	await expect(page).toHaveURL(/\?view=folders$/);
+	await expect(page.getByRole('link', { name: 'Folders', exact: true })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
 	const fiction = await newFolder(page, 'Fiction');
 	const fantasy = await newFolder(page, 'Fantasy', 'Fiction');
 	const archive = await newFolder(page, 'Archive');
@@ -625,8 +919,8 @@ test('folders: a folder and a subfolder, two books by multi-select, reading orde
 	expect(rows.find((f) => f.id === fantasy)?.parent_id).toBe(fiction);
 
 	// --- Two books into "Fiction" through the library's select mode -------------------------------
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Select', exact: true }).click();
+	await page.goto('/?view=books');
+	await viewOption(page, 'menuitem', 'Select');
 	await page.getByLabel(`Select ${first.title}`, { exact: true }).check();
 	await page.getByLabel(`Select ${second.title}`, { exact: true }).check();
 	const bulk = page.getByRole('region', { name: 'Selected books' });
@@ -641,7 +935,7 @@ test('folders: a folder and a subfolder, two books by multi-select, reading orde
 	expect(await folderWorkIds(page.request, fiction)).toEqual([first.id, second.id]);
 
 	// --- Open it from the tree: both books are there --------------------------------------------
-	await page.goto('/folders');
+	await page.goto(`/folders/${archive}`);
 	// (the children of a tree item are not in the accessibility tree: the link is found by CSS)
 	await tree.locator(`[data-folder="${fiction}"] a`).click();
 	await expect(page).toHaveURL(new RegExp(`/folders/${fiction}$`));
@@ -696,10 +990,9 @@ test('folders: a folder and a subfolder, two books by multi-select, reading orde
 		.getByRole('group', { name: 'Confirm deleting Fantasy' })
 		.getByRole('button', { name: 'Delete' })
 		.click();
-	await expect(page).toHaveURL(/\/folders$/);
-	await expect(
-		page.getByRole('tree', { name: 'Folders' }).getByRole('treeitem', { name: /^Fantasy/ })
-	).toHaveCount(0);
+	await expect(page).toHaveURL(/\?view=folders$/);
+	await expect(page.getByTestId('folder-list')).toContainText('Archive');
+	await expect(page.getByTestId('folder-list')).not.toContainText('Fantasy');
 	expect((await page.request.get(`/api/v1/collections/${fantasy}`)).status()).toBe(404);
 	// The books of the other folders are still there: only the folder went.
 	expect(await folderWorkIds(page.request, fiction)).toHaveLength(2);
@@ -718,7 +1011,7 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	expect(expected, 'the fixtures have a Raven EPUB').toBeGreaterThan(0);
 	const count = (n: number) => `${n} ${n === 1 ? 'book matches' : 'books match'} now.`;
 
-	await page.goto('/');
+	await page.goto('/?view=books');
 	await page.getByRole('button', { name: /^Filters/ }).click();
 	const panel = page.getByRole('region', { name: 'Filters' });
 	await panel.locator('#fb-add').selectOption('kind');
@@ -755,11 +1048,10 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 		page.getByRole('status').filter({ hasText: 'Saved the smart folder “Ravens in EPUB”.' })
 	).toBeVisible();
 
-	await page.goto('/folders');
+	await page.goto('/?view=folders');
 	await page
-		.getByRole('tree', { name: 'Folders' })
-		.locator('[role=treeitem]', { hasText: 'Ravens in EPUB' })
-		.locator('a')
+		.getByTestId('folder-list')
+		.getByRole('link', { name: /Ravens in EPUB/ })
 		.click();
 	await expect(page.getByRole('heading', { name: 'Ravens in EPUB', level: 1 })).toBeVisible();
 	await expect(page.getByText('smart folder', { exact: true })).toBeVisible();
@@ -768,6 +1060,55 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	await expect(page.getByRole('status').filter({ hasText: /\d+ books?/ })).toHaveText(
 		`${expected} ${expected === 1 ? 'book' : 'books'}`
 	);
+});
+
+test('the Series and Folders views narrow with a chip', async () => {
+	const books = await listTitles(page.request);
+	const audio = books.find((w) => w.id === ids.audioWork)!;
+	for (const [n, id] of [ids.aliceWork, audio.id].entries()) {
+		const edited = await page.request.patch(`/api/v1/works/${id}`, {
+			headers: CSRF,
+			data: { series: { name: 'E2E Saga', index: n + 1 } }
+		});
+		expect(edited.status(), await edited.text()).toBe(200);
+	}
+
+	await page.goto('/?view=books');
+	await page.getByRole('link', { name: 'Series', exact: true }).click();
+	const series = page.getByTestId('series-grid').getByRole('link', { name: /E2E Saga/ });
+	await expect(series).toContainText('2 books');
+	const audiobooks = page.getByTestId('chips').getByRole('button', { name: 'Audiobooks' });
+	await audiobooks.click();
+	await expect(page).toHaveURL(/view=series&kind=audio/);
+	await expect(series).toContainText('1 of 2 as audiobook');
+	// Searching series names does not read the books again.
+	let asked = 0;
+	const count = (request: { url(): string }) => {
+		if (request.url().includes('/api/v1/works?')) asked += 1;
+	};
+	page.on('request', count);
+	await page.getByRole('searchbox').fill('Saga');
+	await expect(page).toHaveURL(/q=Saga/);
+	await expect(series).toContainText('1 of 2 as audiobook');
+	page.off('request', count);
+	expect(asked).toBe(0);
+	await series.click();
+	await expect(page.getByTestId('applied-chips')).toContainText('Audiobook');
+	await expect(page.getByRole('heading', { name: 'E2E Saga', level: 1 })).toBeVisible();
+
+	// Folders keep every folder; one without a match is greyed, a smart folder shows its rules.
+	await page.goto('/?view=folders');
+	const rows = page.getByTestId('folder-list').getByRole('listitem');
+	const fiction = rows.filter({ hasText: 'Fiction' });
+	await expect(fiction).toContainText('2 books');
+	await expect(rows.filter({ hasText: 'Ravens in EPUB' })).toContainText('🔒');
+	await page.getByTestId('chips').getByRole('button', { name: 'Audiobooks' }).click();
+	await expect(fiction).toContainText('0 books');
+	await expect(fiction).toHaveClass(/zero/);
+	// Each view remembers its own chips: Books has none.
+	await page.getByRole('link', { name: 'Books', exact: true }).click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByTestId('work-card')).toHaveCount(books.length);
 });
 
 test('a comic: bookmark a page, see it in the list, keep it after a reload, remove it', async () => {
@@ -836,6 +1177,157 @@ test('a comic: bookmark a page, see it in the list, keep it after a reload, remo
 	await page.getByTestId('bookmark-toggle').click();
 	await expect(page.getByTestId('bookmark-toggle')).toHaveAttribute('aria-pressed', 'false');
 	await expect.poll(async () => (await marks()).length).toBe(0);
+});
+
+test('a part of a comic page saved as a clipping is outlined when opened', async () => {
+	await page.goto(`/read/${comic!.item}`);
+	await expect(page.getByTestId('comic-reader')).toBeVisible();
+	const save = page.getByRole('button', { name: 'Save a clipping' });
+	await expect(save).toBeEnabled();
+	await save.click();
+	await page
+		.getByRole('menuitem', { name: /^Save region/ })
+		.first()
+		.click();
+	const dialog = page.getByRole('dialog', { name: /^Clip: Page/ });
+	await expect
+		.poll(() => dialog.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth))
+		.toBeGreaterThan(0);
+	// The arrows with Shift shrink the frame from the whole page.
+	const frame = dialog.getByRole('application');
+	await frame.focus();
+	for (let i = 0; i < 10; i += 1) await page.keyboard.press('Shift+ArrowUp');
+
+	// Escape does not throw a typed note away without asking.
+	await dialog.getByRole('textbox', { name: 'Note' }).fill('the best panel');
+	await page.keyboard.press('Escape');
+	const ask = dialog.getByRole('group', { name: 'Discard your note?' });
+	await ask.getByRole('button', { name: 'Keep writing' }).click();
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('textbox', { name: 'Note' })).toHaveValue('the best panel');
+
+	// A save that fails says so inside the dialog.
+	const clippings = `**/api/v1/items/${comic!.item}/clippings`;
+	await page.route(clippings, (route) =>
+		route.fulfill({ status: 500, json: { error: 'internal', message: 'no' } })
+	);
+	await dialog.getByRole('button', { name: 'Save region' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Something went wrong');
+	await page.unroute(clippings);
+	expect(problems.splice(0).filter((p) => !p.includes('status of 500'))).toEqual([]);
+	await dialog.getByRole('button', { name: 'Save region' }).click();
+	await expect(page.getByTestId('clip-toast')).toContainText('Saved to your Journal');
+
+	await page.goto('/journal/clippings?kind=region');
+	const card = page.getByTestId('clipping');
+	await expect(card).toHaveCount(1);
+	await card.getByRole('button', { name: /^Open in the reader/ }).click();
+	await expect(page).toHaveURL(new RegExp(`/read/${comic!.item}\\?clipping=`));
+	await expect(page.getByTestId('clip-region')).toBeVisible();
+	await page.goBack();
+	await expect(page).toHaveURL(/\/journal\/clippings\/[0-9a-f-]+/);
+
+	// The note editor stays open, with its text, until the change is stored.
+	await card.getByRole('button', { name: 'Clipping actions' }).click();
+	await page.getByRole('menuitem', { name: 'Edit note' }).click();
+	const note = card.getByRole('textbox');
+	await expect(note).toHaveValue('the best panel');
+	await note.fill('the very best panel');
+	await page.route('**/api/v1/clippings/*', (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({ status: 500, json: { error: 'internal', message: 'no' } })
+			: route.continue()
+	);
+	await card.getByRole('button', { name: 'Save' }).click();
+	await expect(card.getByRole('alert')).toContainText('Something went wrong');
+	await expect(note).toHaveValue('the very best panel');
+	await page.unroute('**/api/v1/clippings/*');
+	expect(problems.splice(0).filter((p) => !p.includes('status of 500'))).toEqual([]);
+	await card.getByRole('button', { name: 'Save' }).click();
+	await expect(note).toHaveCount(0);
+	await expect(card).toContainText('the very best panel');
+});
+
+test('visiting a clipping does not move the saved position: PDF and comic', async () => {
+	const banner = page.getByTestId('visit-banner');
+	const cases = [
+		{
+			item: ids.pdfItem,
+			reader: 'pdf-reader',
+			saved: { locator: { href: 'pdf', locations: { position: 3 } }, percent: 90 }
+		},
+		{
+			item: comic!.item,
+			reader: 'comic-reader',
+			saved: { locator: { type: 'comic', page: 4, pages: 4 }, percent: 90 }
+		}
+	];
+	for (const at of cases) {
+		const clip = await newClipping(page, at.item, { kind: 'page', page_index: 0 });
+		const saved = await setProgress(page, at.item, at.saved);
+		await page.goto(`/read/${at.item}?clipping=${clip}`);
+		await expect(page.getByTestId(at.reader)).toBeVisible();
+		await expect(banner).toBeVisible();
+		await page.waitForTimeout(1000);
+		await rotate(page);
+		await page.waitForTimeout(SAVE_WAIT_MS);
+		await page.goto('/journal');
+		await page.waitForTimeout(500);
+		expect(await progressOf(page, at.item), at.reader).toEqual(saved);
+
+		// A page turn ends the visit.
+		await page.goto(`/read/${at.item}?clipping=${clip}`);
+		await expect(banner).toBeVisible();
+		await page.waitForTimeout(1500);
+		// "Next" whatever the reading direction.
+		await page.keyboard.press('PageDown');
+		await expect(banner).toHaveCount(0);
+		await expect
+			.poll(async () => (await progressOf(page, at.item))?.percent)
+			.not.toBe(at.saved.percent);
+	}
+});
+
+test('a moment plays without moving the saved position, until "Continue from here"', async () => {
+	const moment = await newClipping(page, ids.audioItem, {
+		kind: 'moment',
+		position_s: 200,
+		span_s: 3
+	});
+	const saved = await setProgress(page, ids.audioItem, {
+		locator: { type: 'audio', position_s: 60 },
+		percent: 5,
+		position_s: 60
+	});
+	const clock = () =>
+		page.evaluate(
+			() => (window as unknown as { __media?: HTMLMediaElement }).__media?.paused ?? null
+		);
+	await page.goto(`/journal/clippings/${moment}`);
+	const card = page.locator(`#clip-${moment}`);
+	await card.getByRole('button', { name: /Play this moment/ }).click();
+	const player = page.getByTestId('mini-player');
+	const banner = player.getByTestId('visit-banner');
+	await expect(banner).toBeVisible();
+	// It plays, and stops at the end of the span.
+	await expect.poll(clock, { timeout: 20_000 }).toBe(false);
+	await expect.poll(clock, { timeout: 20_000 }).toBe(true);
+	await player.getByRole('button', { name: 'Close player' }).click();
+	await page.waitForTimeout(500);
+	expect(await progressOf(page, ids.audioItem)).toEqual(saved);
+
+	// Play after the moment is over is "Continue from here".
+	await card.getByRole('button', { name: /Play this moment/ }).click();
+	await expect.poll(clock, { timeout: 20_000 }).toBe(false);
+	await expect.poll(clock, { timeout: 20_000 }).toBe(true);
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(banner).toHaveCount(0);
+	await expect
+		.poll(async () => (await progressOf(page, ids.audioItem))?.position_s ?? 0, { timeout: 20_000 })
+		.toBeGreaterThanOrEqual(200);
+	await player.getByRole('button', { name: 'Close player' }).click();
 });
 
 test('admin: a second user limited to one library and to "Teen" sees only what is allowed', async ({
@@ -929,7 +1421,7 @@ test('admin: a second user limited to one library and to "Teen" sees only what i
 		]);
 		await expect(gear.getByText('Admin')).toHaveCount(0);
 		await kidPage.keyboard.press('Escape');
-		await kidPage.goto('/');
+		await kidPage.goto('/?view=books');
 		await expect(kidPage.getByText(comic!.title)).toHaveCount(0);
 		// One library only: no library filter, and the libraries they may use are one.
 		await expect(kidPage.getByLabel('Library', { exact: true })).toHaveCount(0);
@@ -1062,9 +1554,13 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await expect(page.getByTestId('hidden-badge')).toHaveCount(0);
 
 	await gear('Edit review…');
-	const review = page.getByRole('dialog', { name: 'Your review' });
-	await expect(review.getByRole('textbox')).toHaveValue('A fine book about a rabbit hole.');
-	await review.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(/\/journal\?read=\d+&edit=1/);
+	const editor = page.getByRole('form', { name: `Your review of ${title}` });
+	await expect(editor.getByRole('textbox')).toHaveValue('A fine book about a rabbit hole.');
+	await editor.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).not.toHaveURL(/edit=1/);
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`/works/${ids.aliceWork}$`));
 
 	// A bookmark (where the reader left off), then its list, export and "open".
 	const at = (await progressOf(page, ids.aliceItem))!.locator;
@@ -1248,7 +1744,7 @@ test('on a phone the sections are behind the menu button and nothing scrolls sid
 	const before = page.viewportSize();
 	await page.setViewportSize({ width: 390, height: 844 });
 	try {
-		await page.goto('/');
+		await page.goto('/?view=books');
 		const nav = page.getByRole('navigation', { name: 'Main' });
 		const toggle = page.getByRole('button', { name: 'Menu' });
 		await expect(nav).toBeHidden();
@@ -1266,9 +1762,9 @@ test('on a phone the sections are behind the menu button and nothing scrolls sid
 		await expect(nav).toBeHidden();
 
 		await toggle.click();
-		await nav.getByRole('link', { name: 'Stats' }).click();
-		await expect(page).toHaveURL(/\/stats$/);
-		await expect(page.getByRole('heading', { name: 'Reading stats', level: 1 })).toBeVisible();
+		await nav.getByRole('link', { name: 'Journal' }).click();
+		await expect(page).toHaveURL(/\/journal$/);
+		await expect(page.getByRole('heading', { name: 'Journal', level: 1 })).toBeVisible();
 		await expect(nav).toBeHidden();
 		expect(await wide()).toBe(false);
 
@@ -1330,8 +1826,8 @@ test('an invite link makes one account, and only one', async ({ browser }) => {
 	await expect(other.getByRole('alert')).toHaveText('The two passwords are not the same.');
 	await other.getByLabel('Confirm password').fill('a long passphrase');
 	await other.getByRole('button', { name: 'Create account' }).click();
+	await skipSetup(other);
 	await expect(other).toHaveURL(/\/$/);
-	await expect(other.getByRole('heading', { name: 'Library', level: 1 })).toBeAttached();
 	await expect(other.getByTestId('cover').first()).toBeVisible();
 	expect(seen, seen.join('\n')).toEqual([]);
 	await visitor.close();
@@ -1355,6 +1851,54 @@ test('an invite link makes one account, and only one', async ({ browser }) => {
 	await expect(invites.getByRole('list', { name: 'Open invites' })).toHaveCount(0);
 });
 
+test('a new account sees the setup once; its choices follow it to another browser', async ({
+	browser
+}) => {
+	const newcomer = { name: 'newcomer', password: 'e2e-newcomer-pass' };
+	const made = await page.request.post('/api/v1/users', {
+		headers: CSRF,
+		data: { username: newcomer.name, password: newcomer.password }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+
+	const first = await browser.newContext({ baseURL });
+	const second = await browser.newContext({ baseURL });
+	try {
+		const setup = await first.newPage();
+		const seen = watchErrors(setup);
+		await submitLogin(setup, newcomer.name, newcomer.password);
+		await expect(setup).toHaveURL(/\/welcome$/);
+		await expect(setup.getByRole('heading', { name: 'Welcome to moreader' })).toBeVisible();
+		// Both choices show at once.
+		await setup.getByRole('radio', { name: 'Português (Brasil)' }).check();
+		await expect(setup.getByRole('heading', { name: 'Boas-vindas ao moreader' })).toBeVisible();
+		await setup.getByRole('radio', { name: 'Escuro' }).check();
+		await expect(setup.locator('html')).toHaveAttribute('data-theme', 'dark');
+		await setup.getByRole('button', { name: 'Continuar' }).click();
+		await expect(setup.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+
+		// A reload keeps it, and the setup does not come back, not even when asked for.
+		await setup.goto('/welcome');
+		await expect(setup).toHaveURL(/\/$/);
+		await expect(setup.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+		await expect(setup.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+		// Another browser, with nothing of its own saved: signing in brings the account's choices.
+		const elsewhere = await second.newPage();
+		const seenToo = watchErrors(elsewhere);
+		await submitLogin(elsewhere, newcomer.name, newcomer.password);
+		await expect(elsewhere.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+		await expect(elsewhere).toHaveURL(/\/$/);
+		await expect(elsewhere.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		await expect(elsewhere.locator('html')).toHaveAttribute('data-theme', 'dark');
+		expect(seen, seen.join('\n')).toEqual([]);
+		expect(seenToo, seenToo.join('\n')).toEqual([]);
+	} finally {
+		await first.close();
+		await second.close();
+	}
+});
+
 test('the language can be changed to Portuguese and back', async () => {
 	await page.goto('/settings');
 	await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('pt-BR');
@@ -1365,7 +1909,7 @@ test('the language can be changed to Portuguese and back', async () => {
 	await expect(page.getByRole('link', { name: 'Biblioteca' })).toBeVisible();
 
 	// The choice stays after a reload.
-	await page.goto('/');
+	await page.goto('/?view=books');
 	await expect(page.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
 	await expect(page.getByPlaceholder('Buscar título ou autor…')).toBeVisible();
 	await expect(page.getByRole('status').filter({ hasText: /\d+ livros?/ })).toBeVisible();
@@ -1384,7 +1928,7 @@ test('admin, then log out', async () => {
 	await expect(page.getByTestId('scan-state').first()).toHaveText(/idle/);
 
 	// --- Log out -------------------------------------------------------------------------------
-	await page.goto('/');
+	await page.goto('/?view=books');
 	await page.getByRole('button', { name: new RegExp(user, 'i') }).click();
 	await page.getByRole('menuitem', { name: 'Log out' }).click();
 	await expect(page).toHaveURL(/\/login/);

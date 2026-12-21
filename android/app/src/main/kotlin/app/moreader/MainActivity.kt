@@ -2,12 +2,19 @@ package app.moreader
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import app.moreader.data.net.InviteLink
 import app.moreader.data.phone.contentSources
 import app.moreader.feature.reader.SafeFragmentFactory
@@ -15,6 +22,11 @@ import app.moreader.i18n.AppLocales
 import app.moreader.ui.AppRoot
 import app.moreader.ui.theme.MoreaderTheme
 import app.moreader.update.UpdateHost
+import kotlinx.coroutines.launch
+
+/** The scrims `enableEdgeToEdge` uses by default behind a three-button navigation bar. */
+private val LIGHT_SCRIM = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
 /** A FragmentActivity: Readium's EPUB and PDF navigators are fragments (ADR 0013). */
 class MainActivity : FragmentActivity() {
@@ -32,10 +44,21 @@ class MainActivity : FragmentActivity() {
             takeInviteLink(intent)
             takeSharedBooks(intent)
         }
+        lifecycleScope.launch { AppLocales.recreate.collect { recreate() } }
         // At most once a day, and quiet unless there is a newer version.
         container.updates.checkAutomatically()
         setContent {
-            MoreaderTheme {
+            val appearance by container.appearance.state.collectAsStateWithLifecycle()
+            val dark = appearance.isDark(isSystemInDarkTheme())
+            // The icons of the status and navigation bars follow the app's appearance, not the phone's.
+            DisposableEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(LIGHT_SCRIM, DARK_SCRIM) { dark },
+                )
+                onDispose {}
+            }
+            MoreaderTheme(darkTheme = dark) {
                 AppRoot(container)
                 UpdateHost(container.updates)
             }

@@ -30,6 +30,8 @@ export interface MenuItem {
 	download?: boolean;
 	/** A choice that is made (`menuitemradio`); left out for a plain action. */
 	checked?: boolean;
+	/** `checked` is a switch of its own (`menuitemcheckbox`), not one of a set. */
+	toggle?: boolean;
 	disabled?: boolean;
 }
 

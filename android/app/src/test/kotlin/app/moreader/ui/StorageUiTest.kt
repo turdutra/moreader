@@ -26,6 +26,7 @@ import app.moreader.data.model.ReadStatus
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeBooks
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
@@ -56,7 +57,7 @@ import org.robolectric.annotation.Config
 
 /** The storage part of the Downloads screen, and the dialog and snackbar after finishing a book. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, qualifiers = "w411dp-h891dp")
+@Config(application = PlainTestApplication::class, qualifiers = "w411dp-h891dp")
 class StorageUiTest {
     @Suppress("DEPRECATION")
     @get:Rule

@@ -133,6 +133,25 @@
   device; the list of what only a phone can show is in `android/README.md`. Left out: quotes from text PDFs (Readium
   has no selection there), capturing an image inside an EPUB.
 
+- 2026-12-21: Journal + Clippings **web** (branch `t3/journal-clippings-library-web`, not merged):
+  Library · Journal menu, Library Books·Series·Folders with chips, the Journal (stats strip and
+  charts, timeline, reviews in place, deep links), Clippings wall, one-line review on the book
+  page, "Save as clipping / page / region / moment" in the readers and player, `?clipping=` opens
+  the spot. The old `/history`, `/stats`, `/series` and `/folders` pages redirect. The four points
+  above are done for the web. Not done: saving an image region inside an ebook (opening one works).
+  Not tried by a human in a browser or on a phone; touch long-press and free-crop by dragging have
+  no automated test.
+  Review of PR #16 done: visiting a clipping or a moment never moves the saved position
+  (`reader/visit.svelte.ts`; web rule, the app must match), review drafts are kept per book, and the
+  should-fix items. Also fixed: changing a setting in the EPUB reader looped (also on `main`).
+  Later: adopt the server's per-series counts in the Series view.
+
+- 2026-12-21: First-login setup and per-account settings (ADR 0025, branch `t3/account-setup-settings`,
+  not merged): migration 0017 (0016 is the Journal server's, PR #13), `GET/PATCH /me/settings` and
+  the settings in `/me/changes`; web `/welcome` screen, settings saved with the account; Android
+  setup screen, Appearance (System / Light / Dark) in the account menu, settings applied at sign-in
+  and sync. Not tried on a real device or browser; the new browser step runs in CI only.
+
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
   (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
@@ -227,13 +246,6 @@
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
 - After merging the other branches in flight: run `just i18n-check`, which names their strings that
   are not in the catalog; add them to both JSON files, then `just i18n` (i18n/README.md).
-- Then: first-login setup (web + app): app language, translation language, dictionaries to download.
-  Stored per account on the server (not per device): a new device or a web login uses the saved
-  language at once and offers the saved dictionaries pre-ticked; the setup shows only on the
-  account's first login.
-  Also an Appearance choice (System / Light / Dark), asked in the same first-login setup next to the
-  languages and saved with these account settings
-  (the app only follows the phone today; the web has its own switch).
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,

@@ -59,6 +59,8 @@ object Endpoints {
     val hideWorks = Endpoint("hide_works", "POST", "/api/v1/me/hidden")
     val unhideWork = Endpoint("unhide_work", "DELETE", "/api/v1/me/hidden/{work_id}")
     val librarySummaries = Endpoint("list_library_summaries", "GET", "/api/v1/libraries/summary")
+    val getMySettings = Endpoint("get_my_settings", "GET", "/api/v1/me/settings")
+    val updateMySettings = Endpoint("update_my_settings", "PATCH", "/api/v1/me/settings")
     val getMyLibraries = Endpoint("get_my_libraries", "GET", "/api/v1/me/libraries")
     val setMyLibraries = Endpoint("set_my_libraries", "PUT", "/api/v1/me/libraries")
     val createItemBookmark = Endpoint("create_item_bookmark", "POST", "/api/v1/items/{id}/bookmarks")
@@ -138,6 +140,8 @@ object Endpoints {
             hideWorks,
             unhideWork,
             librarySummaries,
+            getMySettings,
+            updateMySettings,
             getMyLibraries,
             setMyLibraries,
             createItemBookmark,
@@ -171,6 +175,7 @@ object Endpoints {
 object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
+            "AccountSettings" to AccountSettingsDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,

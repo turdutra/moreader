@@ -1,6 +1,5 @@
 package app.moreader.net
 
-import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -16,6 +15,7 @@ import app.moreader.support.FakeNetworks.Companion.METERED_WIFI
 import app.moreader.support.FakeNetworks.Companion.VPN_OVER_CELLULAR
 import app.moreader.support.FakeNetworks.Companion.VPN_OVER_WIFI
 import app.moreader.support.FakeNetworks.Companion.WIFI
+import app.moreader.support.PlainTestApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,7 +28,7 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 
 /** "Wi-Fi only" on real-world networks, the VPN ones (Tailscale) first of all. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class NetworkPolicyTest {
     private fun allows(
         active: NetworkFacts?,

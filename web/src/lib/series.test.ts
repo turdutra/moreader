@@ -11,10 +11,8 @@ import {
 	isReadable,
 	isSpecial,
 	nextWork,
-	parseSeriesFilter,
 	readingDirectionLabel,
 	seriesCardLabel,
-	seriesHref,
 	volumeLabel,
 	workNumberLabel,
 	workPercent
@@ -182,22 +180,8 @@ describe('the next volume', () => {
 	});
 });
 
-describe('series URLs', () => {
-	it('keeps the search and library in the link', () => {
-		expect(seriesHref({ q: '', library: null })).toBe('/series');
-		expect(seriesHref({ q: ' one piece ', library: 3 })).toBe('/series?q=one+piece&library=3');
-	});
-
-	it('reads them back', () => {
-		expect(parseSeriesFilter(new URLSearchParams('q=%20x%20&library=4'))).toEqual({
-			q: 'x',
-			library: 4
-		});
-		expect(parseSeriesFilter(new URLSearchParams('library=abc'))).toEqual({ q: '', library: null });
-		expect(parseSeriesFilter(new URLSearchParams('library=0'))).toEqual({ q: '', library: null });
-	});
-
-	it('names the reading directions', () => {
+describe('reading directions', () => {
+	it('names them', () => {
 		expect(readingDirectionLabel('rtl')).toContain('Right to left');
 		expect(readingDirectionLabel('webtoon')).toContain('Webtoon');
 		expect(readingDirectionLabel('ltr')).toBe('Left to right');

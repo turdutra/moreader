@@ -432,7 +432,14 @@ class MoreaderApi(
     suspend fun progressSince(since: Long): ProgressSyncDto =
         get(Endpoints.listProgress, ProgressSyncDto.serializer(), query = mapOf("since" to since.toString()))
 
+    /** The account's settings (ADR 0025). */
+    suspend fun settings(): AccountSettingsDto = get(Endpoints.getMySettings, AccountSettingsDto.serializer())
+
     // ---- the user's own data (what the outbox sends) ----
+
+    /** [fields] hold only what changes (see [PatchFields.settings]). */
+    suspend fun updateSettings(fields: JsonObject): AccountSettingsDto =
+        send(Endpoints.updateMySettings, AccountSettingsDto.serializer(), body = fields.toString())
 
     suspend fun putReview(
         workId: Long,
