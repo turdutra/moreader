@@ -66,6 +66,7 @@ object DetailTags {
     const val CHOOSE = "detail-choose-format"
     const val PRIMARY_MISSING = "detail-missing"
     const val DOWNLOAD = "detail-download"
+    const val DOWNLOAD_CHOOSE = "detail-download-choose"
     const val GEAR = "detail-gear"
     const val ADMIN_SECTION = "detail-admin"
     const val FILE_DETAILS = "detail-file-details"
