@@ -24,6 +24,7 @@ just openapi      # regenerate openapi.json and web/src/lib/api/schema.d.ts afte
 just rss-check    # memory budget of a release build (Linux; after `just fixtures`)
 just audit        # dependency checks as in CI (needs cargo-deny and the network)
 just fixtures     # download the public domain test library (about 10 MB)
+just build-dict lang=en targets=pt   # build an offline dictionary (see below)
 ```
 
 The server embeds `web/build` when it is compiled (`server/crates/webui`). Without a web build it
@@ -92,6 +93,8 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_FULL_RESCAN` | off | Set to `1` to make the startup scan read every file again, not only new and changed ones. See [Scanning](#scanning). |
 | `MOREADER_PDF_MAX_MB` | `64` | The biggest PDF loaded into memory for its title and page count. Of a bigger one only the end is read. |
 | `MOREADER_PARSE_TIMEOUT_SECS` | `60` | A file whose parser takes longer is set aside. |
+| `MOREADER_LIBRETRANSLATE_URL` | unset | Your own [LibreTranslate](#translation-optional) server, e.g. `http://libretranslate:5000`. Turns on translation in the web reader. |
+| `MOREADER_LIBRETRANSLATE_KEY` | unset | Its API key, if it asks for one. |
 | `RUST_LOG` | `info` | Log level |
 
 ## Memory and limits
@@ -253,6 +256,58 @@ keep that from happening on its own.
   long each time, at most a day) and goes to the Inbox after 6 failures. What is left to do is in
   the database, so a restart resumes where it stopped.
 
+## Highlights, bookmarks and their export
+
+Per user and private ([ADR 0020](docs/adr/0020-reader-2-annotations-search-tts-dictionary.md)):
+highlights in five colours with an optional note (ebooks), and bookmarks in ebooks, comics and
+audiobooks. `GET /api/v1/works/{id}/annotations/export.md` downloads a book's as Markdown, with the
+book's text written as plain text (a quote cannot put links, images or HTML into your notes).
+
+## Dictionaries
+
+The reader's popup shows definitions from **offline dictionaries** that the server builds from
+[Wiktionary](https://en.wiktionary.org) (the extracts of [kaikki.org](https://kaikki.org), licence
+CC BY-SA 4.0, credited in the popup). One SQLite file per language of the *books*, in
+`<config>/dictionaries/<lang>.sqlite`: the web reader asks the server, the Android app downloads the
+file. Glosses are in English; `--targets` chooses the languages to keep translations into.
+
+Building is something you do once per language (and again when you want newer data). The English
+input is about 3.4 GB of download; the English dictionary with Portuguese translations is about
+**200 MB** (an estimate from a sample of the October 2026 extract: about 900,000 entries and as
+many inflected forms) and takes a few minutes to build with little memory. The server picks up a
+new or replaced file without a restart. While building, the folder needs free space for about two
+and a half times the size of the dictionary.
+
+- **On a workstation with the repository:** `just build-dict lang=en targets=pt`, then copy
+  `dev-config/dictionaries/en.sqlite` into the `dictionaries` folder of the config dataset (readable
+  by the server's user, `568`).
+- **On the NAS:** download the file into the config dataset, then run the server binary in the
+  container (there is no shell in it, but the binary is enough):
+
+  ```sh
+  cd <config dataset>
+  curl -fLO https://kaikki.org/dictionary/English/kaikki.org-dictionary-English.jsonl
+  docker exec moreader /usr/local/bin/moreader dict build --lang en --targets pt \
+    --input /config/kaikki.org-dictionary-English.jsonl
+  rm kaikki.org-dictionary-English.jsonl
+  ```
+
+kaikki.org calls the per-language files deprecated. The dump of all languages
+(`https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz`, about 3 GB) works the same way: the
+builder reads gzip and takes only the records of `--lang` (`just build-dict ... source=raw`).
+
+## Translation (optional)
+
+The Android app translates on the device. For the web reader, run your own
+[LibreTranslate](https://github.com/LibreTranslate/LibreTranslate) beside moreader (an example is
+commented in [compose.yaml](compose.yaml)) and set `MOREADER_LIBRETRANSLATE_URL`. Without it the web
+shows the dictionary only.
+
+**Privacy:** the text you select (at most 1000 characters) is sent by your moreader server to *your*
+LibreTranslate and nowhere else; moreader does not log or store it. Dictionary lookups stay inside
+moreader. (LibreTranslate itself downloads its language models from the internet when it first
+starts.)
+
 ## Folders, hiding and your own organisation
 
 All of this is **per user** and never touches the library folders (they stay read-only).
@@ -389,6 +444,10 @@ cookie) and answers errors as `{"error", "message"}`.
 | `GET /api/v1/works?filter&sort&include_hidden` | The list also takes a [filter](#folders-hiding-and-your-own-organisation), a sort and `include_hidden`. |
 | `/api/v1/collections…`, `/api/v1/me/hidden…`, `/api/v1/filters/validate` | Folders, reading lists, smart folders and hiding (see above). |
 | `/api/v1/items/{id}/bookmarks`, `/api/v1/bookmarks/{id}` | Comic page bookmarks. |
+| `/api/v1/items/{id}/annotations`, `/api/v1/annotations/{id}`, `GET /api/v1/me/annotations` | Highlights and bookmarks. |
+| `GET /api/v1/works/{id}/annotations/export.md` | A book's highlights and bookmarks as Markdown. |
+| `GET /api/v1/dictionaries`, `…/{lang}/file`, `…/{lang}/lookup?q&target` | The installed dictionaries, a whole one (for offline use) and looking a selection up. |
+| `POST /api/v1/translate` | `{text, source, target}` through your LibreTranslate, if set up. |
 | `/api/v1/me/ereaders…`, `POST /api/v1/files/{id}/send` | Your e-reader addresses and sending a book to one. |
 | `PATCH /api/v1/users/{id}` | Admin. Role, library access and age limit of a user. |
 | `/api/v1/auth/app-passwords` | List, create (`POST`, the secret is in the answer only) and revoke (`DELETE /{id}`) your app passwords. |
@@ -403,8 +462,8 @@ Covers live in `<config>/covers/`.
 
 | Path | What |
 |------|------|
-| `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/db` (SQLite, migrations, queries), `crates/metadata` (providers, scoring), `crates/matcher` (matching service and background job), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
+| `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/db` (SQLite, migrations, queries), `crates/dictionary` (builds and reads the offline dictionaries), `crates/metadata` (providers, scoring), `crates/matcher` (matching service and background job), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
 | `web/` | Web client: TypeScript + SvelteKit, static build (ADR 0001). `src/lib/api/schema.d.ts` is generated |
 | `openapi.json` | The API contract, generated from the server code |
-| `fixtures/` | Downloader for the test library |
+| `fixtures/` | Downloader for the test library, and a tiny hand-written dictionary input |
 | `docs/adr/` | Decision records |

@@ -1,6 +1,7 @@
 //! Comic page bookmarks (ADR 0014): `GET/POST /api/v1/items/{id}/bookmarks` and
-//! `PATCH/DELETE /api/v1/bookmarks/{id}`. They are rows of `annotations` with `kind = bookmark`
-//! (PLAN.md F11), private to the user, and carry the comic locator
+//! `PATCH/DELETE /api/v1/bookmarks/{id}`. They are rows of `annotations` with `kind = bookmark`,
+//! the same ones [`crate::annotations`] (ADR 0020) reads and writes; these routes stay for the
+//! clients that use them. They carry the comic locator
 //! `{"type":"comic","page":n,"pages":count}` (page 1-based, like the progress locator), which the
 //! server checks against the real page count of the comic.
 
@@ -9,9 +10,10 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use db::annotations::{self, Annotation, AnnotationPatch, NewBookmark};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use utoipa::ToSchema;
 
+use crate::annotations::{comic_locator, comic_page, id_or_new, invalid};
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 use crate::session::AuthUser;
 use crate::state::{AppState, unix_now};
@@ -25,7 +27,7 @@ pub struct BookmarkInfo {
     /// A UUID (chosen by the client when it creates it offline).
     pub id: String,
     pub item_id: i64,
-    /// `bookmark` (`highlight` and `note` are for EPUBs, later).
+    /// `bookmark`.
     pub kind: String,
     /// `{"type":"comic","page":n,"pages":count}`; `page` is 1-based.
     #[schema(value_type = Object)]
@@ -86,10 +88,6 @@ pub struct UpdateBookmarkRequest {
     pub color: Option<Option<String>>,
 }
 
-fn invalid(message: impl Into<String>) -> ApiError {
-    ApiError::bad_request("invalid_request", message)
-}
-
 fn clean_text(text: Option<String>, max: usize, what: &str) -> Result<Option<String>, ApiError> {
     match text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
         Some(t) if t.chars().count() > max => Err(invalid(format!(
@@ -97,23 +95,6 @@ fn clean_text(text: Option<String>, max: usize, what: &str) -> Result<Option<Str
         ))),
         other => Ok(other),
     }
-}
-
-/// A random UUID (version 4).
-fn new_id() -> String {
-    let mut b = [0u8; 16];
-    rand::fill(&mut b);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &h[0..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..32]
-    )
 }
 
 /// The bookmarks you made in an item, by page.
@@ -167,49 +148,22 @@ pub(crate) async fn create(
     if item.kind != db::ItemKind::Comic {
         return Err(ApiError::bad_request(
             "unsupported_item",
-            "Only comics can be bookmarked for now.",
+            "This route bookmarks comic pages; use /api/v1/items/{id}/annotations.",
         ));
     }
-    let id = match req.id {
-        Some(id) if annotations::valid_id(&id) => id,
-        Some(_) => {
-            return Err(invalid(
-                "id must be 8 to 64 characters: letters, digits and dashes (a UUID).",
-            ));
-        }
-        None => new_id(),
-    };
+    let id = id_or_new(req.id)?;
 
     // The page, from `page` or from a comic locator.
     let (page, claimed_pages) = match (&req.page, &req.locator) {
         (Some(_), Some(_)) => return Err(invalid("Give page or locator, not both.")),
         (Some(page), None) => (*page, None),
-        (None, Some(locator)) => {
-            if locator.get("type").and_then(Value::as_str) != Some("comic") {
-                return Err(invalid(
-                    "A comic locator is {\"type\": \"comic\", \"page\": n, \"pages\": count}.",
-                ));
-            }
-            let Some(page) = locator.get("page").and_then(Value::as_i64) else {
-                return Err(invalid("locator.page must be a whole number."));
-            };
-            (page, locator.get("pages").and_then(Value::as_i64))
-        }
+        (None, Some(locator)) => comic_page(locator)?,
         (None, None) => return Err(invalid("Give the page (page, or a comic locator).")),
     };
-    let count = item
-        .pages
-        .filter(|p| *p > 0)
-        .or(claimed_pages.filter(|p| *p > 0))
-        .ok_or_else(|| invalid("The number of pages of this comic is not known yet."))?;
-    if !(1..=count).contains(&page) {
-        return Err(invalid(format!(
-            "page {page} is outside the comic: it has {count} pages (the first is page 1)."
-        )));
-    }
+    let locator_json = comic_locator(&item, page, claimed_pages)?;
     let new = NewBookmark {
         id,
-        locator_json: json!({"type": "comic", "page": page, "pages": count}).to_string(),
+        locator_json,
         page,
         color: clean_text(req.color, MAX_COLOR_CHARS, "colour")?,
         note: clean_text(req.note, MAX_NOTE_CHARS, "note")?,
@@ -222,21 +176,16 @@ pub(crate) async fn create(
 }
 
 /// A bookmark of yours whose item you may still see.
-async fn own_bookmark(state: &AppState, user: &AuthUser, id: &str) -> Result<Annotation, ApiError> {
-    let not_found = || ApiError::not_found("No such bookmark.");
-    let found = annotations::get(&state.db, user.id, id)
-        .await?
-        .filter(|a| a.kind == "bookmark")
-        .ok_or_else(not_found)?;
-    if !user
-        .access
-        .can_access_item(&state.db, found.item_id)
-        .await?
-    {
-        return Err(not_found());
+async fn own_bookmark(state: &AppState, user: &AuthUser, id: &str) -> Result<(), ApiError> {
+    let found = crate::annotations::own(state, user, id, NO_SUCH).await?;
+    if found.kind == "bookmark" {
+        Ok(())
+    } else {
+        Err(ApiError::not_found(NO_SUCH))
     }
-    Ok(found)
 }
+
+const NO_SUCH: &str = "No such bookmark.";
 
 /// Change the note or the colour of a bookmark.
 #[utoipa::path(
@@ -270,7 +219,7 @@ pub(crate) async fn update(
     annotations::update(&state.db, user.id, &id, &patch, unix_now())
         .await?
         .map(|a| Json(a.into()))
-        .ok_or_else(|| ApiError::not_found("No such bookmark."))
+        .ok_or_else(|| ApiError::not_found(NO_SUCH))
 }
 
 /// Delete a bookmark.
@@ -294,6 +243,6 @@ pub(crate) async fn delete(
     if annotations::delete(&state.db, user.id, &id, unix_now()).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
-        Err(ApiError::not_found("No such bookmark."))
+        Err(ApiError::not_found(NO_SUCH))
     }
 }

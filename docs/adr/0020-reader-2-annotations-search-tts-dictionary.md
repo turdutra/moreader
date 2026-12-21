@@ -64,3 +64,79 @@ a media notification. No server work.
 - The web CSP is unchanged (no WebAssembly translation engine in the browser).
 - Wiktionary data is large (the English JSONL is gigabytes); building happens on the server or a
   workstation, once per language, not in CI (CI builds a tiny fixture dictionary).
+
+## Implementation notes (2026-12-21, server)
+The server side is built. `openapi.json` has the exact shapes; this is what was filled in or
+differs from the text above.
+
+### Annotations
+- `AnnotationInfo` = `{id, item_id, kind, locator, page, color, note, created_at, updated_at}`
+  (the fields of the comic `BookmarkInfo`, so the changes feed did not change shape). The
+  highlighted text is in `locator.text.highlight`.
+- `POST` also takes an optional client `id` (UUID), for offline clients: `201`, or `200` for a
+  retry of the same id (or a second bookmark on the same comic page), `409` if the id is something
+  else. Kind `note` is refused (`422`), as is a colour outside the five. A highlight without a
+  colour is yellow and its colour cannot be cleared.
+- Locators: ebooks need a text `href` (a highlight also `text.highlight`); comics
+  `{type:"comic",page,pages}` (the server writes the real `pages`); audio
+  `{type:"audio",position_s,file_id?}`, `position_s` from the start of the whole book (as in
+  progress), `file_id` checked to belong to the item. Highlights of comics and audiobooks are
+  `400 unsupported_item`.
+- Limits: locator 16 KiB, highlight 4 KiB, note 10 KiB (bytes); 5000 live annotations per user and
+  item, all kinds together (this replaces the 1000 comic bookmarks). The `/bookmarks` routes keep
+  their old limits (note 2000 characters, any colour up to 32).
+- `GET /items/{id}/annotations` is an array in reading order. `GET /me/annotations` is
+  `{total, limit, offset, items}` (limit 100, at most 500); each item adds `work_id`, `work_title`
+  and `item_kind`.
+- Reading order (lists and export) comes from `locator.locations.totalProgression` (else
+  `position`), and chapter headings from `locator.title`: **clients should put both in ebook
+  locators**, or the entries are listed by creation time without chapters.
+- The export escapes everything, the notes included (they are plain text in the apps), and puts
+  web and mail addresses in code spans so that no viewer links them.
+
+### Dictionary file (the contract with the Android app)
+`<config>/dictionaries/<lang>.sqlite`, `meta.format_version = "1"`:
+
+| Table | Columns |
+|---|---|
+| `meta` | `key`, `value`: `format_version`, `lang`, `targets` (JSON array), `built_at` (unix s), `source`, `license`, `attribution`, `entries`, `forms`, `phrases`, `translations` |
+| `entries` | `id` INTEGER PK, `word`, `key` (indexed), `pos`, `senses`: JSON `[{"g":[gloss…],"x":[example…]}]`, `x` omitted when empty |
+| `forms` | `form`, `entry_id` (PK both) |
+| `phrases` | `tokens`, `entry_id` (PK both): the entries whose key has two or more words |
+| `translations` | `entry_id`, `lang` (PK both), `words`: JSON array of text |
+
+**Normalising** (keys, forms, phrase tokens and selections alike): Unicode NFC; remove soft
+hyphens; `’ ‘ ʼ` become `'`; split at white space, control characters, `–`, `—`, `…`; trim from
+each word's ends everything that is not a letter, digit or combining mark; lower-case; join with one
+space.
+
+**Lookup** of a selection (at most 200 characters and 12 words) with key `k`:
+1. *phrase*: entries with `key = k` (those whose `word` equals the trimmed selection first), then
+   the entries of `forms.form = k`; with two or more words also the `phrases` that match word by
+   word, where each word may be replaced by a lemma (`key` of an entry of `forms.form = word`,
+   single words only) and, for `lang = en`, `my/your/his/its/our/their` by `one's`/`someone's`,
+   `her` by those or `someone`, `me/you/him/us/them` by `someone`, `…self/…selves` by `oneself`.
+   At most 8 entries.
+2. *words* (two or more words): each word's `key` entries, then its `forms` entries, at most 6.
+
+At most 20 senses of an entry are shown (40 are stored). Inflected forms that have no sense of
+their own ("kicked") are only in `forms`; other records without a gloss are left out.
+
+### Dictionary API and builder
+- `GET /dictionaries`: array of `{lang, size, entries, forms, phrases, translations, targets,
+  built_at, source, license, attribution}`.
+- `lookup`: `{lang, query, target, phrase: [entry], words: [{word, entries}], license,
+  attribution}`, `entry = {word, pos, senses: [{glosses, examples}], translations}`. For one word
+  `words` is empty and the word's entries are in `phrase`.
+- Without `--targets` a dictionary has no translations. The builder takes the per-language file or
+  the all-language raw dump, gzipped or not (kaikki.org calls the per-language files deprecated).
+  English with Portuguese is about 200 MB (estimated from a 100 MB sample of the 3.4 GB file).
+
+### Translation
+`POST /translate` answers `{translation, source, target, detected_source}`; `source` may be
+`auto`. 60 requests a minute per user, 4 at a time in all. Errors: `404 translate_disabled`,
+`400 unsupported_language`, `429 rate_limited`, `502 translator_unavailable` / `translate_failed`,
+`503 translator_busy` / `server_busy`. The only request the server makes to an address that may be
+private is this one, through `matcher::ssrf::ConfiguredEndpoint` (fixed URL, no redirects, no
+proxy, capped answer). `GET /info` has `features.translate` (always sent; optional in
+`openapi.json`, so clients treat its absence as false).
