@@ -14,6 +14,12 @@
          notifications do not. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- In-app updates: the app is side-loaded, so it installs its own newer APKs (from GitHub releases), after the user
+         allows it in Settings and confirms in Android's dialog. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackagesPolicy" />
+
     <!-- Android 11+: lets the app see the installed text-to-speech engines (read aloud, ADR 0020). -->
     <queries>
         <intent>
@@ -70,6 +76,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/export_paths" />
         </provider>
+
+        <!-- What Android says about installing an update; only our own PendingIntent reaches it. -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
 
         <service
             android:name=".audio.PlaybackService"

@@ -65,7 +65,10 @@ jobs:
           key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
       # No signing secrets here: this job runs the build scripts and plugins of every dependency, and
       # pull request code. The release APKs come out unsigned; `android-sign` signs them.
-      - run: ./gradlew --no-daemon ktlintCheck lint lintRelease test assembleDebug assembleRelease
+      # On a release tag the APKs get the tag's version (versionName and versionCode); else the one in server/Cargo.toml.
+      - run: ./gradlew --no-daemon ${VERSION_TAG:+-PmoreaderVersion="$VERSION_TAG"} ktlintCheck lint lintRelease test assembleDebug assembleRelease
+        env:
+          VERSION_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: moreader-debug-apk
@@ -167,5 +170,9 @@ jobs:
             cp "$apk" "out/moreader-$version-$abi.apk"
           done < <(find release -name 'app-*-release.apk')
           ls out/*.apk >/dev/null
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "moreader $version" --generate-notes
+          # A tag with a suffix (v0.1.5-rc.1) is a test build: a pre-release, never "latest", which is what installed
+          # apps update to.
+          kind=()
+          case "$version" in *-*) kind=(--prerelease) ;; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "moreader $version" --generate-notes "${kind[@]}"
           gh release upload "$TAG" out/*.apk --clobber

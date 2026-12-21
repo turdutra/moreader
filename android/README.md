@@ -119,7 +119,8 @@ or directly: `cd android && ./gradlew --no-daemon ktlintCheck lint test assemble
 APKs are split by ABI (`arm64-v8a`, `armeabi-v7a`; no x86 and no universal APK): debug is
 `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` and `...-armeabi-v7a-debug.apk`, release
 `app/build/outputs/apk/release/app-<abi>-release[-unsigned].apk`. Install the arm64 one on any phone from the last
-eight years. Each split has its own `versionCode` (`10 * versionCode + 2` for arm64, `+ 1` for armv7).
+eight years. Each split has its own `versionCode` (`10 * versionCode + 2` for arm64, `+ 1` for armv7); where `versionName` and
+`versionCode` come from is under "Updating the app".
 
 `gradle.properties` caps Gradle (1.5 GB) and the Kotlin daemon (1 GB) and uses two workers, because the dev
 machine shares its memory with Rust builds. Use `--no-daemon`; raise the limits on a bigger machine.
@@ -167,6 +168,32 @@ attaches them to its GitHub release as `moreader-<version>-<abi>.apk` (job `rele
 `MOREADER_KEY_PASSWORD` (defaults to the keystore password). Put them in the `android-signing` environment (Settings →
 Environments) with its deployment branches limited to `main` and tags `v*`, not in the repository secrets: then a changed workflow on
 another branch cannot read them. `*.jks`, `*.keystore` and `keystore.properties` are git-ignored.
+
+## Updating the app
+
+The app is side-loaded, so it updates itself from the GitHub releases (`app.moreader.update`).
+
+- **When it looks:** on app start, at most once a day, and when you choose "Check for updates" in the account menu.
+  Never in the background. The request is an anonymous `GET
+  https://api.github.com/repos/turdutra/moreader/releases/latest` with `User-Agent: moreader-android/<version>`
+  (ADR 0018). Offline, the automatic check says nothing.
+- **What you see:** "moreader X is available" with the release notes, **Update** or **Later**. "Later" hides that
+  version until there is a newer one (the menu entry still shows it).
+- **What it checks before installing:** the APK for the phone's ABI is downloaded into the app's cache (an
+  interrupted download continues) and must match the `digest` GitHub lists for the asset; without a digest nothing is
+  downloaded. It must also be moreader, signed with the same certificate as the installed app, with a higher
+  `versionCode`.
+- **Installing:** the first time, Android asks you to allow moreader to install apps ("Install unknown apps"); then
+  it asks you to confirm. moreader closes while it is replaced; open it again. Nothing is lost.
+- **Debug builds** are signed with another key: they are offered releases but refuse to install them.
+- **From 0.1.4 or older:** those have no updater, install the next release by hand once.
+
+**Versions.** `versionName` is the release tag (CI passes `-PmoreaderVersion=0.1.5` on `v*` tags; a leading `v` is
+fine), otherwise the version in `server/Cargo.toml`. `versionCode` is `major*1000000 + minor*10000 + patch*100`
+(times 10 plus the ABI digit for each APK: 0.1.5 on arm64 is 105002). Tags are `vX.Y.Z`, or `vX.Y.Z-rc.N` for a test
+build (minor, patch and N below 100; anything else fails the build). A release candidate is numbered just below its
+release (0.1.5-rc.1 is 104012 on arm64), is published as a GitHub pre-release, is offered to nobody, and is itself
+offered 0.1.5 and later.
 
 ## Install the debug APK on a phone
 
@@ -273,6 +300,7 @@ app/src/main/kotlin/app/moreader/
                          (reads, reviews), HiddenRepository, LibraryVisibilityRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
   data/download/         DownloadManager (plan, queue, run, verify, access), FileFetcher (resumable), manifest, settings
   work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker
+  update/                in-app updates from GitHub releases: check, download, verify, PackageInstaller, dialog
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3),
                          ReadAloudController + SessionRouter (whose turn the media session is)
   comic/                 PageSource over the API or over a downloaded comic's files, per-series reader settings

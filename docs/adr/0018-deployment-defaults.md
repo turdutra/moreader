@@ -92,3 +92,21 @@ The target is under 100 MB idle, with scans and page serving bounded.
 The fixtures library is small, so the first gate catches a changed baseline (threads, allocator,
 something loaded whole at startup), not growth with the size of a library; the scanner's own
 memory tests (`ingest/tests/memory.rs`, `scanner/tests/*_memory.rs`) cover that.
+
+## App updates (amendment, 2026-12-21)
+
+The Android app is side-loaded, so it updates itself from this repository's GitHub releases.
+
+**Decisions**
+- The app asks `api.github.com` for the latest release, at most once a day when it starts and when the user asks,
+  and downloads the APK from GitHub. No account, no identifier: GitHub sees the phone's IP address and
+  `User-Agent: moreader-android/<version>`. This adds nothing else to what leaves the device (ML Kit's own traffic,
+  ADR 0007, is as before).
+- An APK is installed only if it matches the SHA-256 that GitHub lists for the asset, is `app.moreader`, is signed
+  with the certificate of the installed app and has a higher `versionCode`; Android then checks the signature again
+  and asks the user. The digest guards the transfer; the signature guards against a tampered release, since the key
+  is only in the `android-signing` environment.
+- `versionName` and `versionCode` come from the release tag.
+
+**Not covered:** whoever holds the signing key (or can push a `v*` tag and get it signed) can ship an update that
+users are offered; as before, that is what protecting the repository and the environment is for.

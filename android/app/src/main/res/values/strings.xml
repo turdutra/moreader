@@ -416,4 +416,36 @@
     <string name="libraries_intro">Untick a library to leave its books out of your library, series, search and Continue row. The choice follows you to your other devices. Downloads stay.</string>
     <string name="libraries_none">No library yet.</string>
     <string name="libraries_refresh_failed">Showing the saved list: %1$s</string>
+
+    <!-- In-app updates -->
+    <string name="menu_check_updates">Check for updates</string>
+    <string name="update_title">Updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">You have the newest version.</string>
+    <string name="update_available_title">moreader %1$s is available</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading moreader %1$s</string>
+    <string name="update_percent">%1$d%%</string>
+    <string name="update_permission_title">Allow updates</string>
+    <string name="update_permission_body">Android lets an app install another only if you allow it. On the next page, turn on "Allow from this source" for moreader, then come back.</string>
+    <string name="update_permission_settings">Open settings</string>
+    <string name="update_installing">Installing… moreader closes when the new version is in place.</string>
+    <string name="update_close">Close</string>
+    <string name="update_confirm_title">Install moreader %1$s</string>
+    <string name="update_confirm_body">Android asks you to confirm the installation.</string>
+    <string name="update_confirm_continue">Continue</string>
+    <string name="update_error_offline">Could not reach GitHub. Check your connection and try again.</string>
+    <string name="update_error_rate_limited">GitHub limits how often it can be asked. Try again in an hour.</string>
+    <string name="update_error_server">GitHub did not answer as expected. Try again later.</string>
+    <string name="update_error_no_release">No release was found.</string>
+    <string name="update_error_no_apk">There is a newer release, but it has no app file for this phone (yet). Try again later.</string>
+    <string name="update_error_no_digest">The release has no checksum for the file, so it was not installed.</string>
+    <string name="update_error_digest_mismatch">The downloaded file does not match its checksum, so it was not installed. Try again.</string>
+    <string name="update_error_storage">The update could not be saved. Free some storage and try again.</string>
+    <string name="update_error_not_a_package">The downloaded file is not an Android app, so it was not installed.</string>
+    <string name="update_error_wrong_package">The downloaded file is another app, so it was not installed.</string>
+    <string name="update_error_wrong_signature">The new version is signed with another key than this one, so it was not installed. A test (debug) build cannot be updated with a release.</string>
+    <string name="update_error_not_newer">The downloaded file is not newer than the installed app, so it was not installed.</string>
+    <string name="update_error_install">Android could not install the update.</string>
 </resources>

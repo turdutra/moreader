@@ -159,6 +159,14 @@
   whole codebase (server, web, Android, Docker/CI) for security and memory efficiency and
   PROPOSES changes (no edits); the orchestrator brings the list to Arthur.
 
+- 2026-12-21: Android in-app updates (`app.moreader.update`): version numbers from the release tag (else
+  `server/Cargo.toml`), check of GitHub's latest release (once a day on start + "Check for updates" in the account
+  menu), verified download (GitHub's SHA-256, same package and signing key, higher versionCode) and a
+  PackageInstaller install. ADR 0018 amended, `android/README.md` "Updating the app". Not yet tried on a phone:
+  the system dialogs, the "install unknown apps" round trip, and an update from one signed release to the next
+  (needs two releases that have the updater). The strings are in `strings.xml` (`update_*`, `menu_check_updates`)
+  and need pt-BR.
+
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
 - GitHub from this machine: `source /home/coder/projects/.toolchains/gh-env.sh`, then `gh …` and

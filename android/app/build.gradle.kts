@@ -9,7 +9,33 @@ plugins {
     alias(libs.plugins.ktlint)
 }
 
-val baseVersionCode = 1
+// The version of the APK: the release tag in CI (-PmoreaderVersion=0.1.5, a leading "v" is fine), else the version of
+// the server workspace, so a local build has a sensible one. Tags must be vX.Y.Z or, for a test build, vX.Y.Z-rc.N.
+val moreaderVersion: String =
+    (
+        providers.gradleProperty("moreaderVersion").orNull?.takeIf { it.isNotBlank() }
+            ?: providers
+                .fileContents(rootProject.layout.projectDirectory.file("../server/Cargo.toml"))
+                .asText
+                .get()
+                .let { Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(it)?.groupValues?.get(1) }
+            ?: error("no version in server/Cargo.toml")
+    ).removePrefix("v")
+
+// major*1_000_000 + minor*10_000 + patch*100; a release candidate sits just below its release (that - 100 + N). The same
+// as SemanticVersion.versionCodeOf (app/moreader/update; SemanticVersionTest checks that they agree). With the ABI digit
+// below (times 10) it stays under Android's 2_100_000_000.
+val baseVersionCode: Int =
+    run {
+        val match =
+            Regex("""(\d{1,3})\.(\d{1,2})\.(\d{1,2})(?:-rc\.?([1-9]\d?))?""").matchEntire(moreaderVersion)
+                ?: error("moreaderVersion must be X.Y.Z or X.Y.Z-rc.N with minor, patch and N below 100, not $moreaderVersion")
+        val (major, minor, patch) = match.groupValues.subList(1, 4).map { it.toInt() }
+        val candidate = match.groupValues[4].toIntOrNull()
+        require(major < 210) { "major version $major does not fit in a versionCode" }
+        val release = major * 1_000_000 + minor * 10_000 + patch * 100
+        (if (candidate == null) release else release - 100 + candidate).also { require(it > 0) { "$moreaderVersion has no versionCode" } }
+    }
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2)
 
 /** A signing value from the environment or from a Gradle property; blank counts as not set. */
@@ -31,7 +57,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = baseVersionCode
-        versionName = "0.1.0"
+        versionName = moreaderVersion
     }
 
     // The release key is read from the environment or from Gradle properties (~/.gradle/gradle.properties), never from
