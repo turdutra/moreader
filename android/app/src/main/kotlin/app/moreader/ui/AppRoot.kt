@@ -3,6 +3,7 @@ package app.moreader.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -75,6 +77,7 @@ import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.model.ItemKind
+import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.ActiveSession
@@ -85,6 +88,7 @@ import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.sync.MarkRefusal
+import app.moreader.data.sync.OutboxKinds
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.annotations.ExportDialog
@@ -132,6 +136,8 @@ import app.moreader.ui.series.SeriesDetailScreen
 import app.moreader.ui.series.SeriesDetailViewModel
 import app.moreader.ui.series.SeriesListScreen
 import app.moreader.ui.series.SeriesListViewModel
+import app.moreader.ui.settings.LibrariesScreen
+import app.moreader.ui.settings.LibrariesViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.flowOf
@@ -246,6 +252,7 @@ private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_PLAYER = "player"
 private const val ROUTE_LANGUAGES = "languages"
+private const val ROUTE_LIBRARIES = "settings/libraries"
 private const val ROUTE_READER = "reader/{itemId}"
 private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}"
 
@@ -292,7 +299,7 @@ fun SignedInRoot(
             key = "library-${session.serverId}-${session.user.id}-${session.signedInAt}",
             factory =
                 viewModelFactory {
-                    initializer { LibraryViewModel(createRepository(), deps.account?.hidden, deps.syncNow) }
+                    initializer { LibraryViewModel(createRepository(), deps.account?.hidden, deps.syncNow, deps.account?.libraries) }
                 },
         )
     val seriesRepository = remember(deps) { SeriesRepository(deps.api, deps.onUnauthorized) }
@@ -316,6 +323,15 @@ fun SignedInRoot(
     // Asked once, before the first download; every screen that can start one goes through it.
     val notificationPrompt = rememberNotificationPrompt()
     NotificationPromptDialog(notificationPrompt)
+
+    // A new choice of libraries reached the server: what it listed before is stale.
+    val librariesSent by remember(deps) { deps.account?.libraries?.sent ?: flowOf(0) }.collectAsStateWithLifecycle(0)
+    LaunchedEffect(librariesSent) {
+        if (librariesSent > 0) {
+            libraryViewModel.refreshContinue()
+            seriesListViewModel.reload()
+        }
+    }
 
     fun openWork(id: Long) {
         libraryViewModel.select(id)
@@ -361,6 +377,12 @@ fun SignedInRoot(
                             } else {
                                 { navController.navigate(ROUTE_LANGUAGES) { launchSingleTop = true } }
                             },
+                        onOpenLibraries =
+                            if (deps.account == null) {
+                                null
+                            } else {
+                                { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
+                            },
                         detailPane = { id ->
                             if (id == null) {
                                 MessageState(stringResource(R.string.select_book), null)
@@ -375,6 +397,7 @@ fun SignedInRoot(
                                     onListen = ::listen,
                                     onRead = ::read,
                                     onOpenSeries = { navController.navigate("series/$it") },
+                                    onOpenFolder = { navController.navigate("folder/$it") },
                                 )
                             }
                         },
@@ -407,6 +430,7 @@ fun SignedInRoot(
                                         seriesRepository,
                                         id,
                                         deps.account?.downloads,
+                                        deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
                                     )
                                 }
                             },
@@ -446,6 +470,7 @@ fun SignedInRoot(
                             onListen = ::listen,
                             onRead = ::read,
                             onOpenSeries = { navController.navigate("series/$it") },
+                            onOpenFolder = { navController.navigate("folder/$it") },
                         )
                     }
                 }
@@ -462,6 +487,7 @@ fun SignedInRoot(
                         onListen = ::listen,
                         onRead = ::read,
                         onOpenSeries = { navController.navigate("series/$it") },
+                        onOpenFolder = { navController.navigate("folder/$it") },
                     )
                 }
                 composable(ROUTE_FOLDERS) {
@@ -567,6 +593,10 @@ fun SignedInRoot(
                 }
                 composable(ROUTE_PLAYER) {
                     PlayerRoute(session, deps, player, onClose = { navController.popBackStack() })
+                }
+                composable(ROUTE_LIBRARIES) {
+                    val account = deps.account ?: return@composable
+                    LibrariesRoute(session, deps, account, onBack = { navController.popBackStack() })
                 }
                 composable(ROUTE_LANGUAGES) {
                     val languages = deps.languages ?: return@composable
@@ -780,6 +810,36 @@ private fun PlayerRoute(
 }
 
 @Composable
+private fun LibrariesRoute(
+    session: ActiveSession,
+    deps: SignedInDeps,
+    account: AccountServices,
+    onBack: () -> Unit,
+) {
+    val viewModel: LibrariesViewModel =
+        viewModel(
+            key = "libraries-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory =
+                viewModelFactory {
+                    initializer {
+                        LibrariesViewModel(
+                            account.libraries,
+                            waiting = {
+                                account.db
+                                    .outbox()
+                                    .all(session.serverId, session.user.id)
+                                    .any { it.kind == OutboxKinds.LIBRARIES_PUT }
+                            },
+                            deps.onUnauthorized,
+                        )
+                    }
+                },
+        )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LibrariesScreen(state, onBack, viewModel::toggle)
+}
+
+@Composable
 private fun LanguagesRoute(
     session: ActiveSession,
     deps: SignedInDeps,
@@ -882,6 +942,7 @@ private fun WorkDetailRoute(
     onListen: (Long) -> Unit,
     onRead: (WorkItem, title: String) -> Unit,
     onOpenSeries: (Long) -> Unit,
+    onOpenFolder: (Long) -> Unit,
 ) {
     val viewModel: WorkDetailViewModel =
         viewModel(
@@ -889,12 +950,33 @@ private fun WorkDetailRoute(
             factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId, account) } },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val export = exportViewModel(session, account, null)
+    val exporting by export.state.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val noBrowser = stringResource(R.string.detail_no_browser)
     WorkDetailScreen(
         state,
         personalActions =
             viewModel.actions?.let { actions ->
-                actions.copy(onDownload = { item -> notificationPrompt.start { actions.onDownload(item) } })
+                actions.copy(
+                    onDownload = { item -> notificationPrompt.start { actions.onDownload(item) } },
+                    onExportNotes = export::export,
+                )
             },
+        onOpenInBrowser =
+            if (session.user.role != Role.Admin) {
+                null
+            } else {
+                {
+                    try {
+                        uriHandler.openUri(session.baseUrl.resolve("works/$workId").toString())
+                    } catch (_: IllegalArgumentException) {
+                        Toast.makeText(context, noBrowser, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        onOpenFolder = onOpenFolder,
         onRetry = viewModel::refresh,
         onBack = onBack,
         onListen = onListen,
@@ -909,6 +991,7 @@ private fun WorkDetailRoute(
         },
         onOpenSeries = onOpenSeries,
     )
+    ExportDialog(exporting, export::dismiss)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -920,6 +1003,7 @@ private fun LibraryScaffold(
     onOpenWork: (Long) -> Unit,
     onSignOut: () -> Unit,
     onOpenLanguages: (() -> Unit)?,
+    onOpenLibraries: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -952,6 +1036,15 @@ private fun LibraryScaffold(
                             onClick = {},
                             enabled = false,
                         )
+                        if (onOpenLibraries != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_libraries)) },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenLibraries()
+                                },
+                            )
+                        }
                         if (onOpenLanguages != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_languages)) },

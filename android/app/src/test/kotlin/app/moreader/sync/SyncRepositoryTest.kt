@@ -164,7 +164,7 @@ class SyncRepositoryTest {
 
             // the user edits the review on this phone (updated_at = now); a late server row from before does not win
             a.seconds = 100
-            a.shelf.saveReview(5, 3, "mine", false)
+            a.shelf.saveReview(5, 3, "mine")
             fake.json("GET", "/api/v1/me/changes", changes(30, reviews = review(5, 9, 50)))
             a.sync.sync()
             assertEquals(

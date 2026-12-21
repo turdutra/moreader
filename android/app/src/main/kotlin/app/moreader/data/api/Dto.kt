@@ -120,6 +120,7 @@ data class WorkDetailDto(
     val genres: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val hidden: Boolean = false,
+    @SerialName("match_state") val matchState: String? = null,
 )
 
 @Serializable

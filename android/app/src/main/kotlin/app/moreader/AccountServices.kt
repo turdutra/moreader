@@ -10,6 +10,7 @@ import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -35,4 +36,6 @@ class AccountServices(
     /** Highlights and bookmarks of ebooks and audiobooks (ADR 0020). */
     val annotations: AnnotationRepository,
     val exporter: AnnotationExporter,
+    /** The libraries the user chose not to see. */
+    val libraries: LibraryVisibilityRepository,
 )

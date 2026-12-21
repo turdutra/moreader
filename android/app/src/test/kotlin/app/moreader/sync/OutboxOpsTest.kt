@@ -253,7 +253,7 @@ class OutboxOpsTest {
     @Test fun `a review is one row that keeps changing until it goes out`() =
         runBlocking {
             a.shelf.setRating(3, 7)
-            a.shelf.saveReview(3, 8, "Good", true)
+            a.shelf.saveReview(3, 8, "Good")
             assertEquals(
                 listOf(OutboxKinds.REVIEW_PUT),
                 a.db
@@ -268,7 +268,7 @@ class OutboxOpsTest {
             )
             a.drain()
             assertTrue(requestsOf("PUT").single().contains("\"rating_half_stars\":8"))
-            a.shelf.saveReview(3, null, "", true)
+            a.shelf.saveReview(3, null, "")
             assertEquals(
                 listOf(OutboxKinds.REVIEW_DELETE),
                 a.db

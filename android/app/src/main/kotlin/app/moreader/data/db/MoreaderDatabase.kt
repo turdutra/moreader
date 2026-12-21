@@ -48,8 +48,11 @@ private val MIGRATION_3_4_TABLES: List<String> =
         AnnotationEntity::class,
         SyncStateEntity::class,
         DownloadEntity::class,
+        HiddenLibraryEntity::class,
+        LibraryEntity::class,
+        WorkLibraryEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -64,6 +67,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
     abstract fun personal(): PersonalDao
 
     abstract fun downloads(): DownloadDao
+
+    abstract fun visibility(): VisibilityDao
 
     companion object {
         /** Comics (ADR 0012): volume and chapter numbers on works, reading direction, age rating, genres and tags on details. */
@@ -104,10 +109,30 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** The libraries the user chose not to see, and the metadata match state of a work. */
+        val MIGRATION_4_5 =
+            object : Migration(4, 5) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `work_details` ADD COLUMN `matchState` TEXT")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `hidden_libraries` (`serverId` INTEGER NOT NULL, `libraryId` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`serverId`, `libraryId`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `libraries` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, " +
+                            "`name` TEXT NOT NULL, `workCount` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `work_libraries` (`serverId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, " +
+                            "`libraryId` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `workId`, `libraryId`))",
+                    )
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         fun inMemory(context: Context): MoreaderDatabase =

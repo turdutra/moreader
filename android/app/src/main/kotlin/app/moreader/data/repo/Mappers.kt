@@ -103,6 +103,7 @@ class Mappers(
         ageRating = dto.ageRating,
         genresJson = json.encodeToString(stringsSerializer, dto.genres),
         tagsJson = json.encodeToString(stringsSerializer, dto.tags),
+        matchState = dto.matchState,
     )
 
     fun itemEntity(
@@ -181,6 +182,7 @@ class Mappers(
         ageRating = detail?.ageRating,
         genres = detail?.let { strings(it.genresJson) }.orEmpty(),
         tags = detail?.let { strings(it.tagsJson) }.orEmpty(),
+        needsReview = detail?.matchState == "needs_review",
     )
 
     fun toModel(e: ContinueEntity) =

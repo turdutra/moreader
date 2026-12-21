@@ -79,14 +79,13 @@ class PersonalRepositoriesTest {
 
     @Test fun `a rating keeps the text, a review with neither rating nor text is deleted, a bad rating is refused`() =
         runBlocking {
-            a.shelf.saveReview(3, 6, "Fine", true)
+            a.shelf.saveReview(3, 6, "Fine")
             a.shelf.setRating(3, 9)
             val review = a.shelf.observeReview(3).first()!!
             assertEquals(9, review.ratingHalfStars)
             assertEquals("Fine", review.body)
-            assertTrue(review.isPrivate)
             expectThrows<IllegalArgumentException> { a.shelf.setRating(3, 11) }
-            a.shelf.saveReview(3, null, "  ", true)
+            a.shelf.saveReview(3, null, "  ")
             assertNull(a.shelf.observeReview(3).first())
             assertEquals(listOf(OutboxKinds.REVIEW_DELETE), kinds())
         }

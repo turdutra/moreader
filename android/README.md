@@ -14,10 +14,13 @@ What works now:
 - Library: grid of works with covers, search, format filter (EPUB / PDF / audiobooks), paging, a Continue
   row, pull to refresh, empty/error/offline states. On a tablet (840 dp or wider) the list and the detail
   of the selected book sit side by side.
-- Work detail: cover, title, authors/narrators/translators, series, description as plain text, your rating
-  and read status (read only), the formats with duration, pages and files.
-- Reading: the work detail has **Read** / **Continue at 42%** / **Read again** for every EPUB, PDF, MOBI/AZW3 and
-  FB2 file. The book is downloaded with the app's own HTTP client into the cache (re-checked with the server's
+- Work detail (the same page as the web client): cover, title, credits, series, chips, then one row of buttons and
+  the description (folded, "Show all"). The buttons: **Read** / **Listen** / **Continue at 42%** / **Continue at
+  1:02:05** for the format used last, with ▾ for every format and how far it is; **Download ▾** (per format, with
+  its size); five stars (tap to rate, which offers a review; tap the same rating to clear it); **Status ▾** (with the
+  reading history); and one **gear**: folders, hide, review, notes and highlights (with the Markdown export), file
+  details. Admins also get "Open in browser" there for the admin tools, and a "Needs review" chip. Reviews are private.
+- Reading: every EPUB, PDF, MOBI/AZW3 and FB2 file opens in the app. The book is downloaded with the app's own HTTP client into the cache (re-checked with the server's
   ETag on each open; the last six stay, and signing out removes them all) and opened from there. EPUB and PDF use the Readium toolkit, MOBI/AZW3/FB2
   use foliate-js (the web client's engine) in a locked-down WebView. One screen for all of them: table of
   contents, progress slider, tap zones (outer quarters turn the page, the middle shows the bars) and swipe, and
@@ -46,6 +49,10 @@ What works now:
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
   and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
+- **My libraries (ADR 0014).** "Libraries" in the account menu: untick one to leave its books out of the grid, series,
+  search and Continue row (not access control; downloads stay). Works offline through the outbox. Because the works
+  list does not say which library a book is in, the app asks per library (`GET /works?library_id=`) when the screen
+  opens and, while something is unticked, after a sync (at most hourly).
 
 ## Reader 2 (ADR 0020)
 
@@ -248,9 +255,9 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room (version 4): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/db/               Room (version 5): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
-                         sync_state, downloads
+                         sync_state, downloads, hidden_libraries, libraries, work_libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
                          BookRepository + BookCache (books opened once; downloaded ones come first)
   data/outbox/           Outbox (Room, ordered, retry with backoff, replace-by-key, temp-id remapping) + OutboxRunner (sender)
@@ -258,7 +265,7 @@ app/src/main/kotlin/app/moreader/
   translate/             ML Kit behind Translator
   data/export/           the Markdown export of highlights and bookmarks
   data/sync/             the offline-first layer (ADR 0015): outbox payloads and handlers, ProgressStore, ShelfRepository
-                         (reads, reviews), HiddenRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
+                         (reads, reviews), HiddenRepository, LibraryVisibilityRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
   data/download/         DownloadManager (plan, queue, run, verify, access), FileFetcher (resumable), manifest, settings
   work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3),

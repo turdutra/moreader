@@ -12,6 +12,7 @@ import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.data.api.ReviewRequestDto
 import app.moreader.data.db.PersonalDao
+import app.moreader.data.db.VisibilityDao
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxHandler
 import app.moreader.data.outbox.OutboxOutcome
@@ -33,18 +34,22 @@ import java.io.IOException
 class OutboxHandlers(
     private val api: MoreaderApi,
     private val personal: PersonalDao,
+    private val visibility: VisibilityDao,
     private val outbox: Outbox,
     private val serverId: Long,
     private val userId: Long,
     private val onUnauthorized: () -> Unit = {},
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** The server took (or refused) the user's library choice: lists are loaded again. */
+    private val onLibrariesSent: suspend () -> Unit = {},
 ) {
     fun all(): Map<String, OutboxHandler> =
         mapOf(
             OutboxKinds.PROGRESS_PUT to op(ProgressPutOp.serializer()) { putProgress(it) },
             OutboxKinds.REVIEW_PUT to op(ReviewPutOp.serializer()) { putReview(it) },
             OutboxKinds.REVIEW_DELETE to op(WorkOp.serializer(), missingIsDone = true) { api.deleteReview(it.workId) },
-            OutboxKinds.READ_CREATE to op(ReadCreateOp.serializer()) { createRead(it) },
+            OutboxKinds.READ_CREATE to
+                op(ReadCreateOp.serializer(), onRefused = { markReadDeleted(it.readId) }) { createRead(it) },
             OutboxKinds.READ_UPDATE to op(ReadUpdateOp.serializer(), needsServerId = { it.readId }) { updateRead(it) },
             OutboxKinds.READ_DELETE to
                 op(ReadDeleteOp.serializer(), missingIsDone = true, needsServerId = { it.readId }) { api.deleteRead(it.readId) },
@@ -78,6 +83,11 @@ class OutboxHandlers(
             OutboxKinds.COLLECTION_WORKS_REMOVE to
                 op(CollectionWorkRemoveOp.serializer(), missingIsDone = true, needsServerId = { it.collectionId }) {
                     api.removeCollectionWork(it.collectionId, it.workId)
+                },
+            OutboxKinds.LIBRARIES_PUT to
+                op(LibrariesPutOp.serializer(), onRefused = { restoreLibraries() }) {
+                    api.setMyLibraries(it.hiddenLibraryIds)
+                    onLibrariesSent()
                 },
             OutboxKinds.BOOKMARK_CREATE to
                 op(BookmarkCreateOp.serializer(), onRefused = { markAnnotationDeleted(it.id) }) { createBookmark(it) },
@@ -156,7 +166,7 @@ class OutboxHandlers(
     }
 
     private suspend fun putReview(op: ReviewPutOp) {
-        val saved = api.putReview(op.workId, ReviewRequestDto(op.body, op.isPrivate, op.ratingHalfStars))
+        val saved = api.putReview(op.workId, ReviewRequestDto(op.body, op.ratingHalfStars))
         personal.mergeReview(saved.toEntity(serverId))
     }
 
@@ -209,6 +219,22 @@ class OutboxHandlers(
 
     private suspend fun revertHidden(workId: Long) {
         personal.hidden(serverId, workId)?.let { personal.upsertHidden(it.copy(deleted = true, updatedAt = clock())) }
+    }
+
+    /** A library that is gone or no longer allowed: what the server has replaces the choice. */
+    private suspend fun restoreLibraries() {
+        try {
+            visibility.replaceHiddenLibraries(serverId, api.myLibraries().hiddenLibraryIds)
+            onLibrariesSent()
+        } catch (_: IOException) {
+            // the next pull brings it
+        } catch (_: ApiException) {
+            // the next pull brings it
+        }
+    }
+
+    private suspend fun markReadDeleted(id: Long) {
+        personal.read(serverId, id)?.let { personal.upsertRead(it.copy(deleted = true, updatedAt = clock())) }
     }
 
     private suspend fun markCollectionDeleted(id: Long) {

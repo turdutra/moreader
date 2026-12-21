@@ -5,6 +5,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
+import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ContinueItem
@@ -48,6 +49,8 @@ class LibraryRepository(
         query: String?,
         kind: ItemKind?,
         includeHidden: Boolean = false,
+        /** Works of libraries the user unticked, filtered out here too (offline, or before the server knows). */
+        excluded: Set<Long> = emptySet(),
     ): Flow<PagingData<WorkSummary>> =
         Pager(
             PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = PAGE_SIZE, enablePlaceholders = false),
@@ -63,6 +66,7 @@ class LibraryRepository(
                 onUnauthorized = onUnauthorized,
                 clock = clock,
                 includeHidden = includeHidden,
+                excluded = if (includeHidden) emptySet() else excluded,
             )
         }.flow
 
@@ -115,9 +119,13 @@ class LibraryRepository(
                     percent = it.percent,
                     positionSeconds = it.positionS,
                     page = it.locator["page"]?.let { p -> runCatching { p.jsonPrimitive.int }.getOrNull() },
+                    updatedAt = it.updatedAt,
                 )
             }
         }
+
+    /** The files of an item (names and sizes), from the server. @throws java.io.IOException @throws ApiException */
+    suspend fun files(itemId: Long): List<FileDto> = guardedValue { api.itemFiles(itemId) }
 
     private suspend fun <T> guardedValue(block: suspend () -> T): T =
         try {

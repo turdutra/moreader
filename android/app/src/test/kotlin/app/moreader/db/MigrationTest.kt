@@ -84,8 +84,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_1_2, MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_1_2,
+                    MoreaderDatabase.MIGRATION_2_3,
+                    MoreaderDatabase.MIGRATION_3_4,
+                    MoreaderDatabase.MIGRATION_4_5,
+                ).allowMainThreadQueries()
                 .build()
         try {
             val work = runBlocking { db.library().observeWork(1, 5).first() }
@@ -115,7 +119,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4)
+                .addMigrations(MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4, MoreaderDatabase.MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -154,7 +158,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_3_4)
+                .addMigrations(MoreaderDatabase.MIGRATION_3_4, MoreaderDatabase.MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -188,6 +192,28 @@ class MigrationTest {
         }
     }
 
+    @Test fun `version 4 gains the unticked libraries and the match state, keeping the cache`() {
+        val file = folder.newFile("moreader4.db").also { it.delete() }
+        createVersion(file, 4)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_4_5)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            // Room checks every migrated and new table against the exported version 5 schema as it opens
+            assertNull(runBlocking { db.library().observeDetail(1, 5).first() }!!.matchState)
+            runBlocking { db.visibility().replaceHiddenLibraries(1, listOf(2)) }
+            assertEquals(listOf(2L), runBlocking { db.visibility().hiddenLibraries(1) })
+            assertEquals(emptyList<Long>(), runBlocking { db.visibility().excludedWorks(1) })
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun `a phone on version 1 reaches the current version through every migration`() {
         val file = folder.newFile("moreader1b.db").also { it.delete() }
         createVersion(file, 1)
@@ -195,8 +221,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_1_2, MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_1_2,
+                    MoreaderDatabase.MIGRATION_2_3,
+                    MoreaderDatabase.MIGRATION_3_4,
+                    MoreaderDatabase.MIGRATION_4_5,
+                ).allowMainThreadQueries()
                 .build()
         try {
             assertEquals("Dune", runBlocking { db.library().observeWork(1, 5).first() }!!.title)

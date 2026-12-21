@@ -21,6 +21,7 @@ import app.moreader.data.sync.MyReview
 import app.moreader.support.detail
 import app.moreader.support.string
 import app.moreader.support.summary
+import app.moreader.ui.detail.DetailTags
 import app.moreader.ui.detail.PersonalTags
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailState
@@ -244,7 +245,7 @@ class OfflineUiTest {
                 onUnhide = { log += "unhide" },
                 onStatus = { log += "status=${it.wire}" },
                 onRating = { log += "rating=$it" },
-                onSaveReview = { r, b, p -> log += "review=$r/$b/$p" },
+                onSaveReview = { r, b -> log += "review=$r/$b" },
                 onDownload = { log += "download=${it.id}" },
                 onRemoveDownload = { log += "remove=$it" },
                 onRetryDownload = { log += "retry=$it" },
@@ -270,35 +271,34 @@ class OfflineUiTest {
         }
     }
 
-    @Test fun `status, rating, hide and download of a work go to the screen callbacks`() {
+    @Test fun `status, hide and download of a work go to the screen callbacks`() {
         val calls = Calls()
-        showDetail(WorkPersonal(status = ReadStatus.Reading, review = MyReview(null, "Good", true)), calls)
+        showDetail(WorkPersonal(status = ReadStatus.Reading, review = MyReview(null, "Good")), calls)
 
-        rule.onNodeWithTag(PersonalTags.status(ReadStatus.Finished)).performScrollTo().performClick()
-        rule.onNodeWithTag(PersonalTags.RATING).performScrollTo().performClick()
-        rule.onNodeWithTag(PersonalTags.rating(7)).performClick()
-        rule.onNodeWithTag(PersonalTags.HIDE).performScrollTo().performClick()
-        rule.onNodeWithTag(DownloadTags.button(10)).performScrollTo().performClick()
-        assertEquals(listOf("status=finished", "rating=7", "hide", "download=10"), calls.log)
+        rule.onNodeWithTag(PersonalTags.STATUS).performScrollTo().performClick()
+        rule.onNodeWithTag(PersonalTags.status(ReadStatus.Finished)).performClick()
+        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+        rule.onNodeWithTag(PersonalTags.HIDE).performClick()
+        rule.onNodeWithTag(DetailTags.DOWNLOAD).performScrollTo().performClick()
+        rule.onNodeWithTag(DownloadTags.button(10)).performClick()
+        assertEquals(listOf("status=finished", "hide", "download=10"), calls.log)
     }
 
     @Test fun `a hidden work says so and offers to unhide it, and an existing review offers to be edited`() {
         val calls = Calls()
-        showDetail(WorkPersonal(hidden = true, review = MyReview(8, "Good", true)), calls)
+        showDetail(WorkPersonal(hidden = true, review = MyReview(8, "Good")), calls)
         rule.onNodeWithTag(PersonalTags.HIDDEN_BADGE).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag(PersonalTags.UNHIDE).performScrollTo().performClick()
-
-        // (The review dialog holds a text field: its blinking cursor never lets Robolectric's clock rest, so the dialog
-        // itself is not driven here; the button that opens it is.)
-        rule.onNodeWithTag(PersonalTags.REVIEW).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.personal_edit_review)).assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+        rule.onNodeWithText(string(R.string.gear_edit_review)).assertIsDisplayed()
+        rule.onNodeWithTag(PersonalTags.UNHIDE).performClick()
         assertEquals(listOf("unhide"), calls.log)
     }
 
     @Test fun `a work is put in and taken out of folders from the dialog`() {
         val calls = Calls()
         showDetail(WorkPersonal(folders = listOf(folder(1, "Fantasy"), folder(2, "Later")), inFolders = setOf(1)), calls)
-        rule.onNodeWithTag(PersonalTags.FOLDERS).performScrollTo().performClick()
+        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+        rule.onNodeWithTag(PersonalTags.FOLDERS).performClick()
         rule.onNodeWithTag(PersonalTags.folder(2)).performClick()
         rule.onNodeWithTag(PersonalTags.folder(1)).performClick()
         assertEquals(listOf("folder=2/true", "folder=1/false"), calls.log)

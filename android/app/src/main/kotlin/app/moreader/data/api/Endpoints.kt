@@ -17,7 +17,7 @@ object Endpoints {
     val login = Endpoint("login", "POST", "/api/v1/auth/login")
     val logout = Endpoint("logout", "POST", "/api/v1/auth/logout")
     val me = Endpoint("me", "GET", "/api/v1/auth/me")
-    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind", "include_hidden"))
+    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind", "library_id", "include_hidden"))
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
@@ -54,6 +54,9 @@ object Endpoints {
         Endpoint("list_collection_works", "GET", "/api/v1/collections/{id}/works", setOf("limit", "offset", "include_hidden"))
     val hideWorks = Endpoint("hide_works", "POST", "/api/v1/me/hidden")
     val unhideWork = Endpoint("unhide_work", "DELETE", "/api/v1/me/hidden/{work_id}")
+    val librarySummaries = Endpoint("list_library_summaries", "GET", "/api/v1/libraries/summary")
+    val getMyLibraries = Endpoint("get_my_libraries", "GET", "/api/v1/me/libraries")
+    val setMyLibraries = Endpoint("set_my_libraries", "PUT", "/api/v1/me/libraries")
     val createItemBookmark = Endpoint("create_item_bookmark", "POST", "/api/v1/items/{id}/bookmarks")
     val updateBookmark = Endpoint("update_bookmark", "PATCH", "/api/v1/bookmarks/{id}")
     val deleteBookmark = Endpoint("delete_bookmark", "DELETE", "/api/v1/bookmarks/{id}")
@@ -105,6 +108,9 @@ object Endpoints {
             listCollectionWorks,
             hideWorks,
             unhideWork,
+            librarySummaries,
+            getMyLibraries,
+            setMyLibraries,
             createItemBookmark,
             updateBookmark,
             deleteBookmark,
@@ -170,6 +176,8 @@ object ApiSchemas {
             "CreateBookmarkRequest" to CreateBookmarkRequestDto.serializer().descriptor,
             "CreateAnnotationRequest" to CreateAnnotationRequestDto.serializer().descriptor,
             // The answers of the annotation routes: the same fields as a bookmark.
+            "LibrarySummary" to LibrarySummaryDto.serializer().descriptor,
+            "MyLibraries" to MyLibrariesDto.serializer().descriptor,
             "AnnotationInfo" to BookmarkInfoDto.serializer().descriptor,
             "DictionaryInfo" to DictionaryInfoDto.serializer().descriptor,
         )

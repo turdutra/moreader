@@ -62,8 +62,8 @@ class SyncApiTest {
             fake.json("DELETE", "/api/v1/reads/5", "", 204)
             val api = api()
 
-            assertEquals(7L, api.putReview(3, ReviewRequestDto("b", true, 7)).ratingHalfStars)
-            assertEquals(Triple("PUT", "/api/v1/works/3/review", """{"body":"b","private":true,"rating_half_stars":7}"""), last())
+            assertEquals(7L, api.putReview(3, ReviewRequestDto("b", 7)).ratingHalfStars)
+            assertEquals(Triple("PUT", "/api/v1/works/3/review", """{"body":"b","rating_half_stars":7}"""), last())
             api.deleteReview(3)
             assertEquals("DELETE", last().first)
             assertEquals(5L, api.createRead(3, CreateReadRequestDto(ReadStatus.Finished, finishedOn = "2026-12-01")).id)

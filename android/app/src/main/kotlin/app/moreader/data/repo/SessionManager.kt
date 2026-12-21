@@ -258,6 +258,7 @@ class SessionManager(
         db.library().wipeServer(serverId)
         // The account's offline mirrors and its download bookkeeping (the files go in `onWipe`).
         db.personal().wipeMirrors(serverId)
+        db.visibility().wipeServer(serverId)
         db.downloads().deleteAll()
         // What was not sent is not sent with another account's token later.
         db.outbox().deleteAll()

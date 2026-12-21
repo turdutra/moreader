@@ -17,9 +17,11 @@ import app.moreader.data.outbox.OutboxHandler
 import app.moreader.data.outbox.OutboxTarget
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
+import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
@@ -96,6 +98,8 @@ class AccountFixture(
     private var ids = 0
     val mappers = Mappers(serverId, api, ApiJson)
     val folders = FolderRepository(db.personal(), db.library(), writer, api, mappers, { seconds }, { now })
+    val annotations = AnnotationRepository(db.personal(), writer, { seconds }, newId = { "an-${++ids}" })
+    val libraries = LibraryVisibilityRepository(db.visibility(), writer, api) { now }
     val fetcher = FileFetcher(http.client)
     val downloads =
         DownloadManager(
@@ -127,10 +131,21 @@ class AccountFixture(
             afterResync = { afterResync++ },
             onUnauthorized = { unauthorized++ },
             clock = { now },
+            afterSync = libraries::afterSync,
         )
 
     fun handlers(): Map<String, OutboxHandler> =
-        OutboxHandlers(api, db.personal(), outbox, serverId, userId, { unauthorized++ }) { seconds }.all()
+        OutboxHandlers(
+            api,
+            db.personal(),
+            db.visibility(),
+            outbox,
+            serverId,
+            userId,
+            { unauthorized++ },
+            { seconds },
+            onLibrariesSent = libraries::onSent,
+        ).all()
 
     /** Sends everything that is due (ignoring the backoff, as when the network comes back). */
     suspend fun drain(ignoreBackoff: Boolean = true) = outbox.drain(OutboxTarget(serverId, userId, handlers()), ignoreBackoff)

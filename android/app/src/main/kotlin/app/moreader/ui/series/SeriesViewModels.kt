@@ -13,12 +13,17 @@ import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -69,6 +74,9 @@ class SeriesListViewModel(
 
     fun retry() = load(reset = _state.value.items.isEmpty())
 
+    /** The user's choice of libraries changed: the server's list is another one now. */
+    fun reload() = load(reset = true)
+
     private fun load(reset: Boolean) {
         job?.cancel()
         _state.update {
@@ -111,9 +119,19 @@ class SeriesDetailViewModel(
     private val repository: SeriesRepository,
     private val seriesId: Long,
     downloads: DownloadManager? = null,
+    /** Works only in libraries the user unticked: left out here too, before the server knows. */
+    excluded: Flow<Set<Long>> = flowOf(emptySet()),
 ) : ViewModel() {
     private val _state = MutableStateFlow(SeriesDetailState())
-    val state: StateFlow<SeriesDetailState> = _state
+    val state: StateFlow<SeriesDetailState> =
+        combine(_state, excluded) { state, out ->
+            val series = state.series
+            if (series == null || out.isEmpty()) {
+                state
+            } else {
+                state.copy(series = series.copy(volumes = series.volumes.filterNot { it.workId in out }))
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, SeriesDetailState())
 
     private val requester = downloads?.let { DownloadRequester(it, viewModelScope) }
 
@@ -122,7 +140,7 @@ class SeriesDetailViewModel(
 
     /** Downloads every volume that has a readable (or audio) item, after asking with the total size. */
     fun downloadAll() {
-        val works = _state.value.series
+        val works = state.value.series
             ?.volumes
             ?.filter { !it.missing }
             ?.map { it.workId }

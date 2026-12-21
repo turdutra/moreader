@@ -153,6 +153,8 @@ class ApiContractTest {
                 "list_collection_works",
                 "hide_works",
                 "unhide_work",
+                "get_my_libraries",
+                "set_my_libraries",
                 "create_item_bookmark",
                 "update_bookmark",
                 "delete_bookmark",

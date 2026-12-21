@@ -37,6 +37,9 @@ object OutboxKinds {
     const val ANNOTATION_UPDATE = "annotation_update"
     const val ANNOTATION_DELETE = "annotation_delete"
 
+    /** The libraries the user unticked: the whole list, so only the latest row counts. */
+    const val LIBRARIES_PUT = "libraries_put"
+
     /** The payload fields that hold a folder id, and the one that holds a read id (what a temporary id is replaced in). */
     val COLLECTION_ID_FIELDS = setOf("collection_id", "parent_id")
     val READ_ID_FIELDS = setOf("read_id")
@@ -55,7 +58,6 @@ data class ProgressPutOp(
 data class ReviewPutOp(
     @SerialName("work_id") val workId: Long,
     val body: String,
-    @SerialName("private") val isPrivate: Boolean,
     @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
 )
 
@@ -168,4 +170,9 @@ data class AnnotationUpdateOp(
 @Serializable
 data class AnnotationIdOp(
     val id: String,
+)
+
+@Serializable
+data class LibrariesPutOp(
+    @SerialName("hidden_library_ids") val hiddenLibraryIds: List<Long>,
 )

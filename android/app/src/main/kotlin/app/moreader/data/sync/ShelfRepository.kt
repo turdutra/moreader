@@ -3,6 +3,7 @@ package app.moreader.data.sync
 import app.moreader.data.db.PersonalDao
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.db.ReviewEntity
+import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,7 +20,6 @@ data class MyReview(
     /** 1 to 10 (half stars), or null. */
     val ratingHalfStars: Int?,
     val body: String,
-    val isPrivate: Boolean,
 )
 
 /** One time the user read, wants to read or dropped a work. */
@@ -29,6 +29,16 @@ data class MyRead(
     val status: ReadStatus,
     val startedOn: String?,
     val finishedOn: String?,
+    /** `ebook`, `audiobook` or null. */
+    val formatHint: String? = null,
+)
+
+/** A read as typed in the reading history. */
+data class ReadDraft(
+    val status: ReadStatus,
+    val startedOn: String? = null,
+    val finishedOn: String? = null,
+    val formatHint: ReadFormat? = null,
 )
 
 /**
@@ -46,12 +56,17 @@ class ShelfRepository(
 
     fun observeReview(workId: Long): Flow<MyReview?> =
         personal.observeReview(serverId, workId).map { row ->
-            row?.takeIf { !it.deleted }?.let { MyReview(it.ratingHalfStars, it.body, it.isPrivate) }
+            row?.takeIf { !it.deleted }?.let { MyReview(it.ratingHalfStars, it.body) }
         }
+
+    /** Whether this device knows anything about the user's review (also that it was removed). */
+    fun observeReviewKnown(workId: Long): Flow<Boolean> = personal.observeReview(serverId, workId).map { it != null }
+
+    fun observeReadsKnown(workId: Long): Flow<Boolean> = personal.observeHasReadRows(serverId, workId)
 
     fun observeReads(workId: Long): Flow<List<MyRead>> =
         personal.observeReads(serverId, workId).map { rows ->
-            rows.map { MyRead(it.id, ReadStatus.entries.byWire(it.status), it.startedOn, it.finishedOn) }
+            rows.newestFirst().map { MyRead(it.id, ReadStatus.entries.byWire(it.status), it.startedOn, it.finishedOn, it.formatHint) }
         }
 
     /** The rating (1 to 10 half stars, null clears it) keeping the text; with no text and no rating the review goes. */
@@ -59,8 +74,15 @@ class ShelfRepository(
         workId: Long,
         halfStars: Int?,
     ) {
-        val current = personal.review(serverId, workId)?.takeIf { !it.deleted }
-        saveReview(workId, halfStars, current?.body.orEmpty(), current?.isPrivate ?: false)
+        val row = personal.review(serverId, workId)
+        if (row == null && halfStars == null) {
+            // Rated elsewhere and not pulled yet: the server is told all the same.
+            val now = clock()
+            personal.upsertReview(ReviewEntity(serverId, workId, null, "", true, now, now, deleted = true))
+            writer.queue(OutboxKinds.REVIEW_DELETE, WorkOp.serializer(), WorkOp(workId), dedupeKey = "review:$workId")
+            return
+        }
+        saveReview(workId, halfStars, row?.takeIf { !it.deleted }?.body.orEmpty())
     }
 
     /** Replaces the review. A review needs a rating or some text: with neither it is deleted. */
@@ -68,7 +90,6 @@ class ShelfRepository(
         workId: Long,
         halfStars: Int?,
         body: String,
-        isPrivate: Boolean,
     ) {
         require(halfStars == null || halfStars in 1..10) { "rating out of range" }
         val now = clock()
@@ -81,12 +102,12 @@ class ShelfRepository(
             return
         }
         personal.upsertReview(
-            ReviewEntity(serverId, workId, halfStars, body, isPrivate, current?.createdAt ?: now, now, deleted = false),
+            ReviewEntity(serverId, workId, halfStars, body, true, current?.createdAt ?: now, now, deleted = false),
         )
         writer.queue(
             OutboxKinds.REVIEW_PUT,
             ReviewPutOp.serializer(),
-            ReviewPutOp(workId, body, isPrivate, halfStars?.toLong()),
+            ReviewPutOp(workId, body, halfStars?.toLong()),
             dedupeKey = "review:$workId",
         )
     }
@@ -108,14 +129,16 @@ class ShelfRepository(
     ) {
         if (status == ReadStatus.Unknown) return
         val now = clock()
-        val open = personal.readsOf(serverId, workId).firstOrNull { it.status == "want" || it.status == "reading" }
+        val reads = personal.readsOf(serverId, workId).newestFirst()
+        val open = reads.firstOrNull { it.status == "want" || it.status == "reading" }
         if (open != null) {
             if (open.status == status.wire) return
             val startedOn = open.startedOn ?: today.takeIf { status == ReadStatus.Reading || status == ReadStatus.Finished }
-            val finishedOn = today.takeIf { status == ReadStatus.Finished }
+            val ended = status == ReadStatus.Finished || status == ReadStatus.Abandoned
+            val finishedOn = today.takeIf { ended }
             val fields = mutableMapOf<String, kotlinx.serialization.json.JsonElement>("status" to JsonPrimitive(status.wire))
             if (status == ReadStatus.Reading && open.startedOn == null) fields["started_on"] = JsonPrimitive(today)
-            if (status == ReadStatus.Finished) fields["finished_on"] = JsonPrimitive(today)
+            if (ended) fields["finished_on"] = JsonPrimitive(today)
             personal.upsertRead(
                 open.copy(
                     status = status.wire,
@@ -126,19 +149,96 @@ class ShelfRepository(
             )
             writer.queue(OutboxKinds.READ_UPDATE, ReadUpdateOp.serializer(), ReadUpdateOp(open.id, JsonObject(fields)))
         } else {
-            val id = minOf(-1L, (personal.minReadId(serverId) ?: 0L) - 1)
+            // Choosing "Finished" twice on one day must not count the book twice.
+            val latest = reads.firstOrNull()
+            if (latest?.status == status.wire && latest.finishedOn == today) return
             val startedOn = today.takeIf { status == ReadStatus.Reading }
-            val finishedOn = today.takeIf { status == ReadStatus.Finished }
-            personal.upsertRead(
-                ReadEntity(serverId, id, workId, status.wire, startedOn, finishedOn, null, now, now, deleted = false),
-            )
-            writer.queue(
-                OutboxKinds.READ_CREATE,
-                ReadCreateOp.serializer(),
-                ReadCreateOp(id, workId, status, startedOn, finishedOn),
-            )
+            val finishedOn = today.takeIf { status == ReadStatus.Finished || status == ReadStatus.Abandoned }
+            create(workId, ReadDraft(status, startedOn, finishedOn))
         }
     }
+
+    private suspend fun create(
+        workId: Long,
+        draft: ReadDraft,
+    ) {
+        val now = clock()
+        val id = minOf(-1L, (personal.minReadId(serverId) ?: 0L) - 1)
+        personal.upsertRead(
+            ReadEntity(
+                serverId,
+                id,
+                workId,
+                draft.status.wire,
+                draft.startedOn,
+                draft.finishedOn,
+                draft.formatHint?.wire,
+                now,
+                now,
+                deleted = false,
+            ),
+        )
+        writer.queue(
+            OutboxKinds.READ_CREATE,
+            ReadCreateOp.serializer(),
+            ReadCreateOp(id, workId, draft.status, draft.startedOn, draft.finishedOn, draft.formatHint),
+        )
+    }
+
+    /** A past read typed in the history. Returns false for a second open read, which the server refuses. */
+    suspend fun addRead(
+        workId: Long,
+        draft: ReadDraft,
+    ): Boolean =
+        readLock.withLock {
+            if (draft.isOpen && personal.readsOf(serverId, workId).any { it.isOpen }) return@withLock false
+            create(workId, draft)
+            true
+        }
+
+    /** Replaces the status, dates and format of a read. Returns false for a second open read. */
+    suspend fun updateRead(
+        readId: Long,
+        draft: ReadDraft,
+    ): Boolean =
+        readLock.withLock {
+            val row = personal.read(serverId, readId) ?: return@withLock false
+            if (draft.isOpen && personal.readsOf(serverId, row.workId).any { it.id != readId && it.isOpen }) return@withLock false
+            personal.upsertRead(
+                row.copy(
+                    status = draft.status.wire,
+                    startedOn = draft.startedOn,
+                    finishedOn = draft.finishedOn,
+                    formatHint = draft.formatHint?.wire,
+                    updatedAt = clock(),
+                ),
+            )
+
+            fun text(value: String?) = value?.let(::JsonPrimitive) ?: JsonNull
+            val fields =
+                JsonObject(
+                    mapOf(
+                        "status" to JsonPrimitive(draft.status.wire),
+                        "started_on" to text(draft.startedOn),
+                        "finished_on" to text(draft.finishedOn),
+                        "format_hint" to text(draft.formatHint?.wire),
+                    ),
+                )
+            writer.queue(OutboxKinds.READ_UPDATE, ReadUpdateOp.serializer(), ReadUpdateOp(readId, fields))
+            true
+        }
+
+    private val ReadDraft.isOpen get() = status == ReadStatus.Want || status == ReadStatus.Reading
+
+    private val ReadEntity.isOpen get() = status == "want" || status == "reading"
+
+    /** The server's order: by the finish, else start, else creation date; a read not sent yet counts as newer. */
+    private fun List<ReadEntity>.newestFirst(): List<ReadEntity> =
+        sortedWith(
+            compareByDescending<ReadEntity> {
+                it.finishedOn ?: it.startedOn ?: LocalDate.ofEpochDay(it.createdAt / 86_400).toString()
+            }.thenByDescending { if (it.id < 0) Long.MAX_VALUE / 2 - it.id else it.id },
+        )
 
     suspend fun deleteRead(readId: Long) {
         val row = personal.read(serverId, readId) ?: return

@@ -47,10 +47,10 @@ internal fun ProgressEntity.toDto(): ProgressInfoDto =
     )
 
 internal fun ReviewChangeDto.toEntity(serverId: Long) =
-    ReviewEntity(serverId, workId, ratingHalfStars?.toInt(), body, isPrivate, createdAt, updatedAt, deleted)
+    ReviewEntity(serverId, workId, ratingHalfStars?.toInt(), body, isPrivate = true, createdAt, updatedAt, deleted)
 
 internal fun ReviewInfoDto.toEntity(serverId: Long) =
-    ReviewEntity(serverId, workId, ratingHalfStars?.toInt(), body, isPrivate, createdAt, updatedAt, deleted = false)
+    ReviewEntity(serverId, workId, ratingHalfStars?.toInt(), body, isPrivate = true, createdAt, updatedAt, deleted = false)
 
 internal fun ReadChangeDto.toEntity(serverId: Long) =
     ReadEntity(serverId, id, workId, status.wire, startedOn, finishedOn, formatHint?.wire, createdAt, updatedAt, deleted)

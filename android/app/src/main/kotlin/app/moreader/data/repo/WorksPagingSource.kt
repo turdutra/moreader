@@ -6,6 +6,7 @@ import app.moreader.data.api.ApiException
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.LibraryDao
+import app.moreader.data.db.WorkEntity
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import java.io.IOException
@@ -26,24 +27,28 @@ internal class WorksPagingSource(
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long,
     private val includeHidden: Boolean = false,
+    private val excluded: Set<Long> = emptySet(),
 ) : PagingSource<Int, WorkSummary>() {
     // Always restart from the top: pages are keyed by offset and nothing is loaded in front of a key.
     override fun getRefreshKey(state: PagingState<Int, WorkSummary>): Int? = null
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, WorkSummary> {
-        val offset = params.key ?: 0
+        var offset = params.key ?: 0
         val limit = params.loadSize.coerceIn(1, MAX_PAGE)
         return try {
-            val page = api.listWorks(limit, offset, query, kind, includeHidden)
-            val entities = page.items.map { mappers.toEntity(it, clock()) }
-            dao.upsertWorks(entities)
+            // A page that is filtered away entirely would leave nothing to scroll to: take the next one.
+            var shown: List<WorkEntity>
+            var next: Int?
+            do {
+                val page = api.listWorks(limit, offset, query, kind, includeHidden)
+                val entities = page.items.map { mappers.toEntity(it, clock()) }
+                dao.upsertWorks(entities)
+                offset += page.items.size
+                shown = entities.filterNot { it.id in excluded }
+                next = offset.takeUnless { page.items.isEmpty() || it >= page.total }
+            } while (shown.isEmpty() && next != null)
             onOffline(false)
-            val next = offset + page.items.size
-            LoadResult.Page(
-                data = entities.map(mappers::toModel),
-                prevKey = null,
-                nextKey = if (page.items.isEmpty() || next >= page.total) null else next,
-            )
+            LoadResult.Page(data = shown.map(mappers::toModel), prevKey = null, nextKey = next)
         } catch (e: IOException) {
             fromCache(offset, limit, e)
         } catch (e: ApiException) {
