@@ -257,9 +257,17 @@ test('the EPUB reader opens "Alice", turns pages and saves the progress', async 
 	const saved = await progressOf(page, ids.aliceItem);
 	expect(saved?.locator.locations?.totalProgression ?? 0).toBeGreaterThan(0);
 
-	// Back on the book's page: it offers to continue.
-	await page.goto(`/works/${ids.aliceWork}`);
+	// Back on the book's page through the reader's own link (no page reload): it offers to continue.
+	await page.getByRole('link', { name: 'Back to the book' }).click();
+	await expect(page).toHaveURL(new RegExp(`/works/${ids.aliceWork}`));
 	await expect(page.getByRole('link', { name: /Continue at \d+%/ })).toBeVisible();
+	// The closed book does not redraw when the window changes size afterwards (a rotated phone):
+	// that used to throw from foliate's paginator, which afterEach would catch.
+	const size = page.viewportSize();
+	await page.setViewportSize({ width: 600, height: 800 });
+	await page.waitForTimeout(300);
+	if (size) await page.setViewportSize(size);
+	await page.waitForTimeout(300);
 });
 
 test('search inside the open book (no server part)', async () => {
