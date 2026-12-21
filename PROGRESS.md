@@ -122,7 +122,12 @@
   agents fit in RAM): linking items to works by title + author, accent-insensitive, with a one-off
   pass over existing works; "Identify" in the Android app and for non-admins (permission
   `can_identify`, on by default; ADR 0022).
-- Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
+- 2026-12-21: invite links merged (with review fixes); library search row holds the account button
+  (no title bar). pt-BR translation agent started (shared catalog i18n/*.json). Storage management
+  and "after finishing a book: ask / remove / keep" added to the downloads agent.
+- Next after pt-BR + identify merge: Journal / Diário and the three-tab layout (ADR 0023): Library
+  (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
+- (started) full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
   Stored per account on the server (not per device): a new device or a web login uses the saved
