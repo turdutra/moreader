@@ -5,6 +5,8 @@ import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalRepository
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
 import app.moreader.data.sync.AnnotationRepository
@@ -41,4 +43,8 @@ class AccountServices(
     val exporter: AnnotationExporter,
     /** The libraries the user chose not to see. */
     val libraries: LibraryVisibilityRepository,
+    /** The Journal: the timeline, the statistics and the reading goal (ADR 0023). */
+    val journal: JournalRepository,
+    /** Quotes, pages, regions and moments the user kept. */
+    val clippings: ClippingRepository,
 )

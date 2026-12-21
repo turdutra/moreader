@@ -28,6 +28,8 @@ import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalRepository
 import app.moreader.data.lang.DictionaryFiles
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
@@ -172,6 +174,7 @@ class AppContainer(
             session.user.id,
             unauthorizedHandler(session),
             onLibrariesSent = { libraries.onSent() },
+            journal = db.journal(),
         ).all()
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
@@ -264,6 +267,18 @@ class AppContainer(
             annotations = AnnotationRepository(database.personal(), writer),
             exporter = AnnotationExporter(api, context.cacheDir) { outboxRunner.drainNow(ignoreBackoff = true) },
             libraries = libraries,
+            journal =
+                JournalRepository(
+                    database,
+                    session.serverId,
+                    api,
+                    mappers,
+                    writer,
+                    context.cacheDir,
+                    flush = { outboxRunner.drainNow(ignoreBackoff = true) },
+                    onUnauthorized = onUnauthorized,
+                ),
+            clippings = ClippingRepository(database, writer, session.user.id, api),
         )
     }
 

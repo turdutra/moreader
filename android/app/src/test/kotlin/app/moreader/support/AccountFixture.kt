@@ -11,6 +11,8 @@ import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalRepository
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.net.AuthState
@@ -156,6 +158,9 @@ class AccountFixture(
     val shelf = ShelfRepository(db.personal(), writer, { seconds }, finished::onFinishedChanged)
     var flushes = 0
     var afterResync = 0
+    val journal =
+        JournalRepository(db, serverId, api, mappers, writer, File(filesDir, "cache"), flush = { drain() }, clock = { now })
+    val clippings = ClippingRepository(db, writer, userId, api, { seconds }, newId = { "clip-${++ids}" })
 
     val sync =
         SyncRepository(
@@ -183,6 +188,7 @@ class AccountFixture(
             { unauthorized++ },
             { seconds },
             onLibrariesSent = libraries::onSent,
+            journal = db.journal(),
         ).all()
 
     /** Sends everything that is due (ignoring the backoff, as when the network comes back). */

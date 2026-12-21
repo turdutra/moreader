@@ -79,6 +79,19 @@ object Endpoints {
     val getCandidateCover =
         Endpoint("get_candidate_cover", "GET", "/api/v1/candidates/cover", setOf("work_id", "provider", "external_id"))
 
+    // ---- the Journal and clippings (ADR 0023) ----
+    val createClipping = Endpoint("create_clipping", "POST", "/api/v1/items/{id}/clippings")
+    val updateClipping = Endpoint("update_clipping", "PATCH", "/api/v1/clippings/{id}")
+    val deleteClipping = Endpoint("delete_clipping", "DELETE", "/api/v1/clippings/{id}")
+    val listMyClippings = Endpoint("list_my_clippings", "GET", "/api/v1/me/clippings", setOf("limit", "offset"))
+    val getMyJournal = Endpoint("get_my_journal", "GET", "/api/v1/me/journal", setOf("limit", "offset"))
+    val getJournalSummary =
+        Endpoint("get_my_journal_summary", "GET", "/api/v1/me/journal/summary", setOf("year", "tz_offset_minutes"))
+    val getMyStats = Endpoint("get_my_stats", "GET", "/api/v1/me/stats", setOf("year", "tz_offset_minutes"))
+    val createPastReadReview = Endpoint("create_past_read_review", "POST", "/api/v1/works/{id}/journal-review")
+    val putReadingGoal = Endpoint("put_reading_goal", "PUT", "/api/v1/me/reading-goals/{year}")
+    val exportMyJournal = Endpoint("export_my_journal", "GET", "/api/v1/me/journal/export.md", setOf("year"))
+
     val all =
         listOf(
             info,
@@ -137,6 +150,16 @@ object Endpoints {
             applyCandidate,
             markNoMatch,
             getCandidateCover,
+            createClipping,
+            updateClipping,
+            deleteClipping,
+            listMyClippings,
+            getMyJournal,
+            getJournalSummary,
+            getMyStats,
+            createPastReadReview,
+            putReadingGoal,
+            exportMyJournal,
         )
 }
 
@@ -204,5 +227,24 @@ object ApiSchemas {
             "CandidateList" to CandidateListDto.serializer().descriptor,
             "WorkMatchInfo" to WorkMatchDto.serializer().descriptor,
             "ApplyRequest" to ApplyRequestDto.serializer().descriptor,
+            "ClippingRect" to ClippingRectDto.serializer().descriptor,
+            "ClippingInfo" to ClippingInfoDto.serializer().descriptor,
+            "ClippingChange" to ClippingChangeDto.serializer().descriptor,
+            "ClippingEntry" to ClippingEntryDto.serializer().descriptor,
+            "ClippingPage" to ClippingPageDto.serializer().descriptor,
+            "CreateClippingRequest" to CreateClippingRequestDto.serializer().descriptor,
+            "ReadWork" to ReadWorkDto.serializer().descriptor,
+            "JournalProgress" to JournalProgressDto.serializer().descriptor,
+            "JournalEntry" to JournalEntryDto.serializer().descriptor,
+            "UnreadReview" to UnreadReviewDto.serializer().descriptor,
+            "JournalPage" to JournalPageDto.serializer().descriptor,
+            "JournalSummary" to JournalSummaryDto.serializer().descriptor,
+            "MonthCount" to MonthCountDto.serializer().descriptor,
+            "ScopeInfo" to ScopeInfoDto.serializer().descriptor,
+            "StatsInfo" to StatsInfoDto.serializer().descriptor,
+            "PastReadRequest" to PastReadRequestDto.serializer().descriptor,
+            "PastReadResponse" to PastReadResponseDto.serializer().descriptor,
+            "ReadingGoal" to ReadingGoalDto.serializer().descriptor,
+            "ReadingGoalRequest" to ReadingGoalRequestDto.serializer().descriptor,
         )
 }

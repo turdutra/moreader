@@ -32,7 +32,7 @@ sealed interface SyncResult {
 
 /**
  * Pulls the server's changes into Room (ADR 0015): `GET /me/changes?since=` (reviews, reads, folders, hidden works,
- * bookmarks, with tombstones) and `GET /progress?since=`, each with its own cursor, the `server_time` of its last
+ * bookmarks, clippings, with tombstones) and `GET /progress?since=`, each with its own cursor, the `server_time` of its last
  * answer. Rules:
  *
  * - The outbox goes first, so what this device wrote is on the server before its rows come back.
@@ -129,6 +129,7 @@ class SyncRepository(
         for (w in changes.collectionWorks) if (personal.mergeCollectionWork(w.toEntity(serverId))) n++
         for (h in changes.hiddenWorks) if (personal.mergeHidden(h.toEntity(serverId))) n++
         for (a in changes.annotations) if (personal.mergeAnnotation(a.toEntity(serverId))) n++
+        for (c in changes.clippings) if (db.journal().mergeClipping(c.toEntity(serverId))) n++
         return n
     }
 

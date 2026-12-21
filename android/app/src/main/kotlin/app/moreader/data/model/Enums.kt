@@ -112,3 +112,16 @@ enum class ReadFormat(
 }
 
 object ReadFormatSerializer : WireEnumSerializer<ReadFormat>("ReadFormat", ReadFormat.entries, ReadFormat.Unknown)
+
+@Serializable(with = ClippingKindSerializer::class)
+enum class ClippingKind(
+    override val wire: String,
+) : WireValue {
+    Quote("quote"),
+    Region("region"),
+    Page("page"),
+    Moment("moment"),
+    Unknown("unknown"),
+}
+
+object ClippingKindSerializer : WireEnumSerializer<ClippingKind>("ClippingKind", ClippingKind.entries, ClippingKind.Unknown)

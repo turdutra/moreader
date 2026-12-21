@@ -310,11 +310,19 @@ class MoreaderApi(
         ifNoneMatch: String?,
         maxBytes: Long,
         onProgress: (bytes: Long, total: Long) -> Unit,
+    ): FileDownload = downloadUrl(resolveOnBase(baseUrl, path), destination, ifNoneMatch, maxBytes, onProgress)
+
+    private suspend fun downloadUrl(
+        url: HttpUrl,
+        destination: File,
+        ifNoneMatch: String?,
+        maxBytes: Long,
+        onProgress: (bytes: Long, total: Long) -> Unit,
     ): FileDownload {
         val builder =
             Request
                 .Builder()
-                .url(resolveOnBase(baseUrl, path))
+                .url(url)
                 .header("Accept", "*/*")
         if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
         val longClient = client
@@ -556,6 +564,99 @@ class MoreaderApi(
     ): BookmarkInfoDto = send(Endpoints.updateBookmark, BookmarkInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
 
     suspend fun deleteBookmark(id: String) = sendNoContent(Endpoints.deleteBookmark, pathArgs = idArg(id))
+
+    // ---- the Journal and clippings (ADR 0023) ----
+
+    suspend fun createClipping(
+        itemId: Long,
+        body: CreateClippingRequestDto,
+    ): ClippingInfoDto =
+        send(
+            Endpoints.createClipping,
+            ClippingInfoDto.serializer(),
+            body = json.encodeToString(CreateClippingRequestDto.serializer(), body),
+            pathArgs = idArg(itemId),
+        )
+
+    /** [fields] hold only what changes; `JsonNull` clears the note (see [PatchFields.clipping]). */
+    suspend fun updateClipping(
+        id: String,
+        fields: JsonObject,
+    ): ClippingInfoDto = send(Endpoints.updateClipping, ClippingInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
+
+    suspend fun deleteClipping(id: String) = sendNoContent(Endpoints.deleteClipping, pathArgs = idArg(id))
+
+    suspend fun myClippings(
+        limit: Int,
+        offset: Int,
+    ): ClippingPageDto =
+        get(
+            Endpoints.listMyClippings,
+            ClippingPageDto.serializer(),
+            query = mapOf("limit" to limit.toString(), "offset" to offset.toString()),
+        )
+
+    suspend fun journal(
+        limit: Int,
+        offset: Int,
+    ): JournalPageDto =
+        get(
+            Endpoints.getMyJournal,
+            JournalPageDto.serializer(),
+            query = mapOf("limit" to limit.toString(), "offset" to offset.toString()),
+        )
+
+    suspend fun journalSummary(
+        year: Int,
+        tzOffsetMinutes: Int,
+    ): JournalSummaryDto =
+        get(
+            Endpoints.getJournalSummary,
+            JournalSummaryDto.serializer(),
+            query = mapOf("year" to year.toString(), "tz_offset_minutes" to tzOffsetMinutes.toString()),
+        )
+
+    suspend fun stats(
+        year: Int,
+        tzOffsetMinutes: Int,
+    ): StatsInfoDto =
+        get(
+            Endpoints.getMyStats,
+            StatsInfoDto.serializer(),
+            query = mapOf("year" to year.toString(), "tz_offset_minutes" to tzOffsetMinutes.toString()),
+        )
+
+    suspend fun createPastReadReview(
+        workId: Long,
+        body: PastReadRequestDto,
+    ): PastReadResponseDto =
+        send(
+            Endpoints.createPastReadReview,
+            PastReadResponseDto.serializer(),
+            body = json.encodeToString(PastReadRequestDto.serializer(), body),
+            pathArgs = idArg(workId),
+        )
+
+    suspend fun putReadingGoal(
+        year: Int,
+        books: Long?,
+    ): ReadingGoalDto =
+        send(
+            Endpoints.putReadingGoal,
+            ReadingGoalDto.serializer(),
+            body = json.encodeToString(ReadingGoalRequestDto.serializer(), ReadingGoalRequestDto(books)),
+            pathArgs = mapOf("year" to year.toString()),
+        )
+
+    /** The server's Markdown of the whole journal (or one [year]), written to [destination]. */
+    suspend fun exportJournal(
+        year: Int?,
+        destination: File,
+    ) {
+        val query = if (year != null) mapOf("year" to year.toString()) else emptyMap()
+        val path = resolveOnBase(baseUrl, Endpoints.exportMyJournal.path, query)
+        downloadUrl(path, destination, null, MAX_EXPORT_BYTES) { _, _ -> }
+    }
 
     private fun idArg(id: String) = mapOf("id" to id)
 

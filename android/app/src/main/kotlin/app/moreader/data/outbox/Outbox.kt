@@ -93,14 +93,17 @@ class Outbox(
         var sent = 0
         var dropped = 0
         var blocked = false
+        var clippingsBlocked = false
         var afterId = 0L
         while (true) {
             val row = dao.rows(target.serverId, target.userId, afterId, 1).firstOrNull() ?: break
             afterId = row.id
             val ordered = row.kind !in INDEPENDENT_KINDS
-            if (ordered && blocked) continue
+            val clipping = row.kind in CLIPPING_KINDS
+            // Clippings wait for the rows before them (a quote of a highlight), but never hold back the others.
+            if (ordered && (blocked || (clipping && clippingsBlocked))) continue
             if (!ignoreBackoff && row.nextAttemptAt > clock()) {
-                if (ordered) blocked = true
+                if (clipping) clippingsBlocked = true else if (ordered) blocked = true
                 continue
             }
             val handler = target.handlers[row.kind]
@@ -124,7 +127,11 @@ class Outbox(
                 OutboxOutcome.Retry -> {
                     val attempts = row.attempts + 1
                     dao.reschedule(row.id, attempts, clock() + backoffMs(attempts))
-                    break
+                    if (clipping) {
+                        clippingsBlocked = true
+                    } else {
+                        break
+                    }
                 }
             }
         }
@@ -173,6 +180,12 @@ class Outbox(
 
         /** Kinds that depend on no other row: they are not held back by a row that waits. */
         val INDEPENDENT_KINDS = setOf("listening")
+
+        /**
+         * Ordered among themselves and behind the rows before them, but a clipping that cannot be sent (a server older
+         * than the Journal) does not stop positions, reviews or folders.
+         */
+        val CLIPPING_KINDS = setOf("clipping_create", "clipping_update", "clipping_delete")
 
         /** 15 s after the first failure, doubling, at most 15 minutes. */
         fun backoffMs(attempts: Int): Long {
