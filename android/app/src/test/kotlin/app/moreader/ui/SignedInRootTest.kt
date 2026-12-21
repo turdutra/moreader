@@ -29,6 +29,8 @@ import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.detail.DetailTags
+import app.moreader.ui.library.LibraryTags
+import app.moreader.ui.library.LibraryView
 import app.moreader.ui.player.PlayerTags
 import app.moreader.ui.theme.MoreaderTheme
 import coil3.ImageLoader
@@ -160,7 +162,7 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun `the Series tab lists the series and opens one`() {
+    fun `the Series view of the library lists the series and opens one`() {
         fake.json(
             "GET",
             "/api/v1/series",
@@ -174,7 +176,7 @@ class SignedInRootTest {
         )
         show()
         rule.waitForText("Dune")
-        rule.onNodeWithTag("tab-${R.string.tab_series}").performClick()
+        rule.onNodeWithTag(LibraryTags.view(LibraryView.Series)).performClick()
         rule.waitForText("Akira")
         rule.onNodeWithText("Dune").assertDoesNotExist()
         rule.onNodeWithTag("series-4").performClick()
@@ -182,7 +184,7 @@ class SignedInRootTest {
         rule.onNodeWithText(string(R.string.series_start, "Vol. 1")).assertIsDisplayed()
         rule.onNodeWithContentDescription(string(R.string.back)).performClick()
         rule.waitForText("Akira")
-        rule.onNodeWithTag("tab-${R.string.tab_library}").performClick()
+        rule.onNodeWithTag(LibraryTags.view(LibraryView.Books)).performClick()
         rule.waitForText("Dune")
     }
 

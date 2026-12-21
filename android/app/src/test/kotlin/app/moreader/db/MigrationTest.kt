@@ -92,6 +92,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -129,6 +130,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -173,6 +175,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -219,6 +222,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -253,7 +257,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_5_6, MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8)
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_5_6,
+                    MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
+                )
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -298,7 +307,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8)
+                .addMigrations(MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -325,7 +334,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_7_8)
+                .addMigrations(MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -355,11 +364,45 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
                 ).allowMainThreadQueries()
                 .build()
         try {
             assertEquals("Dune", runBlocking { db.library().observeWork(1, 5).first() }!!.title)
             assertEquals(0, runBlocking { db.downloads().all(1, 7) }.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 8 gains the journal and clippings and pulls the changes again from the start`() {
+        val file = folder.newFile("moreader8.db").also { it.delete() }
+        createVersion(file, 8)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL("INSERT INTO sync_state (serverId, userId, changesSince, progressSince, lastSyncAt) VALUES (1, 7, 500, 600, 1)")
+            raw.execSQL(
+                "INSERT INTO reads (serverId, id, workId, status, startedOn, finishedOn, formatHint, createdAt, updatedAt, deleted) " +
+                    "VALUES (1, 3, 5, 'finished', NULL, '2025-01-02', NULL, 1, 2, 0)",
+            )
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_8_9)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            // Room checks the new tables against the exported version 9 schema as it opens.
+            val read = runBlocking { db.personal().read(1, 3) }!!
+            assertEquals("2025-01-02", read.finishedOn)
+            assertNull(read.datePrecision)
+            val state = runBlocking { db.personal().syncState(1, 7) }!!
+            assertEquals(0L, state.changesSince)
+            assertEquals(600L, state.progressSince)
+            assertEquals(0, runBlocking { db.journal().observeClippings(1).first() }.size)
+            assertEquals(0, runBlocking { db.journal().observeJournalWorks(1).first() }.size)
         } finally {
             db.close()
         }
