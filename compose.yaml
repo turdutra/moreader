@@ -8,7 +8,7 @@ services:
     # old number back (and restore the snapshot if the newer version migrated the database).
     # Releases are the `v*` git tags; `latest` follows the main branch and is for testing only.
     # For an image that can never change under you, append its digest: ...:0.1.0@sha256:...
-    image: ghcr.io/turdutra/moreader:0.1.0
+    image: ghcr.io/turdutra/moreader:0.1.1
     container_name: moreader
     restart: unless-stopped
     # TrueNAS "apps" user. It needs read access to the book datasets and write access to /config.
