@@ -81,6 +81,12 @@
   changes, hiding, folders/reading lists/smart folders, filters, comic bookmarks, user access
   admin, send to e-reader (migrations 0008, 0009); web screens + generated types + e2e steps.
 
+- 2026-12-21: Dictionaries from the web (ADR 0020 amendment): Admin → Dictionaries installs,
+  rebuilds and removes them; a one-at-a-time background job downloads kaikki.org's file
+  (compressed) or takes `dictionaries/import/<lang>.jsonl[.gz]`, with progress and cancel. CLI
+  unchanged. Not yet done on the NAS itself (read-only container, 1 GB limit).
+- 2026-12-21: Review of that (PR #5): caps on decompressed input, line and list sizes; free space
+  reserve watched while downloading and building; one build per language (`flock`).
 - 2026-12-21: One-time invite links (ADR 0021), branch `t3/one-time-invite-links`, not merged:
   migration 0013, admin create/list/revoke (404 for others), public check/redeem with a per-address
   limit, web (Admin → Users, `/invite/[code]`), Android ("I have an invite link" and the
@@ -143,6 +149,8 @@
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
+- Then: books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
+  "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
 - (started) full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.

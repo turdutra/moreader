@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import app.moreader.R
 import app.moreader.data.model.ItemKind
+import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkItem
 import app.moreader.data.sync.Mark
@@ -259,6 +261,38 @@ class BookPageUiTest {
         assertEquals(listOf("delete-mark=10/h1", "export=10"), log)
     }
 
+    @Test fun `Download fetches the format being read, and the arrow offers the others with their sizes`() {
+        val audio = WorkItem(11, 1, ItemKind.Audio, 3, false, 0, 7380.0, null)
+        val files =
+            mapOf(
+                10L to listOf(BookFile("Dune.epub", 2_400_000, false)),
+                11L to listOf(BookFile("Dune 1.mp3", 300_000_000, false)),
+            )
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(
+                        detail(summary(5, "Dune"), items = listOf(epub, audio)),
+                        false,
+                        progress = mapOf(11L to ItemProgress(10.0, 600.0, null, updatedAt = 50)),
+                        personal = WorkPersonal(),
+                        files = files,
+                    ),
+                    {},
+                    onBack = {},
+                    personalActions = actions,
+                )
+            }
+        }
+        // The audiobook is the one being listened to: the main part downloads it.
+        rule.onNodeWithTag(DetailTags.DOWNLOAD).performScrollTo().assertTextContains("300 MB", substring = true)
+        rule.onNodeWithTag(DetailTags.DOWNLOAD).performClick()
+        rule.onNodeWithTag(DetailTags.DOWNLOAD_CHOOSE).performClick()
+        rule.onNodeWithText("2.4 MB").assertIsDisplayed()
+        rule.onNodeWithTag(DownloadTags.button(10)).performClick()
+        assertEquals(listOf("download=11", "download=10"), log)
+    }
+
     @Test fun `file details show paths to admins and file names to others, and the download menu the size`() {
         val files = mapOf(10L to listOf(BookFile("Herbert/Dune.epub", 2_400_000, false)))
         var admin by mutableStateOf(false)
@@ -273,9 +307,10 @@ class BookPageUiTest {
                 )
             }
         }
-        rule.onNodeWithTag(DetailTags.DOWNLOAD).performScrollTo().performClick()
-        rule.onNodeWithText("2.4 MB").assertIsDisplayed()
-        rule.onNodeWithTag(DownloadTags.button(10)).performClick()
+        // One format: the button itself downloads it and says how big it is; there is no arrow.
+        rule.onNodeWithTag(DetailTags.DOWNLOAD).performScrollTo().assertTextContains("2.4 MB", substring = true)
+        rule.onNodeWithTag(DetailTags.DOWNLOAD_CHOOSE).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.DOWNLOAD).performClick()
         assertEquals(listOf("download=10"), log)
 
         gear()
