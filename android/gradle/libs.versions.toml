@@ -3,7 +3,7 @@
 agp = "9.5.3"
 kotlin = "2.4.21"
 ksp = "2.3.14"
-ktlintGradle = "14.2.0"
+ktlintGradle = "15.0.1"
 ktlint = "1.8.0"
 
 composeBom = "2026.11.01"
