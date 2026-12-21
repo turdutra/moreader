@@ -1,6 +1,5 @@
 package app.moreader.download
 
-import android.app.Application
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.DownloadRunner
@@ -11,6 +10,7 @@ import app.moreader.data.model.ReadStatus
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeBooks
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit
  * storage a retry is charged.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class LeavingAndRemovingTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()
