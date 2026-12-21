@@ -269,7 +269,19 @@ abstract class OutboxDao {
         keep: Int,
     )
 
-    @Query("DELETE FROM outbox WHERE created_at < :before")
+    @Query(
+        "DELETE FROM outbox WHERE server_id = :serverId AND user_id = :userId AND dedupe_key = :dedupeKey " +
+            "AND payload_json = :payloadJson",
+    )
+    abstract suspend fun deleteExactly(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+        payloadJson: String,
+    )
+
+    // 4: a position waits as long as it takes (it may be held for the user's answer); the rest is given up.
+    @Query("DELETE FROM outbox WHERE created_at < :before AND kind != 'progress_put'")
     abstract suspend fun deleteOlderThan(before: Long)
 
     /** Sign-out and a revoked session: what was not sent is not sent with another account's token later. */

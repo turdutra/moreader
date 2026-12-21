@@ -6,7 +6,6 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.JournalDao
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlin.math.abs
@@ -82,7 +81,8 @@ class PositionRule(
         return theirs
     }
 
-    private suspend fun writtenHere(row: ProgressInfoDto): Boolean {
+    /** Whether this device wrote [row]. Unreachable is thrown: not knowing must not pass for "no". */
+    suspend fun writtenHere(row: ProgressInfoDto): Boolean {
         val writer = row.deviceId ?: return false
         val own =
             device ?: try {
@@ -91,9 +91,7 @@ class PositionRule(
                     .firstOrNull { it.current }
                     ?.id
                     ?.also { device = it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+            } catch (_: ApiException) {
                 null
             }
         return writer == own

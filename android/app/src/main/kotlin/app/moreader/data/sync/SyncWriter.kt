@@ -16,10 +16,19 @@ class SyncWriter(
         serializer: KSerializer<T>,
         op: T,
         dedupeKey: String? = null,
+        /** False when the caller sends it itself first. */
+        wake: Boolean = true,
     ) {
         outbox.enqueue(serverId, userId, kind, ApiJson.encodeToString(serializer, op), dedupeKey)
-        kick()
+        if (wake) kick()
     }
+
+    /** Forgets the row with [dedupeKey] if it still says exactly [op]. */
+    suspend fun <T> dropExactly(
+        dedupeKey: String,
+        serializer: KSerializer<T>,
+        op: T,
+    ) = outbox.dropExactly(serverId, userId, dedupeKey, ApiJson.encodeToString(serializer, op))
 
     /** Whether a row with [dedupeKey] has not reached the server. */
     suspend fun waiting(dedupeKey: String): Boolean = outbox.waiting(serverId, userId, dedupeKey)

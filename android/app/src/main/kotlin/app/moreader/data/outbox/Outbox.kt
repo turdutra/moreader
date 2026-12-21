@@ -96,6 +96,13 @@ class Outbox(
         dedupeKey: String,
     ) = dao.deleteByDedupe(serverId, userId, dedupeKey)
 
+    suspend fun dropExactly(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+        payloadJson: String,
+    ) = dao.deleteExactly(serverId, userId, dedupeKey, payloadJson)
+
     /**
      * Sends what is due for [target] (everything when [ignoreBackoff]: the network just came back).
      * Rows of other logins stay untouched.

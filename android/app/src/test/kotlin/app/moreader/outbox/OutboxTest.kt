@@ -173,6 +173,15 @@ class OutboxTest {
             assertEquals(listOf("new"), seen)
         }
 
+    @Test fun `a position is never forgotten for its age`() =
+        runBlocking {
+            val box = outbox()
+            box.enqueue(1, 7, "progress_put", "page 80")
+            now += Outbox.MAX_AGE_MS + 1
+            box.drain(target())
+            assertEquals(1, db.outbox().countAll())
+        }
+
     @Test fun `clear forgets everything`() =
         runBlocking {
             val box = outbox()

@@ -126,13 +126,26 @@ class SyncRepository(
     private suspend fun wipeServerData() {
         db.withTransaction {
             val unsent = unsentClippings()
+            val positions = unsentPositions()
+            val bases = positions.mapNotNull { db.journal().cache(serverId, "base:${it.itemId}") }
             personal.wipeMirrors(serverId)
             db.library().wipeServer(serverId)
             db.visibility().wipeCache(serverId)
             db.journal().deleteSeriesCache(serverId)
             unsent.forEach { db.journal().upsertClipping(it) }
+            positions.forEach { personal.upsertProgress(it) }
+            bases.forEach { db.journal().upsertCache(it) }
         }
     }
+
+    /** The positions still waiting in the outbox, and the rows they were read from: a resync must not lose them. */
+    private suspend fun unsentPositions() =
+        db
+            .outbox()
+            .all(serverId, userId)
+            .filter { it.kind == OutboxKinds.PROGRESS_PUT }
+            .mapNotNull { row -> row.dedupeKey?.removePrefix("progress:")?.toLongOrNull() }
+            .mapNotNull { personal.progress(serverId, it) }
 
     /** The clippings whose creation is still waiting in the outbox: the server cannot give them back yet. */
     private suspend fun unsentClippings(): List<ClippingEntity> =

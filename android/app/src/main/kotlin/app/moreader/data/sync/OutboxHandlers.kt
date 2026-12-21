@@ -186,6 +186,12 @@ class OutboxHandlers(
         val mine = ProgressInfoDto(op.itemId, op.locator, op.percent, op.updatedAt, 0, null, op.positionS)
         if (rule.movedBy(rule.serverRow(op.itemId), mine) != null) throw HeldForTheUser()
         var result = api.putProgress(op.itemId, body)
+        if (result is PutProgressResult.Stale && rule.writtenHere(result.current)) {
+            // This device saved a later one meanwhile: the queued one is old news.
+            personal.mergeProgress(result.current.toEntity(serverId))
+            rule.setBase(op.itemId, result.current)
+            return
+        }
         if (result is PutProgressResult.Stale && rule.movedBy(result.current, mine) == null) {
             body = body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt))
             result = api.putProgress(op.itemId, body)

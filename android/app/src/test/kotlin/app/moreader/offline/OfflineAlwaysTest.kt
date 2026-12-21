@@ -160,7 +160,9 @@ class OfflineAlwaysTest {
                 assertEquals(outage.name, listOf("Book 1", "Book 2"), shown.map { it.title })
                 recover(outage)
             }
-            fake.json("GET", "/api/v1/works", Json.page(1, 0, Json.work(3, "Book 3")))
+            // The new list only grows: the paging test library reads past the end of one that shrinks under it.
+            val more = arrayOf(Json.work(1, "Book 1"), Json.work(2, "Book 2"), Json.work(3, "Book 3"))
+            fake.json("GET", "/api/v1/works", Json.page(3, 0, *more))
             withTimeout(20_000) {
                 while (repo.works(null, null).asSnapshot().none { it.title == "Book 3" }) delay(50)
             }

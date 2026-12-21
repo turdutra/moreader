@@ -37,7 +37,8 @@ class ProgressStore(
     /**
      * Stores [body] for [itemId] in Room at once, then sends it unless another device moved the position meanwhile
      * ([PositionRule]): then it waits, and [PutProgressResult.Stale] carries theirs for the question. Network trouble
-     * is not an error: the send is queued. A 4xx other than 408/429 is thrown.
+     * is not an error: the row is queued before any request (a process killed mid-request loses nothing) and dropped
+     * once the server has it. A 4xx other than 408/429 is thrown.
      */
     suspend fun put(
         itemId: Long,
@@ -46,44 +47,50 @@ class ProgressStore(
         val local = body.asRow(itemId)
         personal.upsertProgress(local.toEntity(ownerOf(itemId)))
         if (PhoneIds.isPhone(itemId)) return PutProgressResult.Saved(local)
+        queue(itemId, body)
         return try {
             val moved = rule.movedBy(rule.serverRow(itemId), local)
-            if (moved != null) hold(itemId, body, moved) else send(itemId, body, again = true)
+            if (moved != null) hold(moved) else send(itemId, body, body, again = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
             if (e.isUnauthorized) onUnauthorized()
-            if (e.status in 400..499 && e.status != 408 && e.status != 429 && !e.isUnauthorized) throw e
-            queue(itemId, body)
-            PutProgressResult.Saved(local)
+            if (e.status in 400..499 && e.status != 408 && e.status != 429 && !e.isUnauthorized) {
+                dropQueued(itemId, body) // refused for good
+                throw e
+            }
+            later(local)
         } catch (_: IOException) {
-            queue(itemId, body)
-            PutProgressResult.Saved(local)
+            later(local)
         } catch (_: BadResponseException) {
-            queue(itemId, body)
-            PutProgressResult.Saved(local)
+            later(local)
         }
     }
 
-    private suspend fun hold(
-        itemId: Long,
-        body: PutProgressRequestDto,
-        theirs: ProgressInfoDto,
-    ): PutProgressResult {
-        queue(itemId, body)
+    /** The queued row waits for the background sender. */
+    private fun later(local: ProgressInfoDto): PutProgressResult {
+        writer.wake()
+        return PutProgressResult.Saved(local)
+    }
+
+    /** The queued row waits for the user's answer. */
+    private fun hold(theirs: ProgressInfoDto): PutProgressResult {
+        writer.wake()
         return PutProgressResult.Stale(theirs)
     }
 
+    /** [queued] is the body the outbox row holds; [body] may be dated later. */
     private suspend fun send(
         itemId: Long,
         body: PutProgressRequestDto,
+        queued: PutProgressRequestDto,
         again: Boolean,
     ): PutProgressResult =
         when (val result = api.putProgress(itemId, body)) {
             is PutProgressResult.Saved -> {
                 personal.mergeProgress(result.info.toEntity(serverId))
                 rule.setBase(itemId, result.info)
-                writer.drop(key(itemId))
+                dropQueued(itemId, queued)
                 result
             }
 
@@ -91,9 +98,9 @@ class ProgressStore(
                 // Newer by the clock but nothing new (ours, or the same place): ours goes after it.
                 val moved = rule.movedBy(result.current, body.asRow(itemId))
                 if (moved == null && again) {
-                    send(itemId, body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt)), again = false)
+                    send(itemId, body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt)), queued, again = false)
                 } else {
-                    hold(itemId, body, result.current)
+                    hold(result.current)
                 }
             }
         }
@@ -107,9 +114,19 @@ class ProgressStore(
     ) = writer.queue(
         OutboxKinds.PROGRESS_PUT,
         ProgressPutOp.serializer(),
-        ProgressPutOp(itemId, body.locator, body.percent, body.updatedAt, body.positionS),
+        body.asOp(itemId),
         dedupeKey = key(itemId),
+        // Not yet: this call sends it. The sender is woken if it could not.
+        wake = false,
     )
+
+    /** Drops the row of [body], and only that one: a later position queued meanwhile stays. */
+    private suspend fun dropQueued(
+        itemId: Long,
+        body: PutProgressRequestDto,
+    ) = writer.dropExactly(key(itemId), ProgressPutOp.serializer(), body.asOp(itemId))
+
+    private fun PutProgressRequestDto.asOp(itemId: Long) = ProgressPutOp(itemId, locator, percent, updatedAt, positionS)
 
     private fun key(itemId: Long) = "progress:$itemId"
 
