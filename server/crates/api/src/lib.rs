@@ -10,14 +10,17 @@
 //! groups are added in [`routes`] with `.merge(..)`, and their handlers go into [`ApiDoc`].
 
 mod access;
+mod annotations;
 mod appauth;
 mod auth;
 mod bookmarks;
 mod bootstrap;
 mod collections;
 mod covers;
+mod dictionaries;
 mod editing;
 mod error;
+mod export;
 mod files;
 mod hidden;
 mod item;
@@ -41,6 +44,7 @@ mod session;
 mod setup;
 mod state;
 mod token;
+mod translate;
 mod users;
 mod works;
 
@@ -51,6 +55,10 @@ use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi, ToSchema};
 
+pub use annotations::{
+    AnnotationColor, AnnotationEntry, AnnotationInfo, AnnotationKind, AnnotationPage,
+    CreateAnnotationRequest, UpdateAnnotationRequest,
+};
 pub use appauth::{AppPasswordInfo, AppPurpose, CreateAppPasswordRequest, CreatedAppPassword};
 pub use auth::{
     ChangePasswordRequest, DeviceInfo, LoginRequest, LoginResponse, Role, SetupRequest, UserInfo,
@@ -60,6 +68,9 @@ pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
 pub use collections::{
     AddedWorks, CollectionInfo, CollectionKind, CreateCollectionRequest, MoveRequest,
     UpdateCollectionRequest, Visibility, WorkIds,
+};
+pub use dictionaries::{
+    DictionaryEntry, DictionaryInfo, DictionarySense, LookupResponse, WordLookup,
 };
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
@@ -99,6 +110,7 @@ pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, Seri
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
 pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
 pub use state::{AppState, AuthConfig};
+pub use translate::{TranslateRequest, TranslateResponse, Translator};
 pub use users::{
     CreateUserRequest, LibraryAccess, ResetPasswordRequest, SignOutRequest, SignedOut,
     UpdateUserRequest, UserDetail,
@@ -135,6 +147,10 @@ pub struct Features {
     /// Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set
     /// the SMTP environment variables.
     pub send_to_ereader: bool,
+    /// `POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always
+    /// sent; optional here because older servers do not have it (absent means false).
+    #[schema(required = false)]
+    pub translate: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -155,6 +171,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
         setup_required: db::users::count(&state.db).await? == 0,
         features: Features {
             send_to_ereader: state.mail().is_some(),
+            translate: state.translator().is_some(),
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -239,6 +256,16 @@ impl Modify for SecurityAddon {
         bookmarks::create,
         bookmarks::update,
         bookmarks::delete,
+        annotations::list,
+        annotations::create,
+        annotations::update,
+        annotations::delete,
+        annotations::mine,
+        export::export,
+        dictionaries::list,
+        dictionaries::file,
+        dictionaries::lookup,
+        translate::translate,
         send::list,
         send::create,
         send::delete,
@@ -304,7 +331,10 @@ impl Modify for SecurityAddon {
         CreateBookmarkRequest, UpdateBookmarkRequest, EreaderInfo, CreateEreaderRequest,
         SendRequest, SendResponse, LibraryAccess, UpdateUserRequest, CollectionChange,
         CollectionWorkChange, HiddenChange, AnnotationChange, ResetPasswordRequest,
-        SignOutRequest, SignedOut
+        SignOutRequest, SignedOut, AnnotationKind, AnnotationColor, AnnotationInfo,
+        AnnotationEntry, AnnotationPage, CreateAnnotationRequest, UpdateAnnotationRequest,
+        DictionaryInfo, DictionarySense, DictionaryEntry, WordLookup, LookupResponse,
+        TranslateRequest, TranslateResponse
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -316,6 +346,8 @@ impl Modify for SecurityAddon {
         (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
         (name = "progress", description = "Reading and listening position, sync and the Continue row"),
         (name = "collections", description = "Your folders: virtual folders, reading lists and smart folders (ADR 0014)"),
+        (name = "annotations", description = "Your highlights and bookmarks, and their Markdown export (ADR 0020)"),
+        (name = "dictionaries", description = "Offline dictionaries, lookups and translation (ADR 0020)"),
         (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
         (name = "metadata", description = "Metadata matching, the Inbox and editing works (admin only)")
     )
@@ -402,6 +434,29 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/bookmarks/{id}",
             patch(bookmarks::update).delete(bookmarks::delete),
+        )
+        .route(
+            "/api/v1/items/{id}/annotations",
+            get(annotations::list).post(annotations::create),
+        )
+        .route(
+            "/api/v1/annotations/{id}",
+            patch(annotations::update).delete(annotations::delete),
+        )
+        .route("/api/v1/me/annotations", get(annotations::mine))
+        .route(
+            "/api/v1/works/{id}/annotations/export.md",
+            get(export::export),
+        )
+        .route("/api/v1/dictionaries", get(dictionaries::list))
+        .route("/api/v1/dictionaries/{lang}/file", get(dictionaries::file))
+        .route(
+            "/api/v1/dictionaries/{lang}/lookup",
+            get(dictionaries::lookup),
+        )
+        .route(
+            "/api/v1/translate",
+            post(translate::translate).layer(translate::body_limit()),
         )
         .route("/api/v1/me/ereaders", get(send::list).post(send::create))
         .route("/api/v1/me/ereaders/{id}", delete(send::delete))

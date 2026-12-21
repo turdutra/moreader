@@ -10,6 +10,166 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/annotations/{id}": {
+      "delete": {
+        "tags": [
+          "annotations"
+        ],
+        "summary": "Delete a highlight or bookmark.",
+        "operationId": "delete_annotation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Annotation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such annotation of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "annotations"
+        ],
+        "summary": "Change the colour or the note.",
+        "operationId": "update_annotation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Annotation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAnnotationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Note too long, or a highlight without a colour (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such annotation of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown colour (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/app-passwords": {
       "get": {
         "tags": [
@@ -1698,6 +1858,207 @@
         ]
       }
     },
+    "/api/v1/dictionaries": {
+      "get": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "The installed dictionaries.",
+        "operationId": "list_dictionaries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DictionaryInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/dictionaries/{lang}/file": {
+      "get": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "The whole dictionary, an SQLite database (the schema is in ADR 0020), for offline use. It has\nan `ETag`: send `If-None-Match` to fetch it again only after it was rebuilt.",
+        "operationId": "download_dictionary",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "path",
+            "description": "Language code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The database",
+            "content": {
+              "application/vnd.sqlite3": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since `If-None-Match`"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No dictionary for this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/dictionaries/{lang}/lookup": {
+      "get": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "Look a selection up: as an expression first, then word by word.",
+        "operationId": "lookup_dictionary",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "path",
+            "description": "Language of the selection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The selection: at most 200 characters and 12 words.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Also give translations into this language (`pt`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty or too long `q`, or a bad `target` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No dictionary for this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Busy (`server_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/files/{id}/content": {
       "get": {
         "tags": [
@@ -2117,6 +2478,207 @@
           },
           "404": {
             "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/annotations": {
+      "get": {
+        "tags": [
+          "annotations"
+        ],
+        "summary": "Your highlights and bookmarks of an item, in reading order.",
+        "operationId": "list_item_annotations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AnnotationKind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AnnotationInfo"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown kind (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "annotations"
+        ],
+        "summary": "Highlight a passage of an ebook, or bookmark a place in an ebook, comic or audiobook.",
+        "operationId": "create_item_annotation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAnnotationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "You already had this id (or a bookmark on that comic page)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A highlight of a comic or audiobook (`unsupported_item`); a bad locator, id or text, or 5000 annotations in this item already (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The id belongs to something else (`conflict`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown kind or colour (`invalid_request`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3490,6 +4052,76 @@
         ]
       }
     },
+    "/api/v1/me/annotations": {
+      "get": {
+        "tags": [
+          "annotations"
+        ],
+        "summary": "All your highlights and bookmarks, newest first.",
+        "operationId": "list_my_annotations",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/changes": {
       "get": {
         "tags": [
@@ -4650,6 +5282,124 @@
         }
       }
     },
+    "/api/v1/translate": {
+      "post": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "Translate a selection with the server's LibreTranslate.",
+        "operationId": "translate_text",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty or too long text or a bad language code (`invalid_request`), or a language the translator does not have (`unsupported_language`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Translation is not set up (`translate_disabled`; `GET /api/v1/info` says `features.translate: false`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is too large (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 60 in a minute (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "LibreTranslate cannot be reached (`translator_unavailable`) or did not answer properly (`translate_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Busy (`server_busy`, `translator_busy`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -5494,6 +6244,67 @@
           },
           "403": {
             "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/annotations/export.md": {
+      "get": {
+        "tags": [
+          "annotations"
+        ],
+        "summary": "Your highlights and bookmarks of a book as a Markdown file: title, authors, then per chapter\nthe quotes with their notes and dates; audiobook bookmarks as `h:mm:ss`.",
+        "operationId": "export_work_annotations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A UTF-8 Markdown document, as an attachment",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
             "content": {
               "application/json": {
                 "schema": {
@@ -6568,7 +7379,7 @@
       "AnnotationChange": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/BookmarkInfo"
+            "$ref": "#/components/schemas/AnnotationInfo"
           },
           {
             "type": "object",
@@ -6583,7 +7394,147 @@
             }
           }
         ],
-        "description": "An annotation (a bookmark now, highlights later) in the changes feed."
+        "description": "A highlight or bookmark in the changes feed."
+      },
+      "AnnotationColor": {
+        "type": "string",
+        "description": "The colours of highlights.",
+        "enum": [
+          "yellow",
+          "green",
+          "blue",
+          "pink",
+          "purple"
+        ]
+      },
+      "AnnotationEntry": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AnnotationInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "work_id",
+              "work_title",
+              "item_kind"
+            ],
+            "properties": {
+              "item_kind": {
+                "$ref": "#/components/schemas/ItemKind",
+                "description": "The format it was made in."
+              },
+              "work_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "work_title": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "An annotation and the book it is in."
+      },
+      "AnnotationInfo": {
+        "type": "object",
+        "description": "A highlight or a bookmark.",
+        "required": [
+          "id",
+          "item_id",
+          "kind",
+          "locator",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`yellow`, `green`, `blue`, `pink` or `purple`; always set on a highlight. (Comic bookmarks\nmade through `/bookmarks` can have any short text.)"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "string",
+            "description": "A UUID (chosen by the client when it creates it offline)."
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`highlight` or `bookmark`."
+          },
+          "locator": {
+            "type": "object",
+            "description": "The Readium Locator (ebooks; a highlight's has `text.highlight`),\n`{\"type\":\"comic\",\"page\":n,\"pages\":count}` or `{\"type\":\"audio\",\"position_s\":s,\"file_id\":f}`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The page of a comic bookmark (the same as `locator.page`), else null."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          }
+        }
+      },
+      "AnnotationKind": {
+        "type": "string",
+        "description": "What an annotation is.",
+        "enum": [
+          "highlight",
+          "bookmark"
+        ]
+      },
+      "AnnotationPage": {
+        "type": "object",
+        "description": "One page of your annotations.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationEntry"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all."
+          }
+        }
       },
       "AppPasswordInfo": {
         "type": "object",
@@ -6684,7 +7635,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`bookmark` (`highlight` and `note` are for EPUBs, later)."
+            "description": "`bookmark`."
           },
           "locator": {
             "type": "object",
@@ -7317,6 +8268,48 @@
           }
         }
       },
+      "CreateAnnotationRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/items/{id}/annotations` takes.",
+        "required": [
+          "kind",
+          "locator"
+        ],
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationColor",
+                "description": "A highlight without one is yellow."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A UUID (8 to 64 letters, digits and dashes). Without one the server makes it. Sending the\nsame id again is harmless (a retry)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AnnotationKind"
+          },
+          "locator": {
+            "type": "object",
+            "description": "Where it is, at most 16 KiB; its shape depends on the item (see [`AnnotationInfo`]).\nA highlight needs `text.highlight`, at most 4 KiB."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 10 KiB."
+          }
+        }
+      },
       "CreateAppPasswordRequest": {
         "type": "object",
         "required": [
@@ -7614,6 +8607,136 @@
           }
         }
       },
+      "DictionaryEntry": {
+        "type": "object",
+        "description": "A headword with one part of speech.",
+        "required": [
+          "word",
+          "pos",
+          "senses",
+          "translations"
+        ],
+        "properties": {
+          "pos": {
+            "type": "string",
+            "description": "Part of speech (`noun`, `verb`, `adj`, ...)."
+          },
+          "senses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictionarySense"
+            }
+          },
+          "translations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the `target` language; empty without one, or when the dictionary has none."
+          },
+          "word": {
+            "type": "string"
+          }
+        }
+      },
+      "DictionaryInfo": {
+        "type": "object",
+        "description": "An installed dictionary.",
+        "required": [
+          "lang",
+          "size",
+          "entries",
+          "forms",
+          "phrases",
+          "translations",
+          "targets",
+          "built_at",
+          "source",
+          "license",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "type": "string",
+            "description": "The credit to show with its text."
+          },
+          "built_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "forms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Inflected forms.",
+            "minimum": 0
+          },
+          "lang": {
+            "type": "string",
+            "description": "The language of its words (`en`)."
+          },
+          "license": {
+            "type": "string"
+          },
+          "phrases": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries of two or more words.",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size of the file in bytes.",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The languages it has translations into."
+          },
+          "translations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries with translations (once per language).",
+            "minimum": 0
+          }
+        }
+      },
+      "DictionarySense": {
+        "type": "object",
+        "description": "A meaning.",
+        "required": [
+          "glosses",
+          "examples"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to two."
+          },
+          "glosses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From the general to the specific meaning; usually one."
+          }
+        }
+      },
       "EreaderInfo": {
         "type": "object",
         "description": "A saved e-reader.",
@@ -7670,6 +8793,10 @@
           "send_to_ereader": {
             "type": "boolean",
             "description": "Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set\nthe SMTP environment variables."
+          },
+          "translate": {
+            "type": "boolean",
+            "description": "`POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always\nsent; optional here because older servers do not have it (absent means false)."
           }
         }
       },
@@ -8331,6 +9458,53 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserInfo"
+          }
+        }
+      },
+      "LookupResponse": {
+        "type": "object",
+        "description": "What a dictionary says about a selection.",
+        "required": [
+          "lang",
+          "query",
+          "phrase",
+          "words",
+          "license",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "phrase": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictionaryEntry"
+            },
+            "description": "Entries of the whole selection: a word, or an expression (\"kicked the bucket\" gives \"kick\nthe bucket\"). Empty: the selection has no entry of its own."
+          },
+          "query": {
+            "type": "string",
+            "description": "The selection as looked up (punctuation around the words removed)."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WordLookup"
+            },
+            "description": "Each word on its own, for a selection of two or more words; else empty."
           }
         }
       },
@@ -9785,6 +10959,76 @@
           }
         }
       },
+      "TranslateRequest": {
+        "type": "object",
+        "required": [
+          "text",
+          "source",
+          "target"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "The language of the text (`en`), or `auto` to let LibreTranslate guess."
+          },
+          "target": {
+            "type": "string",
+            "description": "The language to translate into (`pt`)."
+          },
+          "text": {
+            "type": "string",
+            "description": "1 to 1000 characters."
+          }
+        }
+      },
+      "TranslateResponse": {
+        "type": "object",
+        "required": [
+          "translation",
+          "source",
+          "target"
+        ],
+        "properties": {
+          "detected_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What LibreTranslate took the language to be, when `source` was `auto`."
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "translation": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateAnnotationRequest": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/annotations/{id}` takes. A field that is absent stays; `null` clears it\n(a highlight always has a colour).",
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateBookmarkRequest": {
         "type": "object",
         "description": "What `PATCH /api/v1/bookmarks/{id}` takes. A field that is absent stays; `null` clears it.",
@@ -10118,6 +11362,27 @@
           "private",
           "shared"
         ]
+      },
+      "WordLookup": {
+        "type": "object",
+        "description": "The entries of one word of the selection.",
+        "required": [
+          "word",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictionaryEntry"
+            },
+            "description": "Empty: not in the dictionary."
+          },
+          "word": {
+            "type": "string",
+            "description": "The word as selected, without the punctuation around it."
+          }
+        }
       },
       "WorkDetail": {
         "type": "object",
@@ -10645,6 +11910,14 @@
     {
       "name": "collections",
       "description": "Your folders: virtual folders, reading lists and smart folders (ADR 0014)"
+    },
+    {
+      "name": "annotations",
+      "description": "Your highlights and bookmarks, and their Markdown export (ADR 0020)"
+    },
+    {
+      "name": "dictionaries",
+      "description": "Offline dictionaries, lookups and translation (ADR 0020)"
     },
     {
       "name": "ereaders",

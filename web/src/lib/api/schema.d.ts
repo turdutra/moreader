@@ -1,6 +1,24 @@
 // GENERATED from openapi.json by `npm run gen:api` (`just openapi`). DO NOT EDIT BY HAND.
 
 export interface paths {
+	'/api/v1/annotations/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete a highlight or bookmark. */
+		delete: operations['delete_annotation'];
+		options?: never;
+		head?: never;
+		/** Change the colour or the note. */
+		patch: operations['update_annotation'];
+		trace?: never;
+	};
 	'/api/v1/auth/app-passwords': {
 		parameters: {
 			query?: never;
@@ -321,6 +339,60 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/dictionaries': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The installed dictionaries. */
+		get: operations['list_dictionaries'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/dictionaries/{lang}/file': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The whole dictionary, an SQLite database (the schema is in ADR 0020), for offline use. It has
+		 *     an `ETag`: send `If-None-Match` to fetch it again only after it was rebuilt.
+		 */
+		get: operations['download_dictionary'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/dictionaries/{lang}/lookup': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Look a selection up: as an expression first, then word by word. */
+		get: operations['lookup_dictionary'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/files/{id}/content': {
 		parameters: {
 			query?: never;
@@ -433,6 +505,24 @@ export interface paths {
 		get: operations['get_item'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/annotations': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your highlights and bookmarks of an item, in reading order. */
+		get: operations['list_item_annotations'];
+		put?: never;
+		/** Highlight a passage of an ebook, or bookmark a place in an ebook, comic or audiobook. */
+		post: operations['create_item_annotation'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -693,6 +783,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/annotations': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** All your highlights and bookmarks, newest first. */
+		get: operations['list_my_annotations'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/changes': {
 		parameters: {
 			query?: never;
@@ -935,6 +1042,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/translate': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Translate a selection with the server's LibreTranslate. */
+		post: operations['translate_text'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/users': {
 		parameters: {
 			query?: never;
@@ -1075,6 +1199,26 @@ export interface paths {
 		 *     alone from now on (`unlock` hands fields back). Answers with the work as it is now.
 		 */
 		patch: operations['edit_work'];
+		trace?: never;
+	};
+	'/api/v1/works/{id}/annotations/export.md': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Your highlights and bookmarks of a book as a Markdown file: title, authors, then per chapter
+		 *     the quotes with their notes and dates; audiobook bookmarks as `h:mm:ss`.
+		 */
+		get: operations['export_work_annotations'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
 		trace?: never;
 	};
 	'/api/v1/works/{id}/apply': {
@@ -1277,10 +1421,76 @@ export interface components {
 			 */
 			added: number;
 		};
-		/** @description An annotation (a bookmark now, highlights later) in the changes feed. */
-		AnnotationChange: components['schemas']['BookmarkInfo'] & {
+		/** @description A highlight or bookmark in the changes feed. */
+		AnnotationChange: components['schemas']['AnnotationInfo'] & {
 			/** @description True: it was deleted. The other fields are then still the last known values. */
 			deleted: boolean;
+		};
+		/**
+		 * @description The colours of highlights.
+		 * @enum {string}
+		 */
+		AnnotationColor: 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+		/** @description An annotation and the book it is in. */
+		AnnotationEntry: components['schemas']['AnnotationInfo'] & {
+			/** @description The format it was made in. */
+			item_kind: components['schemas']['ItemKind'];
+			/** Format: int64 */
+			work_id: number;
+			work_title: string;
+		};
+		/** @description A highlight or a bookmark. */
+		AnnotationInfo: {
+			/**
+			 * @description `yellow`, `green`, `blue`, `pink` or `purple`; always set on a highlight. (Comic bookmarks
+			 *     made through `/bookmarks` can have any short text.)
+			 */
+			color?: string | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** @description A UUID (chosen by the client when it creates it offline). */
+			id: string;
+			/** Format: int64 */
+			item_id: number;
+			/** @description `highlight` or `bookmark`. */
+			kind: string;
+			/**
+			 * @description The Readium Locator (ebooks; a highlight's has `text.highlight`),
+			 *     `{"type":"comic","page":n,"pages":count}` or `{"type":"audio","position_s":s,"file_id":f}`.
+			 */
+			locator: Record<string, never>;
+			note?: string | null;
+			/**
+			 * Format: int64
+			 * @description The page of a comic bookmark (the same as `locator.page`), else null.
+			 */
+			page?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+		};
+		/**
+		 * @description What an annotation is.
+		 * @enum {string}
+		 */
+		AnnotationKind: 'highlight' | 'bookmark';
+		/** @description One page of your annotations. */
+		AnnotationPage: {
+			items: components['schemas']['AnnotationEntry'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many there are in all.
+			 */
+			total: number;
 		};
 		/** @description An app password as listed (the secret itself is never shown again). */
 		AppPasswordInfo: {
@@ -1327,7 +1537,7 @@ export interface components {
 			id: string;
 			/** Format: int64 */
 			item_id: number;
-			/** @description `bookmark` (`highlight` and `note` are for EPUBs, later). */
+			/** @description `bookmark`. */
 			kind: string;
 			/** @description `{"type":"comic","page":n,"pages":count}`; `page` is 1-based. */
 			locator: Record<string, never>;
@@ -1580,6 +1790,23 @@ export interface components {
 			 */
 			file: string;
 		};
+		/** @description What `POST /api/v1/items/{id}/annotations` takes. */
+		CreateAnnotationRequest: {
+			color?: components['schemas']['AnnotationColor'] | null;
+			/**
+			 * @description A UUID (8 to 64 letters, digits and dashes). Without one the server makes it. Sending the
+			 *     same id again is harmless (a retry).
+			 */
+			id?: string | null;
+			kind: components['schemas']['AnnotationKind'];
+			/**
+			 * @description Where it is, at most 16 KiB; its shape depends on the item (see [`AnnotationInfo`]).
+			 *     A highlight needs `text.highlight`, at most 4 KiB.
+			 */
+			locator: Record<string, never>;
+			/** @description At most 10 KiB. */
+			note?: string | null;
+		};
 		CreateAppPasswordRequest: {
 			/** @description 1 to 100 characters, e.g. "Kobo" or "Moon+ Reader". */
 			name: string;
@@ -1689,6 +1916,60 @@ export interface components {
 			last_seen: number;
 			name: string;
 		};
+		/** @description A headword with one part of speech. */
+		DictionaryEntry: {
+			/** @description Part of speech (`noun`, `verb`, `adj`, ...). */
+			pos: string;
+			senses: components['schemas']['DictionarySense'][];
+			/** @description In the `target` language; empty without one, or when the dictionary has none. */
+			translations: string[];
+			word: string;
+		};
+		/** @description An installed dictionary. */
+		DictionaryInfo: {
+			/** @description The credit to show with its text. */
+			attribution: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			built_at: number;
+			/** Format: int64 */
+			entries: number;
+			/**
+			 * Format: int64
+			 * @description Inflected forms.
+			 */
+			forms: number;
+			/** @description The language of its words (`en`). */
+			lang: string;
+			license: string;
+			/**
+			 * Format: int64
+			 * @description Entries of two or more words.
+			 */
+			phrases: number;
+			/**
+			 * Format: int64
+			 * @description Size of the file in bytes.
+			 */
+			size: number;
+			source: string;
+			/** @description The languages it has translations into. */
+			targets: string[];
+			/**
+			 * Format: int64
+			 * @description Entries with translations (once per language).
+			 */
+			translations: number;
+		};
+		/** @description A meaning. */
+		DictionarySense: {
+			/** @description Up to two. */
+			examples: string[];
+			/** @description From the general to the specific meaning; usually one. */
+			glosses: string[];
+		};
 		/** @description A saved e-reader. */
 		EreaderInfo: {
 			/** Format: int64 */
@@ -1714,6 +1995,11 @@ export interface components {
 			 *     the SMTP environment variables.
 			 */
 			send_to_ereader: boolean;
+			/**
+			 * @description `POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always
+			 *     sent; optional here because older servers do not have it (absent means false).
+			 */
+			translate?: boolean;
 		};
 		/** @description One file of an item. */
 		FileInfo: {
@@ -2002,6 +2288,22 @@ export interface components {
 			 */
 			token: string;
 			user: components['schemas']['UserInfo'];
+		};
+		/** @description What a dictionary says about a selection. */
+		LookupResponse: {
+			attribution: string;
+			lang: string;
+			license: string;
+			/**
+			 * @description Entries of the whole selection: a word, or an expression ("kicked the bucket" gives "kick
+			 *     the bucket"). Empty: the selection has no entry of its own.
+			 */
+			phrase: components['schemas']['DictionaryEntry'][];
+			/** @description The selection as looked up (punctuation around the words removed). */
+			query: string;
+			target?: string | null;
+			/** @description Each word on its own, for a selection of two or more words; else empty. */
+			words: components['schemas']['WordLookup'][];
 		};
 		/** @description The answer of `POST /api/v1/works/{id}/match`. */
 		MatchResponse: {
@@ -2687,6 +2989,29 @@ export interface components {
 			id: number;
 			name: string;
 		};
+		TranslateRequest: {
+			/** @description The language of the text (`en`), or `auto` to let LibreTranslate guess. */
+			source: string;
+			/** @description The language to translate into (`pt`). */
+			target: string;
+			/** @description 1 to 1000 characters. */
+			text: string;
+		};
+		TranslateResponse: {
+			/** @description What LibreTranslate took the language to be, when `source` was `auto`. */
+			detected_source?: string | null;
+			source: string;
+			target: string;
+			translation: string;
+		};
+		/**
+		 * @description What `PATCH /api/v1/annotations/{id}` takes. A field that is absent stays; `null` clears it
+		 *     (a highlight always has a colour).
+		 */
+		UpdateAnnotationRequest: {
+			color?: components['schemas']['AnnotationColor'] | null;
+			note?: string | null;
+		};
 		/** @description What `PATCH /api/v1/bookmarks/{id}` takes. A field that is absent stays; `null` clears it. */
 		UpdateBookmarkRequest: {
 			color?: string | null;
@@ -2813,6 +3138,13 @@ export interface components {
 		 * @enum {string}
 		 */
 		Visibility: 'private' | 'shared';
+		/** @description The entries of one word of the selection. */
+		WordLookup: {
+			/** @description Empty: not in the dictionary. */
+			entries: components['schemas']['DictionaryEntry'][];
+			/** @description The word as selected, without the punctuation around it. */
+			word: string;
+		};
 		/** @description A work with everything the detail page needs. */
 		WorkDetail: {
 			/** @description Free text from ComicInfo, e.g. `Teen`. */
@@ -2979,6 +3311,125 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+	delete_annotation: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Annotation id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such annotation of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_annotation: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Annotation id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateAnnotationRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AnnotationInfo'];
+				};
+			};
+			/** @description Note too long, or a highlight without a colour (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such annotation of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown colour (`invalid_request`) */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_app_passwords: {
 		parameters: {
 			query?: never;
@@ -4181,6 +4632,145 @@ export interface operations {
 			};
 		};
 	};
+	list_dictionaries: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DictionaryInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	download_dictionary: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Language code */
+				lang: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The database */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/vnd.sqlite3': components['schemas']['Binary'];
+				};
+			};
+			/** @description Unchanged since `If-None-Match` */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No dictionary for this language */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	lookup_dictionary: {
+		parameters: {
+			query: {
+				/** @description The selection: at most 200 characters and 12 words. */
+				q: string;
+				/** @description Also give translations into this language (`pt`). */
+				target?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Language of the selection */
+				lang: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LookupResponse'];
+				};
+			};
+			/** @description Empty or too long `q`, or a bad `target` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No dictionary for this language */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Busy (`server_busy`) */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_file_content: {
 		parameters: {
 			query?: {
@@ -4491,6 +5081,148 @@ export interface operations {
 			};
 			/** @description No such item */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_item_annotations: {
+		parameters: {
+			query?: {
+				/** @description Only this kind. */
+				kind?: components['schemas']['AnnotationKind'];
+			};
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AnnotationInfo'][];
+				};
+			};
+			/** @description Unknown kind (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_item_annotation: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateAnnotationRequest'];
+			};
+		};
+		responses: {
+			/** @description You already had this id (or a bookmark on that comic page) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AnnotationInfo'];
+				};
+			};
+			/** @description Created */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AnnotationInfo'];
+				};
+			};
+			/** @description A highlight of a comic or audiobook (`unsupported_item`); a bad locator, id or text, or 5000 annotations in this item already (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The id belongs to something else (`conflict`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown kind or colour (`invalid_request`) */
+			422: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -5442,6 +6174,48 @@ export interface operations {
 			};
 		};
 	};
+	list_my_annotations: {
+		parameters: {
+			query?: {
+				/** @description Page size, 1 to 500 (default 100). */
+				limit?: number;
+				/** @description How many to skip (default 0). */
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AnnotationPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_my_changes: {
 		parameters: {
 			query?: {
@@ -6232,6 +7006,101 @@ export interface operations {
 			};
 		};
 	};
+	translate_text: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['TranslateRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['TranslateResponse'];
+				};
+			};
+			/** @description Empty or too long text or a bad language code (`invalid_request`), or a language the translator does not have (`unsupported_language`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Translation is not set up (`translate_disabled`; `GET /api/v1/info` says `features.translate: false`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The request body is too large (`invalid_request`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description More than 60 in a minute (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description LibreTranslate cannot be reached (`translator_unavailable`) or did not answer properly (`translate_failed`) */
+			502: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Busy (`server_busy`, `translator_busy`); see `Retry-After` */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list: {
 		parameters: {
 			query?: never;
@@ -6826,6 +7695,47 @@ export interface operations {
 			};
 			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
 			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	export_work_annotations: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A UTF-8 Markdown document, as an attachment */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'text/markdown': string;
+				};
+			};
+			/** @description Not signed in */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};

@@ -141,6 +141,60 @@ android-fmt:
 docker tag="moreader:dev":
     docker build -t {{tag}} .
 
+# `just build-dict lang=en targets=pt` downloads the language's Wiktionary extract from kaikki.org
+# (gigabytes for English) into a cache outside the repository ($MOREADER_DICT_CACHE, by default
+# ~/.cache/moreader/kaikki) and builds <config>/dictionaries/<lang>.sqlite from it (ADR 0020).
+# <config> is $MOREADER_CONFIG_DIR, by default ./dev-config. `source=raw` takes the dump of all
+# languages (3 GB) instead of the per-language file; `name=Swedish` names a language not listed here.
+# Build an offline dictionary from Wiktionary
+build-dict *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lang=en targets=pt source=language name=""
+    for arg in {{args}}; do
+        case "$arg" in
+            lang=*) lang="${arg#lang=}" ;;
+            targets=*) targets="${arg#targets=}" ;;
+            source=*) source="${arg#source=}" ;;
+            name=*) name="${arg#name=}" ;;
+            *) echo "unknown argument $arg (lang=, targets=, source=, name=)"; exit 1 ;;
+        esac
+    done
+    if [ -z "$name" ]; then
+        case "$lang" in
+            ca) name=Catalan ;; da) name=Danish ;; de) name=German ;; el) name=Greek ;;
+            en) name=English ;; es) name=Spanish ;; fr) name=French ;; it) name=Italian ;;
+            ja) name=Japanese ;; la) name=Latin ;; nl) name=Dutch ;; pl) name=Polish ;;
+            pt) name=Portuguese ;; ru) name=Russian ;; sv) name=Swedish ;; zh) name=Chinese ;;
+            *) source=raw ;;
+        esac
+    fi
+    cache="${MOREADER_DICT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/moreader/kaikki}"
+    config="$(realpath -m "${MOREADER_CONFIG_DIR:-dev-config}")"
+    mkdir -p "$cache"
+    cache="$(realpath "$cache")"
+    if [ "$source" = raw ]; then
+        file="$cache/raw-wiktextract-data.jsonl.gz"
+        url="https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz"
+    else
+        file="$cache/kaikki.org-dictionary-$name.jsonl"
+        url="https://kaikki.org/dictionary/$name/kaikki.org-dictionary-$name.jsonl"
+    fi
+    if [ -f "$file" ]; then
+        echo "using $file (delete it to download a newer one)"
+    else
+        echo "downloading $url"
+        curl --fail --location --continue-at - --user-agent moreader-dict-build -o "$file.part" "$url" || {
+            echo "download failed. kaikki.org is retiring the per-language files: try source=raw"
+            exit 1
+        }
+        mv "$file.part" "$file"
+    fi
+    run=(cargo run --release --locked -p moreader --)
+    [ -z "${MOREADER_BIN:-}" ] || run=("$(realpath "$MOREADER_BIN")")
+    cd {{server}}
+    "${run[@]}" dict build --lang "$lang" --input "$file" --targets "$targets" --config-dir "$config"
+
 # Download the public domain test books into fixtures/
 fixtures:
     python -I fixtures/fetch.py

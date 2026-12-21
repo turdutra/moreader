@@ -355,11 +355,11 @@ pub struct HiddenChange {
     pub deleted: bool,
 }
 
-/// An annotation (a bookmark now, highlights later) in the changes feed.
+/// A highlight or bookmark in the changes feed.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AnnotationChange {
     #[serde(flatten)]
-    pub annotation: crate::bookmarks::BookmarkInfo,
+    pub annotation: crate::annotations::AnnotationInfo,
     /// True: it was deleted. The other fields are then still the last known values.
     pub deleted: bool,
 }

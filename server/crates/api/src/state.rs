@@ -7,13 +7,15 @@ use std::time::Duration;
 use db::Db;
 use matcher::Matcher;
 use matcher::job::MatchTrigger;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
+use crate::error::ApiError;
 use crate::limiter::{LimiterConfig, LoginLimiter};
 use crate::mail::Mail;
 use crate::password::HashPool;
 use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
 use crate::setup::SetupCode;
+use crate::translate::Translator;
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
 #[derive(Debug, Clone)]
@@ -73,10 +75,17 @@ pub struct AppState {
     match_trigger: MatchTrigger,
     /// Send to e-reader (ADR 0014). `None`: SMTP is not set up, the route answers 404.
     mail: Option<Arc<Mail>>,
+    /// The LibreTranslate proxy (ADR 0020). `None`: not set up, the route answers 404.
+    translator: Option<Arc<Translator>>,
+    /// Limits how many dictionary lookups have a database open at once.
+    dictionary_gate: Arc<Semaphore>,
 }
 
 /// How many cover thumbnails may be generated at the same time.
 const THUMBNAIL_JOBS: usize = 2;
+/// How many dictionary lookups may run at the same time, and how long one waits for its turn.
+const DICTIONARY_LOOKUPS: usize = 4;
+const DICTIONARY_WAIT: Duration = Duration::from_secs(5);
 
 impl AppState {
     pub fn new(db: Db) -> Self {
@@ -102,6 +111,8 @@ impl AppState {
             matcher: None,
             match_trigger: MatchTrigger::new(),
             mail: None,
+            translator: None,
+            dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
         }
     }
 
@@ -143,6 +154,25 @@ impl AppState {
 
     pub(crate) fn mail(&self) -> Option<&Mail> {
         self.mail.as_deref()
+    }
+
+    /// Turn on `POST /api/v1/translate` with this LibreTranslate (ADR 0020).
+    #[must_use]
+    pub fn with_translator(mut self, translator: Translator) -> Self {
+        self.translator = Some(Arc::new(translator));
+        self
+    }
+
+    pub(crate) fn translator(&self) -> Option<&Translator> {
+        self.translator.as_deref()
+    }
+
+    /// A turn to look something up in a dictionary.
+    pub(crate) async fn dictionary_slot(&self) -> Result<SemaphorePermit<'_>, ApiError> {
+        tokio::time::timeout(DICTIONARY_WAIT, self.dictionary_gate.acquire())
+            .await
+            .map_err(|_| ApiError::busy(2))?
+            .map_err(ApiError::internal)
     }
 
     /// The writable state folder (holds the database and `covers/`). Defaults to `/config`.

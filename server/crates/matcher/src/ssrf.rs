@@ -15,9 +15,13 @@
 //!
 //! [`is_forbidden_ip`] is the one rule. Production uses [`CoverGuard::Strict`]; the weaker modes
 //! exist so that tests can talk to a mock server on `127.0.0.1`.
+//!
+//! The one other kind of outbound request with a choosable address is to a service the
+//! administrator configured, which may well be on the LAN: [`ConfiguredEndpoint`].
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect;
@@ -181,6 +185,106 @@ pub(crate) fn harden(builder: reqwest::ClientBuilder, guard: CoverGuard) -> reqw
     match guard {
         CoverGuard::Strict => builder.no_proxy().dns_resolver(Arc::new(GuardedResolver)),
         CoverGuard::NamesUnchecked | CoverGuard::Disabled => builder,
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+// The opposite case: an address the administrator configured
+// -------------------------------------------------------------------------------------------------
+
+/// Why a request to a [`ConfiguredEndpoint`] got no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum EndpointError {
+    #[error("the service did not answer in time")]
+    Timeout,
+    #[error("cannot reach the service: {0}")]
+    Unreachable(String),
+    #[error("the service's answer is too large")]
+    TooLarge,
+}
+
+/// One URL the administrator set in the server's configuration (a LibreTranslate on the NAS or the
+/// LAN), to which private and local addresses **are** allowed. This is the only opt-out of the
+/// guard above, and it is narrow: the URL is fixed when this is made (nothing from a request can
+/// change where it goes), redirects are not followed, system proxies are not used and the answer
+/// is read up to a limit. Never build one from a URL that a user or a provider sent.
+pub struct ConfiguredEndpoint {
+    client: reqwest::Client,
+    url: reqwest::Url,
+    max_bytes: usize,
+}
+
+/// Never the whole URL in logs: it could carry a password or a token.
+impl std::fmt::Debug for ConfiguredEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfiguredEndpoint")
+            .field("host", &self.url.host_str())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConfiguredEndpoint {
+    /// `path` under the configured `base` (`http://translate:5000` or `https://nas/lt/`).
+    /// `base` must be an http(s) URL without user name, query or fragment.
+    pub fn new(
+        base: &str,
+        path: &str,
+        timeout: Duration,
+        max_bytes: usize,
+    ) -> Result<Self, String> {
+        let joined = format!("{}/{path}", base.trim().trim_end_matches('/'));
+        let url = reqwest::Url::parse(&joined).map_err(|e| format!("not a URL: {e}"))?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err("the URL must start with http:// or https://".to_owned());
+        }
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("the URL must not have a user name, a query or a fragment".to_owned());
+        }
+        let client = reqwest::Client::builder()
+            .redirect(redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(timeout)
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            client,
+            url,
+            max_bytes,
+        })
+    }
+
+    /// POST a JSON document; the status and the body of the answer.
+    pub async fn post_json(&self, body: String) -> Result<(u16, Vec<u8>), EndpointError> {
+        let failed = |e: reqwest::Error| {
+            if e.is_timeout() {
+                EndpointError::Timeout
+            } else {
+                EndpointError::Unreachable(e.without_url().to_string())
+            }
+        };
+        let mut response = self
+            .client
+            .post(self.url.clone())
+            .header("content-type", "application/json")
+            .header("accept", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(failed)?;
+        let status = response.status().as_u16();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(failed)? {
+            if bytes.len() + chunk.len() > self.max_bytes {
+                return Err(EndpointError::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((status, bytes))
     }
 }
 

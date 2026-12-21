@@ -73,6 +73,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "db",
+ "dictionary",
  "http-body-util",
  "httpdate",
  "image",
@@ -636,6 +637,21 @@ name = "deflate64"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
+
+[[package]]
+name = "dictionary"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
+]
 
 [[package]]
 name = "digest"
@@ -1908,6 +1924,7 @@ dependencies = [
  "api",
  "axum",
  "db",
+ "dictionary",
  "ingest",
  "matcher",
  "metadata",

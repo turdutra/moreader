@@ -113,6 +113,14 @@ services:
       # MOREADER_SMTP_FROM: "moreader <books@example.org>"
       # The biggest file that may be mailed, in megabytes (default 50). Each user may send 20 an hour.
       # MOREADER_SEND_MAX_MB: "50"
+      # Translation in the web reader's popup, through your own LibreTranslate (the service
+      # commented out at the end of this file). The text you select goes to that server only.
+      # MOREADER_LIBRETRANSLATE_URL: http://libretranslate:5000
+      # Its API key, if you made it ask for one.
+      # MOREADER_LIBRETRANSLATE_KEY: ""
+      # Offline dictionaries are not set here: build them into /config/dictionaries (README,
+      # "Dictionaries"), for example with
+      #   docker exec moreader /usr/local/bin/moreader dict build --lang en --targets pt --input <file>
 
     volumes:
       # The libraries, read-only: the server never writes to them.
@@ -120,3 +128,24 @@ services:
       - /mnt/POOL_main/media/audiobooks:/audiobooks:ro
       # State. Must be writable by the `user` above.
       - /mnt/POOL_main/apps/moreader:/config
+
+  # Optional: machine translation for the web reader (the Android app translates on the device).
+  # Uncomment it and MOREADER_LIBRETRANSLATE_URL above. No `ports`: only moreader needs to reach
+  # it. On its first start it downloads the models of the languages in LT_LOAD_ONLY from the
+  # internet (some hundred MB per language pair) and it takes about 1 GiB of memory per few pairs.
+  # libretranslate:
+  #   image: libretranslate/libretranslate:v1.11.0
+  #   container_name: libretranslate
+  #   restart: unless-stopped
+  #   environment:
+  #     # The languages of your books and the ones you translate into.
+  #     LT_LOAD_ONLY: en,pt
+  #     LT_DISABLE_WEB_UI: "true"
+  #   volumes:
+  #     # Keeps the downloaded models; the image runs as uid 1032, which must be able to write it.
+  #     - /mnt/POOL_main/apps/libretranslate:/home/libretranslate/.local
+  #   cap_drop:
+  #     - ALL
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   mem_limit: 2g

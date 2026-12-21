@@ -3,6 +3,7 @@
 //! `moreader`          start the server
 //! `moreader openapi`  print the OpenAPI document (used by `just openapi` and CI)
 //! `moreader healthcheck`  exit 0 if the local server is healthy (Docker HEALTHCHECK)
+//! `moreader dict build`  build an offline dictionary from a Wiktionary extract (see [`dict`])
 //!
 //! The web client (`web/build`) is embedded in the binary and served for every non-API path.
 //!
@@ -53,11 +54,15 @@
 //!   `MOREADER_SMTP_FROM`, `MOREADER_SMTP_SECURITY` (`starttls`, `tls` or `none`): the mail server
 //!   for "send to e-reader" (ADR 0014). Off without `MOREADER_SMTP_HOST`.
 //!   `MOREADER_SEND_MAX_MB` (default `50`): the biggest file that may be mailed.
+//! - `MOREADER_LIBRETRANSLATE_URL` (optional): the address of a LibreTranslate server of your own
+//!   (`http://libretranslate:5000`); it turns on `POST /api/v1/translate` for the web reader.
+//!   `MOREADER_LIBRETRANSLATE_KEY`: its API key, if it asks for one (ADR 0020).
 //! - `RUST_LOG` (default `info`).
 //!
 //! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
 //! and the image sets `MALLOC_ARENA_MAX=2`.
 
+mod dict;
 mod purge;
 mod scanning;
 
@@ -86,6 +91,17 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(healthcheck()),
+        Some("dict") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            let built_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            let options = dict::parse(&args, non_empty_env("MOREADER_CONFIG_DIR"), built_at)?;
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(dict::run(options))
+        }
         _ => tokio::runtime::Builder::new_multi_thread()
             .worker_threads(worker_threads())
             .max_blocking_threads(BLOCKING_THREADS)
@@ -256,6 +272,15 @@ async fn serve() -> anyhow::Result<()> {
             api::mail::Mail::smtp(&settings).map_err(|e| anyhow::anyhow!("{e}"))
         })
         .transpose()?;
+    let translator = non_empty_env("MOREADER_LIBRETRANSLATE_URL")
+        .map(|url| {
+            api::Translator::new(&url, non_empty_env("MOREADER_LIBRETRANSLATE_KEY"))
+                .map_err(|e| anyhow::anyhow!("MOREADER_LIBRETRANSLATE_URL: {e}"))
+        })
+        .transpose()?;
+    if translator.is_some() {
+        tracing::info!("translation through LibreTranslate is on");
+    }
     let mut state = api::AppState::with_config(
         db.clone(),
         api::AuthConfig {
@@ -273,6 +298,9 @@ async fn serve() -> anyhow::Result<()> {
     .with_scan_trigger(Arc::new(trigger));
     if let Some(mail) = mail {
         state = state.with_mail(mail);
+    }
+    if let Some(translator) = translator {
+        state = state.with_translator(translator);
     }
     if let Some(code) = setup_code {
         state = state.with_setup_code(code);

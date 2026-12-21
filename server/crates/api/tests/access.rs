@@ -1043,6 +1043,57 @@ const PROBES: &[Probe] = &[
         None,
         &[204],
     ),
+    // --- annotations (ADR 0020) --------------------------------------------------------------
+    direct(
+        "GET",
+        "/api/v1/items/{id}/annotations",
+        "/api/v1/items/{comic_item}/annotations",
+        None,
+        &[200],
+    ),
+    direct(
+        "POST",
+        "/api/v1/items/{id}/annotations",
+        "/api/v1/items/{item}/annotations",
+        Some(
+            "{\"kind\": \"highlight\", \"locator\": {\"href\": \"c1\", \"text\": {\"highlight\": \"x\"}}}",
+        ),
+        &[201],
+    ),
+    direct(
+        "PATCH",
+        "/api/v1/annotations/{id}",
+        "/api/v1/annotations/{bookmark}",
+        Some("{\"note\": \"hi\"}"),
+        &[200],
+    ),
+    direct(
+        "DELETE",
+        "/api/v1/annotations/{id}",
+        "/api/v1/annotations/{bookmark}",
+        None,
+        &[204],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/annotations",
+        "/api/v1/me/annotations",
+        &["{bookmark}", WORK_ID, TITLE],
+        &[
+            "{bookmark}",
+            WORK_ID,
+            ITEM_ID,
+            "\"item_id\":{comic_item}",
+            TITLE,
+        ],
+    ),
+    direct(
+        "GET",
+        "/api/v1/works/{id}/annotations/export.md",
+        "/api/v1/works/{work}/annotations/export.md",
+        None,
+        &[200],
+    ),
     listing(
         "GET",
         "/api/v1/libraries/summary",
@@ -1178,6 +1229,26 @@ const PROBES: &[Probe] = &[
         "DELETE",
         "/api/v1/me/ereaders/{id}",
         "the user's own saved addresses",
+    ),
+    exempt(
+        "GET",
+        "/api/v1/dictionaries",
+        "the installed dictionaries (Wiktionary text), no library data",
+    ),
+    exempt(
+        "GET",
+        "/api/v1/dictionaries/{lang}/file",
+        "a dictionary file, no library data",
+    ),
+    exempt(
+        "GET",
+        "/api/v1/dictionaries/{lang}/lookup",
+        "looks up the words the client sends in Wiktionary text, no library data",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/translate",
+        "translates the text the client sends, no library data",
     ),
     // --- OPDS -------------------------------------------------------------------------------
     opds_listing("/opds", "/opds", &["moreader"], &[TITLE]),
