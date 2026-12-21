@@ -39,6 +39,8 @@ data class DownloadSettings(
     val comicWidth: Int = DEFAULT_COMIC_WIDTH,
     val afterFinish: AfterFinish = AfterFinish.Ask,
     val sort: DownloadSort = DownloadSort.LastOpened,
+    /** New books from the phone are looked up on the server by their fingerprint (ADR 0024). */
+    val checkPhoneBooks: Boolean = true,
 ) {
     companion object {
         /** Enough for phones and most tablets, and about a third to a half the size of a 3000 px scan. */
@@ -56,6 +58,7 @@ class DownloadSettingsStore(
     private val width = intPreferencesKey("comic_width")
     private val afterFinish = stringPreferencesKey("after_finish")
     private val sort = stringPreferencesKey("sort")
+    private val checkPhone = booleanPreferencesKey("check_phone_books")
 
     val flow: Flow<DownloadSettings> =
         store.data.map {
@@ -65,6 +68,7 @@ class DownloadSettingsStore(
                 comicWidth = (it[width] ?: DownloadSettings.DEFAULT_COMIC_WIDTH).coerceIn(0, 4096),
                 afterFinish = AfterFinish.entries.firstOrNull { choice -> choice.key == it[afterFinish] } ?: AfterFinish.Ask,
                 sort = DownloadSort.entries.firstOrNull { order -> order.key == it[sort] } ?: DownloadSort.LastOpened,
+                checkPhoneBooks = it[checkPhone] ?: true,
             )
         }
 
@@ -84,6 +88,10 @@ class DownloadSettingsStore(
 
     suspend fun setSort(value: DownloadSort) {
         store.edit { it[sort] = value.key }
+    }
+
+    suspend fun setCheckPhoneBooks(value: Boolean) {
+        store.edit { it[checkPhone] = value }
     }
 
     suspend fun setComicWidth(value: Int) {

@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,7 +66,7 @@ import java.util.Locale
 internal fun formatDay(
     value: String,
     precision: DatePrecision,
-    locale: Locale = Locale.getDefault(),
+    locale: Locale,
 ): String {
     val date = runCatching { LocalDate.parse(value.take(10)) }.getOrNull() ?: return value
     return if (precision == DatePrecision.Month) {
@@ -79,8 +80,9 @@ internal fun formatDay(
 private fun dates(entry: JournalEntry): String? {
     val read = entry.read ?: return null
     if (read.precision == DatePrecision.Unknown) return null
-    val start = read.startedOn?.let { formatDay(it, read.precision) }
-    val end = read.finishedOn?.let { formatDay(it, read.precision) }
+    val locale = LocalConfiguration.current.locales[0]
+    val start = read.startedOn?.let { formatDay(it, read.precision, locale) }
+    val end = read.finishedOn?.let { formatDay(it, read.precision, locale) }
     return when {
         start != null && end != null && start != end -> stringResource(R.string.journal_dates_range, start, end)
         end != null && read.status == ReadStatus.Abandoned -> stringResource(R.string.journal_dates_abandoned, end)
@@ -261,8 +263,8 @@ internal fun ReviewEditor(
         state.draft ?: ReviewDraft(
             state.rating,
             state.body,
-            // A review that exists already can stay without a read; a new one asks when.
-            if (state.hasReview) WhenRead.Keep else WhenRead.Month,
+            // A written review can stay without a read; a new one (stars alone included) asks when.
+            if (state.body.isNotBlank()) WhenRead.Keep else WhenRead.Month,
             today.monthValue,
             today.year,
         )
@@ -284,7 +286,8 @@ internal fun ReviewEditor(
             }
             if (draft.whenRead == WhenRead.Month) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val months = (1..12).map { it to Month.of(it).getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) }
+                    val locale = LocalConfiguration.current.locales[0]
+                    val months = (1..12).map { it to Month.of(it).getDisplayName(TextStyle.FULL_STANDALONE, locale) }
                     Dropdown(stringResource(R.string.journal_month), months[draft.month - 1].second, months) {
                         onDraft(draft.copy(month = it))
                     }

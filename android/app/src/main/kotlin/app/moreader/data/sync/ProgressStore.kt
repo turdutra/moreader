@@ -8,6 +8,7 @@ import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.data.db.PersonalDao
 import app.moreader.data.net.Reachability
+import app.moreader.data.phone.PhoneIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -29,6 +30,9 @@ class ProgressStore(
 ) {
     private val serverId get() = writer.serverId
 
+    /** Whose row an item's position is: a book from the phone (ADR 0024) has its own, which is never sent. */
+    private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
+
     /** Stores [body] for [itemId]. Network trouble is not an error here: it is queued. A 4xx other than 408/429 is thrown. */
     suspend fun put(
         itemId: Long,
@@ -36,7 +40,8 @@ class ProgressStore(
     ): PutProgressResult {
         val local =
             ProgressInfoDto(itemId, body.locator, body.percent, body.updatedAt, changedAt = 0, deviceId = null, positionS = body.positionS)
-        personal.upsertProgress(local.toEntity(serverId))
+        personal.upsertProgress(local.toEntity(ownerOf(itemId)))
+        if (PhoneIds.isPhone(itemId)) return PutProgressResult.Saved(local)
         return try {
             when (val result = api.putProgress(itemId, body)) {
                 is PutProgressResult.Saved -> {
@@ -81,6 +86,7 @@ class ProgressStore(
      * anything odd, it is the local row. Screens that must not wait use [local] and then [fromServer].
      */
     suspend fun get(itemId: Long): ProgressInfoDto? {
+        if (PhoneIds.isPhone(itemId)) return local(itemId)
         ask(itemId)
         return local(itemId)
     }
@@ -115,6 +121,7 @@ class ProgressStore(
      * with the screen. Returns null as well when it can never be had (signed out).
      */
     suspend fun fromServer(itemId: Long): ProgressInfoDto? {
+        if (PhoneIds.isPhone(itemId)) return null
         while (true) {
             val seen = reachability?.recoveries?.value
             val answer =
@@ -130,7 +137,7 @@ class ProgressStore(
     }
 
     /** The local row only (no network). */
-    suspend fun local(itemId: Long): ProgressInfoDto? = personal.progress(serverId, itemId)?.toDto()
+    suspend fun local(itemId: Long): ProgressInfoDto? = personal.progress(ownerOf(itemId), itemId)?.toDto()
 
-    fun observe(itemId: Long): Flow<ProgressInfoDto?> = personal.observeProgress(serverId, itemId).map { it?.toDto() }
+    fun observe(itemId: Long): Flow<ProgressInfoDto?> = personal.observeProgress(ownerOf(itemId), itemId).map { it?.toDto() }
 }

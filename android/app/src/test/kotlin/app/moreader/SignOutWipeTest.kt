@@ -60,4 +60,16 @@ class SignOutWipeTest {
             container.clearLocalData()
             assertFalse(BookCache.root(context.cacheDir).exists())
         }
+
+    @Test fun `books added from the phone are not the account's and stay`() =
+        runBlocking {
+            val book = File(context.filesDir, "phone/1/f1.epub").apply {
+                parentFile!!.mkdirs()
+                writeText("mine")
+            }
+
+            container.clearLocalData()
+
+            assertTrue(book.exists())
+        }
 }

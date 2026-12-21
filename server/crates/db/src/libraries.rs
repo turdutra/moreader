@@ -182,17 +182,33 @@ pub enum DeleteOutcome {
 
 /// Delete a library that has no items. Items are never deleted with it (the database refuses:
 /// `items.library_id` is `ON DELETE RESTRICT`).
+///
+/// Its id can be given to the next library, so what gone works and clippings without a file
+/// remember of it (ADR 0023) is forgotten in the same transaction: a user granted the new library
+/// must not see books and clippings of the old one. (0 is no library.)
 pub async fn delete(db: &Db, id: i64) -> Result<DeleteOutcome> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let done = sqlx::query(
         "DELETE FROM libraries
          WHERE id = ? AND NOT EXISTS (SELECT 1 FROM items WHERE library_id = libraries.id)",
     )
     .bind(id)
-    .execute(db.pool())
+    .execute(&mut *tx)
     .await?;
     if done.rows_affected() > 0 {
+        sqlx::query("DELETE FROM gone_work_libraries WHERE library_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE clippings SET library_id = 0 WHERE library_id = ? AND item_id IS NULL")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         return Ok(DeleteOutcome::Deleted);
     }
+    // Before `get`: the in-memory test database has one connection.
+    drop(tx);
     Ok(if get(db, id).await?.is_some() {
         DeleteOutcome::NotEmpty
     } else {

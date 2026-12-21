@@ -109,12 +109,22 @@
   clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
   Markdown export; `openapi.json` and web types regenerated (additions only). Review fixes (PR #13):
   the purge keeps works with reads, reviews or clippings as "gone" works (ADR 0014 amendment), and
-  clients hear when a clipping loses its file. A file re-added after that rejoins by ISBN/ASIN or
-  merge, not by title alone. Next: web and Android Journal.
+  clients hear when a clipping loses its file. Next: web and Android Journal.
+  Follow-ups (branch `t3/gone-works-library-ids`, not merged): deleting a library forgets its id in
+  gone works and orphaned clippings (ids are reused); a re-added file rejoins its gone work by title
+  and author too (migration 0018; 0017 is PR #15's). "Merge duplicate books" skips gone works.
   **For the client PRs:** undated reads (`date_precision: "unknown"`) must sort last, under
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
   page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
+- 2026-12-21: Books from the phone, Android core (ADR 0024, see its amendment): import from the file picker and "Open
+  with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
+  (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
+  badge and "+" (after the three-tabs Library is merged). Not yet tried on a phone.
+- 2026-12-21: Review fixes on the same branch (linking keeps the phone copy until the server item has everything; a
+  pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
+  Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
+  Room version 9: whichever merges second renumbers its migration.
 
 - 2026-12-21: Journal, Clippings and three tabs, **Android** (branch `t3/android-journal-clippings-tabs`, not merged):
   Library · Journal · Downloads, Books/Series/Folders in the Library, the Journal (timeline built from Room, stats,
@@ -209,6 +219,12 @@
   books rejoin by title, per-series and per-folder counts). Rule for all clients: visiting a clipping
   never moves the saved position; drafts of reviews and notes are never lost. New agents:
   claude-sonnet-5-6, medium effort.
+- Requested for v0.1.7 (Arthur, 2026-12-21): Downloads opens on the books, its options move to a
+  "Download settings" screen behind a gear and in the account menu (in #17); offline always works, local
+  data first, whatever is wrong with the network (branch t3/android-local-first, on top of #19).
+- Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
+  phone" filter in Library (only after local-first has been tried on a real phone); the account button
+  becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
 - v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
   together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
   Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.

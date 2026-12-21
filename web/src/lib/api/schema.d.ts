@@ -605,6 +605,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/by-fingerprint/{fingerprint}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The item that has a file with this content fingerprint, among those the user may see. */
+		get: operations['get_item_by_fingerprint'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}': {
 		parameters: {
 			query?: never;
@@ -2081,9 +2098,20 @@ export interface components {
 			description?: string | null;
 			/** @description A smart folder's filter (see `POST /api/v1/filters/validate`); null for a normal folder. */
 			filter?: Record<string, never> | null;
+			/**
+			 * Format: int64
+			 * @description Only in a list with counts: how many of the works you finished.
+			 */
+			finished_count?: number | null;
 			/** Format: int64 */
 			id: number;
 			kind: components['schemas']['CollectionKind'];
+			/**
+			 * Format: int64
+			 * @description Only in a list with counts: how many of those works match `kind`, `filter` and
+			 *     `library_id`.
+			 */
+			matching_count?: number | null;
 			/** @description It is yours (you can change it). */
 			mine: boolean;
 			name: string;
@@ -2110,6 +2138,8 @@ export interface components {
 			/**
 			 * Format: int64
 			 * @description How many works of a normal folder you can see in it; null for a smart folder (open it).
+			 *     In a list with counts (see `GET /api/v1/collections`) it is set for smart folders too,
+			 *     and follows `include_hidden` like the works list.
 			 */
 			work_count?: number | null;
 		};
@@ -2583,6 +2613,18 @@ export interface components {
 			 * @description Position of the track in an audiobook that has several files.
 			 */
 			track_no?: number | null;
+		};
+		/** @description A file of the library with the fingerprint that was asked for, and its item. */
+		FingerprintMatch: {
+			/** Format: int64 */
+			file_id: number;
+			/**
+			 * Format: int64
+			 * @description The size of the server's file in bytes (an MP3 with other tags has the same fingerprint and
+			 *     another size).
+			 */
+			file_size: number;
+			item: components['schemas']['ItemDetail'];
 		};
 		/** @description Liveness check, used by Docker/TrueNAS. */
 		Health: {
@@ -3579,6 +3621,12 @@ export interface components {
 			finished_count: number;
 			/** Format: int64 */
 			id: number;
+			/**
+			 * Format: int64
+			 * @description How many of them match `kind`, `filter` and `library_id` (all of them without any):
+			 *     "3 of 7". Absent from older servers.
+			 */
+			matching_count?: number;
 			name: string;
 			/**
 			 * Format: int64
@@ -5019,6 +5067,22 @@ export interface operations {
 				 *     yours, then the shared ones.
 				 */
 				shared?: boolean;
+				/**
+				 * @description Fill in `work_count`, `matching_count` and `finished_count` of every folder, smart ones
+				 *     included. Implied by `kind`, `filter` and `library_id`.
+				 */
+				counts?: boolean;
+				/** @description As on `GET /api/v1/works`, for `matching_count`. Every folder stays listed (0 = none). */
+				kind?: components['schemas']['ItemKind'];
+				/** @description As on `GET /api/v1/works` (JSON text), for `matching_count`. */
+				filter?: string;
+				/** @description As on `GET /api/v1/works`, for `matching_count`. */
+				library_id?: number;
+				/**
+				 * @description With counts: count the works you hid too (default false, as the works list; note that
+				 *     opening a normal folder shows its hidden works).
+				 */
+				include_hidden?: boolean;
 			};
 			header?: never;
 			path?: never;
@@ -5034,7 +5098,7 @@ export interface operations {
 					'application/json': components['schemas']['CollectionInfo'][];
 				};
 			};
-			/** @description Bad query parameter (`invalid_request`) */
+			/** @description Bad query parameter (`invalid_request`) or filter (`invalid_filter`) */
 			400: {
 				headers: {
 					[name: string]: unknown;
@@ -6436,6 +6500,46 @@ export interface operations {
 			};
 			/** @description An account was already made with it (`invite_used`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_item_by_fingerprint: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Content fingerprint, `v2:...` (ADR 0004) */
+				fingerprint: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FingerprintMatch'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such file */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -8748,6 +8852,13 @@ export interface operations {
 				library_id?: number;
 				/** @description Count the works you hid too (a series whose works are all hidden is listed only then). */
 				include_hidden?: boolean;
+				/**
+				 * @description As on `GET /api/v1/works`: only series with a work in this format are listed, and
+				 *     `matching_count` counts those works.
+				 */
+				kind?: components['schemas']['ItemKind'];
+				/** @description As on `GET /api/v1/works` (JSON text): only series with a matching work are listed. */
+				filter?: string;
 			};
 			header?: never;
 			path?: never;
@@ -8763,7 +8874,7 @@ export interface operations {
 					'application/json': components['schemas']['SeriesPage'];
 				};
 			};
-			/** @description Bad query parameter (`invalid_request`) */
+			/** @description Bad query parameter (`invalid_request`) or filter (`invalid_filter`) */
 			400: {
 				headers: {
 					[name: string]: unknown;

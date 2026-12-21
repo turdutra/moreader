@@ -9,6 +9,7 @@
 
 use sqlx::FromRow;
 
+use crate::access::Access;
 use crate::{Db, ItemKind, Result};
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
@@ -176,6 +177,26 @@ pub async fn find_files_by_fingerprint(db: &Db, fingerprint: &str) -> Result<Vec
         .fetch_all(db.pool())
         .await?;
     Ok(files)
+}
+
+/// The first file with this fingerprint that is on disk and that `access` may see, as
+/// `(file id, item id, file size)`: how a client that has the same file (ADR 0024) finds it.
+pub async fn find_visible_by_fingerprint(
+    db: &Db,
+    access: &Access,
+    fingerprint: &str,
+) -> Result<Option<(i64, i64, i64)>> {
+    let sql = format!(
+        "SELECT f.id, f.item_id, f.size FROM item_files f JOIN items i ON i.id = f.item_id
+         WHERE f.fingerprint = ? AND f.missing_since IS NULL AND {}
+         ORDER BY f.item_id, f.id LIMIT 1",
+        access.item_cond("i")
+    );
+    let found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(fingerprint)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(found)
 }
 
 /// Mark one file missing since `now`. Keeps the earlier time if it was already missing (and then
@@ -671,10 +692,10 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
             .collect::<Vec<_>>()
             .join(",")
     );
-    // Before the items go: the libraries of the works that are about to become gone ones.
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT OR IGNORE INTO gone_work_libraries (work_id, library_id)
-         SELECT i.work_id, i.library_id FROM items i
+    // Before the items go: the libraries and kinds of the works that are about to become gone
+    // ones (their last items, kept by somebody).
+    let becoming_gone = format!(
+        "FROM items i
          WHERE {}
            AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id AND NOT {})
            AND (EXISTS (SELECT 1 FROM reads r WHERE r.work_id = i.work_id)
@@ -682,6 +703,22 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
                 OR EXISTS (SELECT 1 FROM clippings c WHERE c.work_id = i.work_id))",
         purgeable("i"),
         purgeable("k")
+    );
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT OR IGNORE INTO gone_work_libraries (work_id, library_id)
+         SELECT i.work_id, i.library_id {becoming_gone}"
+    )))
+    .bind(cutoff)
+    .execute(&mut *tx)
+    .await?;
+    // What an earlier time of being gone left behind.
+    sqlx::query("DELETE FROM gone_work_kinds WHERE work_id IN (SELECT value FROM json_each(?))")
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT OR IGNORE INTO gone_work_kinds (work_id, kind)
+         SELECT i.work_id, i.kind {becoming_gone}"
     )))
     .bind(cutoff)
     .execute(&mut *tx)

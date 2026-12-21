@@ -68,5 +68,7 @@ object JournalTags {
 
     fun clipping(id: String) = "journal-clipping-$id"
 
+    fun loadPicture(id: String) = "journal-load-picture-$id"
+
     fun clippingMenu(id: String) = "journal-clipping-menu-$id"
 }

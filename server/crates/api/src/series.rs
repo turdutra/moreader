@@ -26,6 +26,10 @@ pub struct SeriesSummary {
     pub name: String,
     /// How many works the series has.
     pub work_count: i64,
+    /// How many of them match `kind`, `filter` and `library_id` (all of them without any):
+    /// "3 of 7". Absent from older servers.
+    #[schema(required = false)]
+    pub matching_count: i64,
     /// The work whose cover stands for the series: the first one, in reading order, with a cover.
     pub cover_work_id: Option<i64>,
     /// `/api/v1/works/{id}/cover` of that work.
@@ -43,6 +47,7 @@ impl From<db::series::SeriesRow> for SeriesSummary {
             id: row.id,
             name: row.name,
             work_count: row.work_count,
+            matching_count: row.matching_count,
             cover_work_id: row.cover_work_id,
             finished_count: row.finished_count,
         }
@@ -72,6 +77,11 @@ pub struct ListSeriesQuery {
     library_id: Option<i64>,
     /// Count the works you hid too (a series whose works are all hidden is listed only then).
     include_hidden: Option<bool>,
+    /// As on `GET /api/v1/works`: only series with a work in this format are listed, and
+    /// `matching_count` counts those works.
+    kind: Option<ItemKind>,
+    /// As on `GET /api/v1/works` (JSON text): only series with a matching work are listed.
+    filter: Option<String>,
 }
 
 /// The series, by name.
@@ -81,7 +91,7 @@ pub struct ListSeriesQuery {
     params(ListSeriesQuery),
     responses(
         (status = 200, body = SeriesPage),
-        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 400, description = "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
     )
 )]
@@ -113,6 +123,8 @@ pub(crate) async fn list(
         q: query.q,
         library_id: query.library_id,
         include_hidden: query.include_hidden.unwrap_or(false),
+        kind: query.kind.map(Into::into),
+        expr: crate::works::parse_expr(&state, &user.access, query.filter.as_deref()).await?,
     };
     let page = series::list(&state.db, &user.access, &filter, limit, offset).await?;
     Ok(Json(SeriesPage {

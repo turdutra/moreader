@@ -4,9 +4,12 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.FinishedDownloads
+import app.moreader.data.download.LocalDownloads
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
+import app.moreader.data.phone.PhoneBooks
+import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
 import app.moreader.data.sync.AnnotationRepository
@@ -47,4 +50,9 @@ class AccountServices(
     val journal: JournalRepository,
     /** Quotes, pages, regions and moments the user kept. */
     val clippings: ClippingRepository,
+    /** What the readers and the player open from the device: [downloads] and the books from the phone. */
+    val local: LocalDownloads = downloads,
+    /** Links books from the phone to this server's copy (ADR 0024); null in tests that need none. */
+    val phoneLinker: PhoneLinker? = null,
+    val phoneBooks: PhoneBooks? = null,
 )

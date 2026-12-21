@@ -9,7 +9,6 @@ import android.os.ParcelFileDescriptor
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.LocalDownloads
-import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.PageRect
 import app.moreader.data.journal.cropPixels
 import app.moreader.data.model.ItemKind
@@ -23,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.sqrt
 
 /** A page of a comic or PDF as a bitmap, for the crop frame and the clippings' images; null when it cannot be had. */
 fun interface PageBitmaps {
@@ -32,18 +32,18 @@ fun interface PageBitmaps {
         pageIndex: Int,
         width: Int,
     ): Bitmap?
-}
 
-/** The part a clipping names, cut out of its page here: the server stores no images (ADR 0023). */
-suspend fun PageBitmaps.clippingImage(
-    clipping: Clipping,
-    width: Int = CLIPPING_WIDTH,
-): Bitmap? {
-    val itemId = clipping.itemId ?: return null
-    val kind = clipping.itemKind ?: return null
-    val page = clipping.pageIndex ?: return null
-    val full = page(itemId, kind, page, width) ?: return null
-    return cropped(full, clipping.rect)
+    /** Whether a page can be drawn without downloading a whole book. */
+    suspend fun isHere(
+        itemId: Long,
+        kind: ItemKind,
+    ): Boolean = true
+
+    /** Downloads the book (the user asked); false when that failed. */
+    suspend fun fetch(
+        itemId: Long,
+        kind: ItemKind,
+    ): Boolean = true
 }
 
 fun cropped(
@@ -55,7 +55,6 @@ fun cropped(
     return Bitmap.createBitmap(page, pixels.x, pixels.y, pixels.width, pixels.height)
 }
 
-private const val CLIPPING_WIDTH = 1200
 private const val MAX_PIXELS = 8_000_000
 
 /**
@@ -78,13 +77,34 @@ class PageImages(
         try {
             when (kind) {
                 ItemKind.Comic -> comic(itemId, pageIndex, width)
-                ItemKind.Pdf -> pdf(books.prepare(itemId, kind).file, pageIndex, width)
+                ItemKind.Pdf -> pdf((books.localCopy(itemId, kind) ?: books.prepare(itemId, kind)).file, pageIndex, width)
                 else -> null
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+
+    // A comic page is one small request; a PDF page needs the whole book.
+    override suspend fun isHere(
+        itemId: Long,
+        kind: ItemKind,
+    ): Boolean = kind != ItemKind.Pdf || books.localCopy(itemId, kind) != null
+
+    override suspend fun fetch(
+        itemId: Long,
+        kind: ItemKind,
+    ): Boolean =
+        try {
+            books.prepare(itemId, kind)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
 
     private suspend fun comic(
@@ -131,8 +151,11 @@ class PageImages(
                 PdfRenderer(descriptor).use { renderer ->
                     if (pageIndex !in 0 until renderer.pageCount) return@withContext null
                     renderer.openPage(pageIndex).use { page ->
-                        val height = (width.toLong() * page.height / page.width.coerceAtLeast(1)).toInt().coerceIn(1, width * 4)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val shape = page.height.toDouble() / page.width.coerceAtLeast(1)
+                        // A very tall page is drawn narrower rather than over the memory budget.
+                        val drawn = minOf(width, sqrt(MAX_PIXELS / shape.coerceAtLeast(0.01)).toInt()).coerceAtLeast(1)
+                        val height = (drawn * shape).toInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(drawn, height, Bitmap.Config.ARGB_8888)
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmap

@@ -87,6 +87,8 @@ class BookPageUiTest {
         personal: WorkPersonal = WorkPersonal(),
         admin: Boolean = false,
         files: Map<Long, List<BookFile>> = emptyMap(),
+        /** With the Journal, as in the app (ADR 0023). */
+        journal: Boolean = false,
     ) = rule.setContent {
         MoreaderTheme {
             WorkDetailScreen(
@@ -96,6 +98,7 @@ class BookPageUiTest {
                 onRead = {},
                 personalActions = actions,
                 onOpenInBrowser = if (admin) ({ log += "browser" }) else null,
+                onJournal = if (journal) ({ edit -> log += "journal=$edit" }) else null,
             )
         }
     }
@@ -234,6 +237,23 @@ class BookPageUiTest {
         step()
         rule.onNodeWithTag(PersonalTags.REVIEW_SAVE).tap()
         assertEquals(listOf("rating=10", "review=10/Loved it"), log)
+    }
+
+    @Test fun `with the journal a tap on a star offers a review, and Skip stays on the page`() {
+        show(journal = true)
+        rule.onNodeWithTag(PersonalTags.rating(7)).performScrollTo().performClick()
+        rule.onNodeWithText(string(R.string.personal_review_prompt_title)).assertIsDisplayed()
+        rule.onNodeWithTag(PersonalTags.REVIEW_SKIP).performClick()
+        rule.onNodeWithText(string(R.string.personal_review_prompt_title)).assertDoesNotExist()
+        assertEquals(listOf("rating=7"), log)
+    }
+
+    @Test fun `the offer after rating leads to the editor in the journal`() {
+        show(journal = true)
+        rule.onNodeWithTag(PersonalTags.rating(10)).performScrollTo().performClick()
+        rule.onNodeWithTag(PersonalTags.REVIEW_WRITE).performClick()
+        assertEquals(listOf("rating=10", "journal=true"), log)
+        rule.onNodeWithText(string(R.string.personal_review_prompt_title)).assertDoesNotExist()
     }
 
     @Test fun `tapping the current rating asks before clearing it`() {

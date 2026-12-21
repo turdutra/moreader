@@ -13,6 +13,7 @@ import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.Mappers
 import app.moreader.data.sync.MyReview
 import app.moreader.data.sync.OutboxKinds
@@ -117,11 +118,21 @@ class JournalRepository(
                 }
                 map
             }
+        // Clippings of books from the phone (ADR 0024) are the phone's, whoever is signed in; they are named by their book.
+        val phoneNames =
+            db.phone().observeAll().map { rows ->
+                rows.associate {
+                    val id = PhoneIds.itemId(it.id)
+                    id to JournalBook(id, it.title, it.author)
+                }
+            }
         return combine(
             db.personal().observeAllReads(serverId),
             journal.observeReviews(serverId),
-            journal.observeClippings(serverId),
-            books,
+            combine(journal.observeClippings(serverId), journal.observeClippings(PhoneIds.SERVER_ID)) { mine, phone ->
+                (mine + phone).sortedByDescending { it.createdAt }
+            },
+            combine(books, phoneNames) { names, phone -> names + phone },
             progress,
         ) { reads, reviews, clippings, names, positions ->
             val marks = clippings.map { it.toClipping() }

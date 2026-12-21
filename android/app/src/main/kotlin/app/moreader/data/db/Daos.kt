@@ -975,7 +975,7 @@ abstract class VisibilityDao {
     }
 }
 
-/** Clippings and the Journal's caches (database version 9). */
+/** Clippings and the Journal's caches (database version 10). */
 @Dao
 abstract class JournalDao {
     @Query("SELECT * FROM clippings WHERE serverId = :serverId AND deleted = 0 ORDER BY createdAt DESC, id")
@@ -1002,6 +1002,12 @@ abstract class JournalDao {
         itemId: Long,
         highlightId: String,
     ): ClippingEntity?
+
+    @Query("SELECT * FROM clippings WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun clippingsOfItem(
+        serverId: Long,
+        itemId: Long,
+    ): List<ClippingEntity>
 
     @Query("SELECT COUNT(*) FROM clippings WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0")
     abstract suspend fun countItemClippings(
@@ -1090,3 +1096,69 @@ data class WorkProgressRow(
     val workId: Long,
     val itemKind: String,
 )
+
+@Dao
+abstract class PhoneDao {
+    @Query("SELECT * FROM phone_books ORDER BY addedAt DESC, id DESC")
+    abstract fun observeAll(): Flow<List<PhoneBookEntity>>
+
+    @Query("SELECT * FROM phone_books ORDER BY addedAt DESC, id DESC")
+    abstract suspend fun all(): List<PhoneBookEntity>
+
+    @Query("SELECT * FROM phone_books WHERE id = :id")
+    abstract suspend fun get(id: Long): PhoneBookEntity?
+
+    @Query("SELECT COALESCE(SUM(bytes), 0) FROM phone_books")
+    abstract suspend fun usedBytes(): Long
+
+    @Insert
+    abstract suspend fun insert(row: PhoneBookEntity): Long
+
+    @Query("UPDATE phone_books SET openedAt = :at WHERE id = :id")
+    abstract suspend fun setOpened(
+        id: Long,
+        at: Long,
+    )
+
+    @Query(
+        "UPDATE phone_books SET finished = :finished, finishedAt = :at, removeWhenClosed = removeWhenClosed AND :finished WHERE id = :id",
+    )
+    abstract suspend fun setFinished(
+        id: Long,
+        finished: Boolean,
+        at: Long,
+    )
+
+    @Query("UPDATE phone_books SET removeWhenClosed = :value WHERE id = :id")
+    abstract suspend fun setRemoveWhenClosed(
+        id: Long,
+        value: Boolean,
+    )
+
+    @Query("UPDATE phone_books SET checkServer = :value WHERE id = :id")
+    abstract suspend fun setCheckServer(
+        id: Long,
+        value: Boolean,
+    )
+
+    @Query("DELETE FROM phone_books WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("DELETE FROM progress WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteProgress(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("DELETE FROM annotations WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteAnnotations(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("DELETE FROM clippings WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteClippings(
+        serverId: Long,
+        itemId: Long,
+    )
+}

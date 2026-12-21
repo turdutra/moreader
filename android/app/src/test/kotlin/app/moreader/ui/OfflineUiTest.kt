@@ -1,5 +1,7 @@
 package app.moreader.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -35,6 +37,7 @@ import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsState
 import app.moreader.ui.downloads.DownloadsTags
+import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.folders.FolderScreen
 import app.moreader.ui.folders.FolderState
 import app.moreader.ui.folders.FolderTags
@@ -84,17 +87,10 @@ class OfflineUiTest {
         val calls = mutableListOf<String>()
         val actions =
             DownloadsActions(
-                onWifiOnly = { calls += "wifi=$it" },
-                onLimitGb = { calls += "limit=$it" },
-                onComicWidth = { calls += "width=$it" },
                 onDelete = { calls += "delete=$it" },
-                onDeleteAll = { calls += "deleteAll" },
                 onRetry = { calls += "retry=$it" },
-                onCheck = { calls += "check" },
                 onOpen = { calls += "open=${it.itemId}" },
                 onSort = { calls += "sort=${it.key}" },
-                onAfterFinish = { calls += "after=${it.key}" },
-                onRemoveFinished = { calls += "removeFinished" },
             )
     }
 
@@ -106,8 +102,16 @@ class OfflineUiTest {
                 download(2, DownloadState.RUNNING, bytes = 5_000_000, total = 10_000_000),
                 download(3, DownloadState.FAILED, error = "no room"),
             )
+        val state = DownloadsState(items, DownloadSettings(), 17_400_000)
         rule.setContent {
-            MoreaderTheme { DownloadsScreen(DownloadsState(items, DownloadSettings(), 17_400_000), { null }, rec.actions) }
+            MoreaderTheme {
+                Column {
+                    Row {
+                        DownloadsTopActions(state, null, {}, {}, {}, onRemoveAll = { rec.calls += "deleteAll" })
+                    }
+                    DownloadsScreen(state, { null }, rec.actions)
+                }
+            }
         }
         rule.onNodeWithText(string(R.string.downloads_storage_unlimited, "17.4 MB", "0 B")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.download_done, "12.4 MB")).assertIsDisplayed()
@@ -117,18 +121,15 @@ class OfflineUiTest {
         rule.onNodeWithTag(DownloadsTags.delete(1)).performClick()
         assertEquals(listOf("delete=1"), rec.calls)
 
-        rule.onNodeWithTag(DownloadsTags.MORE).performScrollTo().performClick()
+        rule.onNodeWithTag(DownloadsTags.MORE).performClick()
         rule.onNodeWithTag(DownloadsTags.DELETE_ALL).performClick()
         assertEquals("nothing is deleted before the user confirms", listOf("delete=1"), rec.calls)
         rule.onNodeWithTag(DownloadsTags.DELETE_ALL_CONFIRM).performClick()
         assertEquals(listOf("delete=1", "deleteAll"), rec.calls)
     }
 
-    @Test fun `the settings change the Wi-Fi rule, and an empty list says how to download`() {
-        val rec = Recorder()
-        rule.setContent { MoreaderTheme { DownloadsScreen(DownloadsState(), { null }, rec.actions) } }
-        rule.onNodeWithTag(DownloadsTags.WIFI).performClick()
-        assertEquals(listOf("wifi=false"), rec.calls) // the default is on
+    @Test fun `an empty list says how to download`() {
+        rule.setContent { MoreaderTheme { DownloadsScreen(DownloadsState(), { null }, Recorder().actions) } }
         rule.onNodeWithText(string(R.string.downloads_empty)).assertIsDisplayed()
     }
 

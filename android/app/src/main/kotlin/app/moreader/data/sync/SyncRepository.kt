@@ -2,8 +2,10 @@ package app.moreader.data.sync
 
 import androidx.room.withTransaction
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.ApiJson
 import app.moreader.data.api.ChangesInfoDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.ClippingEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.SyncStateEntity
 import kotlinx.coroutines.CancellationException
@@ -114,12 +116,25 @@ class SyncRepository(
     /** Drops what was cached from the server for this login: mirrors, cursors and the library cache. The outbox stays. */
     private suspend fun wipeServerData() {
         db.withTransaction {
+            val unsent = unsentClippings()
             personal.wipeMirrors(serverId)
             db.library().wipeServer(serverId)
             db.visibility().wipeCache(serverId)
             db.journal().deleteSeriesCache(serverId)
+            unsent.forEach { db.journal().upsertClipping(it) }
         }
     }
+
+    /** The clippings whose creation is still waiting in the outbox: the server cannot give them back yet. */
+    private suspend fun unsentClippings(): List<ClippingEntity> =
+        db
+            .outbox()
+            .all(serverId, userId)
+            .filter { it.kind == OutboxKinds.CLIPPING_CREATE }
+            .mapNotNull { row ->
+                val op = runCatching { ApiJson.decodeFromString(ClippingCreateOp.serializer(), row.payloadJson) }.getOrNull()
+                op?.let { db.journal().clipping(serverId, it.id) }
+            }
 
     /** Merges one answer of the changes feed; returns how many rows changed something. */
     internal suspend fun apply(changes: ChangesInfoDto): Int {

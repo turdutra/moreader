@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -42,7 +43,6 @@ import app.moreader.ui.common.formatNumber
 import java.text.DecimalFormat
 import java.time.Month
 import java.time.format.TextStyle
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private fun hours(value: Double): String = formatNumber((value * 10).roundToInt() / 10.0)
@@ -137,7 +137,7 @@ private fun Stat(
 private fun Chart(counts: List<Int>) {
     val title = stringResource(R.string.stats_by_month)
     val top = (counts.maxOrNull() ?: 0).coerceAtLeast(1)
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     Text(title, style = MaterialTheme.typography.labelLarge)
     Row(Modifier.fillMaxWidth().height(120.dp).testTag(JournalTags.CHART), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         counts.forEachIndexed { index, count ->

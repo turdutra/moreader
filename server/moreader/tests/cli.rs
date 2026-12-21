@@ -1,5 +1,7 @@
 //! Runs the real binary: the server creates its database, the helper subcommands do not.
 
+mod common;
+
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -95,7 +97,7 @@ fn the_admin_from_the_environment_can_log_in_and_setup_is_closed() {
     let mut health = String::new();
     while !health.starts_with("HTTP/1.0 200") && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if common::answers(port) {
             health = http(port, "GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n");
         }
     }
@@ -136,7 +138,7 @@ fn serve(config: &Path) -> (std::process::Child, u16) {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+    while !common::answers(port) {
         assert!(Instant::now() < deadline, "the server did not start");
         std::thread::sleep(Duration::from_millis(100));
     }

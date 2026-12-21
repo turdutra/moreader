@@ -231,7 +231,6 @@
     <string name="downloads_delete_all_body">This frees %1$s. Your library and your progress stay.</string>
     <string name="downloads_storage_limited">%1$s of %2$s used</string>
     <string name="downloads_storage_unlimited">%1$s used · %2$s free on this phone</string>
-    <string name="downloads_count">%1$d downloads</string>
     <string name="downloads_sort">Sort: %1$s</string>
     <string name="downloads_sort_opened">Last opened</string>
     <string name="downloads_sort_size">Size</string>
@@ -626,4 +625,57 @@
     <string name="update_error_wrong_signature">The new version is signed with another key than this one, so it was not installed. A test (debug) build cannot be updated with a release.</string>
     <string name="update_error_not_newer">The downloaded file is not newer than the installed app, so it was not installed.</string>
     <string name="update_error_install">Android could not install the update.</string>
+    <string name="clipping_image_not_here">The page is not on this phone.</string>
+    <string name="clipping_image_load">Load</string>
+    <string name="downloads_settings">Download settings</string>
+    <string name="downloads_blocked_storage">Storage is full: new downloads cannot finish.</string>
+    <string name="downloads_blocked_wifi">Downloads are waiting for Wi-Fi.</string>
+    <string name="downloads_blocked_background">Android restricts moreader in the background, so downloads wait.</string>
+    <string name="downloads_blocked_dismiss">Close</string>
+    <string name="background_restricted">Android restricts this app in the background: downloads wait until you open it.</string>
+    <string name="background_app_settings">Open app settings</string>
+    <string name="phone_add">Add books from this phone</string>
+    <string name="phone_importing">Copying to moreader…</string>
+    <string name="phone_importing_file">File %1$d of %2$d: %3$s</string>
+    <plurals name="phone_added">
+        <item quantity="one">%1$d book added</item>
+        <item quantity="other">%1$d books added</item>
+    </plurals>
+    <string name="phone_added_none">Nothing added</string>
+    <plurals name="phone_duplicates">
+        <item quantity="one">%1$d file was already on your phone.</item>
+        <item quantity="other">%1$d files were already on your phone.</item>
+    </plurals>
+    <string name="phone_linked">“%1$s” is on your server: it is that book now.</string>
+    <string name="phone_problem_unsupported">Not a format moreader opens.</string>
+    <string name="phone_problem_unreadable">The file could not be read.</string>
+    <string name="phone_problem_protected">The book is protected (DRM).</string>
+    <string name="phone_problem_over_limit">It would pass your storage limit. Remove something or raise the limit on the Downloads tab.</string>
+    <string name="phone_problem_no_space">The device does not have enough free space.</string>
+    <string name="phone_problem_file">%1$s: %2$s</string>
+    <string name="phone_sign_in_to_read">You will find it under Downloads after you sign in.</string>
+    <string name="phone_open">Open</string>
+    <string name="phone_on_phone">Added from this phone · %1$s</string>
+    <string name="phone_finished">Finished</string>
+    <string name="phone_remove_title">Remove from moreader?</string>
+    <string name="phone_remove_body">moreader’s copy of “%1$s” is deleted, with its position, highlights and bookmarks. They are only on this phone.</string>
+    <string name="phone_remove_finished_note">Books added from this phone are deleted with their position, highlights and bookmarks.</string>
+    <string name="phone_finished_ask_body">Remove %1$s from moreader? Its position, highlights and bookmarks go with it. Frees %2$s.</string>
+    <string name="phone_finished_removed">Removed %1$s</string>
+    <string name="phone_look_up">Look for this book on my server</string>
+    <string name="phone_mark_finished">Mark as finished</string>
+    <string name="phone_mark_unfinished">Mark as not finished</string>
+    <string name="phone_link_not_found">Your server does not have this file.</string>
+    <string name="phone_link_different">Your server has this file, but its book is made of other files. The copy on the phone stays as it is.</string>
+    <string name="phone_link_offline">Could not reach your server. Try again later.</string>
+    <string name="phone_link_busy">Close the book first.</string>
+    <string name="phone_link_failed">The server’s answer could not be used.</string>
+    <string name="phone_check_setting">Check new phone books against my server</string>
+    <string name="phone_check_setting_hint">Sends a fingerprint of each new book (not the file or its name) to see if your server has it.</string>
+    <string name="sign_out_title">Sign out?</string>
+    <plurals name="sign_out_phone_books">
+        <item quantity="one">%1$d book added from this phone stays on it.</item>
+        <item quantity="other">%1$d books added from this phone stay on it.</item>
+    </plurals>
+    <string name="sign_out_remove_phone_books">Also remove them</string>
 </resources>

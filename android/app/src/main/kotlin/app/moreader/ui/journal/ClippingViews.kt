@@ -1,17 +1,15 @@
 package app.moreader.ui.journal
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -50,20 +48,16 @@ import app.moreader.R
 import app.moreader.data.journal.Clipping
 import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ItemKind
+import app.moreader.ui.clippings.ClippingPicture
 import app.moreader.ui.common.formatClock
 
-/** Draws the image of a page or region clipping (the region already cut out); null when it cannot be had now. */
-typealias ClippingImageLoader = suspend (Clipping) -> Bitmap?
+/**
+ * The picture of a page or region clipping, about [widthPx] wide; [download] only when the user asked for a book that
+ * is not on the phone.
+ */
+typealias ClippingImageLoader = suspend (clipping: Clipping, widthPx: Int, download: Boolean) -> ClippingPicture
 
-private sealed interface ImageState {
-    data object Loading : ImageState
-
-    data class Ready(
-        val bitmap: Bitmap,
-    ) : ImageState
-
-    data object Missing : ImageState
-}
+private const val UNBOUNDED_WIDTH_PX = 600
 
 /** A region or page, cut client-side from the page image. */
 @Composable
@@ -74,33 +68,52 @@ internal fun ClippingImage(
 ) {
     // An image inside an ebook has no page to draw from: only the reader can show it.
     val inBook = clipping.itemKind != ItemKind.Comic && clipping.itemKind != ItemKind.Pdf
-    val state by produceState<ImageState>(ImageState.Loading, clipping.id, clipping.rect, clipping.pageIndex, clipping.itemId) {
-        value = if (inBook) ImageState.Missing else load(clipping)?.let { ImageState.Ready(it) } ?: ImageState.Missing
-    }
-    when (val s = state) {
-        is ImageState.Ready -> {
-            Image(
-                s.bitmap.asImageBitmap(),
-                contentDescription = clipping.note,
-                contentScale = ContentScale.Fit,
-                modifier = modifier.aspectRatio(s.bitmap.width.toFloat() / s.bitmap.height),
-            )
-        }
-
-        else -> {
-            Box(
-                modifier.height(96.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    when {
-                        inBook -> stringResource(R.string.clipping_image_in_book)
-                        s is ImageState.Missing -> stringResource(R.string.clipping_image_missing)
-                        else -> stringResource(R.string.player_loading)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    var download by rememberSaveable(clipping.id) { mutableStateOf(false) }
+    BoxWithConstraints(modifier) {
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else UNBOUNDED_WIDTH_PX
+        val picture by
+            produceState<ClippingPicture?>(null, clipping.id, clipping.rect, clipping.pageIndex, clipping.itemId, width, download) {
+                if (value !is ClippingPicture.Ready) value = null
+                value = if (inBook) ClippingPicture.Unavailable else load(clipping, width, download)
+            }
+        when (val shown = picture) {
+            is ClippingPicture.Ready -> {
+                Image(
+                    shown.bitmap.asImageBitmap(),
+                    contentDescription = clipping.note,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.aspectRatio(shown.bitmap.width.toFloat() / shown.bitmap.height),
                 )
+            }
+
+            else -> {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        stringResource(
+                            when {
+                                inBook -> R.string.clipping_image_in_book
+                                shown == ClippingPicture.NotHere -> R.string.clipping_image_not_here
+                                shown == ClippingPicture.Unavailable -> R.string.clipping_image_missing
+                                else -> R.string.player_loading
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (shown == ClippingPicture.NotHere) {
+                        TextButton(onClick = { download = true }, modifier = Modifier.testTag(JournalTags.loadPicture(clipping.id))) {
+                            Text(stringResource(R.string.clipping_image_load))
+                        }
+                    }
+                }
             }
         }
     }

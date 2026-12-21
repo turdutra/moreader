@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
 object DownloadState {
@@ -189,6 +190,16 @@ data class BatchProgress(
     val total: Long,
 )
 
+/** How taking files that are on the device as a download went. */
+enum class AdoptResult {
+    Adopted,
+
+    /** No hard link, and no room for a copy. */
+    NoSpace,
+
+    Failed,
+}
+
 /** A downloaded ebook file. */
 data class LocalBookFile(
     val file: File,
@@ -228,6 +239,10 @@ class DownloadManager(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Whether a reader or the player has the item open now: its files are not removed under it. */
     private val isOpen: (Long) -> Boolean = { false },
+    /** Bytes that count against the storage limit without being downloads: the books from the phone (ADR 0024). */
+    private val otherBytes: suspend () -> Long = { 0 },
+    /** How [adopt] links a file; nothing writes into a downloaded file in place, so a link is as good as a copy. */
+    private val hardLink: (from: File, to: File) -> Unit = { from, to -> Files.createLink(to.toPath(), from.toPath()) },
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
@@ -332,7 +347,7 @@ class DownloadManager(
         val current = settings()
         // The rows these items have now are replaced: of what they count, only what is on disk stays.
         val replaced = plan.items.sumOf { dao.get(serverId, userId, it.itemId)?.bytes ?: 0 }
-        val used = dao.usedBytes(serverId, userId) - replaced + plan.items.sumOf { it.onDisk }
+        val used = dao.usedBytes(serverId, userId) + otherBytes() - replaced + plan.items.sumOf { it.onDisk }
         val pending = dao.pendingBytes(serverId, userId)
         val needed = plan.totalBytes
         if (current.limitBytes > 0 && used + pending + needed > current.limitBytes) {
@@ -884,6 +899,93 @@ class DownloadManager(
     /** The downloaded cover of an item, if there is one. */
     fun coverFile(itemId: Long): File? = File(dirOf(itemId), DownloadLayout.COVER).takeIf { it.isFile && it.length() > 0 }
 
+    // ---- a book from the phone becomes this download (ADR 0024) ----
+
+    /**
+     * Makes files that are already on the device the download of [manifest]'s item, without fetching the book: each of
+     * [files] (source to name under the item's directory) is hard-linked into place, or copied where the system allows
+     * no hard link. **The sources are not touched**: they are the caller's until this says [AdoptResult.Adopted]. The
+     * row is written last, complete, once every file is there at its size, so a process that dies half way leaves no
+     * download and the next call starts over.
+     */
+    suspend fun adopt(
+        manifest: DownloadManifest,
+        files: List<Pair<File, String>>,
+        title: String,
+        subtitle: String?,
+        coverPath: String?,
+        cover: File?,
+    ): AdoptResult =
+        toTheEnd {
+            if (closed) return@toTheEnd AdoptResult.Failed
+            val itemId = manifest.itemId
+            // An unfinished or broken download of it makes way.
+            if (dao.get(serverId, userId, itemId) != null) removeLocal(itemId)
+            lockOf(itemId).withLock {
+                val dir = dirOf(itemId)
+                val placed =
+                    try {
+                        withContext(Dispatchers.IO) {
+                            dir.deleteRecursively()
+                            dir.mkdirs()
+                            val all = files.all { (source, name) -> place(source, File(dir, name)) }
+                            if (all) {
+                                cover?.takeIf { it.isFile }?.let { place(it, File(dir, DownloadLayout.COVER)) }
+                                manifest.write(dir)
+                            }
+                            all
+                        }
+                    } catch (_: IOException) {
+                        deleteFiles(itemId)
+                        return@withLock AdoptResult.Failed
+                    }
+                if (!placed || !verify(itemId)) {
+                    deleteFiles(itemId)
+                    return@withLock if (placed) AdoptResult.Failed else AdoptResult.NoSpace
+                }
+                val now = clock()
+                val bytes = withContext(Dispatchers.IO) { DownloadLayout.sizeOf(dir) }
+                dao.upsert(
+                    DownloadEntity(
+                        serverId,
+                        userId,
+                        itemId,
+                        manifest.workId,
+                        manifest.kind,
+                        title,
+                        subtitle,
+                        coverPath,
+                        DownloadState.COMPLETE,
+                        bytes = bytes,
+                        totalBytes = bytes,
+                        pageWidth = manifest.pageWidth,
+                        error = null,
+                        createdAt = now,
+                        completedAt = now,
+                    ),
+                )
+                AdoptResult.Adopted
+            }
+        }
+
+    /** A hard link, else a copy. False when a copy would not leave [MIN_FREE_BYTES] free. */
+    private fun place(
+        from: File,
+        to: File,
+    ): Boolean {
+        try {
+            hardLink(from, to)
+            return true
+        } catch (_: IOException) {
+            // Android's SELinux rules refuse hard links on many versions.
+        } catch (_: UnsupportedOperationException) {
+        } catch (_: SecurityException) {
+        }
+        if (usableSpace(filesDir) < from.length() + MIN_FREE_BYTES) return false
+        from.copyTo(to, overwrite = true)
+        return true
+    }
+
     // ---- access and freshness ----
 
     /**
@@ -966,7 +1068,7 @@ class DownloadManager(
             val manifest = manifest(row.itemId) ?: continue
             try {
                 val listed = api.itemFiles(row.itemId).filter { !it.missing }.associateBy { it.id }
-                var changed = manifest.files.any { f -> listed[f.fileId]?.size != f.size }
+                var changed = manifest.files.any { f -> listed[f.fileId]?.size != (f.serverSize ?: f.size) }
                 if (!changed) {
                     changed = manifest.files.any { f -> fetcher.check(api.fileUrl(f.fileId), f.etag) == false }
                 }

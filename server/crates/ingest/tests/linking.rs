@@ -515,3 +515,200 @@ async fn merging_by_hand_forgets_the_split() {
     assert_eq!(env.count("unlinked_works").await, 0);
     assert_eq!(env.count("unlinked_files").await, 0);
 }
+
+// ---- gone works (ADR 0023) ----
+
+/// A reader of the environment who has read the only book there is.
+async fn read_it(env: &Env) -> (i64, i64) {
+    let user = users::create(&env.db, "reader", "hash", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let work = shelf(env).await[0].0.work.id;
+    let review = db::reviews::NewReview {
+        rating_half_stars: Some(9),
+        body: "kept".into(),
+    };
+    db::reviews::upsert(&env.db, user, work, &review, 1_500)
+        .await
+        .unwrap();
+    (user, work)
+}
+
+/// The file goes, and after the 30 days so does its item; the book is read, so it stays, gone.
+async fn lose(env: &Env, path: &Path) {
+    fs::remove_file(path).unwrap();
+    env.rescan(2_000).await;
+    ingest::purge_missing(&env.db, 3_000).await.unwrap();
+    assert_eq!(env.count("items").await, 0);
+    assert_eq!(env.count("works WHERE gone_at IS NOT NULL").await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_book_that_comes_back_in_another_file_gets_its_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    epub(&root.join("a.epub"), SONG_PLAIN, MILLER, "");
+    age(&root.join("a.epub"));
+    let env = Env::new(root).await;
+    env.rescan(1_000).await;
+    let (user, work) = read_it(&env).await;
+    lose(&env, &root.join("a.epub")).await;
+
+    // Another format, no identifiers: title and author say it is the same book.
+    mobi(&root.join("b.mobi"), SONG, MILLER, false);
+    let summary = env.rescan(4_000).await;
+    assert_eq!((summary.attached_items, summary.new_works), (1, 0));
+    assert_eq!(env.count("works").await, 1);
+    assert_eq!(env.count("works WHERE gone_at IS NULL").await, 1);
+    assert_eq!(item_at(&env, "b.mobi").await.work_id, work);
+    let review = db::reviews::get(&env.db, user, work).await.unwrap();
+    assert_eq!(review.unwrap().body, "kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gone_book_is_not_joined_across_audiences_or_by_another_book() {
+    let dir = tempfile::tempdir().unwrap();
+    let (books, adults) = (dir.path().join("books"), dir.path().join("adults"));
+    for d in [&books, &adults] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let env = Env::new(&books).await;
+    let library = closed_library(&env, &adults).await;
+    epub(&books.join("a.epub"), SONG_PLAIN, MILLER, "");
+    age(&books.join("a.epub"));
+    env.rescan(1_000).await;
+    read_it(&env).await;
+    lose(&env, &books.join("a.epub")).await;
+
+    // A child may use the old library and not this one.
+    mobi(&adults.join("a.mobi"), SONG, MILLER, false);
+    let summary = scan(&env, library).await;
+    assert_eq!((summary.attached_items, summary.new_works), (0, 1));
+    // The same title by somebody else is another book.
+    epub(&books.join("b.epub"), SONG_PLAIN, "Somebody Else", "");
+    age(&books.join("b.epub"));
+    let summary = env.rescan(4_000).await;
+    assert_eq!((summary.attached_items, summary.new_works), (0, 1));
+    assert_eq!(env.count("works WHERE gone_at IS NOT NULL").await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gone_book_whose_library_was_deleted_joins_only_an_open_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let (books, limited, open) = (
+        dir.path().join("books"),
+        dir.path().join("limited"),
+        dir.path().join("open"),
+    );
+    for d in [&books, &limited, &open] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let env = Env::new(&books).await;
+    epub(&books.join("a.epub"), SONG_PLAIN, MILLER, "");
+    age(&books.join("a.epub"));
+    env.rescan(1_000).await;
+    let (_, work) = read_it(&env).await;
+    lose(&env, &books.join("a.epub")).await;
+    db::libraries::delete(&env.db, env.library.id)
+        .await
+        .unwrap();
+
+    let add = |name: &'static str, root: &Path| {
+        let db = env.db.clone();
+        let root = root.canonicalize().unwrap();
+        async move {
+            db::libraries::create(&db, name, root.to_str().unwrap(), None)
+                .await
+                .unwrap()
+        }
+    };
+    // The next library gets the old one's id, and somebody is limited to it.
+    let limited_library = add("Limited", &limited).await;
+    assert_eq!(limited_library.id, env.library.id);
+    let child = users::create(&env.db, "child", "hash", UserRole::User)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET library_access = 'some' WHERE id = ?")
+        .bind(child.id)
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_libraries (user_id, library_id) VALUES (?, ?)")
+        .bind(child.id)
+        .bind(limited_library.id)
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    mobi(&limited.join("a.mobi"), SONG, MILLER, false);
+    let summary = scan(&env, limited_library).await;
+    assert_eq!((summary.attached_items, summary.new_works), (0, 1));
+
+    // A library nobody is limited to: the book is back.
+    let open_library = add("Open", &open).await;
+    epub(&open.join("a.epub"), SONG_PLAIN, MILLER, "");
+    age(&open.join("a.epub"));
+    let summary = scan(&env, open_library).await;
+    assert_eq!((summary.attached_items, summary.new_works), (1, 0));
+    assert_eq!(env.count("works WHERE gone_at IS NOT NULL").await, 0);
+    let items = db::items::for_work(&env.db, work).await.unwrap();
+    assert_eq!(items.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gone_comic_is_never_joined_by_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    comic(&root.join("c.cbz"), SONG_PLAIN, MILLER);
+    age(&root.join("c.cbz"));
+    let env = Env::new(root).await;
+    env.rescan(1_000).await;
+    let (_, work) = read_it(&env).await;
+    let title = shelf(&env).await[0].0.work.title.clone();
+    lose(&env, &root.join("c.cbz")).await;
+
+    epub(&root.join("a.epub"), &title, MILLER, "");
+    age(&root.join("a.epub"));
+    let summary = env.rescan(4_000).await;
+    assert_eq!((summary.attached_items, summary.new_works), (0, 1));
+    assert_ne!(item_at(&env, "a.epub").await.work_id, work);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_from_a_gone_book_is_still_respected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    epub(&root.join("a.epub"), SONG_PLAIN, MILLER, "");
+    age(&root.join("a.epub"));
+    mobi(&root.join("a.mobi"), SONG, MILLER, false);
+    let env = Env::new(root).await;
+    env.rescan(1_000).await;
+    let item = item_at(&env, "a.mobi").await;
+    db::edit::split_item(&env.db, item.id, 1_200)
+        .await
+        .unwrap()
+        .unwrap();
+    // Somebody keeps the EPUB's book; then both files go.
+    let user = users::create(&env.db, "reader", "hash", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let work = item_at(&env, "a.epub").await.work_id;
+    let review = db::reviews::NewReview {
+        rating_half_stars: Some(9),
+        body: "kept".into(),
+    };
+    db::reviews::upsert(&env.db, user, work, &review, 1_500)
+        .await
+        .unwrap();
+    let saved = fs::read(root.join("a.mobi")).unwrap();
+    fs::remove_file(root.join("a.mobi")).unwrap();
+    lose(&env, &root.join("a.epub")).await;
+
+    // The split-off file does not come back to the gone work it was taken from.
+    fs::write(root.join("a.mobi"), saved).unwrap();
+    age(&root.join("a.mobi"));
+    let summary = env.rescan(4_000).await;
+    assert_eq!((summary.attached_items, summary.new_works), (0, 1));
+    assert_ne!(item_at(&env, "a.mobi").await.work_id, work);
+}

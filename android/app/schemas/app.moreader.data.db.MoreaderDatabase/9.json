@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 9,
-    "identityHash": "da1af2ac38ffc4d35b7f5478e52926a0",
+    "identityHash": "1b3b914cf757aac1eafa311ace3abd73",
     "entities": [
       {
         "tableName": "servers",
@@ -671,7 +671,7 @@
       },
       {
         "tableName": "reads",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `status` TEXT NOT NULL, `startedOn` TEXT, `finishedOn` TEXT, `formatHint` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `datePrecision` TEXT, PRIMARY KEY(`serverId`, `id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `status` TEXT NOT NULL, `startedOn` TEXT, `finishedOn` TEXT, `formatHint` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
         "fields": [
           {
             "fieldPath": "serverId",
@@ -729,11 +729,6 @@
             "columnName": "deleted",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "datePrecision",
-            "columnName": "datePrecision",
-            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -1363,151 +1358,19 @@
         }
       },
       {
-        "tableName": "clippings",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `id` TEXT NOT NULL, `workId` INTEGER NOT NULL, `itemId` INTEGER, `itemKind` TEXT, `kind` TEXT NOT NULL, `quote` TEXT, `note` TEXT, `locatorJson` TEXT, `pageIndex` INTEGER, `rectX` REAL, `rectY` REAL, `rectW` REAL, `rectH` REAL, `positionS` REAL, `spanS` REAL, `sourceHighlightId` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
+        "tableName": "phone_books",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `fingerprints` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `openedAt` INTEGER NOT NULL DEFAULT 0, `finished` INTEGER NOT NULL DEFAULT 0, `removeWhenClosed` INTEGER NOT NULL DEFAULT 0, `checkServer` INTEGER NOT NULL DEFAULT 0, `ownerServerId` INTEGER NOT NULL DEFAULT 0, `ownerUserId` INTEGER NOT NULL DEFAULT 0, `finishedAt` INTEGER NOT NULL DEFAULT 0)",
         "fields": [
-          {
-            "fieldPath": "serverId",
-            "columnName": "serverId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
           {
             "fieldPath": "id",
             "columnName": "id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "workId",
-            "columnName": "workId",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "itemId",
-            "columnName": "itemId",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "itemKind",
-            "columnName": "itemKind",
-            "affinity": "TEXT"
           },
           {
             "fieldPath": "kind",
             "columnName": "kind",
             "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "quote",
-            "columnName": "quote",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "note",
-            "columnName": "note",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "locatorJson",
-            "columnName": "locatorJson",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "pageIndex",
-            "columnName": "pageIndex",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "rectX",
-            "columnName": "rectX",
-            "affinity": "REAL"
-          },
-          {
-            "fieldPath": "rectY",
-            "columnName": "rectY",
-            "affinity": "REAL"
-          },
-          {
-            "fieldPath": "rectW",
-            "columnName": "rectW",
-            "affinity": "REAL"
-          },
-          {
-            "fieldPath": "rectH",
-            "columnName": "rectH",
-            "affinity": "REAL"
-          },
-          {
-            "fieldPath": "positionS",
-            "columnName": "positionS",
-            "affinity": "REAL"
-          },
-          {
-            "fieldPath": "spanS",
-            "columnName": "spanS",
-            "affinity": "REAL"
-          },
-          {
-            "fieldPath": "sourceHighlightId",
-            "columnName": "sourceHighlightId",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "createdAt",
-            "columnName": "createdAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAt",
-            "columnName": "updatedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "deleted",
-            "columnName": "deleted",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "serverId",
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_clippings_serverId_workId",
-            "unique": false,
-            "columnNames": [
-              "serverId",
-              "workId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_clippings_serverId_workId` ON `${TABLE_NAME}` (`serverId`, `workId`)"
-          }
-        ]
-      },
-      {
-        "tableName": "journal_works",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, `title` TEXT NOT NULL, `authorsJson` TEXT NOT NULL, `coverPath` TEXT, `gone` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`serverId`, `workId`))",
-        "fields": [
-          {
-            "fieldPath": "serverId",
-            "columnName": "serverId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "workId",
-            "columnName": "workId",
-            "affinity": "INTEGER",
             "notNull": true
           },
           {
@@ -1517,73 +1380,90 @@
             "notNull": true
           },
           {
-            "fieldPath": "authorsJson",
-            "columnName": "authorsJson",
+            "fieldPath": "author",
+            "columnName": "author",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "coverPath",
-            "columnName": "coverPath",
-            "affinity": "TEXT"
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
           },
           {
-            "fieldPath": "gone",
-            "columnName": "gone",
+            "fieldPath": "fingerprints",
+            "columnName": "fingerprints",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "addedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "openedAt",
+            "columnName": "openedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "finished",
+            "columnName": "finished",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "removeWhenClosed",
+            "columnName": "removeWhenClosed",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "checkServer",
+            "columnName": "checkServer",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "ownerServerId",
+            "columnName": "ownerServerId",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "ownerUserId",
+            "columnName": "ownerUserId",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
           }
         ],
         "primaryKey": {
-          "autoGenerate": false,
+          "autoGenerate": true,
           "columnNames": [
-            "serverId",
-            "workId"
-          ]
-        }
-      },
-      {
-        "tableName": "journal_cache",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `key` TEXT NOT NULL, `json` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `key`))",
-        "fields": [
-          {
-            "fieldPath": "serverId",
-            "columnName": "serverId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "key",
-            "columnName": "key",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "json",
-            "columnName": "json",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "fetchedAt",
-            "columnName": "fetchedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "serverId",
-            "key"
+            "id"
           ]
         }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'da1af2ac38ffc4d35b7f5478e52926a0')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1b3b914cf757aac1eafa311ace3abd73')"
     ]
   }
 }

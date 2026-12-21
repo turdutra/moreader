@@ -1,6 +1,8 @@
 package app.moreader.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -27,10 +29,13 @@ import app.moreader.support.FakeServer
 import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
+import app.moreader.ui.downloads.DownloadSettingsActions
+import app.moreader.ui.downloads.DownloadSettingsScreen
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsState
 import app.moreader.ui.downloads.DownloadsTags
+import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.FinishedTags
 import app.moreader.ui.downloads.TrackOpenBook
@@ -80,17 +85,10 @@ class StorageUiTest {
     private val calls = mutableListOf<String>()
     private val actions =
         DownloadsActions(
-            onWifiOnly = {},
-            onLimitGb = {},
-            onComicWidth = {},
             onDelete = {},
-            onDeleteAll = { calls += "deleteAll" },
             onRetry = {},
-            onCheck = { calls += "check" },
             onOpen = {},
             onSort = { calls += "sort=${it.key}" },
-            onAfterFinish = { calls += "after=${it.key}" },
-            onRemoveFinished = { calls += "removeFinished" },
         )
 
     private fun row(
@@ -103,7 +101,23 @@ class StorageUiTest {
     ) = DownloadEntity(1, 7, item, work, "epub", "Book $item", null, null, state, bytes, bytes, 0, null, item, 0, batch, 0, runner)
 
     private fun show(state: DownloadsState) {
-        rule.setContent { MoreaderTheme { DownloadsScreen(state, { null }, actions) } }
+        rule.setContent {
+            MoreaderTheme {
+                Column {
+                    Row {
+                        DownloadsTopActions(
+                            state,
+                            importer = null,
+                            onSettings = {},
+                            onCheck = { calls += "check" },
+                            onRemoveFinished = { calls += "removeFinished" },
+                            onRemoveAll = { calls += "deleteAll" },
+                        )
+                    }
+                    DownloadsScreen(state, { null }, actions)
+                }
+            }
+        }
     }
 
     @Test fun `the storage used is shown against the limit`() {
@@ -139,7 +153,9 @@ class StorageUiTest {
     }
 
     @Test fun `the setting after finishing a book is chosen from three`() {
-        show(DownloadsState(listOf(row(1, 1, 10)), DownloadSettings(), 10))
+        val settings =
+            DownloadSettingsActions({}, {}, {}, onAfterFinish = { calls += "after=${it.key}" }, onCheckPhoneBooks = {})
+        rule.setContent { MoreaderTheme { DownloadSettingsScreen(DownloadSettings(), settings, onBack = {}) } }
         rule.onNodeWithTag(DownloadsTags.AFTER_FINISH).performClick()
         rule.onNodeWithText(string(R.string.downloads_after_finish_remove)).performClick()
         assertEquals(listOf("after=${AfterFinish.Remove.key}"), calls)

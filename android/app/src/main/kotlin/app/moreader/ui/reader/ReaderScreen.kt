@@ -83,6 +83,7 @@ fun ReaderScreen(
                 onUserTurn = viewModel::userTurned,
                 returnTo = returnTo,
                 onReturn = viewModel::endVisit,
+                onReadAloud = viewModel::readHere,
                 prefs = prefs,
                 onPrefsChange = { next -> viewModel.updatePrefs { next } },
                 onPosition = viewModel::onPosition,

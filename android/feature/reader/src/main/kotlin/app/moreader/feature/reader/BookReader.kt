@@ -172,6 +172,8 @@ fun BookReader(
     /** Visiting a clipping: where the user really is, offered as "Back to where I was". */
     returnTo: BookPosition? = null,
     onReturn: () -> Unit = {},
+    /** Read aloud was started on this book. */
+    onReadAloud: () -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
@@ -398,7 +400,10 @@ fun BookReader(
                                             } else {
                                                 speech
                                             }
-                                        if (create != null) readAloud.start(book.key, create)
+                                        if (create != null) {
+                                            onReadAloud()
+                                            readAloud.start(book.key, create)
+                                        }
                                     }
                                 } else {
                                     null

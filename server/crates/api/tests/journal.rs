@@ -692,6 +692,92 @@ async fn a_purge_never_widens_what_a_restricted_user_sees() {
 }
 
 #[tokio::test]
+async fn a_new_library_with_an_old_id_shows_nothing_of_the_old_one() {
+    let b = books().await;
+    // A clipping whose file is purged while the book lives on in another library...
+    let elsewhere = tempfile::tempdir().unwrap();
+    let kept = db::libraries::create(
+        b.lib.app.db(),
+        "Kept",
+        elsewhere.path().to_str().unwrap(),
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+    let other = b.lib.work("Circe", "Madeline Miller").await;
+    b.lib
+        .item(other, ItemKind::Epub, "c.epub", &[("c.epub", 1)])
+        .await;
+    // ... and a whole book that goes, both in a library that is then deleted.
+    let clip = b.clip(b.epub, quote("old words")).await;
+    let id = clip["id"].as_str().unwrap();
+    b.read(
+        b.work,
+        json!({"status": "finished", "finished_on": "2025-01-02"}),
+    )
+    .await;
+    b.review(other, 8, "old review").await;
+    let other_item = db::items::for_work(b.lib.app.db(), other).await.unwrap()[0].id;
+    purge(&b, &[b.epub, b.comic, b.audio, other_item]).await;
+
+    let r = b
+        .lib
+        .app
+        .send(Req::delete(&format!("/api/v1/libraries/{}", b.lib.library_id)).bearer(&b.lib.admin))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.json);
+    // `kept` has the higher id, so take it away too: the next library gets the old id again.
+    let r = b
+        .lib
+        .app
+        .send(Req::delete(&format!("/api/v1/libraries/{kept}")).bearer(&b.lib.admin))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.json);
+    let again = tempfile::tempdir().unwrap();
+    let new = db::libraries::create(b.lib.app.db(), "New", again.path().to_str().unwrap(), None)
+        .await
+        .unwrap()
+        .id;
+    assert_eq!(new, b.lib.library_id, "the id is given out again");
+
+    // Everything is still the reader's while nothing restricts them.
+    assert_eq!(b.get("/api/v1/me/clippings").await["total"], 1);
+    assert_eq!(b.get("/api/v1/me/journal").await["total"], 1);
+
+    let user_id = db::users::find_by_username(b.lib.app.db(), "reader")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let r = b
+        .lib
+        .app
+        .send(
+            Req::patch(&format!("/api/v1/users/{user_id}"))
+                .bearer(&b.lib.admin)
+                .json(json!({"library_access": "some", "library_ids": [new]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(b.get("/api/v1/me/clippings").await["total"], 0);
+    let j = b.get("/api/v1/me/journal").await;
+    assert_eq!(j["total"], 0);
+    assert_eq!(j["reviews_without_read"], json!([]));
+    for uri in [
+        format!("/api/v1/clippings/{id}"),
+        format!("/api/v1/works/{}/review", b.work),
+        format!("/api/v1/works/{other}/review"),
+    ] {
+        assert_eq!(
+            b.status(&b.lib.user, &uri).await,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_read_known_to_the_month_can_be_given_its_days() {
     let b = books().await;
     let made = b
