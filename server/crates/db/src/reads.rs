@@ -18,16 +18,48 @@ use crate::works::Contributor;
 use crate::{Db, Error, Result, dates};
 
 /// SQL: the date a read sorts by (and is filed under in a year): the day it ended, else the day
-/// it started, else the day the row was made.
-pub(crate) const SORT_DATE: &str =
-    "COALESCE(finished_on, started_on, date(created_at, 'unixepoch'))";
+/// it started, else the day the row was made. A read of unknown date sorts before every date
+/// (`''`) and belongs to no year.
+pub(crate) const SORT_DATE: &str = "CASE WHEN date_precision = 'unknown' THEN ''
+          ELSE COALESCE(finished_on, started_on, date(created_at, 'unixepoch')) END";
 
 /// [`SORT_DATE`] for the columns of the table (or alias) `table`, e.g. `r`.
 pub(crate) fn sort_date_of(table: &str) -> String {
     format!(
-        "COALESCE({t}.finished_on, {t}.started_on, date({t}.created_at, 'unixepoch'))",
+        "CASE WHEN {t}.date_precision = 'unknown' THEN ''
+              ELSE COALESCE({t}.finished_on, {t}.started_on, date({t}.created_at, 'unixepoch')) END",
         t = table
     )
+}
+
+/// How much of a read's date is known (ADR 0023).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DatePrecision {
+    /// The dates are the ones the user gave.
+    #[default]
+    Day,
+    /// Only the month: `finished_on` is its first day.
+    Month,
+    /// Finished, no date at all.
+    Unknown,
+}
+
+impl DatePrecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Month => "month",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    fn from_column(text: &str) -> Self {
+        match text {
+            "month" => Self::Month,
+            "unknown" => Self::Unknown,
+            _ => Self::Day,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +70,7 @@ pub struct Read {
     pub status: ReadStatus,
     pub started_on: Option<String>,
     pub finished_on: Option<String>,
+    pub date_precision: DatePrecision,
     pub format_hint: Option<ReadFormat>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -61,6 +94,9 @@ impl FromRow<'_, SqliteRow> for Read {
             status: status.parse().map_err(decode)?,
             started_on: row.try_get("started_on")?,
             finished_on: row.try_get("finished_on")?,
+            date_precision: DatePrecision::from_column(
+                &row.try_get::<String, _>("date_precision")?,
+            ),
             format_hint: format_hint.map(|f| f.parse().map_err(decode)).transpose()?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
@@ -200,7 +236,9 @@ pub async fn get(db: &Db, user_id: i64, id: i64) -> Result<Option<Read>> {
 /// valid read ([`normalize`]); beyond what the patch says:
 /// - a status of `want` or `reading` drops the end date (and `want` the start date) unless the
 ///   patch sets it, which is then an error;
-/// - a `finished` read with no end date gets today's.
+/// - a `finished` read with no end date gets today's;
+/// - a read of month or unknown date stays so until its status or end date changes (then the
+///   dates are exact ones again). A start date alone cannot be given to a read of unknown date.
 ///
 /// Reopening a finished read while another one is open gives [`Error::Conflict`].
 pub async fn update(
@@ -222,6 +260,21 @@ pub async fn update(
         return Ok(None);
     };
     let status = patch.status.unwrap_or(current.status);
+    let dated_anew = status != current.status
+        || patch
+            .finished_on
+            .as_ref()
+            .is_some_and(|f| *f != current.finished_on);
+    let precision = if dated_anew {
+        DatePrecision::Day
+    } else {
+        current.date_precision
+    };
+    if precision == DatePrecision::Unknown && matches!(patch.started_on, Some(Some(_))) {
+        return Err(invalid(
+            "This read has no date: give finished_on together with started_on.",
+        ));
+    }
     let mut started_on = patch.started_on.clone().unwrap_or(current.started_on);
     let mut finished_on = patch.finished_on.clone().unwrap_or(current.finished_on);
     if patch.status.is_some() {
@@ -232,16 +285,21 @@ pub async fn update(
             finished_on = None;
         }
     }
-    let (started_on, finished_on) = normalize(
-        status,
-        started_on.as_deref(),
-        finished_on.as_deref(),
-        &dates::date_of_unix(now),
-    )?;
+    let (started_on, finished_on) = if precision == DatePrecision::Unknown {
+        (None, None)
+    } else {
+        normalize(
+            status,
+            started_on.as_deref(),
+            finished_on.as_deref(),
+            &dates::date_of_unix(now),
+        )?
+    };
     let format_hint = patch.format_hint.unwrap_or(current.format_hint);
     let read = sqlx::query_as(
         "UPDATE reads
-         SET status = ?, started_on = ?, finished_on = ?, format_hint = ?, updated_at = ?
+         SET status = ?, started_on = ?, finished_on = ?, format_hint = ?, updated_at = ?,
+             date_precision = ?
          WHERE id = ? RETURNING *",
     )
     .bind(status.as_str())
@@ -249,6 +307,7 @@ pub async fn update(
     .bind(finished_on)
     .bind(format_hint.map(ReadFormat::as_str))
     .bind(now)
+    .bind(precision.as_str())
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
