@@ -6,13 +6,14 @@
 //! so two scans never run at once. A scan that fails, even one that panics, is recorded on the
 //! board and logged; the worker carries on with the next.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use api::{ChannelScanTrigger, ScanBoard, ScanCounts, ScanTrigger};
 use db::Db;
 use ingest::{FsCoverSink, IngestSummary, ScanOptions};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
 use tokio::task::JoinHandle;
 
 /// `MOREADER_RESCAN_MINUTES` when it is not set: every 6 hours.
@@ -203,6 +204,24 @@ pub async fn purge_once(db: &Db, busy: &Mutex<()>, now: i64) {
     if let Err(e) = ingest::purge_missing(db, ingest::purge_cutoff(now)).await {
         tracing::warn!(error = %e, "cannot purge the items that have been missing for long");
     }
+}
+
+/// Merge the works that are one book (`db::link`), once, after the upgrade that brought linking
+/// by title. `busy` is held from before the first scan starts, so the two do not overlap. A
+/// failure is logged and tried again at the next start.
+pub fn spawn_link_pass(db: Db, config_dir: PathBuf, busy: OwnedMutexGuard<()>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let _busy = busy;
+        match db::link::run_pending_pass(&db, &config_dir, unix_now()).await {
+            Ok(Some(report)) => tracing::info!(
+                merged = report.merged,
+                kept_apart = report.kept_apart,
+                "linked the formats of books by title and author"
+            ),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "cannot link the formats of books by title"),
+        }
+    })
 }
 
 /// Purge once a day (the first time a few minutes after the start).

@@ -56,7 +56,8 @@ fun DownloadControl(
             DownloadState.COMPLETE -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        stringResource(R.string.download_done, formatBytes(row.bytes)),
+                        stringResource(R.string.download_done, formatBytes(row.bytes)) +
+                            if (row.removeWhenClosed) "\n" + stringResource(R.string.download_remove_on_close) else "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),

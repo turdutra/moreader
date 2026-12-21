@@ -29,6 +29,7 @@ mod item;
 mod koreader;
 mod libraries;
 mod limiter;
+mod link;
 pub mod mail;
 mod matching;
 mod me;
@@ -94,6 +95,7 @@ pub use libraries::{
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
 };
 pub use limiter::LimiterConfig;
+pub use link::LinkDuplicatesResponse;
 pub use matching::{
     ApplyRequest, CandidateInfo, CandidateList, MatchItem, MatchResponse, MatchResult, MatchState,
     WorkMatchInfo,
@@ -304,6 +306,7 @@ impl Modify for SecurityAddon {
         editing::upload_cover,
         editing::merge,
         editing::split,
+        link::link_duplicates,
         files::list,
         files::content,
         reviews::get_review,
@@ -505,6 +508,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/files/{id}/send", post(send::send))
         .route("/api/v1/items/{id}", get(item::get))
         .route("/api/v1/works/merge", post(editing::merge))
+        .route("/api/v1/works/link-duplicates", post(link::link_duplicates))
         .route(
             "/api/v1/works/{id}",
             get(works::get).patch(editing::edit_work),

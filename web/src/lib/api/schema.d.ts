@@ -1284,6 +1284,29 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/link-duplicates': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Merge the works that are one book in two formats: same title (accents, case, punctuation and a
+		 *     leading article aside) and an author in common, visible to the same users. Comics, different
+		 *     volumes and subtitles, two editions of one format with different ISBNs, what was split by hand
+		 *     and what a user rated or reviewed differently are left alone. Reads and folders move as in a merge by hand. Safe to repeat.
+		 *     Not while a scan runs.
+		 */
+		post: operations['link_duplicate_works'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/merge': {
 		parameters: {
 			query?: never;
@@ -2461,6 +2484,20 @@ export interface components {
 			 */
 			work_count: number;
 		};
+		/** @description What merging the duplicates did. */
+		LinkDuplicatesResponse: {
+			/**
+			 * Format: int64
+			 * @description Groups of look-alike works that were left as they are (split by a person, edited by hand
+			 *     on both sides, rated or reviewed differently, matching only in part, or a failed merge).
+			 */
+			kept_apart: number;
+			/**
+			 * Format: int64
+			 * @description Works that were merged into another one.
+			 */
+			merged_works: number;
+		};
 		ListeningInfo: {
 			/** Format: int64 */
 			id: number;
@@ -2882,7 +2919,7 @@ export interface components {
 		ScanCounts: {
 			/**
 			 * Format: int64
-			 * @description New items that joined an existing work with the same ISBN or ASIN.
+			 * @description New items that joined an existing work (same ISBN or ASIN, or title and author).
 			 */
 			attached_items: number;
 			/**
@@ -8390,6 +8427,52 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	link_duplicate_works: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LinkDuplicatesResponse'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A scan or another merge of duplicates is running (`scan_running`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

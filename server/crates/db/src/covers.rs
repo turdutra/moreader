@@ -234,6 +234,56 @@ async fn write_cover_files(
     Ok(relative)
 }
 
+/// Give work `to`, which has no cover, the cover of work `from` (image and where it came from),
+/// inside the caller's transaction: a merge that is given up leaves no cover behind. Best
+/// effort: without a cover, or with a file that cannot be read or written, nothing happens.
+pub(crate) async fn copy_cover_tx(
+    conn: &mut sqlx::SqliteConnection,
+    config_dir: &Path,
+    from: i64,
+    to: i64,
+) -> Result<()> {
+    let has: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM covers WHERE work_id = ?)")
+        .bind(to)
+        .fetch_one(&mut *conn)
+        .await?;
+    let donor: Option<Cover> = sqlx::query_as("SELECT * FROM covers WHERE work_id = ?")
+        .bind(from)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let Some(donor) = donor.filter(|_| !has) else {
+        return Ok(());
+    };
+    let path = config_dir.join(&donor.path);
+    let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await else {
+        return Ok(());
+    };
+    let Some(ext) = extension_for_mime(mime_for_path(&donor.path)) else {
+        return Ok(());
+    };
+    let Ok(path) = write_cover_files(config_dir, to, ext, &bytes).await else {
+        return Ok(());
+    };
+    let cover = Cover {
+        work_id: to,
+        path,
+        ..donor
+    };
+    set_conn(conn, &cover).await?;
+    Ok(())
+}
+
+/// Delete the cover files (image, thumbnail) of a work that is gone.
+pub async fn remove_cover_files(config_dir: &Path, work_id: i64) {
+    let dir = config_dir.join(COVERS_DIR);
+    let _ = tokio::task::spawn_blocking(move || {
+        for ext in ["jpg", "png", "webp", "gif", "thumb.jpg", "thumb.failed"] {
+            let _ = std::fs::remove_file(dir.join(format!("{work_id}.{ext}")));
+        }
+    })
+    .await;
+}
+
 /// Insert or replace the `covers` row of a work (no file is touched). [`store_cover`] is what
 /// callers normally want.
 pub async fn set(db: &Db, cover: &Cover) -> Result<Cover> {

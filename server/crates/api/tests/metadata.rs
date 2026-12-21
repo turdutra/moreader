@@ -195,6 +195,7 @@ async fn editing_and_rematching_need_an_admin() {
             json!({"into": work, "from": [999]}),
         ),
         ("POST", format!("/api/v1/items/{item}/split"), json!({})),
+        ("POST", "/api/v1/works/link-duplicates".into(), json!({})),
     ];
     for (verb, uri, body) in calls {
         let build = |token: Option<&str>| {
@@ -925,6 +926,69 @@ async fn splitting_an_item_gives_it_a_work_with_the_same_metadata() {
     );
     let r = admin_post(&lib, "/api/v1/items/9999/split", json!({})).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_admin_merges_the_duplicates_and_a_split_stays_split() {
+    let lib = rig(Fake::new(vec![])).await;
+    let epub = lib.work("A Cancao de Aquiles", "Madeline Miller").await;
+    lib.item(epub, ItemKind::Epub, "a.epub", &[("a.epub", 1)])
+        .await;
+    db::covers::store_cover(
+        lib.app.db(),
+        lib.app.config.path(),
+        epub,
+        &png(),
+        "image/png",
+        "embedded",
+        None,
+    )
+    .await
+    .unwrap();
+    let mobi = lib.work("A canção de Aquiles", "Miller, Madeline").await;
+    let (item, _) = lib
+        .item(mobi, ItemKind::Mobi, "a.mobi", &[("a.mobi", 1)])
+        .await;
+
+    let r = admin_post(&lib, "/api/v1/works/link-duplicates", json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json, json!({"merged_works": 1, "kept_apart": 0}));
+    let works = lib.get("/api/v1/works").await;
+    assert_eq!(works.json["total"], 1);
+    let kept = works.json["items"][0]["id"].as_i64().unwrap();
+    let detail = lib.get(&format!("/api/v1/works/{kept}")).await;
+    assert_eq!(detail.json["items"].as_array().unwrap().len(), 2);
+    assert!(detail.json["cover_url"].is_string(), "{:?}", detail.json);
+
+    // Split by hand, it is not merged again.
+    let r = admin_post(&lib, &format!("/api/v1/items/{item}/split"), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let r = admin_post(&lib, "/api/v1/works/link-duplicates", json!({})).await;
+    assert_eq!(r.json, json!({"merged_works": 0, "kept_apart": 1}));
+}
+
+#[tokio::test]
+async fn merging_the_duplicates_waits_for_no_scan_to_run() {
+    let db = db::Db::open_in_memory().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let scans = Arc::new(tokio::sync::Mutex::new(()));
+    let state = AppState::with_config(db, test_config())
+        .with_config_dir(dir.path())
+        .with_scan_lock(scans.clone());
+    let app = App::from_state(state, dir);
+    let admin = app.setup_admin().await;
+    let merge = || app.send(Req::post("/api/v1/works/link-duplicates").bearer(&admin));
+
+    let scanning = scans.lock().await;
+    let r = merge().await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::CONFLICT, "scan_running")
+    );
+    drop(scanning);
+    let r = merge().await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert!(scans.try_lock().is_ok(), "released");
 }
 
 #[tokio::test]

@@ -67,6 +67,7 @@ pub struct AppState {
     config_dir: Arc<PathBuf>,
     scan: Arc<dyn ScanTrigger>,
     scan_board: Arc<ScanBoard>,
+    scan_lock: Arc<tokio::sync::Mutex<()>>,
     /// Limits how many cover thumbnails are generated at once (decoding is memory-hungry).
     pub(crate) thumbnail_gate: Arc<Semaphore>,
     /// Extracted and resized comic pages (ADR 0012), bounded.
@@ -123,6 +124,7 @@ impl AppState {
             config_dir: Arc::new(PathBuf::from("/config")),
             scan: Arc::new(LoggingScanTrigger),
             scan_board: Arc::new(ScanBoard::new()),
+            scan_lock: Arc::default(),
             thumbnail_gate: Arc::new(Semaphore::new(THUMBNAIL_JOBS)),
             page_cache: Arc::new(crate::pages::PageCache::new()),
             matcher: None,
@@ -280,6 +282,17 @@ impl AppState {
     /// The record of the scans that `GET /api/v1/libraries/{id}/scan` reports. Give the scanner
     /// task (and the [`ChannelScanTrigger`](crate::ChannelScanTrigger)) the same board.
     #[must_use]
+    pub fn with_scan_lock(mut self, lock: Arc<tokio::sync::Mutex<()>>) -> Self {
+        self.scan_lock = lock;
+        self
+    }
+
+    /// Held by whoever runs the scans while one runs (and by the other jobs that must not run
+    /// beside one).
+    pub(crate) fn scan_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        self.scan_lock.clone()
+    }
+
     pub fn with_scan_board(mut self, board: Arc<ScanBoard>) -> Self {
         self.scan_board = board;
         self

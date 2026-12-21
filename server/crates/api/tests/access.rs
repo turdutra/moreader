@@ -1221,6 +1221,11 @@ const PROBES: &[Probe] = &[
         &[204],
     ),
     admin("POST", "/api/v1/works/merge", "/api/v1/works/merge"),
+    admin(
+        "POST",
+        "/api/v1/works/link-duplicates",
+        "/api/v1/works/link-duplicates",
+    ),
     admin("PATCH", "/api/v1/works/{id}", "/api/v1/works/{work}"),
     admin(
         "POST",

@@ -303,6 +303,16 @@ data class DownloadEntity(
     val error: String?,
     val createdAt: Long,
     val completedAt: Long,
+    /** Version 7 from here on. The request for several items this one belongs to (0 = asked for on its own). */
+    @ColumnInfo(defaultValue = "0") val batchId: Long = 0,
+    /** Its place in that request, in reading order. */
+    @ColumnInfo(defaultValue = "0") val queuePos: Int = 0,
+    /** Who runs it while unfinished ([app.moreader.data.download.DownloadRunner]): the one owner of the item. */
+    @ColumnInfo(defaultValue = "'work'") val runner: String = "work",
+    /** When a reader or the player last opened it (milliseconds), 0 = never. */
+    @ColumnInfo(defaultValue = "0") val openedAt: Long = 0,
+    /** The user asked to remove it while it was open: it goes when it is closed. */
+    @ColumnInfo(defaultValue = "0") val removeWhenClosed: Boolean = false,
 )
 
 // ---- Database version 5: the libraries the user chose not to see (ADR 0014, "My libraries"). ----

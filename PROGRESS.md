@@ -95,7 +95,8 @@
   Admin → Users → Access), identify and the needs-review flow for visible works (404 otherwise),
   who/when recorded and shown to admins, 30 candidate searches per user in 5 minutes, ISBN field
   (server + web), "Identify…" in the Android book menu (disabled offline). Editing, merge, split
-  and "Match again" stay admin-only. Migration 0014 (0013 is the invite links'), Room 7. Not run
+  and "Match again" stay admin-only. Migration 0014 (0013 is the invite links', 0015 title
+  linking), Room 8. Not run
   on a real device or against live providers.
 
 ## Next
@@ -128,8 +129,30 @@
   the APKs automatically). Android signing key in deploy/android-signing/ (git-ignored) and in the
   `android-signing` environment (main + v* tags). Arthur's NAS still runs 0.1.0 (hence 404 on
   /api/v1/dictionaries in the app): he updates to 0.1.3.
+- 2026-12-21: formats are linked by title + author (branch t3/title-author-work-linking, ADR 0006
+  amendment): scan, one-off pass after migration 0015, admin "Merge duplicate books", splits
+  remembered. Not tried on Arthur's real library yet. The Android app has no button for it.
+  Review fixes (PR #4): the pass never drops a rating or review, the admin merge answers 409
+  while a scan runs, differing ISBNs and a one-sided series index keep works apart only within one
+  format (EPUB and MOBI with their own ISBNs link), and an ISBN join across audiences copies no
+  metadata.
+- 2026-12-21: Android downloads (branch `t3/android-uidt-bulk-downloads`, not merged): "Download all" runs as a
+  user-initiated data transfer job on Android 14+ (WorkManager otherwise), in reading order, 2 items at a time;
+  asking again fetches only what is missing; storage section (bar, sort, "Remove finished books"), "After finishing
+  a book" (Ask / Remove with Undo / Keep), no removal while a book is open (ADR 0015, amendment 2; Room v7).
+  Review of PR #7 addressed (leaving a screen mid-queue, removal during a transfer and at sign-out, finishing a
+  book with another format still arriving, a retry charged twice, colliding job ids, broken items at the head).
+  Checked: the unit tests of the touched packages (292), `assembleDebug`, `ktlintCheck lint`. Left to CI: the full `test`, `assembleRelease`, `lintRelease`. The new strings are English only.
+  Problems: not run on a device (the job itself, its notification, reboot, the Wi-Fi hand-over, removal at close);
+  the branch adds Room migration 6→7, so another branch adding a version 7 must be renumbered.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
+- Queued: "Identify" (search the providers, pick the right book, apply) in the Android app, and
+  for non-admins too (Arthur, 2026-12-21): today identify/edit routes are AdminUser-only and the
+  app has no identify at all. Plan: a per-user permission "may identify books" (on by default,
+  admin can turn it off), only for works the user can see (404 otherwise), who/when recorded;
+  new ADR (changes ADR 0014's admin-only metadata editing).
+- Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
 - Also running (agents, started 2026-12-21 after installing mold + line-table debug info so four
   agents fit in RAM): linking items to works by title + author, accent-insensitive, with a one-off
   pass over existing works; "Identify" in the Android app and for non-admins (permission

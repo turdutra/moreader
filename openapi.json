@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.4"
+    "version": "0.1.5"
   },
   "paths": {
     "/api/v1/annotations/{id}": {
@@ -6735,6 +6735,64 @@
         ]
       }
     },
+    "/api/v1/works/link-duplicates": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Merge the works that are one book in two formats: same title (accents, case, punctuation and a\nleading article aside) and an author in common, visible to the same users. Comics, different\nvolumes and subtitles, two editions of one format with different ISBNs, what was split by hand\nand what a user rated or reviewed differently are left alone. Reads and folders move as in a merge by hand. Safe to repeat.\nNot while a scan runs.",
+        "operationId": "link_duplicate_works",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkDuplicatesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A scan or another merge of duplicates is running (`scan_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/merge": {
       "post": {
         "tags": [
@@ -10325,6 +10383,28 @@
           }
         }
       },
+      "LinkDuplicatesResponse": {
+        "type": "object",
+        "description": "What merging the duplicates did.",
+        "required": [
+          "merged_works",
+          "kept_apart"
+        ],
+        "properties": {
+          "kept_apart": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Groups of look-alike works that were left as they are (split by a person, edited by hand\non both sides, rated or reviewed differently, matching only in part, or a failed merge).",
+            "minimum": 0
+          },
+          "merged_works": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Works that were merged into another one.",
+            "minimum": 0
+          }
+        }
+      },
       "ListeningInfo": {
         "type": "object",
         "required": [
@@ -11250,7 +11330,7 @@
           "attached_items": {
             "type": "integer",
             "format": "int64",
-            "description": "New items that joined an existing work with the same ISBN or ASIN.",
+            "description": "New items that joined an existing work (same ISBN or ASIN, or title and author).",
             "minimum": 0
           },
           "changed": {

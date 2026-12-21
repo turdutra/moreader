@@ -91,6 +91,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -127,6 +128,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -170,6 +172,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -211,8 +214,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_4_5, MoreaderDatabase.MIGRATION_5_6, MoreaderDatabase.MIGRATION_6_7)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_4_5,
+                    MoreaderDatabase.MIGRATION_5_6,
+                    MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
+                ).allowMainThreadQueries()
                 .build()
         try {
             // Room checks every migrated and new table against the exported current schema as it opens
@@ -246,7 +253,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_5_6, MoreaderDatabase.MIGRATION_6_7)
+                .addMigrations(MoreaderDatabase.MIGRATION_5_6, MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -276,9 +283,40 @@ class MigrationTest {
         }
     }
 
-    @Test fun `version 6 gains who may identify, off until the server says otherwise`() {
+    @Test fun `version 6 downloads keep their WorkManager job as their owner`() {
         val file = folder.newFile("moreader6.db").also { it.delete() }
         createVersion(file, 6)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL(
+                "INSERT INTO downloads (serverId, userId, itemId, workId, kind, title, subtitle, coverPath, state, bytes, " +
+                    "totalBytes, pageWidth, error, createdAt, completedAt) " +
+                    "VALUES (1, 7, 21, 6, 'epub', 'Emma', NULL, NULL, 'queued', 10, 100, 1600, NULL, 5, 0)",
+            )
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val row = runBlocking { db.downloads().get(1, 7, 21) }!!
+            assertEquals("queued", row.state)
+            assertEquals(10L, row.bytes)
+            assertEquals("work", row.runner)
+            assertEquals(0L, row.batchId)
+            assertEquals(0L, row.openedAt)
+            assertEquals(false, row.removeWhenClosed)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 7 gains who may identify, off until the server says otherwise`() {
+        val file = folder.newFile("moreader7.db").also { it.delete() }
+        createVersion(file, 7)
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
             raw.execSQL("UPDATE work_details SET matchState = 'needs_review' WHERE serverId = 1 AND workId = 5")
         }
@@ -287,7 +325,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_6_7)
+                .addMigrations(MoreaderDatabase.MIGRATION_7_8)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -316,6 +354,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
                     MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
                 ).allowMainThreadQueries()
                 .build()
         try {

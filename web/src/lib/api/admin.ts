@@ -76,6 +76,12 @@ export const retryQuarantined = async (id: number, client: Api = api): Promise<v
 	await call(client.POST('/api/v1/quarantine/{id}/retry', { params: { path: { id } } }));
 };
 
+export type LinkDuplicates = components['schemas']['LinkDuplicatesResponse'];
+
+/** Merge the works that are one book in two formats (same title and author). */
+export const linkDuplicates = (client: Api = api): Promise<LinkDuplicates> =>
+	call(client.POST('/api/v1/works/link-duplicates'));
+
 export type ScanStatus = components['schemas']['ScanStatus'];
 export type ScanState = components['schemas']['ScanState'];
 export type ScanCounts = components['schemas']['ScanCounts'];
