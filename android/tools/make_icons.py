@@ -7,7 +7,7 @@ The background is the Ivory colour resource (ic_launcher_background).
 
 Adaptive icons are a 108 dp canvas of which only the middle 66 dp is guaranteed visible, and launchers
 often mask it to a 66 dp circle. The logo is cropped to its content and its longer side fitted into
-48 dp, so even its corners keep a margin inside the circle.
+56 dp, so its corners keep a small margin inside the circle.
 """
 from pathlib import Path
 
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOGO = ROOT / "docs/brand/logo-transparent.png"
 RES = ROOT / "android/app/src/main/res"
 DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
-CANVAS_DP, LOGO_DP = 108, 48
+CANVAS_DP, LOGO_DP = 108, 56
 
 
 def content_box(img: Image.Image) -> tuple[int, int, int, int]:
