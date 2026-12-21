@@ -1022,52 +1022,50 @@ private fun LibraryScaffold(
     val showHidden by viewModel.showHidden.collectAsStateWithLifecycle()
     val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
+    // No title bar: the account button sits at the end of the search row, so the grid gets that height.
+    val accountButton: @Composable () -> Unit = {
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                AccountAvatar(
+                    username = session.user.username,
+                    description = stringResource(R.string.menu_account_of, session.user.username),
+                )
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                // Who and where, as a small label above the actions: not menu rows that look tappable.
+                AccountMenuHeader(username = session.user.username, host = session.baseUrl.host)
+                HorizontalDivider()
+                if (onOpenLibraries != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_libraries)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenLibraries()
+                        },
+                    )
+                }
+                if (onOpenLanguages != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_languages)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenLanguages()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.menu_sign_out)) },
+                    onClick = {
+                        menuOpen = false
+                        onSignOut()
+                    },
+                )
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                actions = {
-                    IconButton(onClick = { menuOpen = true }) {
-                        AccountAvatar(
-                            username = session.user.username,
-                            description = stringResource(R.string.menu_account_of, session.user.username),
-                        )
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        // Who and where, as a small label above the actions: not menu rows that look tappable.
-                        AccountMenuHeader(username = session.user.username, host = session.baseUrl.host)
-                        HorizontalDivider()
-                        if (onOpenLibraries != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_libraries)) },
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenLibraries()
-                                },
-                            )
-                        }
-                        if (onOpenLanguages != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_languages)) },
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenLanguages()
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_sign_out)) },
-                            onClick = {
-                                menuOpen = false
-                                onSignOut()
-                            },
-                        )
-                    }
-                },
-            )
-        },
     ) { padding ->
         val library: @Composable (Modifier) -> Unit = { modifier ->
             LibraryContent(
@@ -1090,6 +1088,7 @@ private fun LibraryScaffold(
                 showHidden = showHidden,
                 onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
                 hiddenIds = hiddenIds,
+                searchTrailing = accountButton,
             )
         }
         if (twoPane) {
