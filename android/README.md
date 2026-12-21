@@ -49,6 +49,10 @@ What works now:
   server. A Downloads tab shows sizes, deletes one or all, and holds the settings (Wi-Fi only, storage limit, comic page
   width). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
   queued; they reach the server when there is a network, and the server's changes are pulled in (`resync` aware).
+- **Storage.** The Downloads tab shows the space used against the limit, sorts by last opened, size or title, and
+  removes one, the finished books or everything. "After finishing a book" asks (default), removes (with Undo) or keeps
+  the download. A book open in a reader or loaded in the player is removed only when it is closed (ADR 0015,
+  amendment 2).
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
   and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
@@ -96,6 +100,10 @@ The rules (details in the amendment of ADR 0015):
 - A download that waits for Wi-Fi starts when it appears (network callback while the app runs, else within about 15
   minutes through `DownloadWaitWorker`, longer in Doze).
 - What the user taps is expedited; the rest of a batch is not.
+- **Requests for several items** ("Download all") keep the reading order and transfer at most 2 at a time. On Android
+  14+, confirmed with the app on screen, the request is one **user-initiated data transfer job** (`TransferJobService`,
+  persisted, no `dataSync` time limit); otherwise, and when Wi-Fi drops, WorkManager jobs, one per item. Both run
+  `work/ItemTransfer`. The `runner` column of a download says which of them owns it.
 - A foreground service (and so the progress notification) is started only when Android allows it; a download never
   depends on it. A job stopped by the system continues later from the partial file.
 - Without the notification permission downloads work, but their progress is not visible outside the app. The Downloads
@@ -186,7 +194,7 @@ The app is side-loaded, so it updates itself from the GitHub releases (`app.more
 - **Installing:** the first time, Android asks you to allow moreader to install apps ("Install unknown apps"); then
   it asks you to confirm. moreader closes while it is replaced; open it again. Nothing is lost.
 - **Debug builds** are signed with another key: they are offered releases but refuse to install them.
-- **From 0.1.4 or older:** those have no updater, install the next release by hand once.
+- **From 0.1.5 or older:** those have no updater, install the next release by hand once.
 
 **Versions.** `versionName` is the release tag (CI passes `-PmoreaderVersion=0.1.5` on `v*` tags; a leading `v` is
 fine), otherwise the version in `server/Cargo.toml`. `versionCode` is `major*1000000 + minor*10000 + patch*100`
@@ -287,7 +295,7 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room (version 6): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/db/               Room (version 7): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
                          sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
@@ -298,8 +306,10 @@ app/src/main/kotlin/app/moreader/
   data/export/           the Markdown export of highlights and bookmarks
   data/sync/             the offline-first layer (ADR 0015): outbox payloads and handlers, ProgressStore, ShelfRepository
                          (reads, reviews), HiddenRepository, LibraryVisibilityRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
-  data/download/         DownloadManager (plan, queue, run, verify, access), FileFetcher (resumable), manifest, settings
-  work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker
+  data/download/         DownloadManager (plan, queue and its order, run, verify, access, removal), FileFetcher
+                         (resumable), manifest, settings, OpenBooks, FinishedDownloads
+  work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker;
+                         JobScheduler: TransferJobService (user-initiated) + BatchTransfer, ItemTransfer shared
   update/                in-app updates from GitHub releases: check, download, verify, PackageInstaller, dialog
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3),
                          ReadAloudController + SessionRouter (whose turn the media session is)

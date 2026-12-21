@@ -87,6 +87,7 @@ import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
+import app.moreader.data.download.OpenBooks
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
@@ -117,8 +118,10 @@ import app.moreader.ui.downloads.DownloadRequester
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsViewModel
+import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.NotificationPrompt
 import app.moreader.ui.downloads.NotificationPromptDialog
+import app.moreader.ui.downloads.TrackOpenBook
 import app.moreader.ui.downloads.rememberNotificationPrompt
 import app.moreader.ui.folders.FolderScreen
 import app.moreader.ui.folders.FolderViewModel
@@ -154,6 +157,7 @@ import app.moreader.ui.settings.LibrariesScreen
 import app.moreader.ui.settings.LibrariesViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -193,6 +197,7 @@ fun AppRoot(container: AppContainer) {
                             downloadSettings = container.downloadSettings,
                             readAloud = container.readAloud,
                             languages = container.languages,
+                            openBooks = container.openBooks,
                             checkForUpdates = { container.updates.checkManually() },
                         )
                     }
@@ -337,6 +342,7 @@ fun defaultDeviceName(): String {
     }
 }
 
+private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_SERIES = "series"
 private const val ROUTE_FOLDERS = "folders"
@@ -378,6 +384,8 @@ class SignedInDeps(
     /** Reading aloud and the dictionaries and translation (ADR 0020); null in tests that need none. */
     val readAloud: ReadAloud? = null,
     val languages: LanguageServices? = null,
+    /** What the readers have open: its download is not removed under it. */
+    val openBooks: OpenBooks? = null,
     /** "Check for updates" in the account menu; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
 )
@@ -420,6 +428,13 @@ fun SignedInRoot(
     // Asked once, before the first download; every screen that can start one goes through it.
     val notificationPrompt = rememberNotificationPrompt()
     NotificationPromptDialog(notificationPrompt)
+
+    // What was to be removed when closed, and the app was killed first. The readers that come back hold theirs first.
+    LaunchedEffect(deps.account) {
+        val account = deps.account ?: return@LaunchedEffect
+        delay(STARTUP_CLEANUP_DELAY_MS)
+        account.downloads.removePending()
+    }
 
     // A new choice of libraries reached the server: what it listed before is stale.
     val librariesSent by remember(deps) { deps.account?.libraries?.sent ?: flowOf(0) }.collectAsStateWithLifecycle(0)
@@ -682,6 +697,9 @@ fun SignedInRoot(
                                         onRetry = viewModel::retry,
                                         onCheck = viewModel::check,
                                         onOpen = { navController.navigate("book/${it.workId}") },
+                                        onSort = viewModel::setSort,
+                                        onAfterFinish = viewModel::setAfterFinish,
+                                        onRemoveFinished = viewModel::removeFinished,
                                     ),
                                 modifier = Modifier.padding(padding),
                                 background = { BackgroundDownloadsSection() },
@@ -732,6 +750,7 @@ fun SignedInRoot(
                                 }
                             },
                         )
+                    TrackOpenBook(deps.openBooks, itemId)
                     BookReaderRoute(session, deps, viewModel, itemId, onExit = { navController.popBackStack() })
                 }
                 composable(ROUTE_READER, arguments = listOf(navArgument("itemId") { type = NavType.LongType })) { entry ->
@@ -755,6 +774,7 @@ fun SignedInRoot(
                                     }
                                 },
                         )
+                    TrackOpenBook(deps.openBooks, itemId)
                     ComicRoute(
                         viewModel = viewModel,
                         imageLoader = deps.pageImageLoader,
@@ -765,6 +785,7 @@ fun SignedInRoot(
                     )
                 }
             }
+            deps.account?.let { FinishedDownloadsHost(it.finished, Modifier.align(Alignment.BottomCenter)) }
         }
         if (showMini) {
             MiniPlayer(

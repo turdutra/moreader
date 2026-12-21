@@ -479,7 +479,7 @@ async fn a_new_item_with_the_same_isbn_or_asin_joins_the_existing_work() {
 }
 
 #[tokio::test]
-async fn an_item_without_identifiers_never_joins_a_work_by_title() {
+async fn an_item_without_identifiers_joins_the_work_with_its_title_and_author() {
     let lib = tempfile::tempdir().unwrap();
     write_epub(
         &lib.path().join("a.epub"),
@@ -497,12 +497,8 @@ async fn an_item_without_identifiers_never_joins_a_work_by_title() {
     );
     let env = Env::new(lib.path()).await;
     let s = env.rescan(1_000).await;
-    assert_eq!(
-        (s.new_works, s.attached_items),
-        (2, 0),
-        "linking by title is phase 3"
-    );
-    assert_eq!(env.count("authors").await, 1, "but the author is shared");
+    assert_eq!((s.new_works, s.attached_items), (1, 1), "{s}");
+    assert_eq!(env.count("authors").await, 1);
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ package app.moreader
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
+import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
@@ -31,6 +32,8 @@ class AccountServices(
     val folders: FolderRepository,
     val bookmarks: BookmarkRepository,
     val downloads: DownloadManager,
+    /** "After finishing a book": what to ask or remove when a downloaded book is finished. */
+    val finished: FinishedDownloads,
     val sync: SyncRepository,
     val mappers: Mappers,
     /** Highlights and bookmarks of ebooks and audiobooks (ADR 0020). */

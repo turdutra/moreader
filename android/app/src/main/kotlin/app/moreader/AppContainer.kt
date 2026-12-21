@@ -25,6 +25,9 @@ import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.FileFetcher
+import app.moreader.data.download.FinishedDownloads
+import app.moreader.data.download.OpenBooks
+import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.lang.DictionaryFiles
 import app.moreader.data.lang.LanguageDownloads
@@ -68,7 +71,10 @@ import app.moreader.update.UpdateController
 import app.moreader.update.UpdateHttp
 import app.moreader.update.UpdatePrefs
 import app.moreader.work.SyncScheduler
+import app.moreader.work.SystemDownloadScheduler
+import app.moreader.work.UserInitiatedJobs
 import app.moreader.work.WorkDownloadScheduler
+import app.moreader.work.isAppVisible
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -185,7 +191,12 @@ class AppContainer(
         DownloadSettingsStore(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("downloads") })
     }
 
-    private val downloadScheduler by lazy { WorkDownloadScheduler(context) }
+    private val downloadScheduler by lazy {
+        SystemDownloadScheduler(WorkDownloadScheduler(context), UserInitiatedJobs(context, appVisible = ::isAppVisible))
+    }
+
+    /** What the readers and the player have open: its download is not removed under it. */
+    val openBooks = OpenBooks()
     private val fetcher by lazy { FileFetcher(httpClient) }
     private val accountLock = Any()
     private var cachedAccount: AccountServices? = null
@@ -222,6 +233,13 @@ class AppContainer(
                 scheduler = downloadScheduler,
                 settings = { downloadSettings.current() },
                 onUnauthorized = onUnauthorized,
+                isOpen = openBooks::isOpen,
+            )
+        val finished =
+            FinishedDownloads(
+                downloads,
+                preference = { downloadSettings.current().afterFinish },
+                remember = { downloadSettings.setAfterFinish(it) },
             )
         val libraries = LibraryVisibilityRepository(database.visibility(), writer, api)
         val sync =
@@ -243,11 +261,12 @@ class AppContainer(
             db = database,
             writer = writer,
             progress = ProgressStore(api, database.personal(), writer, onUnauthorized),
-            shelf = ShelfRepository(database.personal(), writer),
+            shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
             bookmarks = BookmarkRepository(database.personal(), writer),
             downloads = downloads,
+            finished = finished,
             sync = sync,
             mappers = mappers,
             annotations = AnnotationRepository(database.personal(), writer),
@@ -295,7 +314,15 @@ class AppContainer(
             listeningOutbox = listeningOutbox,
             onUnauthorized = sessions::onUnauthorized,
             keepService = { sessionRouter.speaking },
-        )
+        ).also { player ->
+            // The loaded book counts as open: its download stays until the player closes it.
+            appScope.launch {
+                player.state
+                    .map { it.itemId }
+                    .distinctUntilChanged()
+                    .collect(openBooks::player)
+            }
+        }
     }
 
     // ---- read aloud (ADR 0020) ----
@@ -413,6 +440,8 @@ class AppContainer(
         }
         watchNetwork()
         watchWifi()
+        // Opening a download is noted, and closing one removes it if that was asked for while it was open.
+        appScope.launch { openBooks.follow { currentAccount()?.downloads } }
     }
 
     /** Downloads waiting for Wi-Fi start as soon as it is there, while the process lives (else the periodic job). */
@@ -491,6 +520,8 @@ class AppContainer(
             BookCache.clear(context.cacheDir)
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
             runCatching { downloadScheduler.cancelAll() }
+            // Cancelling a job does not wait for it: a transfer still running would write files again after the clear.
+            synchronized(accountLock) { cachedAccount }?.downloads?.close()
             DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
             // The dictionaries came with this login, and the exports are its notes.

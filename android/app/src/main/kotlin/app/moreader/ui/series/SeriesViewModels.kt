@@ -138,7 +138,10 @@ class SeriesDetailViewModel(
     /** The dialogs of "Download all" (size confirmation, result); null when idle or without downloads. */
     val downloadPrompt: StateFlow<DownloadPrompt?> = requester?.prompt ?: MutableStateFlow(null)
 
-    /** Downloads every volume that has a readable (or audio) item, after asking with the total size. */
+    /**
+     * Downloads every volume that has a readable (or audio) item, after asking with the total size. The volumes go in
+     * the server's series order (volume, chapter, title; specials last), which is the order they are fetched in.
+     */
     fun downloadAll() {
         val works = state.value.series
             ?.volumes

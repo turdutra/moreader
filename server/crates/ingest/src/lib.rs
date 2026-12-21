@@ -13,8 +13,9 @@
 //!    the row keeps its item and gets the new fingerprint.
 //! 4. Otherwise the file is **new**. A new audiobook or ebook gets a work made from the best
 //!    metadata available (file tags, `metadata.opf`, then the file and folder names; no network
-//!    providers, that is phase 3), unless a work with the same ISBN or ASIN exists: then the item
-//!    joins that work (ADR 0006). Linking by title is phase 3.
+//!    providers at this point), unless the book is already there: a work with the same ISBN or
+//!    ASIN, or else the one work with the same title and author (`db::link`, ADR 0006). Then the
+//!    item joins that work. What a person split apart is not joined again.
 //!
 //! Files in the database that this scan did not see become missing; an item whose files are all
 //! missing is missing too. What the scan did not *look at* is exempt: folders and files that could
@@ -44,6 +45,7 @@ use db::Db;
 use db::items::{FileMove, FileStats, LibraryFile, NewItem, NewItemFile};
 use db::libraries::Library;
 use db::quarantine;
+use domain::MediaKind;
 use scanner::limits::MAX_COVER_BYTES;
 use scanner::{CoverSource, FileStat, KnownFile, ScanReport, SuspectReason};
 
@@ -85,7 +87,7 @@ pub struct IngestError {
 pub struct IngestSummary {
     /// Works created for new items.
     pub new_works: usize,
-    /// New items that joined an existing work with the same ISBN or ASIN instead.
+    /// New items that joined an existing work (same ISBN or ASIN, or title and author) instead.
     pub attached_items: usize,
     pub new_items: usize,
     /// Files added, to new items and to existing ones (a new track in an audiobook folder).
@@ -682,8 +684,8 @@ fn warn_unreadable_age_rating(raw: Option<&str>, path: &std::path::Path) {
     }
 }
 
-/// A new item (all its files are new): attach it to the work with the same ISBN or ASIN, or make
-/// a work for it.
+/// A new item (all its files are new): attach it to the work of the same book (ISBN or ASIN,
+/// else title and author), or make a work for it.
 #[allow(clippy::too_many_arguments)]
 async fn create_item(
     db: &Db,
@@ -699,14 +701,29 @@ async fn create_item(
     let described = work::describe(item);
     let (isbn, asin) = (described.work.isbn.clone(), described.work.asin.clone());
 
-    let existing = if isbn.is_some() || asin.is_some() {
-        db::works::find_by_identifiers(db, isbn.as_deref(), asin.as_deref()).await?
+    let fingerprints: Vec<String> = entries.iter().map(|e| e.fingerprint.clone()).collect();
+    let mut existing = if isbn.is_some() || asin.is_some() {
+        db::link::find_by_identifiers(db, isbn.as_deref(), asin.as_deref(), &fingerprints).await?
     } else {
         None
     };
+    // Comics have their own series and volumes: they are never linked by title.
+    if existing.is_none() && item.kind != MediaKind::Comic {
+        existing =
+            db::link::find_same_book(db, library.id, item.kind, &described.work, &fingerprints)
+                .await?;
+    }
     let (work_id, created) = match existing {
         Some(found) => {
-            db::works::fill_identifiers(db, found, isbn.as_deref(), asin.as_deref(), now).await?;
+            // What this format knows and the work does not: identifiers, narrators, a stricter
+            // age rating... (only the first and last across libraries seen by different users).
+            warn_unreadable_age_rating(described.work.age_rating.as_deref(), &item.path);
+            let donor = db::link::Donor {
+                work: &described.work,
+                series_name: described.series.as_deref(),
+                published_year: None,
+            };
+            db::link::absorb(db, found, library.id, &donor, now).await?;
             (found, false)
         }
         None => {

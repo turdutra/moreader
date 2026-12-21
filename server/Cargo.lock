@@ -66,7 +66,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "argon2",
  "async-trait",
@@ -607,7 +607,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "db"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "domain",
  "serde_json",
@@ -615,6 +615,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -643,7 +644,7 @@ checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
 
 [[package]]
 name = "dictionary"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "flate2",
  "serde",
@@ -702,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "unicode-normalization",
 ]
@@ -1532,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "ingest"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "db",
  "domain",
@@ -1790,7 +1791,7 @@ checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
 
 [[package]]
 name = "matcher"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "db",
@@ -1847,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "metadata"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "governor",
@@ -1921,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "moreader"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "api",
@@ -2713,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "scanner"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -3728,7 +3729,7 @@ dependencies = [
 
 [[package]]
 name = "webui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "api",
  "axum",
