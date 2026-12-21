@@ -36,3 +36,10 @@ Decided with Arthur:
   downloads). Machine translation on the web is optional, through a self-hosted LibreTranslate
   container the server proxies (`MOREADER_LIBRETRANSLATE_URL`); without it the web shows the
   dictionary only. Android keeps on-device ML Kit (offline). See ADR 0020.
+
+## Amendment (2026-12-21): translation stays on the device
+Arthur prefers translation on the phone or tablet itself over running LibreTranslate on the NAS.
+The Android app keeps ML Kit as its only translator; the app does not use the server's
+LibreTranslate proxy. LibreTranslate stays an optional extra for the web reader only. A failed ML
+Kit model download now shows ML Kit's own reason on the Languages screen, so a blocked host or a
+Play services problem can be told apart (the first failure on Arthur's Pixel gave no reason).

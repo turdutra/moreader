@@ -91,11 +91,13 @@ fun LibraryContent(
     onShowHiddenChange: ((Boolean) -> Unit)? = null,
     /** Works the user hid: marked in the grid when they are shown. */
     hiddenIds: Set<Long> = emptySet(),
+    /** Drawn at the end of the search row (the account button). */
+    searchTrailing: (@Composable () -> Unit)? = null,
 ) {
     val refresh = works.loadState.refresh
     val filtering = query.isNotBlank() || kind != null
     Column(modifier.fillMaxSize()) {
-        SearchAndFilters(query, kind, onQueryChange, onKindChange, showHidden, onShowHiddenChange)
+        SearchAndFilters(query, kind, onQueryChange, onKindChange, showHidden, onShowHiddenChange, searchTrailing)
         if (offline) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -163,27 +165,31 @@ private fun SearchAndFilters(
     onKindChange: (ItemKind?) -> Unit,
     showHidden: Boolean,
     onShowHiddenChange: ((Boolean) -> Unit)?,
+    trailing: (@Composable () -> Unit)?,
 ) {
     val focus = LocalFocusManager.current
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = { Text(stringResource(R.string.library_search)) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(stringResource(R.string.library_search)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            modifier = Modifier.fillMaxWidth().testTag(LibraryTags.SEARCH),
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.weight(1f).testTag(LibraryTags.SEARCH),
+            )
+            trailing?.invoke()
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { KindChip(stringResource(R.string.filter_all), kind == null) { onKindChange(null) } }
             item { KindChip(ItemKind.Epub.label(), kind == ItemKind.Epub) { onKindChange(ItemKind.Epub) } }

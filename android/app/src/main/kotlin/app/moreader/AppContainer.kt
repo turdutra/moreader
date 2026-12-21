@@ -68,6 +68,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -89,6 +90,9 @@ class AppContainer(
 ) {
     /** Work that must outlive a screen: saving a position when the screen closes, listening time. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** A `moreader://invite` link the app was opened with, until a screen takes it (ADR 0021). */
+    val pendingInvite = MutableStateFlow<String?>(null)
 
     val cleartextPolicy = CleartextPolicy()
     val authState = AuthState()

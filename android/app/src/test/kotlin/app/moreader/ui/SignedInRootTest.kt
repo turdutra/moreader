@@ -2,6 +2,7 @@ package app.moreader.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -150,8 +151,9 @@ class SignedInRootTest {
     fun `the account menu signs out`() {
         show()
         rule.waitForText("Dune")
-        rule.onNodeWithContentDescription(string(R.string.menu_account)).performClick()
-        rule.onNodeWithText(string(R.string.menu_signed_in_as, "arthur")).assertIsDisplayed()
+        // The account button is the user's initial; the menu names the user once, as a label.
+        rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).assertTextEquals("A").performClick()
+        rule.onNodeWithText("arthur").assertIsDisplayed()
         rule.onNodeWithText(string(R.string.menu_sign_out)).performClick()
         rule.await { signOuts == 1 }
     }

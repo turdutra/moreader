@@ -203,10 +203,22 @@ private fun PackRow(
                 Text(name, style = MaterialTheme.typography.bodyLarge)
                 val status =
                     when {
-                        download?.failed == true -> stringResource(R.string.languages_failed)
-                        download?.waitingForWifi == true -> stringResource(R.string.languages_waiting_wifi)
-                        installed -> listOfNotNull(stringResource(R.string.languages_downloaded), detail).joinToString(" · ")
-                        else -> detail
+                        download?.failed == true -> {
+                            download.error?.let { stringResource(R.string.languages_failed_reason, it) }
+                                ?: stringResource(R.string.languages_failed)
+                        }
+
+                        download?.waitingForWifi == true -> {
+                            stringResource(R.string.languages_waiting_wifi)
+                        }
+
+                        installed -> {
+                            listOfNotNull(stringResource(R.string.languages_downloaded), detail).joinToString(" · ")
+                        }
+
+                        else -> {
+                            detail
+                        }
                     }
                 status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }

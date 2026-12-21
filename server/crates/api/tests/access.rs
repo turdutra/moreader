@@ -1153,6 +1153,9 @@ const PROBES: &[Probe] = &[
     ),
     admin("GET", "/api/v1/libraries", "/api/v1/libraries"),
     admin("POST", "/api/v1/libraries", "/api/v1/libraries"),
+    hidden_admin("GET", "/api/v1/invites", "/api/v1/invites", None),
+    hidden_admin("POST", "/api/v1/invites", "/api/v1/invites", None),
+    hidden_admin("DELETE", "/api/v1/invites/{id}", "/api/v1/invites/1", None),
     admin(
         "PATCH",
         "/api/v1/libraries/{id}",
@@ -1229,6 +1232,16 @@ const PROBES: &[Probe] = &[
         "public server facts (no library data)",
     ),
     exempt("POST", "/api/v1/setup", "first-run admin creation"),
+    exempt(
+        "POST",
+        "/api/v1/invite/check",
+        "public, about an invite code only (tests/invites.rs)",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/invite/redeem",
+        "public account creation; the new account's limits are tested in tests/invites.rs",
+    ),
     exempt("POST", "/api/v1/auth/login", "signing in; no library data"),
     exempt("POST", "/api/v1/auth/logout", "the user's own session"),
     exempt("GET", "/api/v1/auth/me", "the user's own account"),

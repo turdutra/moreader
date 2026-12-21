@@ -43,6 +43,25 @@ data class LoginResponseDto(
     val user: UserInfoDto,
 )
 
+/** `POST /api/v1/invite/check` (ADR 0021). The code travels in the body only. */
+@Serializable
+data class InviteCodeRequestDto(
+    val code: String,
+)
+
+@Serializable
+data class InviteCheckDto(
+    @SerialName("expires_at") val expiresAt: Long,
+)
+
+@Serializable
+data class RedeemInviteRequestDto(
+    val code: String,
+    val username: String,
+    val password: String,
+    @SerialName("device_name") val deviceName: String? = null,
+)
+
 @Serializable
 data class ContributorDto(
     val id: Long,

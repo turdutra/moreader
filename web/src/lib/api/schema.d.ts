@@ -510,6 +510,78 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/invite/check': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Whether an invite code can still be used. No sign-in. */
+		post: operations['check_invite'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/invite/redeem': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Create an account with an invite, and sign it in as `POST /api/v1/auth/login` does. The invite
+		 *     is used up; a refused name or password leaves it as it was. No sign-in.
+		 */
+		post: operations['redeem_invite'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/invites': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Open, used and expired invites, newest first. Used and expired ones are deleted after 30 days. */
+		get: operations['list_invites'];
+		put?: never;
+		/** Create an invite link. The code is in this answer only: the server keeps a hash. */
+		post: operations['create_invite'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/invites/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Revoke an invite that has not been used. */
+		delete: operations['revoke_invite'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}': {
 		parameters: {
 			query?: never;
@@ -1904,6 +1976,27 @@ export interface components {
 			/** @description 1 to 100 characters. */
 			name: string;
 		};
+		/**
+		 * @description What `POST /api/v1/invites` takes. The limits are those of `PATCH /api/v1/users/{id}`; the new
+		 *     account is always a `user`.
+		 */
+		CreateInviteRequest: {
+			/** @description Works without an age rating stay visible under the limit. Default false with a limit. */
+			allow_unrated?: boolean | null;
+			/**
+			 * Format: int32
+			 * @description 1, 7 or 30.
+			 */
+			expires_in_days: number;
+			library_access?: components['schemas']['LibraryAccess'] | null;
+			/**
+			 * @description The libraries of a `some` account (ids of existing libraries). Refused without
+			 *     `library_access: "some"`.
+			 */
+			library_ids?: number[] | null;
+			/** @description The age limit, one of the ratings of `GET /api/v1/info`. Absent or null: none. */
+			max_age_rating?: string | null;
+		};
 		CreateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
 			/**
@@ -1941,6 +2034,23 @@ export interface components {
 			secret: string;
 			/** @description The username to enter in the app (the same as the account's). */
 			username: string;
+		};
+		/** @description A new invite. This is the only time its code is shown. */
+		CreatedInvite: {
+			allow_unrated: boolean;
+			code: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			expires_at: number;
+			/** Format: int64 */
+			id: number;
+			library_access: components['schemas']['LibraryAccess'];
+			library_ids: number[];
+			max_age_rating?: string | null;
+			/** @description `/invite/<code>`: put the server's address in front to get the link. */
+			path: string;
 		};
 		/** @description A signed-in device (session) of the current user. */
 		DeviceInfo: {
@@ -2166,6 +2276,49 @@ export interface components {
 			 */
 			hidden: number;
 		};
+		/** @description The code can be used. */
+		InviteCheckResponse: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			expires_at: number;
+		};
+		/** @description What `POST /api/v1/invite/check` takes. */
+		InviteCodeRequest: {
+			code: string;
+		};
+		/** @description An invite as the admin's list shows it, without its code. */
+		InviteInfo: {
+			allow_unrated: boolean;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** @description The admin who made it. */
+			created_by: string;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			expires_at: number;
+			/** Format: int64 */
+			id: number;
+			library_access: components['schemas']['LibraryAccess'];
+			library_ids: number[];
+			max_age_rating?: string | null;
+			status: components['schemas']['InviteStatus'];
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			used_at?: number | null;
+			/** @description The account made with it, unless it was deleted. */
+			used_by?: string | null;
+		};
+		/** @enum {string} */
+		InviteStatus: 'open' | 'used' | 'expired';
 		/** @description An item (one format of a work) with its work's title, credits and cover. */
 		ItemDetail: {
 			authors: components['schemas']['ContributorInfo'][];
@@ -2645,6 +2798,16 @@ export interface components {
 		 * @enum {string}
 		 */
 		ReadingDirection: 'ltr' | 'rtl' | 'webtoon';
+		/** @description What `POST /api/v1/invite/redeem` takes. */
+		RedeemInviteRequest: {
+			code: string;
+			/** @description Shown in the list of sessions. Web clients may leave it out. */
+			device_name?: string | null;
+			/** @description At least 8 characters. */
+			password: string;
+			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case. */
+			username: string;
+		};
 		/** @description What `POST /api/v1/users/{id}/password` takes. */
 		ResetPasswordRequest: {
 			/** @description The new password, at least 8 characters. */
@@ -5297,6 +5460,280 @@ export interface operations {
 				};
 			};
 			500: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	check_invite: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['InviteCodeRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['InviteCheckResponse'];
+				};
+			};
+			/** @description Malformed request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown, used, expired or revoked */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too many failed attempts from this address (`too_many_attempts`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	redeem_invite: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['RedeemInviteRequest'];
+			};
+		};
+		responses: {
+			/** @description The account was created and is signed in */
+			201: {
+				headers: {
+					/** @description The `moreader_session` cookie */
+					'Set-Cookie'?: string;
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LoginResponse'];
+				};
+			};
+			/** @description Invalid username or password */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown, used, expired or revoked */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The username is taken (`username_taken`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too many failed attempts from this address (`too_many_attempts`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_invites: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['InviteInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_invite: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateInviteRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CreatedInvite'];
+				};
+			};
+			/** @description Not 1, 7 or 30 days, an unknown age rating or library, or libraries without `some` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	revoke_invite: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Invite id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Revoked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such invite, or not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description An account was already made with it (`invite_used`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};
