@@ -1,19 +1,61 @@
 # moreader on TrueNAS SCALE: Apps → Discover Apps → ⋮ → Install via YAML, and paste this file.
-# Change the three host paths on the left to your datasets.
+# Before that: change the three host paths under `volumes` to your datasets, and decide how you
+# reach the server (see `ports`). The defaults assume a home NAS reached over Tailscale (ADR 0018).
 services:
   moreader:
-    image: ghcr.io/turdutra/moreader:latest
+    # Pinned to a release, so that an update is something you do and can undo. To update: read what
+    # changed, snapshot the /config dataset, change the number here and redeploy. To go back, put the
+    # old number back (and restore the snapshot if the newer version migrated the database).
+    # Releases are the `v*` git tags; `latest` follows the main branch and is for testing only.
+    # For an image that can never change under you, append its digest: ...:0.1.0@sha256:...
+    image: ghcr.io/turdutra/moreader:0.1.0
     container_name: moreader
     restart: unless-stopped
     # TrueNAS "apps" user. It needs read access to the book datasets and write access to /config.
+    # (The image itself defaults to the unprivileged 65532:65532.)
     user: "568:568"
+
+    # Hardening. The server writes only to /config and, through SQLite, to /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # A runaway parser is then killed inside the container instead of starving the NAS. Raise it if
+    # scans of a large library are killed for running out of memory.
+    mem_limit: 1g
+    pids_limit: 256
+
+    # The server speaks plain HTTP: passwords and session tokens must not cross the LAN. Publish it
+    # on one address only, never as "8080:8080" (that is every interface of the NAS).
+    #
+    # Default, loopback + `tailscale serve` (HTTPS with a tailnet name, recommended). On the NAS, or
+    # in the Tailscale app's shell if that app uses the host network:
+    #     tailscale serve --bg http://127.0.0.1:8080
+    #
+    # Without `tailscale serve`: replace 127.0.0.1 with the NAS's own Tailscale IP (`tailscale ip -4`,
+    # a 100.x.y.z address) and remove MOREADER_TRUST_PROXY below. The traffic is then encrypted by
+    # Tailscale, and only tailnet devices can reach it. (Docker cannot start the container while
+    # that address does not exist, for example if Tailscale is not up yet after a reboot.)
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+
     environment:
+      # Log level: error, warn, info, debug or trace.
       RUST_LOG: info
-      # MOREADER_CONFIG_DIR: /config   # default; holds moreader.db (SQLite), so back it up
-      # First start: create the admin here (used only while there are no users; remove it
-      # afterwards). Or leave both unset and create it through POST /api/v1/setup.
+      # "1": a reverse proxy (`tailscale serve`) is in front, so take the client address for the
+      # login rate limit from X-Forwarded-For. Only safe while clients cannot reach the port
+      # directly: otherwise they choose their own address. Remove it if you change `ports`.
+      MOREADER_TRUST_PROXY: "1"
+      # Address the server listens on inside the container. Leave it: restrict access with `ports`.
+      # MOREADER_BIND: "0.0.0.0:8080"
+      # Writable state folder: the SQLite database moreader.db, covers, page cache. Back it up.
+      # MOREADER_CONFIG_DIR: /config
+      # First start: the admin's name and password (8 characters or more), used only while there are
+      # no users; remove both afterwards. Or leave them unset and use the setup page at once: until
+      # an admin exists, whoever reaches the server first can create it.
       # MOREADER_ADMIN_USER: admin
       # MOREADER_ADMIN_PASSWORD: change-me-please
       # Library folders, created at startup if they are not libraries yet (safe to keep set):
@@ -25,22 +67,36 @@ services:
       # 0 = only at startup and when an admin asks). Items that have been missing for more than
       # 30 days (file moved away or deleted) are purged once a day. The books are never touched.
       # MOREADER_RESCAN_MINUTES: "360"
-      # Set to "1" if a reverse proxy (e.g. `tailscale serve`) is in front of the container, so the
-      # login rate limit sees real client addresses.
-      # MOREADER_TRUST_PROXY: "1"
+      # Score (0 to 1) a metadata match needs to be applied without asking (default 0.85).
+      # MOREADER_MATCH_THRESHOLD: "0.85"
+      # "0" stops the automatic metadata lookups (they send titles and authors to Open Library,
+      # Google Books, Audnexus and Hardcover).
+      # MOREADER_AUTO_MATCH: "1"
+      # Optional keys of the metadata providers. Hardcover is off without its token; Google Books
+      # without a key is usually rate limited.
+      # MOREADER_HARDCOVER_TOKEN: ""
+      # MOREADER_GOOGLE_BOOKS_KEY: ""
+      # Disk the cache of comic pages may use under /config, in megabytes (default 2048).
+      # MOREADER_PAGE_CACHE_MB: "2048"
       # Send to e-reader (email a book to a Kindle, Kobo, PocketBook, ...): needs a mail server.
-      # Off unless MOREADER_SMTP_HOST is set. FROM is the sender address (for a Kindle add it to
-      # Amazon's "approved personal document e-mail list"). Port 587 uses STARTTLS, 465 plain TLS
-      # (or set MOREADER_SMTP_SECURITY to starttls, tls or none). Keep the password in a secret
-      # or an env file, not in this file.
+      # Off unless MOREADER_SMTP_HOST is set. Do not commit a copy of this file with the password.
+      # The mail server's host name.
       # MOREADER_SMTP_HOST: smtp.example.org
+      # Its port (default 587, STARTTLS; 465 is plain TLS).
       # MOREADER_SMTP_PORT: "587"
+      # starttls, tls or none (default: by the port).
+      # MOREADER_SMTP_SECURITY: starttls
+      # Login, both or neither.
       # MOREADER_SMTP_USER: books@example.org
       # MOREADER_SMTP_PASSWORD: change-me
+      # Sender address (for a Kindle, add it to Amazon's approved e-mail list).
       # MOREADER_SMTP_FROM: "moreader <books@example.org>"
       # The biggest file that may be mailed, in megabytes (default 50). Each user may send 20 an hour.
       # MOREADER_SEND_MAX_MB: "50"
+
     volumes:
+      # The libraries, read-only: the server never writes to them.
       - /mnt/POOL_main/media/books:/books:ro
       - /mnt/POOL_main/media/audiobooks:/audiobooks:ro
+      # State. Must be writable by the `user` above.
       - /mnt/POOL_main/apps/moreader:/config

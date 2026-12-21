@@ -1,7 +1,9 @@
 *
 !server/
 !web/
-server/target/
+server/target*/
 web/node_modules/
 web/build/
 web/.svelte-kit/
+**/.env
+**/*.env.local

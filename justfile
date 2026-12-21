@@ -26,6 +26,13 @@ lint: _web-deps web-check
     cd {{server}} && cargo clippy --workspace --all-targets --locked -- -D warnings
     just openapi-check
 
+# Supply chain checks, as CI runs them (needs network): cargo-deny (deny.toml) and npm audit
+audit:
+    @command -v cargo-deny >/dev/null || { echo "cargo-deny is missing: cargo install --locked cargo-deny@0.22.3"; exit 1; }
+    cargo deny --manifest-path {{server}}/Cargo.toml --config deny.toml --locked check
+    # Dev dependencies too: Svelte and SvelteKit are among them and ship to the browser.
+    cd {{web}} && npm audit --audit-level=high
+
 # Format the code
 fmt: _web-deps
     cd {{server}} && cargo fmt --all

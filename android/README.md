@@ -103,10 +103,13 @@ export MOREADER_KEYSTORE=~/moreader-release.jks MOREADER_KEYSTORE_PASSWORD=... M
 cd android && ./gradlew --no-daemon assembleRelease
 ```
 
-CI (`.github/workflows/ci.yml`) builds the debug and the release APKs on every run. It signs the release only when the
-repository has the secrets `MOREADER_KEYSTORE_BASE64` (`base64 -w0 ~/moreader-release.jks`),
-`MOREADER_KEYSTORE_PASSWORD`, `MOREADER_KEY_ALIAS` and `MOREADER_KEY_PASSWORD`; otherwise the artifact is the unsigned
-release. `*.jks`, `*.keystore` and `keystore.properties` are git-ignored.
+CI (`.github/workflows/ci.yml`) builds the debug and the unsigned release APKs on every run
+(`moreader-release-apk-unsigned`). On pushes to `main` a separate job, `android-sign`, signs them with `apksigner` and
+uploads `moreader-release-apk-signed`; pull requests are never signed (ADR 0018). It needs the secrets
+`MOREADER_KEYSTORE_BASE64` (`base64 -w0 ~/moreader-release.jks`), `MOREADER_KEYSTORE_PASSWORD`, `MOREADER_KEY_ALIAS` and
+`MOREADER_KEY_PASSWORD` (defaults to the keystore password). Put them in the `android-signing` environment (Settings →
+Environments) with its deployment branches limited to `main`, not in the repository secrets: then a changed workflow on
+another branch cannot read them. `*.jks`, `*.keystore` and `keystore.properties` are git-ignored.
 
 ## Install the debug APK on a phone
 
