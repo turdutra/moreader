@@ -1077,16 +1077,16 @@ test('the Series and Folders views narrow with a chip', async () => {
 	await page.getByRole('link', { name: 'Series', exact: true }).click();
 	const series = page.getByTestId('series-grid').getByRole('link', { name: /E2E Saga/ });
 	await expect(series).toContainText('2 books');
-	const audiobooks = page.getByTestId('chips').getByRole('button', { name: 'Audiobooks' });
-	await audiobooks.click();
-	await expect(page).toHaveURL(/view=series&kind=audio/);
-	await expect(series).toContainText('1 of 2 as audiobook');
-	// Searching series names does not read the books again.
+	// The server counts and lists them: the books themselves are not read for it.
 	let asked = 0;
 	const count = (request: { url(): string }) => {
 		if (request.url().includes('/api/v1/works?')) asked += 1;
 	};
 	page.on('request', count);
+	const audiobooks = page.getByTestId('chips').getByRole('button', { name: 'Audiobooks' });
+	await audiobooks.click();
+	await expect(page).toHaveURL(/view=series&kind=audio/);
+	await expect(series).toContainText('1 of 2 as audiobook');
 	await page.getByRole('searchbox').fill('Saga');
 	await expect(page).toHaveURL(/q=Saga/);
 	await expect(series).toContainText('1 of 2 as audiobook');
