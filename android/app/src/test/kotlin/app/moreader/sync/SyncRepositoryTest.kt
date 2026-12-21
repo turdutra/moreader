@@ -186,7 +186,7 @@ class SyncRepositoryTest {
             )
         }
 
-    @Test fun `a progress row older than the local position is ignored, a newer one replaces it`() =
+    @Test fun `a progress row does not replace a position that waits to be sent, and replaces one that was`() =
         runBlocking {
             fake.json("PUT", "/api/v1/items/12/progress", """{"error":"offline","message":"x"}""", 503)
             a.progress.put(
@@ -206,7 +206,18 @@ class SyncRepositoryTest {
                     .percent,
                 0.0,
             )
+            // Newer, but ours is still waiting: the user is asked at the next opening, not overruled here.
             fake.json("GET", "/api/v1/progress", progress(20, progressRow(12, 70.0, 600)))
+            a.sync.sync()
+            assertEquals(
+                55.0,
+                a.db
+                    .personal()
+                    .progress(1, 12)!!
+                    .percent,
+                0.0,
+            )
+            a.db.outbox().deleteAll()
             a.sync.sync()
             assertEquals(
                 70.0,

@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.download.LocalDownloads
 import app.moreader.data.net.forTransfers
 import app.moreader.data.phone.PhoneIds
@@ -119,7 +120,7 @@ class PlaybackManager(
 
     private class Visit(
         /** Where the listener really is. */
-        val returnS: Double,
+        var returnS: Double,
         /** The end of the moment, where playing stops once. */
         var stopAtS: Double?,
         /**
@@ -280,6 +281,9 @@ class PlaybackManager(
     private var movedFromOpening = false
     private var watching: Job? = null
 
+    /** Another device's row the listener is being asked about. */
+    private var offered: ProgressInfoDto? = null
+
     private fun begin(
         api: MoreaderApi,
         progressStore: ProgressStore?,
@@ -296,13 +300,18 @@ class PlaybackManager(
             ProgressSaver(
                 scope = appScope,
                 sink = { body -> progressStore?.put(loaded.itemId, body) ?: api.putProgress(loaded.itemId, body) },
-                onStale = { current -> _state.update { it.copy(serverPositionS = current.positionS) } },
+                // Another device is further: the place is on the phone, the send waits for the answer.
+                onStale = { current ->
+                    offered = current
+                    _state.update { it.copy(serverPositionS = current.positionS) }
+                },
                 clock = clock,
             )
         val resume = loaded.timeline.resumePosition(loaded.saved)
         openedAtS = resume
         movedFromOpening = false
-        if (loaded.fromDevice && startAtS == null && progressStore != null) watchServer(loaded, progressStore, resume)
+        offered = null
+        if (progressStore != null) watchServer(loaded, progressStore, resume)
         val start = startAtS?.let(loaded.timeline::clamp) ?: resume
         // Before the player is set up: nothing it reports may be saved.
         visit = startAtS?.let { Visit(resume, start + spanS) }
@@ -360,7 +369,10 @@ class PlaybackManager(
         }
     }
 
-    /** A book opened from the device: offers another device's later position when the server can be asked. */
+    /**
+     * Another device's later position, when the server can be asked: offered, or during a visit to a clipping taken
+     * as the place to go back to.
+     */
     private fun watchServer(
         loaded: Audiobook,
         progressStore: ProgressStore,
@@ -369,12 +381,20 @@ class PlaybackManager(
         watching?.cancel()
         watching =
             main.launch {
-                val theirs = progressStore.fromServer(loaded.itemId) ?: return@launch
-                val known = loaded.savedUpdatedAt
-                if (known != null && theirs.updatedAt <= known) return@launch
+                val theirs = progressStore.movedElsewhere(loaded.itemId, loaded.startRow) ?: return@launch
                 val at = theirs.positionS ?: return@launch
                 if (book !== loaded || kotlin.math.abs(at - resumeS) < NEWER_THRESHOLD_S) return@launch
-                _state.update { it.copy(serverPositionS = at) }
+                val visiting = visit
+                if (visiting != null && !progressStore.unsent(loaded.itemId)) {
+                    progressStore.answer(theirs, jump = true)
+                    visiting.returnS = at
+                    openedAtS = at
+                    movedFromOpening = false
+                    _state.update { it.copy(visitReturnS = at) }
+                } else {
+                    offered = theirs
+                    _state.update { it.copy(serverPositionS = at) }
+                }
             }
     }
 
@@ -511,8 +531,14 @@ class PlaybackManager(
 
     override fun acceptServerPosition() {
         val target = _state.value.serverPositionS ?: return
+        val theirs = offered
+        val store = session?.progress
+        offered = null
         _state.update { it.copy(serverPositionS = null) }
-        seekTo(target)
+        main.launch {
+            if (theirs != null) store?.answer(theirs, jump = true)
+            seekTo(target)
+        }
     }
 
     override fun returnToPlace() {
@@ -532,8 +558,18 @@ class PlaybackManager(
         _state.update { it.copy(visitReturnS = null) }
     }
 
+    /** "Stay": an answer. What is here is sent only if the listener moved from where the book opened. */
     override fun dismissServerPosition() {
+        val theirs = offered
+        val store = session?.progress
+        offered = null
         _state.update { it.copy(serverPositionS = null) }
+        if (theirs != null && store != null) {
+            main.launch {
+                store.answer(theirs, jump = false)
+                saveNow()
+            }
+        }
     }
 
     override fun fileIdAt(positionS: Double): Long? {

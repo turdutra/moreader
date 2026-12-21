@@ -34,14 +34,17 @@ internal class WorksPagingSource(
     private val cacheOnly: Boolean = false,
     /** The first page, when it was already fetched; taken once. */
     private val first: () -> WorkPageDto? = { null },
+    /** How far into the list this source has loaded. */
+    private val onLoaded: (Int) -> Unit = {},
 ) : PagingSource<Int, WorkSummary>() {
     // Always restart from the top: pages are keyed by offset and nothing is loaded in front of a key.
     override fun getRefreshKey(state: PagingState<Int, WorkSummary>): Int? = null
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, WorkSummary> {
         var offset = params.key ?: 0
+        // The stored list can give as much as was on screen; the server has a limit per request.
+        if (cacheOnly) return cachedPage(offset, params.loadSize.coerceAtLeast(1))
         val limit = params.loadSize.coerceIn(1, MAX_PAGE)
-        if (cacheOnly) return cachedPage(offset, limit)
         return try {
             // A page that is filtered away entirely would leave nothing to scroll to: take the next one.
             var shown: List<WorkEntity>
@@ -55,6 +58,7 @@ internal class WorksPagingSource(
                 next = offset.takeUnless { page.items.isEmpty() || it >= page.total }
             } while (shown.isEmpty() && next != null)
             onOffline(false)
+            onLoaded(offset)
             LoadResult.Page(data = shown.map(mappers::toModel), prevKey = null, nextKey = next)
         } catch (e: IOException) {
             fromCache(offset, limit, e)
@@ -89,12 +93,14 @@ internal class WorksPagingSource(
         cached: List<WorkEntity>,
         offset: Int,
         limit: Int,
-    ): LoadResult<Int, WorkSummary> =
-        LoadResult.Page(
+    ): LoadResult<Int, WorkSummary> {
+        onLoaded(offset + cached.size)
+        return LoadResult.Page(
             data = cached.map(mappers::toModel),
             prevKey = null,
             nextKey = if (cached.size < limit) null else offset + cached.size,
         )
+    }
 
     private fun onlyIn(
         libraries: List<Long>,

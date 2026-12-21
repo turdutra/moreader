@@ -88,7 +88,7 @@ class OfflineAlwaysTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         fake.json("GET", "/api/v1/info", Json.SERVER_INFO)
         fake.start()
-        reachability = Reachability(scope, probe = { a.api.info().let { true } }, failFastMs = 100, delaysMs = listOf(100))
+        reachability = Reachability(scope, probe = { a.api.info().let { true } }, failFastMs = 100, delaysMs = listOf(100), settleMs = 50)
         a =
             AccountFixture(
                 fake,

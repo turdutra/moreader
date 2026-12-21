@@ -10,6 +10,7 @@ import app.moreader.data.api.CreateCollectionRequestDto
 import app.moreader.data.api.CreateReadRequestDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.PastReadRequestDto
+import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.data.api.ReviewRequestDto
@@ -48,6 +49,8 @@ class OutboxHandlers(
     /** Clippings of the Journal (ADR 0023). */
     private val journal: JournalDao? = null,
 ) {
+    private val rule = journal?.let { PositionRule(api, it, serverId) }
+
     fun all(): Map<String, OutboxHandler> =
         mapOf(
             OutboxKinds.PROGRESS_PUT to op(ProgressPutOp.serializer()) { putProgress(it) },
@@ -141,6 +144,8 @@ class OutboxHandlers(
         try {
             block(payload)
             OutboxOutcome.Sent
+        } catch (_: HeldForTheUser) {
+            OutboxOutcome.Held
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -174,15 +179,30 @@ class OutboxHandlers(
 
     // ---- the kinds that need more than one call ----
 
+    /** Waits, with the app closed too, when another device moved the position: the next opening asks. */
     private suspend fun putProgress(op: ProgressPutOp) {
-        val body = PutProgressRequestDto(op.locator, op.percent, op.updatedAt, op.positionS)
-        when (val result = api.putProgress(op.itemId, body)) {
-            is PutProgressResult.Saved -> personal.mergeProgress(result.info.toEntity(serverId))
+        val rule = rule ?: return
+        var body = PutProgressRequestDto(op.locator, op.percent, op.updatedAt, op.positionS)
+        val mine = ProgressInfoDto(op.itemId, op.locator, op.percent, op.updatedAt, 0, null, op.positionS)
+        if (rule.movedBy(rule.serverRow(op.itemId), mine) != null) throw HeldForTheUser()
+        var result = api.putProgress(op.itemId, body)
+        if (result is PutProgressResult.Stale && rule.movedBy(result.current, mine) == null) {
+            body = body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt))
+            result = api.putProgress(op.itemId, body)
+        }
+        when (result) {
+            is PutProgressResult.Saved -> {
+                personal.mergeProgress(result.info.toEntity(serverId))
+                rule.setBase(op.itemId, result.info)
+            }
 
-            // The server holds a newer position (another device): it replaces ours.
-            is PutProgressResult.Stale -> personal.upsertProgress(result.current.toEntity(serverId))
+            is PutProgressResult.Stale -> {
+                throw HeldForTheUser()
+            }
         }
     }
+
+    private class HeldForTheUser : Exception()
 
     private suspend fun putReview(op: ReviewPutOp) {
         val saved = api.putReview(op.workId, ReviewRequestDto(op.body, op.ratingHalfStars))

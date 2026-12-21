@@ -12,6 +12,9 @@ enum class OutboxOutcome {
     /** The server refused it for good (a 4xx that a retry cannot change): forget it. */
     Dropped,
 
+    /** The row waits for the user (another device moved the position): kept, and it holds nothing back. */
+    Held,
+
     /** Not now (network, 5xx, 401 of a login that just ended): keep it and try again later. */
     Retry,
 }
@@ -81,6 +84,18 @@ class Outbox(
         dao.trim(kind, maxPerKind)
     }
 
+    suspend fun waiting(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    ): Boolean = dao.all(serverId, userId).any { it.dedupeKey == dedupeKey }
+
+    suspend fun drop(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    ) = dao.deleteByDedupe(serverId, userId, dedupeKey)
+
     /**
      * Sends what is due for [target] (everything when [ignoreBackoff]: the network just came back).
      * Rows of other logins stay untouched.
@@ -126,6 +141,10 @@ class Outbox(
                 OutboxOutcome.Dropped -> {
                     dao.delete(row.id)
                     dropped++
+                }
+
+                OutboxOutcome.Held -> {
+                    dao.reschedule(row.id, row.attempts, clock() + MAX_BACKOFF_MS)
                 }
 
                 OutboxOutcome.Retry -> {

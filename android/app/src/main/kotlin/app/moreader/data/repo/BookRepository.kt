@@ -188,18 +188,31 @@ class BookRepository(
         format: BookFormat,
     ): BookPosition? = progress?.local(itemId)?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
 
-    /**
-     * The row behind [localPosition], whatever its format.
-     */
-    suspend fun localRow(itemId: Long): ProgressInfoDto? = progress?.local(itemId)
+    /** Reading begins from the stored row (see [ProgressStore.startReading]). */
+    suspend fun startReading(itemId: Long): ProgressInfoDto? = progress?.startReading(itemId)
 
-    /** The server's position, waiting until it can be asked (see [ProgressStore.fromServer]). */
-    suspend fun serverRow(itemId: Long): ProgressInfoDto? =
+    /** Another device's later position, waiting until the server can be asked (see [ProgressStore.movedElsewhere]). */
+    suspend fun movedElsewhere(
+        itemId: Long,
+        start: ProgressInfoDto?,
+    ): ProgressInfoDto? =
         if (progress != null) {
-            progress.fromServer(itemId)
+            progress.movedElsewhere(itemId, start)
         } else {
-            runCatching { api.progress(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            runCatching { api.progress(itemId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+                ?.takeIf { start == null || it.updatedAt > start.updatedAt }
         }
+
+    suspend fun unsent(itemId: Long): Boolean = progress?.unsent(itemId) == true
+
+    suspend fun answer(
+        theirs: ProgressInfoDto,
+        jump: Boolean,
+    ) {
+        progress?.answer(theirs, jump)
+    }
 
     /** The saved position, if it is one this kind of book can use. @throws IOException @throws ApiException */
     suspend fun position(

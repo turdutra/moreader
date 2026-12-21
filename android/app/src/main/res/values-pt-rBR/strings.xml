@@ -83,6 +83,8 @@
     <string name="continue_title">Continuar</string>
     <string name="continue_item_percent">%1$d%%</string>
     <string name="library_offline">Sem conexão: mostrando os livros salvos neste aparelho.</string>
+    <string name="server_certificate_untrusted">O certificado do servidor não é confiável.</string>
+    <string name="server_address_not_found">O endereço do servidor não foi encontrado.</string>
     <string name="not_on_phone">Não está neste celular</string>
     <string name="not_on_phone_body">Não dá para falar com o servidor, e este livro não está guardado neste aparelho. Baixe-o quando o servidor voltar para ler sem conexão.</string>
     <string name="not_on_phone_details">Ver detalhes</string>

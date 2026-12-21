@@ -41,6 +41,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The library of the signed-in server, local first (ADR 0015): what is cached shows at once and the API refreshes it.
@@ -63,6 +64,7 @@ class LibraryRepository(
     private val dao = db.library()
     private val mappers = Mappers(session.serverId, api, json)
     private val _offline = MutableStateFlow(false)
+    private val loaded = ConcurrentHashMap<List<Any?>, Int>()
 
     /** True while the last page of works came from the cache because the server was unreachable. */
     val offline: StateFlow<Boolean> = _offline
@@ -78,13 +80,17 @@ class LibraryRepository(
         /** Unticked libraries: their books are filtered out here too (offline, or before the server knows). */
         hiddenLibraries: Set<Long> = emptySet(),
     ): Flow<PagingData<WorkSummary>> {
+        // How far each list was read: a new one loads at least as far, so what is on screen stays where it is.
+        val list = listOf(query, kind, includeHidden, hiddenLibraries)
+
         fun pager(
             cacheOnly: Boolean = false,
             first: WorkPageDto? = null,
         ): Flow<PagingData<WorkSummary>> {
             var seed = first
+            val initial = maxOf(PAGE_SIZE, if (cacheOnly) loaded[list] ?: 0 else 0)
             return Pager(
-                PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = PAGE_SIZE, enablePlaceholders = false),
+                PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = initial, enablePlaceholders = false),
             ) {
                 WorksPagingSource(
                     api,
@@ -100,8 +106,20 @@ class LibraryRepository(
                     hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
                     cacheOnly = cacheOnly,
                     first = { seed.also { seed = null } },
+                    onLoaded = { loaded[list] = maxOf(loaded[list] ?: 0, it) },
                 )
             }.flow
+        }
+
+        /** The server's list as far as the screen has read, as one page. */
+        suspend fun answerUpTo(): WorkPageDto {
+            var all = api.listWorks(PAGE_SIZE, 0, query, kind, includeHidden)
+            while (all.items.size < (loaded[list] ?: 0) && all.items.size < all.total) {
+                val next = api.listWorks(MATCH_PAGE, all.items.size, query, kind, includeHidden)
+                if (next.items.isEmpty()) break
+                all = all.copy(total = next.total, items = all.items + next.items)
+            }
+            return all
         }
         return channelFlow {
             val stored = dao.rawWorks(WorkQueries.page(session.serverId, query, kind, 1, 0, includeHidden))
@@ -112,7 +130,7 @@ class LibraryRepository(
             val local = launch { pager(cacheOnly = true).collect { send(it) } }
             val answer =
                 try {
-                    api.listWorks(PAGE_SIZE, 0, query, kind, includeHidden)
+                    answerUpTo()
                 } catch (e: ApiException) {
                     if (e.isUnauthorized) onUnauthorized()
                     if (e.status >= 500) _offline.value = true

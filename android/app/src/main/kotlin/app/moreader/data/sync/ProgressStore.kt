@@ -25,6 +25,7 @@ class ProgressStore(
     private val api: MoreaderApi,
     private val personal: PersonalDao,
     private val writer: SyncWriter,
+    private val rule: PositionRule,
     private val reachability: Reachability? = null,
     private val onUnauthorized: () -> Unit = {},
 ) {
@@ -33,27 +34,21 @@ class ProgressStore(
     /** Whose row an item's position is: a book from the phone (ADR 0024) has its own, which is never sent. */
     private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
 
-    /** Stores [body] for [itemId]. Network trouble is not an error here: it is queued. A 4xx other than 408/429 is thrown. */
+    /**
+     * Stores [body] for [itemId] in Room at once, then sends it unless another device moved the position meanwhile
+     * ([PositionRule]): then it waits, and [PutProgressResult.Stale] carries theirs for the question. Network trouble
+     * is not an error: the send is queued. A 4xx other than 408/429 is thrown.
+     */
     suspend fun put(
         itemId: Long,
         body: PutProgressRequestDto,
     ): PutProgressResult {
-        val local =
-            ProgressInfoDto(itemId, body.locator, body.percent, body.updatedAt, changedAt = 0, deviceId = null, positionS = body.positionS)
+        val local = body.asRow(itemId)
         personal.upsertProgress(local.toEntity(ownerOf(itemId)))
         if (PhoneIds.isPhone(itemId)) return PutProgressResult.Saved(local)
         return try {
-            when (val result = api.putProgress(itemId, body)) {
-                is PutProgressResult.Saved -> {
-                    personal.mergeProgress(result.info.toEntity(serverId))
-                    result
-                }
-
-                is PutProgressResult.Stale -> {
-                    personal.upsertProgress(result.current.toEntity(serverId))
-                    result
-                }
-            }
+            val moved = rule.movedBy(rule.serverRow(itemId), local)
+            if (moved != null) hold(itemId, body, moved) else send(itemId, body, again = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -70,6 +65,42 @@ class ProgressStore(
         }
     }
 
+    private suspend fun hold(
+        itemId: Long,
+        body: PutProgressRequestDto,
+        theirs: ProgressInfoDto,
+    ): PutProgressResult {
+        queue(itemId, body)
+        return PutProgressResult.Stale(theirs)
+    }
+
+    private suspend fun send(
+        itemId: Long,
+        body: PutProgressRequestDto,
+        again: Boolean,
+    ): PutProgressResult =
+        when (val result = api.putProgress(itemId, body)) {
+            is PutProgressResult.Saved -> {
+                personal.mergeProgress(result.info.toEntity(serverId))
+                rule.setBase(itemId, result.info)
+                writer.drop(key(itemId))
+                result
+            }
+
+            is PutProgressResult.Stale -> {
+                // Newer by the clock but nothing new (ours, or the same place): ours goes after it.
+                val moved = rule.movedBy(result.current, body.asRow(itemId))
+                if (moved == null && again) {
+                    send(itemId, body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt)), again = false)
+                } else {
+                    hold(itemId, body, result.current)
+                }
+            }
+        }
+
+    private fun PutProgressRequestDto.asRow(itemId: Long) =
+        ProgressInfoDto(itemId, locator, percent, updatedAt, changedAt = 0, deviceId = null, positionS = positionS)
+
     private suspend fun queue(
         itemId: Long,
         body: PutProgressRequestDto,
@@ -77,8 +108,45 @@ class ProgressStore(
         OutboxKinds.PROGRESS_PUT,
         ProgressPutOp.serializer(),
         ProgressPutOp(itemId, body.locator, body.percent, body.updatedAt, body.positionS),
-        dedupeKey = "progress:$itemId",
+        dedupeKey = key(itemId),
     )
+
+    private fun key(itemId: Long) = "progress:$itemId"
+
+    /**
+     * Reading [itemId] begins from the stored row, which is returned. With nothing of ours waiting to be sent, a row
+     * the server gave is what reading starts from; with no row, nothing is known of the server.
+     */
+    suspend fun startReading(itemId: Long): ProgressInfoDto? {
+        val row = local(itemId)
+        if (PhoneIds.isPhone(itemId) || writer.waiting(key(itemId))) return row
+        if (row == null) {
+            rule.setBase(itemId, null)
+        } else if (row.changedAt > 0) {
+            rule.setBase(itemId, row)
+        }
+        return row
+    }
+
+    /** Whether a position of this device for [itemId] has not reached the server. */
+    suspend fun unsent(itemId: Long): Boolean = !PhoneIds.isPhone(itemId) && writer.waiting(key(itemId))
+
+    /**
+     * The answer to "another device is further": [jump] goes to [theirs] and forgets what waited; staying keeps the
+     * place here, and what waited may go.
+     */
+    suspend fun answer(
+        theirs: ProgressInfoDto,
+        jump: Boolean,
+    ) {
+        rule.setBase(theirs.itemId, theirs)
+        if (jump) {
+            personal.upsertProgress(theirs.toEntity(serverId))
+            writer.drop(key(theirs.itemId))
+        } else {
+            writer.wake()
+        }
+    }
 
     /**
      * The saved position of an item, or null. Asks the server when it can (so another device's position shows) and
@@ -95,7 +163,8 @@ class ProgressStore(
     private suspend fun ask(itemId: Long): Answer? =
         try {
             val row = api.progress(itemId)
-            row?.let { personal.mergeProgress(it.toEntity(serverId)) }
+            // What waits to be sent is not replaced behind the user's back.
+            if (row != null && !writer.waiting(key(itemId))) personal.mergeProgress(row.toEntity(serverId))
             Answer(row)
         } catch (e: CancellationException) {
             throw e
@@ -116,21 +185,34 @@ class ProgressStore(
     )
 
     /**
-     * The server's own position of [itemId] (null: it has none), waiting for the server to be reachable: a reader
-     * that opened from the local row learns of another device's position whenever the answer can be had. Cancel it
-     * with the screen. Returns null as well when it can never be had (signed out).
+     * Another device's position past the one reading started from ([start]), once the server can be asked: a reader
+     * that opened from the local row learns of it whenever the answer can be had. Null when there is none. Cancel it
+     * with the screen.
      */
-    suspend fun fromServer(itemId: Long): ProgressInfoDto? {
+    suspend fun movedElsewhere(
+        itemId: Long,
+        start: ProgressInfoDto?,
+    ): ProgressInfoDto? {
         if (PhoneIds.isPhone(itemId)) return null
         while (true) {
             val seen = reachability?.recoveries?.value
-            val answer =
-                try {
-                    ask(itemId)
-                } catch (_: ApiException) {
-                    return null
+            try {
+                val theirs = api.progress(itemId)
+                val moved = rule.movedBy(theirs, start)
+                if (moved == null && theirs != null && !writer.waiting(key(itemId))) {
+                    personal.mergeProgress(theirs.toEntity(serverId))
                 }
-            if (answer != null) return answer.row
+                return moved
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (e.isUnauthorized) onUnauthorized()
+                return null
+            } catch (_: IOException) {
+                // unreachable: ask again when it is back
+            } catch (_: BadResponseException) {
+                // likewise
+            }
             val back = reachability?.recoveries ?: return null
             back.first { it != seen }
         }

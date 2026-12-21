@@ -133,7 +133,7 @@ class OutboxOpsTest {
             assertEquals(2, a.drain(ignoreBackoff = false).sent)
         }
 
-    @Test fun `a progress 409 keeps the server's newer position and counts as sent`() =
+    @Test fun `a progress 409 from another device keeps the row waiting and our position`() =
         runBlocking {
             val locator = JsonObject(mapOf("href" to JsonPrimitive("ch1")))
             // the server is down: the position is queued
@@ -157,10 +157,16 @@ class OutboxOpsTest {
             }
             val result = a.drain()
 
-            assertEquals(1, result.sent)
-            val row = a.db.personal().progress(1, 5)!!
-            assertEquals("the server's row replaced ours", 80.0, row.percent, 0.0)
-            assertEquals(3L, row.deviceId)
+            assertEquals(0, result.sent)
+            assertEquals("held for the question", 1, result.waiting)
+            assertEquals(
+                10.0,
+                a.db
+                    .personal()
+                    .progress(1, 5)!!
+                    .percent,
+                0.0,
+            )
         }
 
     @Test fun `only the latest position of an item waits in the outbox`() =

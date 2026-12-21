@@ -70,6 +70,7 @@ import app.moreader.data.repo.toLoadError
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
+import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
@@ -288,7 +289,7 @@ fun LibraryContent(
 fun OfflineBanner() {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
         Text(
-            stringResource(R.string.library_offline),
+            LocalServerProblem.current?.message() ?: stringResource(R.string.library_offline),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

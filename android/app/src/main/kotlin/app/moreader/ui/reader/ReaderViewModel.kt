@@ -11,6 +11,7 @@ import app.moreader.data.repo.NoReadableFileException
 import app.moreader.data.repo.SaveOutcome
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.repo.toLoadError
+import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.NewerPosition
 import app.moreader.feature.reader.ProgressSaver
 import app.moreader.feature.reader.locator.BookPosition
@@ -25,7 +26,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface ReaderLoad {
@@ -104,7 +104,12 @@ class ReaderViewModel(
 
     /** What the user's own position is, kept for "stay here" after a newer one was offered. */
     private var mine: BookPosition? = null
-    private var newerUpdatedAt = 0L
+
+    /** The user read somewhere in this sitting: only that may be sent over another device's place. */
+    private var read = false
+    private var offered: ProgressInfoDto? = null
+    private var dismissed = false
+    private var format: BookFormat? = null
 
     private val saver =
         ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> send(position) }
@@ -134,28 +139,26 @@ class ReaderViewModel(
                     }
                 val spot = visit?.invoke()
                 visiting = spot != null
-                val row: ProgressInfoDto?
-                val saved =
+                val asked =
                     if (here != null) {
-                        row = repository.localRow(itemId)
-                        repository.localPosition(itemId, book.format)
+                        null
                     } else {
                         // It came from the server just now. A position that cannot be read is no reason not to open it.
-                        val asked =
-                            try {
-                                repository.position(itemId, book.format)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                repository.localPosition(itemId, book.format)
-                            }
-                        row = repository.localRow(itemId)
-                        asked
+                        try {
+                            repository.position(itemId, book.format)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
+                val row = repository.startReading(itemId)
+                val saved =
+                    if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
                 opened = saved
                 if (visiting) _returnTo.value = saved
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
-                watchServer(book, row?.updatedAt, saved)
+                watchServer(book, row, saved)
                 if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }
             } catch (e: CancellationException) {
                 throw e
@@ -167,24 +170,40 @@ class ReaderViewModel(
         }
     }
 
-    /** When the server's position arrives and another device saved it later, the reader is asked. */
+    /** When another device turns out to be further, the reader is asked. */
     private fun watchServer(
         book: LocalBook,
-        knownAt: Long?,
+        row: ProgressInfoDto?,
         start: BookPosition?,
     ) {
+        format = book.format
         viewModelScope.launch {
-            val theirs = repository.serverRow(itemId) ?: return@launch
-            if (knownAt != null && theirs.updatedAt <= knownAt) return@launch
-            val position = BookPosition.fromJson(theirs.locator)?.takeIf { it.isFor(book.format) } ?: return@launch
+            val theirs = repository.movedElsewhere(itemId, row) ?: return@launch
+            val position = usable(theirs) ?: return@launch
             val current = shown ?: start
             if (current != null && sameSpot(position, current)) return@launch
-            // Without a stored place and before any turn, the start of the book is no place to defend.
-            if (current == null && sameSpot(position, BookPosition(position.href, totalProgression = 0.0))) return@launch
-            newerUpdatedAt = theirs.updatedAt
-            val name = repository.deviceName(theirs.deviceId)
-            if (visiting) _returnTo.value = position else _newer.update { it ?: NewerPosition(position, name) }
+            // Visiting a clipping: the place to go back to is theirs, unless reading here still waits to be sent.
+            if (visiting && !repository.unsent(itemId)) {
+                repository.answer(theirs, jump = true)
+                _returnTo.value = position
+            } else {
+                offer(theirs, position)
+            }
         }
+    }
+
+    private fun usable(row: ProgressInfoDto): BookPosition? = BookPosition.fromJson(row.locator)?.takeIf { it.isFor(format!!) }
+
+    private suspend fun offer(
+        theirs: ProgressInfoDto,
+        position: BookPosition,
+    ) {
+        offered = theirs
+        if (dismissed) return
+        val name = repository.deviceName(theirs.deviceId)
+        // Answered or waved away while the name was on its way.
+        if (dismissed || offered !== theirs) return
+        _newer.value = NewerPosition(position, name)
     }
 
     /** The reader moved: remember it and save it a few seconds after it stops moving. */
@@ -201,6 +220,7 @@ class ReaderViewModel(
         // what another device has), only where the user goes from there.
         if (!moved && sameSpot(position, opened ?: BookPosition(position.href, totalProgression = 0.0))) return
         moved = true
+        read = true
         saver.report(position)
     }
 
@@ -216,6 +236,7 @@ class ReaderViewModel(
         endVisit()
         shown?.let {
             mine = it
+            read = true
             saver.report(it)
         }
     }
@@ -246,25 +267,39 @@ class ReaderViewModel(
 
     /** The answer to "jump to the newer position?". */
     fun answerNewer(accept: Boolean) {
-        val offer = _newer.value ?: return
+        val theirs = offered ?: return
+        offered = null
         _newer.value = null
         if (accept) {
             // The reader jumps to it; its own position reports then save as usual.
             saver.cancel()
-            mine = offer.position
-            opened = offer.position
+            val position = format?.let { usable(theirs) }
+            mine = position
+            opened = position
             moved = false
+            read = false
+            saves.launch { repository.answer(theirs, jump = true) }
         } else {
-            val position = mine ?: return
-            // Keep reading here: the next save carries a time that beats the other device's.
-            saves.launch { repository.save(itemId, position, notBefore = newerUpdatedAt) }
+            val position = mine.takeIf { read }
+            saves.launch {
+                repository.answer(theirs, jump = false)
+                // Keep reading here, dated after theirs. Without a turn of the user's there is nothing to say.
+                if (position != null) repository.save(itemId, position, notBefore = theirs.updatedAt)
+            }
         }
     }
 
-    private suspend fun send(position: BookPosition): Boolean {
-        // Not over the newer position the user has not answered about yet.
-        if (_newer.value != null) return true
-        return when (val outcome = repository.save(itemId, position)) {
+    /**
+     * The question was waved away: not an answer. Nothing is sent for this item (positions stay on the phone) and the
+     * next opening asks again.
+     */
+    fun dismissNewer() {
+        dismissed = true
+        _newer.value = null
+    }
+
+    private suspend fun send(position: BookPosition): Boolean =
+        when (val outcome = repository.save(itemId, position)) {
             SaveOutcome.Saved -> {
                 true
             }
@@ -276,17 +311,16 @@ class ReaderViewModel(
             is SaveOutcome.Newer -> {
                 val current = outcome.current
                 val theirs = BookPosition.fromJson(current.locator)
-                if (theirs == null || sameSpot(theirs, position)) {
-                    // Nothing to choose: a locator this book cannot use, or the same place. Overwrite it.
+                if (theirs != null && sameSpot(theirs, position)) {
+                    // Nothing to choose: the same place. Ours goes after it.
                     repository.save(itemId, position, notBefore = current.updatedAt) is SaveOutcome.Saved
                 } else {
-                    newerUpdatedAt = current.updatedAt
-                    _newer.update { NewerPosition(theirs, repository.deviceName(current.deviceId)) }
+                    // The position is on the phone; the send waits for the answer.
+                    if (theirs != null) offer(current, theirs)
                     true
                 }
             }
         }
-    }
 
     private companion object {
         /** How long after a gesture the position it leads to may arrive. */

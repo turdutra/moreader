@@ -35,6 +35,7 @@ import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.PositionRule
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -144,7 +145,7 @@ class AccountFixture(
     val kicks = mutableListOf<Unit>()
     val writer = SyncWriter(outbox, serverId, userId) { kicks += Unit }
     val scheduler = RecordingScheduler()
-    val progress = ProgressStore(api, db.personal(), writer, reachability) { unauthorized++ }
+    val progress = ProgressStore(api, db.personal(), writer, PositionRule(api, db.journal(), serverId), reachability) { unauthorized++ }
     val openBooks = OpenBooks()
     val hidden = HiddenRepository(db.personal(), writer) { seconds }
     val bookmarks = BookmarkRepository(db.personal(), writer, { seconds }, newId = { "bm-${++ids}" })

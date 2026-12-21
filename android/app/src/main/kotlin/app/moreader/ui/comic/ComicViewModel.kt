@@ -124,6 +124,8 @@ class ComicViewModel(
             intervalMs = 0,
             retryMs = RETRY_MS,
             clock = clock,
+            // Another device is further: the page is on the phone, the send waits for the answer.
+            onStale = { viewModelScope.launch { offer(it) } },
         )
     private var settingsKey: String? = null
 
@@ -131,6 +133,9 @@ class ComicViewModel(
 
     /** Another device is further on: the reader asks whether to jump. */
     val newer: StateFlow<NewerPage?> = _newer
+
+    private var offered: ProgressInfoDto? = null
+    private var dismissed = false
 
     /** The page it opened at, and whether the user went anywhere from there: opening is not reading. */
     private var openedPage = 0
@@ -140,7 +145,7 @@ class ComicViewModel(
     private var watching: Job? = null
 
     /** Set when the comic opened from the device: what to ask the server about afterwards. */
-    private var opened: Pair<DownloadManifest, Long?>? = null
+    private var opened: Pair<DownloadManifest, ProgressInfoDto?>? = null
 
     init {
         load()
@@ -155,7 +160,7 @@ class ComicViewModel(
                 shownPage = comic.startPage
                 moved = false
                 _state.value = ComicLoadState.Ready(comic)
-                opened?.let { (manifest, knownAt) -> refreshLocal(manifest, knownAt) }
+                opened?.let { (manifest, start) -> refreshLocal(manifest, start) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -195,6 +200,7 @@ class ComicViewModel(
         val item = api.item(itemId)
         val work = api.work(item.workId)
         val progress = savedPosition()
+        this.progress?.startReading(itemId)
         if (spot != null) _returnPage.value = startPage(progress).takeIf { progress != null }
         val seriesDetail = work.series?.let {
             runCatching { series.detail(it.id) }
@@ -223,7 +229,7 @@ class ComicViewModel(
     ): ComicReady {
         val work = manifest.work
         // All from this device: the server is only asked afterwards (see [refreshLocal]).
-        val progress = progress?.local(itemId)
+        val progress = progress?.startReading(itemId)
         if (spot != null) _returnPage.value = startPage(progress).takeIf { progress != null }
         val seriesDetail = work?.series?.let { series.cachedDetail(it.id) }
         val workId = manifest.workId
@@ -231,7 +237,7 @@ class ComicViewModel(
         settingsKey = key
         val settings = settingsStore.load(key) ?: ComicSettingsStore.initial(work?.readingDirection ?: seriesDetail?.readingDirection)
         val next = seriesDetail?.let { SeriesOrder.nextAfter(it.volumes, workId) }
-        opened = manifest to progress?.updatedAt
+        opened = manifest to progress
         return ComicReady(
             title = work?.title ?: manifest.item?.workTitle.orEmpty(),
             source = LocalPageSource(dir, manifest.pages),
@@ -244,31 +250,42 @@ class ComicViewModel(
     /** What the server knows and the device does not yet: a newer place, and the volume that follows. */
     private fun refreshLocal(
         manifest: DownloadManifest,
-        knownAt: Long?,
+        start: ProgressInfoDto?,
     ) {
         watching?.cancel()
         watching =
             viewModelScope.launch {
                 launch { refreshNext(manifest) }
-                val theirs =
-                    if (progress != null) {
-                        progress.fromServer(itemId)
-                    } else {
-                        runCatching { api.progress(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-                    } ?: return@launch
-                if (knownAt != null && theirs.updatedAt <= knownAt) return@launch
+                val store = progress ?: return@launch
+                val theirs = store.movedElsewhere(itemId, start) ?: return@launch
                 val page = startPage(theirs)
                 if (page == shownPage) return@launch
-                if (visiting != null) {
+                // Visiting a clipping: the page to go back to is theirs, unless reading here still waits to be sent.
+                if (visiting != null && !store.unsent(itemId)) {
+                    store.answer(theirs, jump = true)
                     _returnPage.value = page
                 } else {
-                    val name =
-                        runCatching { api.devices().firstOrNull { it.id == theirs.deviceId }?.name }
-                            .onFailure { if (it is CancellationException) throw it }
-                            .getOrNull()
-                    _newer.value = NewerPage(page, theirs.percent, name, theirs.updatedAt)
+                    offer(theirs)
                 }
             }
+    }
+
+    private suspend fun offer(theirs: ProgressInfoDto) {
+        offered = theirs
+        if (dismissed) return
+        val name =
+            runCatching { api.devices().firstOrNull { it.id == theirs.deviceId }?.name }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        // Answered or waved away while the name was on its way.
+        if (dismissed || offered !== theirs) return
+        _newer.value = NewerPage(startPage(theirs), theirs.percent, name, theirs.updatedAt)
+    }
+
+    /** Waved away, not answered: pages stay on the phone and the next opening asks again. */
+    fun dismissNewer() {
+        dismissed = true
+        _newer.value = null
     }
 
     private suspend fun refreshNext(manifest: DownloadManifest) {
@@ -285,7 +302,9 @@ class ComicViewModel(
 
     /** The answer to "jump to the newer page?". */
     fun answerNewer(accept: Boolean) {
+        val theirs = offered ?: return
         val offer = _newer.value ?: return
+        offered = null
         _newer.value = null
         if (accept) {
             val ready = _state.value as? ComicLoadState.Ready ?: return
@@ -293,9 +312,15 @@ class ComicViewModel(
             shownPage = offer.page
             moved = false
             _state.value = ComicLoadState.Ready(ready.comic.copy(startPage = offer.page, jumps = ready.comic.jumps + 1))
-        } else if (moved && shownPages > 0) {
-            // Keep reading here: dated after theirs, so it wins.
-            saver.offer(ProgressBodies.comic(shownPage, shownPages, maxOf(clock() / 1000, offer.updatedAt)))
+            saveScope.launch { progress?.answer(theirs, jump = true) }
+        } else {
+            val page = shownPage.takeIf { moved && shownPages > 0 }
+            val pages = shownPages
+            saveScope.launch {
+                progress?.answer(theirs, jump = false)
+                // Keep reading here, dated after theirs.
+                if (page != null) saver.offer(ProgressBodies.comic(page, pages, maxOf(clock() / 1000, theirs.updatedAt)))
+            }
         }
     }
 
@@ -321,8 +346,6 @@ class ComicViewModel(
         shownPages = pages
         if (!moved && page == openedPage) return
         moved = true
-        // Not over the newer place the user has not answered about yet.
-        if (_newer.value != null) return
         saver.offer(ProgressBodies.comic(page, pages, clock() / 1000))
     }
 

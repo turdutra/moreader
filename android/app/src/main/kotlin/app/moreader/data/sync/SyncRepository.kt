@@ -83,7 +83,11 @@ class SyncRepository(
                 db.withTransaction {
                     rows += apply(changes)
                     applyLibraries(changes, librariesBefore)
-                    for (p in progress.progress) if (personal.mergeProgress(p.toEntity(serverId))) rows++
+                    // A position that waits to be sent (or for the user's answer) is not replaced behind their back.
+                    val unsent = db.outbox().all(serverId, userId).mapNotNullTo(HashSet()) { it.dedupeKey }
+                    for (p in progress.progress) {
+                        if ("progress:${p.itemId}" !in unsent && personal.mergeProgress(p.toEntity(serverId))) rows++
+                    }
                     personal.upsertSyncState(
                         SyncStateEntity(serverId, userId, changes.serverTime, progress.serverTime, clock()),
                     )

@@ -1372,6 +1372,8 @@
 			"continue_title": "@common.continue",
 			"continue_item_percent": "{percent:d}%",
 			"library_offline": "Offline: showing the books saved on this device.",
+			"server_certificate_untrusted": "The server's certificate isn't trusted.",
+			"server_address_not_found": "The server address wasn't found.",
 			"not_on_phone": "Not on this phone",
 			"not_on_phone_body": "The server cannot be reached, and this book is not stored on this device. Download it once the server is back to read it without a connection.",
 			"not_on_phone_details": "Show details",

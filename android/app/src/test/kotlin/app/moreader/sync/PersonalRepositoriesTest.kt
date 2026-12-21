@@ -254,7 +254,7 @@ class PersonalRepositoriesTest {
             assertEquals(40.0, saved!!.percent, 0.0)
         }
 
-    @Test fun `a 409 keeps the server's row and reports it`() =
+    @Test fun `a 409 from another device is reported, keeps our position and holds the send`() =
         runBlocking {
             val current = """{"item_id":9,"locator":{"page":30},"percent":90.0,"updated_at":900,"changed_at":901,"device_id":2}"""
             fake.on("PUT", "/api/v1/items/9/progress") {
@@ -263,13 +263,13 @@ class PersonalRepositoriesTest {
             val result = a.progress.put(9, PutProgressRequestDto(JsonObject(emptyMap()), 10.0, 100))
             assertTrue(result is PutProgressResult.Stale)
             assertEquals(
-                90.0,
+                10.0,
                 a.db
                     .personal()
                     .progress(1, 9)!!
                     .percent,
                 0.0,
             )
-            assertEquals(0, a.db.outbox().countAll())
+            assertEquals(1, a.db.outbox().countAll())
         }
 }

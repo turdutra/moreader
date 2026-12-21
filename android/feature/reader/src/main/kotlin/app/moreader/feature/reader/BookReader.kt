@@ -162,6 +162,8 @@ fun BookReader(
     modifier: Modifier = Modifier,
     newer: NewerPosition? = null,
     onNewerAnswer: (accept: Boolean) -> Unit = {},
+    /** The question was waved away (back, a tap outside): no answer. */
+    onNewerDismiss: () -> Unit = {},
     notes: ReaderNotes? = null,
     lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
     readAloud: ReadAloud? = null,
@@ -559,7 +561,7 @@ fun BookReader(
             val percent = offer.position.percent.toInt()
             AlertDialog(
                 modifier = Modifier.testTag(ReaderTags.NEWER_DIALOG),
-                onDismissRequest = { onNewerAnswer(false) },
+                onDismissRequest = onNewerDismiss,
                 title = { Text(stringResource(R.string.reader_newer_title)) },
                 text = {
                     Text(

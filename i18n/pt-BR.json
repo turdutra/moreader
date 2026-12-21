@@ -1372,6 +1372,8 @@
 			"continue_title": "@common.continue",
 			"continue_item_percent": "{percent:d}%",
 			"library_offline": "Sem conexão: mostrando os livros salvos neste aparelho.",
+			"server_certificate_untrusted": "O certificado do servidor não é confiável.",
+			"server_address_not_found": "O endereço do servidor não foi encontrado.",
 			"not_on_phone": "Não está neste celular",
 			"not_on_phone_body": "Não dá para falar com o servidor, e este livro não está guardado neste aparelho. Baixe-o quando o servidor voltar para ler sem conexão.",
 			"not_on_phone_details": "Ver detalhes",

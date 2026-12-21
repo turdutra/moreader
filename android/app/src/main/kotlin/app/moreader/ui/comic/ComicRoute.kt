@@ -50,7 +50,7 @@ fun ComicRoute(
         is ComicLoadState.Ready -> {
             val comic = current.comic
             val offer by viewModel.newer.collectAsStateWithLifecycle()
-            offer?.let { NewerPageDialog(it, viewModel::answerNewer) }
+            offer?.let { NewerPageDialog(it, viewModel::answerNewer, viewModel::dismissNewer) }
             val next = comic.next
             val marked by viewModel.bookmarks.collectAsStateWithLifecycle(emptyList())
             val bookmarks =
@@ -86,10 +86,11 @@ fun ComicRoute(
 private fun NewerPageDialog(
     offer: NewerPage,
     onAnswer: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val percent = offer.percent.toInt()
     AlertDialog(
-        onDismissRequest = { onAnswer(false) },
+        onDismissRequest = onDismiss,
         title = { Text(stringResource(ReaderR.string.reader_newer_title)) },
         text = {
             Text(

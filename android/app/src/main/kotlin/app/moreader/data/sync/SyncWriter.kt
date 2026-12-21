@@ -21,6 +21,12 @@ class SyncWriter(
         kick()
     }
 
+    /** Whether a row with [dedupeKey] has not reached the server. */
+    suspend fun waiting(dedupeKey: String): Boolean = outbox.waiting(serverId, userId, dedupeKey)
+
+    /** Forgets the row with [dedupeKey]: what it said no longer counts. */
+    suspend fun drop(dedupeKey: String) = outbox.drop(serverId, userId, dedupeKey)
+
     /** Wakes the sender again: rows queued inside a database transaction are only there once it has ended. */
     fun wake() = kick()
 }

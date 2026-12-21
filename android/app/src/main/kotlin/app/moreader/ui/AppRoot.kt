@@ -137,6 +137,7 @@ import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.LocalOnPhoneOnly
+import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.OfflineLine
@@ -216,6 +217,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -769,7 +771,14 @@ fun SignedInRoot(
         }
     }
 
-    CompositionLocalProvider(LocalOffline provides offline, LocalOnPhoneOnly provides onPhoneOnly) {
+    val serverProblem by remember(reachability) {
+        reachability?.problem ?: MutableStateFlow(null)
+    }.collectAsStateWithLifecycle()
+    CompositionLocalProvider(
+        LocalOffline provides offline,
+        LocalOnPhoneOnly provides onPhoneOnly,
+        LocalServerProblem provides serverProblem,
+    ) {
         Column(Modifier.fillMaxSize()) {
             val behindBar = showMini || showTabs
             val insets = if (behindBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier

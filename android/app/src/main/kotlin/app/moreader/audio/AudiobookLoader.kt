@@ -37,6 +37,8 @@ data class Audiobook(
     val savedUpdatedAt: Long?,
     /** Opened from the download, at the stored position: the server's has not been asked for. */
     val fromDevice: Boolean = false,
+    /** The stored row reading starts from. */
+    val startRow: ProgressInfoDto? = null,
 )
 
 /**
@@ -57,7 +59,12 @@ class AudiobookLoader(
     }
 
     private suspend fun savedPosition(itemId: Long): ProgressInfoDto? =
-        if (progress != null) progress.get(itemId) else runCatching { api.progress(itemId) }.getOrNull()
+        if (progress != null) {
+            progress.get(itemId)
+            progress.startReading(itemId)
+        } else {
+            runCatching { api.progress(itemId) }.getOrNull()
+        }
 
     private suspend fun loadLocal(
         manifest: DownloadManifest,
@@ -67,7 +74,7 @@ class AudiobookLoader(
         val files = manifest.files.map { FileDto(it.fileId, it.path, it.size, false, it.contentType, "", it.durationS, it.trackNo) }
         val byId = manifest.files.associateBy { it.fileId }
         // All from this device: the player asks the server afterwards (PlaybackManager).
-        val row = progress?.local(detail.id)
+        val row = progress?.startReading(detail.id)
         val cover = File(dir, DownloadLayout.COVER).takeIf { it.isFile }?.let { Uri.fromFile(it).toString() }
         return assemble(
             detail,
@@ -129,6 +136,7 @@ class AudiobookLoader(
             chapters = real.ifEmpty { Chapters.fromTracks(timeline) },
             saved = progressRow?.let { SavedPosition(it.positionS, it.percent) },
             savedUpdatedAt = progressRow?.updatedAt,
+            startRow = progressRow,
         )
     }
 

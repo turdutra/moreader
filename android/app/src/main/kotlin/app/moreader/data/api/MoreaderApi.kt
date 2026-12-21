@@ -76,7 +76,8 @@ class MoreaderApi(
     /** What is known about reaching the server: while it was just unreachable, reads fail at once. */
     private val reachability: Reachability? = null,
 ) {
-    suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer())
+    /** Also the probe of [Reachability], so it is tried even while other reads fail at once. */
+    suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer(), always = true)
 
     suspend fun login(
         username: String,
@@ -710,8 +711,9 @@ class MoreaderApi(
         query: Map<String, String> = emptyMap(),
         /** An answer that may take long to build (provider search, a first sync). */
         patient: Boolean = false,
+        always: Boolean = false,
     ): T {
-        if (reachability?.failsFast() == true) throw ServerUnreachableException("The server could not be reached just now")
+        if (!always && reachability?.failsFast() == true) throw ServerUnreachableException("The server could not be reached just now")
         return decode(execute(request(endpoint, pathArgs, query), if (patient) client.forTransfers() else client), serializer)
     }
 

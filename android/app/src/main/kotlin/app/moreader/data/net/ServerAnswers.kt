@@ -71,13 +71,15 @@ class ServerAnswersInterceptor(
                 // A cancelled call says nothing, unless it had hung long enough to be a timeout.
                 val limit = minOf(HUNG_MS, chain.readTimeoutMillis() * 9L / 10)
                 val hung = System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(limit)
-                if (!chain.call().isCanceled() || hung) reachability()?.failed()
+                if (!chain.call().isCanceled() || hung) reachability()?.suspect(e)
                 throw e
             }
         if (!ServerAnswers.isOurs(response)) {
             response.close()
-            reachability()?.failed()
-            throw ServerUnreachableException("The server cannot be reached (an answer that is not its own, HTTP ${response.code})")
+            val error =
+                ServerUnreachableException("The server cannot be reached (an answer that is not its own, HTTP ${response.code})")
+            reachability()?.suspect(error)
+            throw error
         }
         reachability()?.reached()
         return response

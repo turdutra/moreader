@@ -92,6 +92,7 @@ fun ReaderScreen(
                 modifier = modifier,
                 newer = newer,
                 onNewerAnswer = viewModel::answerNewer,
+                onNewerDismiss = viewModel::dismissNewer,
                 notes = notes,
                 lookup = lookup,
                 readAloud = readAloud,

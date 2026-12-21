@@ -43,6 +43,7 @@ import app.moreader.data.lang.PendingPacks
 import app.moreader.data.lang.StoredPendingPacks
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
+import app.moreader.data.net.BoundedDns
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.net.NetworkPolicy
@@ -72,6 +73,7 @@ import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.OutboxKinds
+import app.moreader.data.sync.PositionRule
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -135,7 +137,11 @@ class AppContainer(
     val authState = AuthState()
 
     /** Whether the server answers, as the requests themselves found out (ADR 0015). */
-    val reachability = Reachability(appScope, probe = ::probeServer)
+    val reachability = Reachability(appScope, probe = ::probeServer, otherNamesResolve = ::otherNamesResolve)
+
+    /** Only for the wording of an unknown server name; github.com is where the app looks for its updates anyway. */
+    private suspend fun otherNamesResolve(): Boolean =
+        withContext(Dispatchers.IO) { runCatching { BoundedDns().lookup("github.com") }.isSuccess }
 
     val httpClient: OkHttpClient =
         HttpClientFactory.create(
@@ -356,7 +362,15 @@ class AppContainer(
             api = api,
             db = database,
             writer = writer,
-            progress = ProgressStore(api, database.personal(), writer, reachability, onUnauthorized),
+            progress =
+                ProgressStore(
+                    api,
+                    database.personal(),
+                    writer,
+                    PositionRule(api, database.journal(), session.serverId),
+                    reachability,
+                    onUnauthorized,
+                ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
