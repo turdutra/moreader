@@ -14,7 +14,7 @@ use domain::link::fold;
 use sqlx::FromRow;
 
 use crate::access::Access;
-use crate::clippings::{self, WorkClippings};
+use crate::clippings;
 use crate::reads::{self, DatePrecision, Read, ReadFormat, ReadStatus};
 use crate::reviews::{self, NewReview, Review};
 use crate::works::Contributor;
@@ -26,6 +26,8 @@ pub struct JournalWork {
     pub id: i64,
     pub title: String,
     pub has_cover: bool,
+    /// Its files were purged: no book page, nothing to open (ADR 0023).
+    pub gone: bool,
     /// All credits, in credit order.
     pub authors: Vec<Contributor>,
 }
@@ -94,13 +96,14 @@ pub struct Timeline {
     pub years: Vec<i32>,
 }
 
-/// The books of these ids, with their credits.
+/// The books of these ids that the viewer may see in their Journal, with their credits.
 pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64, JournalWork>> {
     let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
-    let rows: Vec<(i64, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT w.id, w.title, EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id)
+    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.id, w.title, EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id),
+                w.gone_at IS NOT NULL
          FROM works w WHERE w.id IN (SELECT value FROM json_each(?)) AND {}",
-        access.work_cond("w")
+        access.own_work_cond("w")
     )))
     .bind(&json)
     .fetch_all(db.pool())
@@ -122,11 +125,12 @@ pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64,
     .await?;
     let mut map: HashMap<i64, JournalWork> = rows
         .into_iter()
-        .map(|(id, title, has_cover)| {
+        .map(|(id, title, has_cover, gone)| {
             let work = JournalWork {
                 id,
                 title,
                 has_cover,
+                gone,
                 authors: Vec::new(),
             };
             (id, work)
@@ -180,7 +184,9 @@ async fn progress_by_work(db: &Db, access: &Access) -> Result<HashMap<i64, Journ
 struct Book {
     work: JournalWork,
     review: Option<Review>,
-    clippings: WorkClippings,
+    clippings: i64,
+    /// A clipping's quote or note says what is searched for.
+    quoted: bool,
 }
 
 impl Book {
@@ -194,7 +200,7 @@ impl Book {
         self.review
             .as_ref()
             .is_some_and(|r| fold(&r.body).contains(q))
-            || self.clippings.search_text.contains(q)
+            || self.quoted
     }
 
     fn has_text(&self) -> bool {
@@ -236,7 +242,7 @@ pub async fn timeline(
         "SELECT r.* FROM reads r JOIN works w ON w.id = r.work_id
          WHERE r.user_id = ? AND r.deleted_at IS NULL AND r.status <> 'want' AND {}
          ORDER BY {} DESC, r.id DESC",
-        access.work_cond("w"),
+        access.own_work_cond("w"),
         reads::sort_date_of("r")
     )))
     .bind(access.user_id)
@@ -253,7 +259,7 @@ pub async fn timeline(
         "SELECT r.* FROM reviews r JOIN works w ON w.id = r.work_id
          WHERE r.user_id = ? AND r.deleted_at IS NULL AND {}
          ORDER BY r.created_at DESC, r.work_id DESC",
-        access.work_cond("w")
+        access.own_work_cond("w")
     )))
     .bind(access.user_id)
     .fetch_all(db.pool())
@@ -264,7 +270,12 @@ pub async fn timeline(
         .chain(reviews.iter().map(|r| r.work_id))
         .collect();
     let ids: Vec<i64> = ids.into_iter().collect();
-    let mut clips = clippings::by_work(db, access).await?;
+    let q = filter.q.filter(|q| !q.trim().is_empty()).map(fold);
+    let counts = clippings::count_by_work(db, access).await?;
+    let quoting = match q.as_deref().filter(|q| !q.is_empty()) {
+        Some(q) => clippings::works_saying(db, access, q).await?,
+        None => HashSet::new(),
+    };
     let read_works: HashSet<i64> = all.iter().map(|r| r.work_id).collect();
     let review_order: Vec<i64> = reviews.iter().map(|r| r.work_id).collect();
     let mut reviews: HashMap<i64, Review> = reviews.into_iter().map(|r| (r.work_id, r)).collect();
@@ -275,7 +286,8 @@ pub async fn timeline(
             let book = Book {
                 work,
                 review: reviews.remove(&id),
-                clippings: clips.remove(&id).unwrap_or_default(),
+                clippings: counts.get(&id).copied().unwrap_or_default(),
+                quoted: quoting.contains(&id),
             };
             (id, book)
         })
@@ -300,12 +312,11 @@ pub async fn timeline(
             date: date_of(read),
             review: book.review.clone().filter(|_| carries),
             has_review: book.review.is_some(),
-            clippings: book.clippings.count,
+            clippings: book.clippings,
             progress: None,
         })
     };
 
-    let q = filter.q.filter(|q| !q.trim().is_empty()).map(fold);
     // A search of punctuation alone folds to nothing and finds nothing.
     let nothing = q.as_deref() == Some("");
     let closed = all.iter().filter(|r| r.status != ReadStatus::Reading);
@@ -376,7 +387,7 @@ pub async fn timeline(
                 Some(Unread {
                     work: b.work.clone(),
                     review: b.review.clone()?,
-                    clippings: b.clippings.count,
+                    clippings: b.clippings,
                 })
             })
             .collect()
@@ -398,7 +409,7 @@ async fn is_wanted(db: &Db, access: &Access, id: i64) -> Result<bool> {
     let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM reads r JOIN works w ON w.id = r.work_id
                         WHERE r.id = ? AND r.user_id = ? AND r.deleted_at IS NULL AND {})",
-        access.work_cond("w")
+        access.own_work_cond("w")
     )))
     .bind(id)
     .bind(access.user_id)

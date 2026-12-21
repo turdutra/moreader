@@ -857,7 +857,8 @@ pub fn purge_cutoff(now: i64) -> i64 {
 /// Delete the items that have been missing since before `older_than` (unix seconds; see
 /// [`purge_cutoff`]), with their files and chapters, and the works left without any item (with
 /// their credits and cover rows; the cover files stay on disk and are overwritten if the id is
-/// reused). Not scheduled by anything here: the caller decides when.
+/// reused). A work somebody has a read, review or clipping of stays, as a gone work (ADR 0023).
+/// Not scheduled by anything here: the caller decides when.
 pub async fn purge_missing(db: &Db, older_than: i64) -> Result<PurgeSummary> {
     let purged = db::items::purge_missing(db, older_than).await?;
     if purged.items > 0 {
