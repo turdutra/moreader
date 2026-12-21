@@ -85,11 +85,15 @@
 ## Next
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the
   app, R8 release 11.4/9.7 MB per ABI). Fable 5.2 review done: logs/fable-review.md (top 10).
-- In progress (Arthur: "do all ten plus the background downloading ideas"):
-  A scanner memory/incremental/PDF/hostile files (#1-#4); C Docker + CI supply chain (#5, #7);
-  E Android background downloads (VPN-safe Wi-Fi rule, expedited, Android 15 timeout, prompts).
-  Queued when RAM allows: B comic pages + metadata limits + memory settings/RSS test (#6, #9, #10);
-  D accounts: setup code, admin password reset, sign out everywhere, session purge (#8).
+- 2026-12-21: Review items done and merged: #1-#4 scanner (17 MB scan peak instead of 517 MB,
+  incremental rescans, big-PDF reader, quarantine; ADR 0016, 0017), #5/#7 Docker + CI supply
+  chain (ADR 0018), #8 accounts (setup code, password reset, sign out everywhere; ADR 0019),
+  Android background downloads (VPN-safe Wi-Fi rule, expedited, Android 15 timeout).
+- In progress: #6/#9/#10 + scanner follow-ups. Agent B hit a usage limit with the work nearly
+  done; its uncommitted work is saved as logs/agentB-wip/agentB-wip.patch (base fff8107) and a
+  new agent is applying and finishing it.
+- Then: fix the admin nav bar that does not wrap on phones; triage the 9 Dependabot PRs; check
+  every review item against logs/fable-review.md.
 - Then: deploy on TrueNAS.
 - Deploy needs from Arthur: dataset paths for `compose.yaml`; ghcr.io access (registry login with
   a `read:packages` token, or a public package); optionally SMTP settings for send to e-reader.
