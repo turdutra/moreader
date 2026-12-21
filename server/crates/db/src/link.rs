@@ -11,6 +11,9 @@
 //!   is only merged when every one of them matches every other.
 //! - **Nothing of a person's is lost** to the pass: works that a user rated or reviewed
 //!   differently stay apart.
+//! - **Gone works** (ADR 0023: purged, but somebody keeps something on them) can be joined again
+//!   by a new item, under the same rules, judged by the libraries and kinds their files had. A
+//!   work that still has files comes first. The pass leaves gone works alone.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -101,6 +104,12 @@ const ROW_COLUMNS: &str = "w.id, w.title, w.subtitle, w.series_index, w.volume_n
 const LINKABLE: &str = "EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id)
      AND NOT EXISTS (SELECT 1 FROM items c WHERE c.work_id = w.id AND c.kind = 'comic')";
 
+/// [`LINKABLE`] for a gone work, which has no items: what they were is remembered. Without that
+/// (it could have been a comic) it is not joined by title.
+const GONE_LINKABLE: &str = "w.gone_at IS NOT NULL
+     AND EXISTS (SELECT 1 FROM gone_work_kinds g WHERE g.work_id = w.id)
+     AND NOT EXISTS (SELECT 1 FROM gone_work_kinds g WHERE g.work_id = w.id AND g.kind = 'comic')";
+
 fn json_ids(ids: impl IntoIterator<Item = i64>) -> String {
     let ids: Vec<i64> = ids.into_iter().collect();
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned())
@@ -127,7 +136,8 @@ async fn authors_of(db: &Db, ids: &str) -> Result<HashMap<i64, Vec<String>>> {
     Ok(map)
 }
 
-/// Where each of the works has items, and of which kinds.
+/// Where each of the works has items, and of which kinds; for a gone work, where and what they
+/// were.
 #[derive(Default)]
 struct Holdings {
     libraries: HashMap<i64, Vec<i64>>,
@@ -136,9 +146,17 @@ struct Holdings {
 
 impl Holdings {
     async fn load(db: &Db, ids: &str) -> Result<Self> {
-        let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+        // Library 0 stands for "all of its libraries have been deleted since": nobody who is
+        // limited to some libraries is granted it, so such a book only joins a library that
+        // nobody is limited to.
+        let rows: Vec<(i64, i64, Option<String>)> = sqlx::query_as(
             "SELECT DISTINCT work_id, library_id, kind FROM items
-             WHERE work_id IN (SELECT value FROM json_each(?))",
+             WHERE work_id IN (SELECT value FROM json_each(?1))
+             UNION ALL
+             SELECT w.id, COALESCE(l.library_id, 0), k.kind FROM works w
+             LEFT JOIN gone_work_libraries l ON l.work_id = w.id
+             LEFT JOIN gone_work_kinds k ON k.work_id = w.id
+             WHERE w.gone_at IS NOT NULL AND w.id IN (SELECT value FROM json_each(?1))",
         )
         .bind(ids)
         .fetch_all(db.pool())
@@ -149,7 +167,7 @@ impl Holdings {
             if !libraries.contains(&library) {
                 libraries.push(library);
             }
-            if let Ok(kind) = kind.parse() {
+            if let Some(Ok(kind)) = kind.map(|k| k.parse()) {
                 holdings.kinds.entry(work).or_default().push(kind);
             }
         }
@@ -166,7 +184,7 @@ impl Holdings {
 }
 
 /// The work with this ISBN or ASIN, like [`crate::works::find_by_identifiers`], leaving out the
-/// works that a file of `fingerprints` was split from.
+/// works that a file of `fingerprints` was split from. A gone work only when no other has it.
 pub async fn find_by_identifiers(
     db: &Db,
     isbn: Option<&str>,
@@ -178,7 +196,7 @@ pub async fn find_by_identifiers(
          WHERE ((?1 IS NOT NULL AND isbn = ?1) OR (?2 IS NOT NULL AND asin = ?2))
            AND id NOT IN (SELECT work_id FROM unlinked_files
                           WHERE fingerprint IN (SELECT value FROM json_each(?3)))
-         ORDER BY id LIMIT 1",
+         ORDER BY gone_at IS NOT NULL, id LIMIT 1",
     )
     .bind(isbn)
     .bind(asin)
@@ -191,6 +209,7 @@ pub async fn find_by_identifiers(
 /// The work a new (not comic) item of `library_id` and `kind`, described by `new`, is another
 /// format of:
 /// the only one that matches by title and author. `None` when there is none, or more than one.
+/// Gone works are looked at only when no other work matches: then the only gone one that does.
 /// `fingerprints` are those of the item's files.
 pub async fn find_same_book(
     db: &Db,
@@ -213,37 +232,41 @@ pub async fn find_same_book(
     if !wanted.is_linkable() {
         return Ok(None);
     }
-    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {ROW_COLUMNS} FROM works w
-         WHERE w.title_key IN (SELECT value FROM json_each(?1)) AND {LINKABLE}
-           AND w.id NOT IN (SELECT work_id FROM unlinked_files
-                            WHERE fingerprint IN (SELECT value FROM json_each(?2)))"
-    )))
-    .bind(json_texts(&lookup_keys(
-        &new.title,
-        new.subtitle.as_deref(),
-    )))
-    .bind(json_texts(fingerprints))
-    .fetch_all(db.pool())
-    .await?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let ids = json_ids(rows.iter().map(|r| r.id));
-    let authors = authors_of(db, &ids).await?;
-    let holdings = Holdings::load(db, &ids).await?;
+    let keys = json_texts(&lookup_keys(&new.title, new.subtitle.as_deref()));
+    let fingerprints = json_texts(fingerprints);
     let audiences = Audiences::load(db).await?;
-    let mut found = None;
-    for row in &rows {
-        let key = row
-            .key(authors.get(&row.id).map_or(&[][..], Vec::as_slice))
-            .in_formats(holdings.kinds(row.id));
-        let visible_alike = audiences.all_same(holdings.libraries(row.id), &[library_id]);
-        if wanted.same_book(&key) && visible_alike && found.replace(row.id).is_some() {
-            return Ok(None); // two candidates: a person decides
+    for which in [LINKABLE, GONE_LINKABLE] {
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {ROW_COLUMNS} FROM works w
+             WHERE w.title_key IN (SELECT value FROM json_each(?1)) AND {which}
+               AND w.id NOT IN (SELECT work_id FROM unlinked_files
+                                WHERE fingerprint IN (SELECT value FROM json_each(?2)))"
+        )))
+        .bind(&keys)
+        .bind(&fingerprints)
+        .fetch_all(db.pool())
+        .await?;
+        if rows.is_empty() {
+            continue;
+        }
+        let ids = json_ids(rows.iter().map(|r| r.id));
+        let authors = authors_of(db, &ids).await?;
+        let holdings = Holdings::load(db, &ids).await?;
+        let mut found = None;
+        for row in &rows {
+            let key = row
+                .key(authors.get(&row.id).map_or(&[][..], Vec::as_slice))
+                .in_formats(holdings.kinds(row.id));
+            let visible_alike = audiences.all_same(holdings.libraries(row.id), &[library_id]);
+            if wanted.same_book(&key) && visible_alike && found.replace(row.id).is_some() {
+                return Ok(None); // two candidates: a person decides
+            }
+        }
+        if found.is_some() {
+            return Ok(found);
         }
     }
-    Ok(found)
+    Ok(None)
 }
 
 /// How strict a stored age rating is: unrated, then the scale, then text nobody can read.

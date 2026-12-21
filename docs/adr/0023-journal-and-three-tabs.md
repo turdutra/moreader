@@ -149,9 +149,24 @@ read or clipping the user may not see answers 404 (ADR 0014).
 The purge of files missing for 30 days never deletes a book somebody has a read, a review or a
 clipping of (ADR 0014, amendment): it stays without files, in no catalogue, and only those people
 see it, from their Journal (entries with `work.gone = true`, reads, review, clippings, export,
-cover). Do not link such an entry to a book page. A file for it again (the same ISBN or ASIN, or a
-merge) makes it an ordinary book; a file that only has the same title and author does not yet, and
-becomes a book of its own.
+cover). Do not link such an entry to a book page.
+
+A file for it again makes it an ordinary book, with its history:
+- by the same ISBN or ASIN (a book that still has files comes first), or by a merge;
+- by title and author, under the rules of ADR 0006: one match only, recorded splits respected,
+  and the same audience rule, judged by the libraries its last files were in. Books that still
+  have files are looked at first; a gone one only when none of them matches. The purge remembers
+  the kinds of the files (`gone_work_kinds`, migration 0018), so comics still never link and the
+  volume and ISBN rules still apply within one format. Books gone before migration 0018 have no
+  kinds recorded and are not joined by title.
+- If all of its libraries have been deleted since, it joins by title only a library that no user
+  is limited to.
+
+The admin's "Merge duplicate books" pass leaves gone books alone, so a copy that was added as a
+book of its own before this stays separate.
+
+Library ids can be given out again, so deleting a library also forgets what gone books and
+clippings without a file remember of it (they are then visible to unrestricted users only).
 
 ### Reads with an inexact date
 `ReadInfo.date_precision` is `day` (default), `month` (`finished_on` is the 1st) or `unknown`
