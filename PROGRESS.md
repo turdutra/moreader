@@ -153,6 +153,8 @@
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
+- GitHub from this machine: `source /home/coder/projects/.toolchains/gh-env.sh`, then `gh …` and
+  `gh_git push …` (token in the gh config there, mode 600; never in the repo or git config).
 - Builds on this machine: `source /home/coder/projects/.toolchains/rust-env.sh` (mold linker, sccache
   shared by every worktree, 3 jobs). From 2026-12-21 new agents push their branch and open a pull
   request: GitHub CI (free, public repo) runs the full suite; locally agents run the tests of the
