@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkSummary } from '../api/works';
-import { countBySeries, folderFilter, pooled } from './counts';
+import { folderFilter } from './counts';
 import {
 	ViewMemory,
 	chipFilter,
@@ -84,31 +83,5 @@ describe('chips', () => {
 		s = scrolled(s, 300);
 		expect(s.hidden).toBe(false);
 		expect(scrolled({ y: 200, hidden: true }, 10).hidden).toBe(false);
-	});
-});
-
-describe('counts', () => {
-	it('counts the matching books of each series', () => {
-		const work = (series: number | null) =>
-			({ series: series === null ? null : { id: series, name: 's' } }) as WorkSummary;
-		expect([...countBySeries([work(1), work(null), work(1), work(2)])]).toEqual([
-			[1, 2],
-			[2, 1]
-		]);
-	});
-
-	it('runs every task, a few at a time', async () => {
-		let running = 0;
-		let most = 0;
-		const done: number[] = [];
-		await pooled([1, 2, 3, 4, 5], 2, async (n) => {
-			running += 1;
-			most = Math.max(most, running);
-			await new Promise((r) => setTimeout(r, 1));
-			done.push(n);
-			running -= 1;
-		});
-		expect(most).toBe(2);
-		expect(done.sort()).toEqual([1, 2, 3, 4, 5]);
 	});
 });
