@@ -3,6 +3,7 @@ package app.moreader.ui.series
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.download.DownloadManager
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
@@ -74,6 +75,15 @@ class SeriesListViewModel(
 
     fun retry() = load(reset = _state.value.items.isEmpty())
 
+    private var includeHidden = false
+
+    /** "Show hidden" of the Series view. */
+    fun setIncludeHidden(value: Boolean) {
+        if (value == includeHidden) return
+        includeHidden = value
+        load(reset = true)
+    }
+
     /** The user's choice of libraries changed: the server's list is another one now. */
     fun reload() = load(reset = true)
 
@@ -94,7 +104,7 @@ class SeriesListViewModel(
         job =
             viewModelScope.launch {
                 try {
-                    val page = repository.page(offset, query)
+                    val page = repository.page(offset, query, includeHidden = includeHidden)
                     _state.update { it.copy(items = it.items + page.items, total = page.total, loading = false) }
                 } catch (e: CancellationException) {
                     throw e
@@ -121,15 +131,18 @@ class SeriesDetailViewModel(
     downloads: DownloadManager? = null,
     /** Works only in libraries the user unticked: left out here too, before the server knows. */
     excluded: Flow<Set<Long>> = flowOf(emptySet()),
+    /** The chip of the Series view the series was opened from: only those volumes are listed. */
+    kind: ItemKind? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SeriesDetailState())
     val state: StateFlow<SeriesDetailState> =
         combine(_state, excluded) { state, out ->
             val series = state.series
-            if (series == null || out.isEmpty()) {
+            if (series == null || (out.isEmpty() && kind == null)) {
                 state
             } else {
-                state.copy(series = series.copy(volumes = series.volumes.filterNot { it.workId in out }))
+                val shown = series.volumes.filterNot { it.workId in out || (kind != null && kind !in it.kinds) }
+                state.copy(series = series.copy(volumes = shown))
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, SeriesDetailState())
 

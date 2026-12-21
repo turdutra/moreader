@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +68,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.HighlightColor
+import app.moreader.feature.reader.marks.ReaderClips
+import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.bookmarkAt
@@ -76,9 +81,11 @@ import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import org.readium.r2.shared.util.Try
 import java.io.File
 
@@ -113,6 +120,10 @@ object ReaderTags {
     const val NEWER_DIALOG = "reader-newer-dialog"
     const val EXTERNAL_DIALOG = "reader-external-dialog"
     const val BOOKMARK = "reader-bookmark"
+    const val CLIPS = "reader-clips"
+    const val SAVE_PAGE = "reader-save-page"
+    const val SAVE_REGION = "reader-save-region"
+    const val CLIP_LIST = "reader-clip-list"
     const val SEARCH = "reader-search-button"
     const val MARKS = "reader-marks-button"
     const val READ_ALOUD = "reader-read-aloud"
@@ -128,6 +139,7 @@ object ReaderTags {
  *
  * Highlights and bookmarks show when [notes] is given (a PDF takes bookmarks only), the dictionary and translation
  * of a selection when [lookup] is, and "read aloud" when [readAloud] is and the engine can (not for a PDF).
+ * Clippings are offered when [clips] is given; [spot] is where a clipping was taken, gone to and marked for a moment.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,6 +157,8 @@ fun BookReader(
     notes: ReaderNotes? = null,
     lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
     readAloud: ReadAloud? = null,
+    clips: ReaderClips? = null,
+    spot: JsonObject? = null,
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
@@ -163,6 +177,10 @@ fun BookReader(
     val aloudState by remember(readAloud) { readAloud?.state ?: MutableStateFlow(ReadAloudState()) }
         .collectAsStateWithLifecycle()
     val aloud = aloudState.takeIf { it.bookKey == book.key }
+    val clipCount by remember(clips) { clips?.count ?: emptyFlow() }.collectAsStateWithLifecycle(0)
+    var flashing by remember(spot) {
+        mutableStateOf(spot?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
+    }
 
     fun save(add: suspend (ReaderNotes) -> String?) {
         val target = notes ?: return
@@ -180,7 +198,17 @@ fun BookReader(
         session.commands?.showHit(hit)
     }
 
-    LaunchedEffect(session.commands, marks) { session.commands?.showMarks(marks) }
+    LaunchedEffect(session.commands, marks, flashing) { session.commands?.showMarks(marks + listOfNotNull(flashing)) }
+    LaunchedEffect(session.commands != null, session.loading, spot) {
+        val mark = flashing ?: return@LaunchedEffect
+        val commands = session.commands ?: return@LaunchedEffect
+        if (session.loading) return@LaunchedEffect
+        delay(SPOT_SETTLE_MS)
+        commands.goToMark(mark)
+        session.chromeVisible = false
+        delay(SPOT_FLASH_MS)
+        flashing = null
+    }
     LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
     LaunchedEffect(session.tappedMark) {
         session.tappedMark?.let {
@@ -265,6 +293,9 @@ fun BookReader(
                     onBack = onExit,
                     onContents = { showContents = true },
                     onSettings = { showSettings = true },
+                    clips = clips?.takeIf { clipCount > 0 || it.savePage != null },
+                    clipCount = clipCount,
+                    page = session.position?.position?.let { it - 1 },
                 )
             }
             val selection = session.selection
@@ -341,6 +372,13 @@ fun BookReader(
                             }
                         },
                     onNote = if (notes == null) null else ({ noteFor = selection }),
+                    onClip =
+                        clips?.let { c ->
+                            {
+                                scope.launch { refused = c.quote(selection.locator, null) }
+                                session.commands?.clearSelection()
+                            }
+                        },
                     onClose = { session.commands?.clearSelection() },
                     modifier =
                         Modifier
@@ -429,6 +467,13 @@ fun BookReader(
                     editing = null
                     scope.launch { notes?.remove(mark.id) }
                 },
+                onClip =
+                    clips?.takeIf { mark.highlight }?.let { c ->
+                        {
+                            editing = null
+                            scope.launch { refused = c.quote(mark.locator, mark.id) }
+                        }
+                    },
             )
         }
         refused?.let { message ->
@@ -519,6 +564,10 @@ private fun TopBar(
     onBack: () -> Unit,
     onContents: () -> Unit,
     onSettings: () -> Unit,
+    clips: ReaderClips?,
+    clipCount: Int,
+    /** The page on screen (0-based), for a PDF. */
+    page: Int?,
 ) {
     Surface(
         Modifier.fillMaxWidth().testTag(ReaderTags.TOP_BAR),
@@ -548,6 +597,7 @@ private fun TopBar(
                     )
                 }
             }
+            if (clips != null) ClipsMenu(clips, clipCount, page)
             if (hasContents) {
                 IconButton(onClick = onContents, modifier = Modifier.testTag(ReaderTags.CONTENTS)) {
                     Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.reader_contents))
@@ -559,6 +609,58 @@ private fun TopBar(
         }
     }
 }
+
+@Composable
+private fun ClipsMenu(
+    clips: ReaderClips,
+    count: Int,
+    page: Int?,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(ReaderTags.CLIPS)) {
+            Icon(ReaderIcons.Clip, contentDescription = stringResource(R.string.reader_clippings))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val savePage = clips.savePage
+            if (savePage != null && page != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.reader_save_page)) },
+                    onClick = {
+                        open = false
+                        savePage(page)
+                    },
+                    modifier = Modifier.testTag(ReaderTags.SAVE_PAGE),
+                )
+            }
+            val saveRegion = clips.saveRegion
+            if (saveRegion != null && page != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.reader_save_region)) },
+                    onClick = {
+                        open = false
+                        saveRegion(page)
+                    },
+                    modifier = Modifier.testTag(ReaderTags.SAVE_REGION),
+                )
+            }
+            if (count > 0) {
+                DropdownMenuItem(
+                    text = { Text(pluralStringResource(R.plurals.reader_clippings_count, count, count)) },
+                    onClick = {
+                        open = false
+                        clips.showList()
+                    },
+                    modifier = Modifier.testTag(ReaderTags.CLIP_LIST),
+                )
+            }
+        }
+    }
+}
+
+private const val SPOT_ID = "clipping-spot"
+private const val SPOT_SETTLE_MS = 400L
+private const val SPOT_FLASH_MS = 3_000L
 
 @Composable
 private fun BottomBar(

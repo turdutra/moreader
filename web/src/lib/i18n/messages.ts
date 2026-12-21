@@ -303,6 +303,13 @@ export const en = {
 	'common.identifiedBy': 'Identified by {name} · {date}',
 	'common.deletedUser': 'a deleted user',
 	'common.isbnOptional': 'ISBN (optional)',
+	'common.journal': 'Journal',
+	'common.clippings': 'Clippings',
+	'common.writeAReview': 'Write a review',
+	'common.saveAsClipping': 'Save as clipping',
+	'common.savePage': 'Save page',
+	'common.saveRegion': 'Save region…',
+	'common.clippingsInBook': '{count, plural, one {# clipping in this book} other {# clippings in this book}}',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of this website, on this browser.',
 	'web.nav.main': 'Main',
@@ -1365,6 +1372,13 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.identifiedBy': 'Identificado por {name} · {date}',
 	'common.deletedUser': 'um usuário excluído',
 	'common.isbnOptional': 'ISBN (opcional)',
+	'common.journal': 'Diário',
+	'common.clippings': 'Recortes',
+	'common.writeAReview': 'Escrever uma resenha',
+	'common.saveAsClipping': 'Salvar como recorte',
+	'common.savePage': 'Salvar página',
+	'common.saveRegion': 'Salvar trecho da página…',
+	'common.clippingsInBook': '{count, plural, one {# recorte neste livro} other {# recortes neste livro}}',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma deste site, neste navegador.',
 	'web.nav.main': 'Principal',
@@ -2161,6 +2175,7 @@ export interface MessageArgs {
 	'common.pageOf': 'page' | 'total';
 	'common.pageN': 'page';
 	'common.identifiedBy': 'name' | 'date';
+	'common.clippingsInBook': 'count';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

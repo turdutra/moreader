@@ -33,8 +33,8 @@ object Endpoints {
     val getItemPage = Endpoint("get_item_page", "GET", "/api/v1/items/{id}/pages/{index}", setOf("width"))
     val getProgress = Endpoint("get_progress", "GET", "/api/v1/items/{id}/progress")
     val putProgress = Endpoint("put_progress", "PUT", "/api/v1/items/{id}/progress")
-    val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q"))
-    val getSeries = Endpoint("get_series", "GET", "/api/v1/series/{id}")
+    val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q", "include_hidden"))
+    val getSeries = Endpoint("get_series", "GET", "/api/v1/series/{id}", setOf("include_hidden"))
     val listDevices = Endpoint("list_devices", "GET", "/api/v1/auth/devices")
 
     // ---- phase 7: sync, the user's own data, folders, hiding and bookmarks ----

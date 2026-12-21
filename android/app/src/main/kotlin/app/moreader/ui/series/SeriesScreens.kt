@@ -1,7 +1,9 @@
 package app.moreader.ui.series
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -86,29 +88,41 @@ fun SeriesListScreen(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    /** False where the Library draws the search field itself. */
+    showSearch: Boolean = true,
+    /** With a chip on: how many volumes of each series match, and what they are called; series with none are left out. */
+    matching: Map<Long, Int>? = null,
+    matchLabel: String = "",
 ) {
     val focus = LocalFocusManager.current
+    val items = if (matching == null) state.items else state.items.filter { (matching[it.id] ?: 0) > 0 }
+    // A page the chip empties would never scroll to its end: fetch on.
+    LaunchedEffect(items.isEmpty(), state.items.size, matching) {
+        if (matching != null && items.isEmpty() && !state.endReached) onLoadMore()
+    }
     Column(modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = onQueryChange,
-            placeholder = { Text(stringResource(R.string.series_search)) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (state.query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+        if (showSearch) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(stringResource(R.string.series_search)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag(SeriesTags.SEARCH),
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag(SeriesTags.SEARCH),
+            )
+        }
         when {
-            state.items.isEmpty() && state.loading -> {
+            items.isEmpty() && (state.loading || (matching != null && !state.endReached && state.error == null)) -> {
                 CenteredProgress()
             }
 
@@ -121,6 +135,13 @@ fun SeriesListScreen(
                 )
             }
 
+            items.isEmpty() && matching != null -> {
+                MessageState(
+                    stringResource(R.string.library_empty_search_title),
+                    stringResource(R.string.library_empty_search_body),
+                )
+            }
+
             state.items.isEmpty() -> {
                 MessageState(
                     stringResource(if (state.query.isBlank()) R.string.series_empty_title else R.string.library_empty_search_title),
@@ -129,7 +150,7 @@ fun SeriesListScreen(
             }
 
             else -> {
-                SeriesGrid(state, onOpen, onLoadMore, onRetry)
+                SeriesGrid(state.copy(items = items), onOpen, onLoadMore, onRetry, matching, matchLabel)
             }
         }
     }
@@ -141,6 +162,8 @@ private fun SeriesGrid(
     onOpen: (Long) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    matching: Map<Long, Int>?,
+    matchLabel: String,
 ) {
     val grid = rememberLazyGridState()
     val nearEnd by remember {
@@ -161,7 +184,9 @@ private fun SeriesGrid(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize().testTag(SeriesTags.LIST),
     ) {
-        items(state.items, key = { it.id }) { series -> SeriesCard(series, onClick = { onOpen(series.id) }) }
+        items(state.items, key = { it.id }) { series ->
+            SeriesCard(series, matching?.get(series.id), matchLabel, onClick = { onOpen(series.id) })
+        }
         if (state.error != null) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "error") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -176,6 +201,8 @@ private fun SeriesGrid(
 @Composable
 private fun SeriesCard(
     series: SeriesSummary,
+    matched: Int?,
+    matchLabel: String,
     onClick: () -> Unit,
 ) {
     Column(
@@ -184,12 +211,38 @@ private fun SeriesCard(
             .testTag(SeriesTags.card(series.id)),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        CoverImage(series.coverUrl, series.name, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+        StackedCover(series)
         Text(series.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
-            stringResource(R.string.series_read_count, series.finishedCount, series.workCount),
+            if (matched != null) {
+                stringResource(R.string.series_matching_count, matched, series.workCount, matchLabel)
+            } else {
+                stringResource(R.string.series_read_count, series.finishedCount, series.workCount)
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** The cover with the edges of the other volumes showing behind it. */
+@Composable
+private fun StackedCover(series: SeriesSummary) {
+    val shade = MaterialTheme.colorScheme.outlineVariant
+    Box(Modifier.fillMaxWidth()) {
+        val behind = (series.workCount - 1).coerceIn(0, 2)
+        for (depth in behind downTo 1) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(start = (6 * depth).dp, end = (6 * (2 - depth)).dp, top = (6 * (2 - depth)).dp, bottom = (6 * depth).dp)
+                    .background(shade.copy(alpha = if (depth == 1) 0.8f else 0.5f), RoundedCornerShape(8.dp)),
+            )
+        }
+        CoverImage(
+            series.coverUrl,
+            series.name,
+            Modifier.fillMaxWidth().padding(end = (6 * behind).dp, top = (6 * behind).dp).aspectRatio(CoverAspect),
         )
     }
 }

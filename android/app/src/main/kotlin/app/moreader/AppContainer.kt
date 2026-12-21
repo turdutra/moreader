@@ -64,6 +64,8 @@ import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.translate.MlKitTranslator
 import app.moreader.ui.lang.LanguageServices
+import app.moreader.ui.library.LibraryViewStore
+import app.moreader.ui.library.PreferencesViewStore
 import app.moreader.work.SyncScheduler
 import app.moreader.work.SystemDownloadScheduler
 import app.moreader.work.UserInitiatedJobs
@@ -189,6 +191,9 @@ class AppContainer(
     private val downloadScheduler by lazy {
         SystemDownloadScheduler(WorkDownloadScheduler(context), UserInitiatedJobs(context, appVisible = ::isAppVisible))
     }
+
+    /** Which view of the Library comes back after a restart. */
+    val viewStore: LibraryViewStore by lazy { PreferencesViewStore(context) }
 
     /** What the readers and the player have open: its download is not removed under it. */
     val openBooks = OpenBooks()

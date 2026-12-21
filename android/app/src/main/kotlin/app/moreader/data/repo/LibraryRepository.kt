@@ -76,6 +76,45 @@ class LibraryRepository(
             )
         }.flow
 
+    /**
+     * Every book of [kind], for the views that count and filter by it (series, folders): from the server, else from
+     * what is cached. Books only in unticked libraries are left out unless hidden ones are shown too.
+     */
+    suspend fun matchingWorks(
+        kind: ItemKind,
+        includeHidden: Boolean = false,
+        hiddenLibraries: Set<Long> = emptySet(),
+    ): MatchingWorks {
+        val excluded = if (includeHidden) emptySet() else hiddenLibraries
+        return try {
+            val found = mutableListOf<Pair<Long, Long?>>()
+            var offset = 0
+            do {
+                val page = api.listWorks(MATCH_PAGE, offset, null, kind, includeHidden)
+                dao.upsertWorks(page.items.map { mappers.toEntity(it, clock()) })
+                page.items
+                    .filterNot { it.libraryIds.isNotEmpty() && excluded.containsAll(it.libraryIds) }
+                    .forEach { found += it.id to it.series?.id }
+                offset += page.items.size
+            } while (page.items.isNotEmpty() && offset < page.total)
+            MatchingWorks.of(found)
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            cachedMatching(kind, includeHidden)
+        } catch (_: IOException) {
+            cachedMatching(kind, includeHidden)
+        } catch (_: BadResponseException) {
+            cachedMatching(kind, includeHidden)
+        }
+    }
+
+    private suspend fun cachedMatching(
+        kind: ItemKind,
+        includeHidden: Boolean,
+    ) = MatchingWorks.of(
+        dao.rawWorks(WorkQueries.page(session.serverId, null, kind, Int.MAX_VALUE, 0, includeHidden)).map { it.id to it.seriesId },
+    )
+
     fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
 
     /** Reloads the Continue row from the server. @throws java.io.IOException @throws ApiException */
@@ -226,5 +265,21 @@ class LibraryRepository(
     companion object {
         const val PAGE_SIZE = 50
         const val CONTINUE_LIMIT = 12
+        private const val MATCH_PAGE = 200
+    }
+}
+
+/** The books the chips leave, and how many of each series. */
+data class MatchingWorks(
+    val ids: Set<Long>,
+    val perSeries: Map<Long, Int>,
+) {
+    companion object {
+        /** From (work id, series id) pairs. */
+        fun of(works: List<Pair<Long, Long?>>) =
+            MatchingWorks(
+                works.mapTo(HashSet()) { it.first },
+                works.mapNotNull { it.second }.groupingBy { it }.eachCount(),
+            )
     }
 }

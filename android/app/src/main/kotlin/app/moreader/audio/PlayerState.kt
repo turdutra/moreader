@@ -26,6 +26,8 @@ data class PlayerUiState(
     val skipForwardS: Int = 30,
     /** The server holds a newer position (another device listened further): where it is, in seconds. */
     val serverPositionS: Double? = null,
+    /** Opened at a moment from the Journal: where the listener was before, to go back to. */
+    val returnS: Double? = null,
     val error: LoadError? = null,
 ) {
     val active: Boolean get() = itemId != null && status != PlayerStatus.Idle
@@ -40,6 +42,8 @@ interface PlaybackPort {
     fun open(
         itemId: Long,
         play: Boolean = true,
+        /** Start here instead of where the listener was (a moment of the Journal). */
+        startAtS: Double? = null,
     )
 
     fun play()
@@ -70,6 +74,11 @@ interface PlaybackPort {
     fun acceptServerPosition()
 
     fun dismissServerPosition()
+
+    /** Back to where the listener was before a moment was opened. */
+    fun returnToPlace() {}
+
+    fun dismissReturn() {}
 
     /** The file of the loaded book that plays at [positionS] (for a bookmark), or null. */
     fun fileIdAt(positionS: Double): Long? = null

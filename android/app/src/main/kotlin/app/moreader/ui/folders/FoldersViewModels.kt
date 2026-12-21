@@ -70,6 +70,15 @@ class FoldersViewModel(
         combine(repository.observeFolders(), message) { folders, message -> FoldersState(treeOf(folders), message) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FoldersState())
 
+    /** The books of each folder, for the counts of what the Library's chips leave. */
+    val members: StateFlow<Map<Long, Set<Long>>> =
+        repository.observeMembers().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** A smart folder's books are only known by asking the server. */
+    fun refreshSmart(ids: List<Long>) {
+        viewModelScope.launch { ids.forEach { repository.refreshWorks(it) } }
+    }
+
     private fun launchChecked(block: suspend () -> Unit) {
         viewModelScope.launch {
             try {

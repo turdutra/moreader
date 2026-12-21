@@ -52,9 +52,11 @@ internal fun Modifier.zoomLayer(state: ZoomState): Modifier =
 internal fun Modifier.zoomGestures(
     state: ZoomState,
     singleFingerPan: Boolean,
+    onLongPress: ((x: Float, width: Float) -> Unit)? = null,
     onTap: (x: Float, width: Float) -> Unit,
 ): Modifier {
     val latestTap by rememberUpdatedState(onTap)
+    val latestLongPress by rememberUpdatedState(onLongPress)
     return this
         .pointerInput(state) {
             detectTapGestures(
@@ -68,6 +70,7 @@ internal fun Modifier.zoomGestures(
                             size.height.toFloat(),
                         )
                 },
+                onLongPress = { o -> latestLongPress?.invoke(o.x, size.width.toFloat()) },
                 onTap = { o -> latestTap(o.x, size.width.toFloat()) },
             )
         }

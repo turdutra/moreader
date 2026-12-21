@@ -45,4 +45,11 @@
     <string name="comic_keep_screen_on">Keep the screen on</string>
     <string name="comic_volume_keys">Turn pages with the volume keys</string>
     <string name="comic_cover_alone">Cover page alone in double-page mode</string>
+    <string name="comic_clip">Clippings</string>
+    <string name="comic_save_page">Save page</string>
+    <string name="comic_save_region">Save region…</string>
+    <plurals name="comic_clippings_count">
+        <item quantity="one">%1$d clipping in this book</item>
+        <item quantity="other">%1$d clippings in this book</item>
+    </plurals>
 </resources>

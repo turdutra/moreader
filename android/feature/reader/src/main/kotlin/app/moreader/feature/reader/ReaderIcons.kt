@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
@@ -17,6 +18,22 @@ internal object ReaderIcons {
             .Builder(name, 24.dp, 24.dp, 24f, 24f)
             .apply { path(fill = SolidColor(Color.Black), pathBuilder = draw) }
             .build()
+
+    /** Scissors: clippings. */
+    val Clip: ImageVector by lazy {
+        ImageVector
+            .Builder("Clip", 24.dp, 24.dp, 24f, 24f)
+            .addPath(
+                addPathNodes(
+                    "M9.64,7.64c0.23,-0.5 0.36,-1.05 0.36,-1.64 0,-2.21 -1.79,-4 -4,-4S2,3.79 2,6s1.79,4 4,4c0.59,0 1.14,-0.13 " +
+                        "1.64,-0.36L10,12l-2.36,2.36C7.14,14.13 6.59,14 6,14c-2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4c0,-0.59 " +
+                        "-0.13,-1.14 -0.36,-1.64L12,14l7,7h3v-1L9.64,7.64zM6,8c-1.1,0 -2,-0.89 -2,-2s0.9,-2 2,-2 2,0.89 2,2 " +
+                        "-0.9,2 -2,2zM6,20c-1.1,0 -2,-0.89 -2,-2s0.9,-2 2,-2 2,0.89 2,2 -0.9,2 -2,2zM12,12.5c-0.28,0 -0.5,-0.22 " +
+                        "-0.5,-0.5s0.22,-0.5 0.5,-0.5 0.5,0.22 0.5,0.5 -0.22,0.5 -0.5,0.5zM19,3l-6,6 2,2 7,-7V3h-3z",
+                ),
+                fill = SolidColor(Color.Black),
+            ).build()
+    }
 
     val Bookmark: ImageVector by lazy {
         icon("Bookmark") {

@@ -33,6 +33,8 @@ internal class ReaderEnv(
     val viewportHeightDp: Float,
     /** Sizes learned from decoded images, for pages the server did not measure. */
     val natural: SnapshotStateMap<Int, IntSize>,
+    /** A region to draw on its page (the clipping the reader was opened from). */
+    val outline: PageOutline? = null,
 ) {
     fun model(page: Int, widthPx: Int): Any = source.imageRequest(pages[page].index, widthPx)
 

@@ -111,4 +111,13 @@
     <string name="reader_error_file_unavailable">O arquivo do livro não está disponível (%1$s).</string>
     <string name="reader_error_cannot_open">Não foi possível abrir este livro.</string>
     <string name="reader_error_cannot_open_why">Não foi possível abrir este livro: %1$s</string>
+    <string name="reader_clip">Salvar como recorte</string>
+    <string name="reader_clippings">Recortes</string>
+    <string name="reader_save_page">Salvar página</string>
+    <string name="reader_save_region">Salvar trecho da página…</string>
+    <plurals name="reader_clippings_count">
+        <item quantity="one">%1$d recorte neste livro</item>
+        <item quantity="many">%1$d recortes neste livro</item>
+        <item quantity="other">%1$d recortes neste livro</item>
+    </plurals>
 </resources>

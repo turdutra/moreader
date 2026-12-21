@@ -451,6 +451,10 @@ abstract class PersonalDao {
         collectionId: Long,
     ): List<CollectionWorkEntity>
 
+    /** Every membership (the Library's Folders view counts what its chips leave in each folder). */
+    @Query("SELECT * FROM collection_works WHERE serverId = :serverId AND deleted = 0")
+    abstract fun observeAllCollectionWorks(serverId: Long): Flow<List<CollectionWorkEntity>>
+
     @Query("SELECT collectionId FROM collection_works WHERE serverId = :serverId AND workId = :workId AND deleted = 0")
     abstract fun observeCollectionsOfWork(
         serverId: Long,

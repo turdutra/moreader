@@ -1,5 +1,6 @@
 package app.moreader.ui.detail
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,10 +8,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
@@ -36,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.db.DownloadEntity
@@ -87,6 +91,11 @@ internal fun BookActions(
     /** The server cannot be reached: "Identify" is off, and opening the menu tries again. */
     offline: Boolean,
     onRetry: () -> Unit,
+    /**
+     * Opens the book's entry in the Journal, with the review editor when `edit` (ADR 0023). The personal part of the
+     * page is then one line leading there; null keeps the review dialog here (no journal).
+     */
+    onJournal: ((edit: Boolean) -> Unit)? = null,
 ) {
     var dialog by rememberSaveable { mutableStateOf<BookDialog?>(null) }
     // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
@@ -111,19 +120,15 @@ internal fun BookActions(
             ReadButton(formats, work, onListen, onRead)
             if (mine != null && actions != null) {
                 DownloadMenu(formats, files, mine.downloads, actions.onDownload)
-                StarRating(
-                    halfStars = rating,
-                    onPick = { half ->
-                        if (starPick(rating, half) == StarPick.ConfirmClear) {
-                            clearing = true
-                        } else {
-                            clearing = false
-                            picked = half
-                            actions.onRating(half)
-                            dialog = BookDialog.PromptReview
-                        }
-                    },
-                )
+                if (onJournal ==
+                    null
+                ) {
+                    Rating(rating, actions) {
+                        picked = it
+                        clearing = it == null
+                        if (it != null) dialog = BookDialog.PromptReview
+                    }
+                }
                 StatusMenu(status, actions.onStatus) { dialog = BookDialog.History }
             }
             GearMenu(
@@ -132,15 +137,44 @@ internal fun BookActions(
                 onOpen = { if (offline && onIdentify != null) onRetry() },
             ) { entry ->
                 when (entry) {
-                    GearEntry.Folders -> dialog = BookDialog.Folders
-                    GearEntry.Hide -> actions?.onHide?.invoke()
-                    GearEntry.Unhide -> actions?.onUnhide?.invoke()
-                    GearEntry.WriteReview, GearEntry.EditReview -> dialog = BookDialog.EditReview
-                    GearEntry.Notes -> dialog = BookDialog.Notes
-                    GearEntry.FileDetails -> dialog = BookDialog.Details
-                    GearEntry.Identify -> onIdentify?.invoke()
-                    GearEntry.OpenInBrowser -> onOpenInBrowser?.invoke()
+                    GearEntry.Folders -> {
+                        dialog = BookDialog.Folders
+                    }
+
+                    GearEntry.Hide -> {
+                        actions?.onHide?.invoke()
+                    }
+
+                    GearEntry.Unhide -> {
+                        actions?.onUnhide?.invoke()
+                    }
+
+                    GearEntry.WriteReview, GearEntry.EditReview -> {
+                        if (onJournal != null) onJournal(true) else dialog = BookDialog.EditReview
+                    }
+
+                    GearEntry.Notes -> {
+                        dialog = BookDialog.Notes
+                    }
+
+                    GearEntry.FileDetails -> {
+                        dialog = BookDialog.Details
+                    }
+
+                    GearEntry.Identify -> {
+                        onIdentify?.invoke()
+                    }
+
+                    GearEntry.OpenInBrowser -> {
+                        onOpenInBrowser?.invoke()
+                    }
                 }
+            }
+        }
+        if (mine != null && actions != null && onJournal != null) {
+            PersonalLine(rating, body, actions, onJournal) {
+                clearing = it == null
+                if (it != null) picked = it
             }
         }
         if (clearing && rating != null) {
@@ -162,7 +196,7 @@ internal fun BookActions(
         }
         if (mine != null && actions != null) {
             Downloads(formats, mine.downloads, actions)
-            if (body.isNotBlank()) Review(body) { dialog = BookDialog.EditReview }
+            if (body.isNotBlank() && onJournal == null) Review(body) { dialog = BookDialog.EditReview }
             val inside = mine.folders.filter { it.id in mine.inFolders }
             if (inside.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -221,6 +255,63 @@ internal fun BookActions(
 
         BookDialog.Details -> {
             FileDetailsDialog(work, files, admin = onOpenInBrowser != null, onDismiss = close)
+        }
+    }
+}
+
+/**
+ * The stars to rate with. A tap on the rating already given asks to clear it instead: [onPick] then gets null, else
+ * the new rating.
+ */
+@Composable
+private fun Rating(
+    rating: Int?,
+    actions: WorkPersonalActions,
+    onPick: (Int?) -> Unit,
+) {
+    StarRating(
+        halfStars = rating,
+        onPick = { half ->
+            if (starPick(rating, half) == StarPick.ConfirmClear) {
+                onPick(null)
+            } else {
+                onPick(half)
+                actions.onRating(half)
+            }
+        },
+    )
+}
+
+/** My part of the page in one line: the stars, how my review starts, and the way to it in the Journal. */
+@Composable
+private fun PersonalLine(
+    rating: Int?,
+    body: String,
+    actions: WorkPersonalActions,
+    onJournal: (edit: Boolean) -> Unit,
+    onPick: (Int?) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().testTag(PersonalTags.JOURNAL),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Rating(rating, actions, onPick)
+        val write = body.isBlank()
+        Text(
+            if (write) stringResource(R.string.journal_write_review) else body,
+            Modifier
+                .weight(1f)
+                .clickable { onJournal(write) }
+                .padding(vertical = 8.dp)
+                .testTag(PersonalTags.REVIEW_BODY),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (write) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        IconButton(onClick = { onJournal(false) }, modifier = Modifier.testTag(PersonalTags.OPEN_JOURNAL)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = stringResource(R.string.book_review_open))
         }
     }
 }

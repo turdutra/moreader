@@ -64,7 +64,13 @@ class ReaderViewModel(
     saveDelayMs: Long = ProgressSaver.DEFAULT_DELAY_MS,
     /** The book was left (not merely redrawn): reading it aloud stops. */
     private val onLeave: (bookKey: String) -> Unit = {},
+    /**
+     * Opened at a clipping: the place to show instead of the saved one. It is a visit: nothing is saved, so the place
+     * the user had reached stays.
+     */
+    private val visit: (suspend () -> BookPosition?)? = null,
 ) : ViewModel() {
+    private var visiting = false
     private val saves = CoroutineScope(saveScope.coroutineContext + Dispatchers.Main.immediate)
 
     private val _load = MutableStateFlow<ReaderLoad>(ReaderLoad.Loading())
@@ -107,8 +113,10 @@ class ReaderViewModel(
                         _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
                     }
                 // A position that cannot be read (offline, an old server) is no reason not to open the book.
+                val spot = visit?.invoke()
+                visiting = spot != null
                 val start =
-                    try {
+                    spot ?: try {
                         repository.position(itemId, book.format)
                     } catch (e: CancellationException) {
                         throw e
@@ -128,6 +136,7 @@ class ReaderViewModel(
 
     /** The reader moved: remember it and save it a few seconds after it stops moving. */
     fun onPosition(position: BookPosition) {
+        if (visiting) return
         mine = position
         saver.report(position)
     }

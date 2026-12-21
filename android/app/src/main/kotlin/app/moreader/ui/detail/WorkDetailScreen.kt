@@ -105,6 +105,8 @@ fun WorkDetailScreen(
     onOpenFolder: (folderId: Long) -> Unit = {},
     /** "Identify" for this book (ADR 0022); offered only when the server says this user may. */
     onIdentify: (() -> Unit)? = null,
+    /** The book in the Journal, with the editor open when `edit`; null keeps the review on this page. */
+    onJournal: ((edit: Boolean) -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -157,6 +159,7 @@ fun WorkDetailScreen(
                                     onIdentify = onIdentify?.takeIf { work.canIdentify },
                                     offline = state.error == LoadError.Offline,
                                     onRetry = onRetry,
+                                    onJournal = onJournal,
                                 )
                             }
                             work.description?.let { Description(it) }

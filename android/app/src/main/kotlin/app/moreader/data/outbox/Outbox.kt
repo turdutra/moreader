@@ -103,7 +103,11 @@ class Outbox(
             // Clippings wait for the rows before them (a quote of a highlight), but never hold back the others.
             if (ordered && (blocked || (clipping && clippingsBlocked))) continue
             if (!ignoreBackoff && row.nextAttemptAt > clock()) {
-                if (clipping) clippingsBlocked = true else if (ordered) blocked = true
+                if (clipping) {
+                    clippingsBlocked = true
+                } else if (ordered) {
+                    blocked = true
+                }
                 continue
             }
             val handler = target.handlers[row.kind]

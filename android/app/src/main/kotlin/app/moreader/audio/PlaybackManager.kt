@@ -183,13 +183,19 @@ class PlaybackManager(
     override fun open(
         itemId: Long,
         play: Boolean,
+        startAtS: Double?,
     ) {
         val current = _state.value
         if (current.itemId == itemId && current.status == PlayerStatus.Ready) {
+            if (startAtS != null) {
+                val was = positionNow()
+                seekTo(startAtS)
+                _state.update { it.copy(returnS = was.takeIf { s -> kotlin.math.abs(s - startAtS) > RETURN_WORTH_S }) }
+            }
             if (play) play()
             return
         }
-        if (current.itemId == itemId && current.status == PlayerStatus.Loading) return
+        if (current.itemId == itemId && current.status == PlayerStatus.Loading && startAtS == null) return
         loadJob?.cancel()
         loadJob =
             main.launch {
@@ -221,7 +227,7 @@ class PlaybackManager(
                         fail(e.toLoadError())
                         return@launch
                     }
-                begin(api, signedIn.progress, loaded, prefs, play)
+                begin(api, signedIn.progress, loaded, prefs, play, startAtS)
             }
     }
 
@@ -231,6 +237,7 @@ class PlaybackManager(
         loaded: Audiobook,
         prefs: PlayerPrefs,
         play: Boolean,
+        startAtS: Double? = null,
     ) {
         book = loaded
         finished = false
@@ -242,7 +249,8 @@ class PlaybackManager(
                 onStale = { current -> _state.update { it.copy(serverPositionS = current.positionS) } },
                 clock = clock,
             )
-        val start = loaded.timeline.resumePosition(loaded.saved)
+        val resume = loaded.timeline.resumePosition(loaded.saved)
+        val start = startAtS?.let(loaded.timeline::clamp) ?: resume
         val player = player()
         val metadata =
             MediaMetadata
@@ -292,6 +300,7 @@ class PlaybackManager(
                 positionS = start,
                 chapters = loaded.chapters,
                 chapterIndex = Chapters.indexAt(loaded.chapters, start),
+                returnS = resume.takeIf { s -> startAtS != null && kotlin.math.abs(s - start) > RETURN_WORTH_S },
             )
         }
     }
@@ -397,6 +406,14 @@ class PlaybackManager(
         _state.update { it.copy(serverPositionS = null) }
         seekTo(target)
     }
+
+    override fun returnToPlace() {
+        val at = _state.value.returnS ?: return
+        _state.update { it.copy(returnS = null) }
+        seekTo(at)
+    }
+
+    override fun dismissReturn() = _state.update { it.copy(returnS = null) }
 
     override fun dismissServerPosition() {
         _state.update { it.copy(serverPositionS = null) }
@@ -556,6 +573,9 @@ class PlaybackManager(
     private companion object {
         const val TAG = "PlaybackManager"
         const val TICK_MS = 500L
+
+        /** A moment this close to where the listener was needs no way back. */
+        const val RETURN_WORTH_S = 60.0
         val NETWORK_ERRORS =
             setOf(
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

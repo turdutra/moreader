@@ -8,6 +8,7 @@ import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.MatchingWorks
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import kotlinx.coroutines.CancellationException
@@ -21,7 +22,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -33,11 +36,28 @@ class LibraryViewModel(
     private val syncNow: (suspend () -> Unit)? = null,
     /** The libraries the user unticked; null when there is no account. */
     visibility: LibraryVisibilityRepository? = null,
+    /** Which view comes back after a restart. */
+    private val viewStore: LibraryViewStore = VolatileViewStore(),
 ) : ViewModel() {
-    private val _showHidden = MutableStateFlow(false)
+    private val _view = MutableStateFlow(viewStore.lastView())
+
+    /** Books, series or folders. */
+    val view: StateFlow<LibraryView> = _view
+
+    /** Each view remembers its own search and chips while the app runs. */
+    private val filters = MutableStateFlow<Map<LibraryView, ViewFilter>>(emptyMap())
+
+    /** The filter of the view on screen. */
+    val filter: StateFlow<ViewFilter> =
+        combine(_view, filters) { view, all -> all[view] ?: ViewFilter() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, ViewFilter())
+
+    /** The filter of the books grid, whatever view is on screen. */
+    private val books: Flow<ViewFilter> = filters.map { it[LibraryView.Books] ?: ViewFilter() }.distinctUntilChanged()
 
     /** Hidden works are listed too (ADR 0014's "Show hidden"), marked. */
-    val showHidden: StateFlow<Boolean> = _showHidden
+    val showHidden: StateFlow<Boolean> =
+        filter.map { it.showHidden }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val hasHidden: Boolean get() = hidden != null
 
@@ -45,8 +65,18 @@ class LibraryViewModel(
     val hiddenIds: StateFlow<Set<Long>> =
         (hidden?.observeHiddenIds() ?: flowOf(emptySet())).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    fun onViewChange(view: LibraryView) {
+        _view.value = view
+        viewStore.remember(view)
+    }
+
+    private fun update(change: (ViewFilter) -> ViewFilter) {
+        val view = _view.value
+        filters.value = filters.value + (view to change(filters.value[view] ?: ViewFilter()))
+    }
+
     fun onShowHiddenChange(value: Boolean) {
-        _showHidden.value = value
+        update { it.copy(showHidden = value) }
         refreshContinue()
     }
 
@@ -81,12 +111,10 @@ class LibraryViewModel(
         }
     }
 
-    private val _query = MutableStateFlow("")
-    private val _kind = MutableStateFlow<ItemKind?>(null)
     private val _selectedWork = MutableStateFlow<Long?>(null)
 
-    val query: StateFlow<String> = _query
-    val kind: StateFlow<ItemKind?> = _kind
+    val query: StateFlow<String> = filter.map { it.query }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    val kind: StateFlow<ItemKind?> = filter.map { it.kind }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** The book open in the detail pane (tablet layout). */
     val selectedWork: StateFlow<Long?> = _selectedWork
@@ -96,9 +124,9 @@ class LibraryViewModel(
     /** The grid. A new search or filter swaps the whole [PagingData]; typing is debounced. */
     val works: Flow<PagingData<WorkSummary>> =
         combine(
-            _query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
-            _kind,
-            _showHidden,
+            books.map { it.query }.distinctUntilChanged().debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
+            books.map { it.kind }.distinctUntilChanged(),
+            books.map { it.showHidden }.distinctUntilChanged(),
             hiddenLibraries,
             sent,
         ) { query, kind, showHidden, libraries, sent -> GridKey(query.trim(), kind, showHidden, libraries, sent) }
@@ -106,13 +134,37 @@ class LibraryViewModel(
             .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.kind, it.showHidden, it.hiddenLibraries) }
             .cachedIn(viewModelScope)
 
+    /**
+     * The books the chips of the Series or Folders view leave: null when no chip narrows anything (everything
+     * matches). Those views count and filter with it.
+     */
+    val matching: StateFlow<MatchingWorks?> =
+        combine(_view, filters, hiddenLibraries, sent) { view, all, libraries, sent ->
+            val filter = all[view] ?: ViewFilter()
+            val kind = filter.kind.takeIf { view != LibraryView.Books }
+            MatchKey(kind, filter.showHidden, libraries, sent)
+        }.distinctUntilChanged()
+            .flatMapLatest { key ->
+                flow {
+                    emit(null)
+                    if (key.kind != null) emit(repository.matchingWorks(key.kind, key.showHidden, key.hiddenLibraries))
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private data class MatchKey(
+        val kind: ItemKind?,
+        val showHidden: Boolean,
+        val hiddenLibraries: Set<Long>,
+        val sent: Int,
+    )
+
     /** The Continue row, without what was hidden or unticked here (also before the server knows). */
     val continueItems: StateFlow<List<ContinueItem>> =
         combine(
             repository.continueReading(),
             hidden?.observeHiddenIds() ?: flowOf(emptySet()),
             excluded,
-            _showHidden,
+            books.map { it.showHidden }.distinctUntilChanged(),
         ) { items, hiddenNow, excludedNow, showHidden ->
             if (showHidden) items else items.filterNot { it.workId in hiddenNow || it.workId in excludedNow }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -121,13 +173,9 @@ class LibraryViewModel(
         refreshContinue()
     }
 
-    fun onQueryChange(value: String) {
-        _query.value = value
-    }
+    fun onQueryChange(value: String) = update { it.copy(query = value) }
 
-    fun onKindChange(kind: ItemKind?) {
-        _kind.value = kind
-    }
+    fun onKindChange(kind: ItemKind?) = update { it.copy(kind = kind) }
 
     fun select(workId: Long?) {
         _selectedWork.value = workId
@@ -137,7 +185,7 @@ class LibraryViewModel(
     fun refreshContinue() {
         viewModelScope.launch {
             try {
-                repository.refreshContinue(_showHidden.value)
+                repository.refreshContinue(filters.value[LibraryView.Books]?.showHidden == true)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

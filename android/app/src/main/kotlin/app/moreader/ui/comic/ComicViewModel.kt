@@ -83,7 +83,12 @@ class ComicViewModel(
     private val downloads: LocalDownloads? = null,
     /** Page bookmarks, offline first; null: the reader has none. */
     private val bookmarkStore: BookmarkRepository? = null,
+    /**
+     * Opened at a clipping: its page (1-based). A visit: the saved place is not overwritten by it.
+     */
+    private val visit: (suspend () -> Int?)? = null,
 ) : ViewModel() {
+    private var visiting = false
     private val _state = MutableStateFlow<ComicLoadState>(ComicLoadState.Loading)
     val state: StateFlow<ComicLoadState> = _state
 
@@ -145,12 +150,14 @@ class ComicViewModel(
         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
     private suspend fun open(): ComicReady {
+        val spot = visit?.invoke()
+        visiting = spot != null
         val dir = downloads?.directory(itemId)
         val manifest = if (dir != null) downloads?.manifest(itemId)?.takeIf { it.kind == "comic" && it.pages.isNotEmpty() } else null
-        if (manifest != null && dir != null) return openLocal(manifest, dir)
+        if (manifest != null && dir != null) return openLocal(manifest, dir, spot)
         val item = api.item(itemId)
         val work = api.work(item.workId)
-        val progress = savedPosition(local = false)
+        val progress = if (spot == null) savedPosition(local = false) else null
         val seriesDetail = work.series?.let {
             runCatching { series.detail(it.id) }
                 .onFailure { e ->
@@ -165,7 +172,7 @@ class ComicViewModel(
             title = work.title,
             source = ApiPageSource(api, itemId),
             settings = settings,
-            startPage = startPage(progress),
+            startPage = spot ?: startPage(progress),
             next = next?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) },
         )
     }
@@ -174,9 +181,10 @@ class ComicViewModel(
     private suspend fun openLocal(
         manifest: DownloadManifest,
         dir: File,
+        spot: Int?,
     ): ComicReady {
         val work = manifest.work
-        val progress = savedPosition(local = true)
+        val progress = if (spot == null) savedPosition(local = true) else null
         val seriesDetail = work?.series?.let {
             withTimeoutOrNull(LOCAL_WAIT_MS) {
                 runCatching { series.detail(it.id) }.onFailure { e -> if (e is CancellationException) throw e }.getOrNull()
@@ -191,7 +199,7 @@ class ComicViewModel(
             title = work?.title ?: manifest.item?.workTitle.orEmpty(),
             source = LocalPageSource(dir, manifest.pages),
             settings = settings,
-            startPage = startPage(progress),
+            startPage = spot ?: startPage(progress),
             next = next?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) },
         )
     }
@@ -208,6 +216,7 @@ class ComicViewModel(
         page: Int,
         pages: Int,
     ) {
+        if (visiting) return
         saver.offer(ProgressBodies.comic(page, pages, clock() / 1000))
     }
 

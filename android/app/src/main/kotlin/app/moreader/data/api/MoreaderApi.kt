@@ -257,6 +257,7 @@ class MoreaderApi(
         limit: Int,
         offset: Int,
         query: String?,
+        includeHidden: Boolean = false,
     ): SeriesPageDto =
         get(
             Endpoints.listSeries,
@@ -266,6 +267,7 @@ class MoreaderApi(
                     put("limit", limit.toString())
                     put("offset", offset.toString())
                     if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (includeHidden) put("include_hidden", "true")
                 },
         )
 

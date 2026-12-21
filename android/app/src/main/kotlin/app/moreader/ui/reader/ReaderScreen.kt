@@ -19,10 +19,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.reader.BookReader
 import app.moreader.feature.reader.ReaderBook
+import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.message
+import kotlinx.serialization.json.JsonObject
 
 object ReaderScreenTags {
     const val LOADING = "reader-loading"
@@ -37,6 +39,9 @@ fun ReaderScreen(
     notes: ReaderNotes? = null,
     lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
     readAloud: ReadAloud? = null,
+    clips: ReaderClips? = null,
+    /** The locator of the clipping the book was opened at: marked for a moment. */
+    spot: JsonObject? = null,
 ) {
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
@@ -83,6 +88,8 @@ fun ReaderScreen(
                 notes = notes,
                 lookup = lookup,
                 readAloud = readAloud,
+                clips = clips,
+                spot = spot,
             )
         }
     }

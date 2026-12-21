@@ -20,9 +20,10 @@ class SeriesRepository(
         offset: Int,
         query: String?,
         limit: Int = PAGE_SIZE,
+        includeHidden: Boolean = false,
     ): SeriesPage =
         guarded {
-            val dto = api.series(limit, offset, query)
+            val dto = api.series(limit, offset, query, includeHidden)
             SeriesPage(dto.total, dto.offset.toInt(), dto.items.map(::summary))
         }
 

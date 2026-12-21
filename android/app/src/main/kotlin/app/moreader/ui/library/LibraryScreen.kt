@@ -1,5 +1,6 @@
 package app.moreader.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,15 +33,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -67,113 +80,47 @@ object LibraryTags {
     const val GRID = "library-grid"
     const val SEARCH = "library-search"
     const val CONTINUE_ROW = "continue-row"
+    const val CHIPS = "library-chips"
+
+    fun view(view: LibraryView) = "library-view-${view.name}"
 }
 
-/** The library pane: search, filters, Continue row and the grid of works. Stateless. */
+/**
+ * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the account button, the Books ·
+ * Series · Folders switch, and the filter chips, which hide while the list is scrolled down and come back on the way up.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryContent(
-    works: LazyPagingItems<WorkSummary>,
-    continueItems: List<ContinueItem>,
+fun LibraryTop(
+    view: LibraryView,
+    onViewChange: (LibraryView) -> Unit,
     query: String,
-    kind: ItemKind?,
-    offline: Boolean,
-    selectedWorkId: Long?,
     onQueryChange: (String) -> Unit,
+    kind: ItemKind?,
     onKindChange: (ItemKind?) -> Unit,
-    onRefresh: () -> Unit,
-    onOpenWork: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    gridState: LazyGridState = rememberLazyGridState(),
-    minCellWidth: Int = 128,
-    /** The "Show hidden" switch (ADR 0014); null hides it. */
-    showHidden: Boolean = false,
+    /** "Show hidden" (ADR 0014); null hides the chip. */
     onShowHiddenChange: ((Boolean) -> Unit)? = null,
-    /** Works the user hid: marked in the grid when they are shown. */
-    hiddenIds: Set<Long> = emptySet(),
-    /** Drawn at the end of the search row (the account button). */
-    searchTrailing: (@Composable () -> Unit)? = null,
-) {
-    val refresh = works.loadState.refresh
-    val filtering = query.isNotBlank() || kind != null
-    Column(modifier.fillMaxSize()) {
-        SearchAndFilters(query, kind, onQueryChange, onKindChange, showHidden, onShowHiddenChange, searchTrailing)
-        if (offline) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    stringResource(R.string.library_offline),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-        PullToRefreshBox(
-            isRefreshing = refresh is LoadState.Loading && works.itemCount > 0,
-            onRefresh = onRefresh,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) {
-            when {
-                works.itemCount == 0 && refresh is LoadState.Loading -> {
-                    CenteredProgress()
-                }
-
-                works.itemCount == 0 && refresh is LoadState.Error -> {
-                    MessageState(
-                        title = stringResource(R.string.library_error_title),
-                        body = refresh.error.toLoadError().message(),
-                        actionLabel = stringResource(R.string.retry),
-                        onAction = { works.retry() },
-                    )
-                }
-
-                works.itemCount == 0 && !filtering && continueItems.isEmpty() -> {
-                    MessageState(
-                        title = stringResource(R.string.library_empty_title),
-                        body = stringResource(R.string.library_empty_body),
-                    )
-                }
-
-                works.itemCount == 0 && filtering -> {
-                    MessageState(
-                        title = stringResource(R.string.library_empty_search_title),
-                        body = stringResource(R.string.library_empty_search_body),
-                    )
-                }
-
-                else -> {
-                    WorkGrid(
-                        works,
-                        continueItems.takeIf { !filtering }.orEmpty(),
-                        selectedWorkId,
-                        onOpenWork,
-                        gridState,
-                        minCellWidth,
-                        hiddenIds,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchAndFilters(
-    query: String,
-    kind: ItemKind?,
-    onQueryChange: (String) -> Unit,
-    onKindChange: (ItemKind?) -> Unit,
-    showHidden: Boolean,
-    onShowHiddenChange: ((Boolean) -> Unit)?,
-    trailing: (@Composable () -> Unit)?,
+    showHidden: Boolean = false,
+    chipsVisible: Boolean = true,
+    /** After the search field: the account button (a "+" for adding books goes before it). */
+    actions: @Composable RowScope.() -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val placeholder =
+        stringResource(
+            when (view) {
+                LibraryView.Books -> R.string.library_search
+                LibraryView.Series -> R.string.series_search
+                LibraryView.Folders -> R.string.folders_search
+            },
+        )
+    Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text(stringResource(R.string.library_search)) },
+                placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -188,25 +135,157 @@ private fun SearchAndFilters(
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 modifier = Modifier.weight(1f).testTag(LibraryTags.SEARCH),
             )
-            trailing?.invoke()
+            actions()
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { KindChip(stringResource(R.string.filter_all), kind == null) { onKindChange(null) } }
-            item { KindChip(ItemKind.Epub.label(), kind == ItemKind.Epub) { onKindChange(ItemKind.Epub) } }
-            item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
-            item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
-            item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
-            if (onShowHiddenChange != null) {
-                item {
-                    FilterChip(
-                        selected = showHidden,
-                        onClick = { onShowHiddenChange(!showHidden) },
-                        label = { Text(stringResource(R.string.filter_show_hidden)) },
-                        modifier = Modifier.testTag(LibraryTags.SHOW_HIDDEN),
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            LibraryView.entries.forEachIndexed { index, entry ->
+                SegmentedButton(
+                    selected = view == entry,
+                    onClick = { onViewChange(entry) },
+                    shape = SegmentedButtonDefaults.itemShape(index, LibraryView.entries.size),
+                    modifier = Modifier.testTag(LibraryTags.view(entry)),
+                ) {
+                    Text(
+                        stringResource(
+                            when (entry) {
+                                LibraryView.Books -> R.string.view_books
+                                LibraryView.Series -> R.string.tab_series
+                                LibraryView.Folders -> R.string.tab_folders
+                            },
+                        ),
+                        maxLines = 1,
                     )
                 }
             }
         }
+        AnimatedVisibility(chipsVisible) {
+            LazyRow(Modifier.testTag(LibraryTags.CHIPS), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { KindChip(stringResource(R.string.filter_all), kind == null) { onKindChange(null) } }
+                item { KindChip(ItemKind.Epub.label(), kind == ItemKind.Epub) { onKindChange(ItemKind.Epub) } }
+                item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
+                item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
+                item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
+                if (onShowHiddenChange != null) {
+                    item {
+                        FilterChip(
+                            selected = showHidden,
+                            onClick = { onShowHiddenChange(!showHidden) },
+                            label = { Text(stringResource(R.string.filter_show_hidden)) },
+                            modifier = Modifier.testTag(LibraryTags.SHOW_HIDDEN),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Says whether the chips show: scrolling a list down hides them, scrolling up brings them back. */
+@Composable
+fun rememberHideOnScroll(key: Any): Pair<NestedScrollConnection, Boolean> {
+    var visible by remember(key) { mutableStateOf(true) }
+    val slop = with(LocalDensity.current) { SCROLL_SLOP.toPx() }
+    val connection =
+        remember(key, slop) {
+            object : NestedScrollConnection {
+                private var run = 0f
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    // Only what the list really scrolled counts: a list at its end does not toggle anything.
+                    val moved = consumed.y
+                    if (moved == 0f) return Offset.Zero
+                    run = if (run * moved < 0) moved else run + moved
+                    if (run < -slop) visible = false
+                    if (run > slop) visible = true
+                    return Offset.Zero
+                }
+            }
+        }
+    return connection to visible
+}
+
+private val SCROLL_SLOP = 32.dp
+
+/** The books of the Library: the Continue row and the grid of works. Stateless. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryContent(
+    works: LazyPagingItems<WorkSummary>,
+    continueItems: List<ContinueItem>,
+    /** A search or a chip is on: the Continue row is left out and an empty grid says so. */
+    filtering: Boolean,
+    selectedWorkId: Long?,
+    onRefresh: () -> Unit,
+    onOpenWork: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    gridState: LazyGridState = rememberLazyGridState(),
+    minCellWidth: Int = 128,
+    /** Works the user hid: marked in the grid when they are shown. */
+    hiddenIds: Set<Long> = emptySet(),
+) {
+    val refresh = works.loadState.refresh
+    PullToRefreshBox(
+        isRefreshing = refresh is LoadState.Loading && works.itemCount > 0,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        when {
+            works.itemCount == 0 && refresh is LoadState.Loading -> {
+                CenteredProgress()
+            }
+
+            works.itemCount == 0 && refresh is LoadState.Error -> {
+                MessageState(
+                    title = stringResource(R.string.library_error_title),
+                    body = refresh.error.toLoadError().message(),
+                    actionLabel = stringResource(R.string.retry),
+                    onAction = { works.retry() },
+                )
+            }
+
+            works.itemCount == 0 && !filtering && continueItems.isEmpty() -> {
+                MessageState(
+                    title = stringResource(R.string.library_empty_title),
+                    body = stringResource(R.string.library_empty_body),
+                )
+            }
+
+            works.itemCount == 0 && filtering -> {
+                MessageState(
+                    title = stringResource(R.string.library_empty_search_title),
+                    body = stringResource(R.string.library_empty_search_body),
+                )
+            }
+
+            else -> {
+                WorkGrid(
+                    works,
+                    continueItems.takeIf { !filtering }.orEmpty(),
+                    selectedWorkId,
+                    onOpenWork,
+                    gridState,
+                    minCellWidth,
+                    hiddenIds,
+                )
+            }
+        }
+    }
+}
+
+/** "No connection: showing what is stored on this device." */
+@Composable
+fun OfflineBanner() {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            stringResource(R.string.library_offline),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
     }
 }
 

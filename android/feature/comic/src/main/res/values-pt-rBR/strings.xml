@@ -45,4 +45,12 @@
     <string name="comic_keep_screen_on">Manter a tela ligada</string>
     <string name="comic_volume_keys">Virar páginas com as teclas de volume</string>
     <string name="comic_cover_alone">Capa sozinha no modo de página dupla</string>
+    <string name="comic_clip">Recortes</string>
+    <string name="comic_save_page">Salvar página</string>
+    <string name="comic_save_region">Salvar trecho da página…</string>
+    <plurals name="comic_clippings_count">
+        <item quantity="one">%1$d recorte neste livro</item>
+        <item quantity="many">%1$d recortes neste livro</item>
+        <item quantity="other">%1$d recortes neste livro</item>
+    </plurals>
 </resources>

@@ -16,6 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -64,7 +70,32 @@ internal fun PageCell(
                 }
             }
         }
-    Box(frame.semantics { contentDescription = description; role = Role.Image }) {
+    val outline = env.outline?.takeIf { it.page == info.index }
+    val outlined =
+        if (outline == null) {
+            Modifier
+        } else {
+            Modifier.drawWithContent {
+                drawContent()
+                // Where the image sits in its frame: fitted, and aligned like the image.
+                val shape = ratio ?: (size.width / size.height)
+                val width = minOf(size.width, size.height * shape)
+                val height = width / shape
+                val at =
+                    alignment.align(
+                        IntSize(width.toInt(), height.toInt()),
+                        IntSize(size.width.toInt(), size.height.toInt()),
+                        LayoutDirection.Ltr,
+                    )
+                drawRect(
+                    color = OUTLINE_COLOR,
+                    topLeft = Offset(at.x + outline.x * width, at.y + outline.y * height),
+                    size = Size(outline.width * width, outline.height * height),
+                    style = Stroke(width = 3.dp.toPx()),
+                )
+            }
+        }
+    Box(frame.semantics { contentDescription = description; role = Role.Image }.then(outlined)) {
         PageImage(
             model = env.model(page, widthPx),
             widthPx = widthPx,
@@ -78,6 +109,8 @@ internal fun PageCell(
         )
     }
 }
+
+private val OUTLINE_COLOR = Color(0xFFFF8A00)
 
 /**
  * The pages of one spread, in screen order, fitted as [PageFit] asks. WIDTH, HEIGHT and ORIGINAL

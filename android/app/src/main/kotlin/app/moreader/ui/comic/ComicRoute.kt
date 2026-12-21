@@ -7,6 +7,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.comic.ComicBookmarks
+import app.moreader.feature.comic.ComicClips
 import app.moreader.feature.comic.ComicReader
 import app.moreader.feature.comic.rememberPageReporter
 import app.moreader.ui.common.CenteredProgress
@@ -23,6 +24,8 @@ fun ComicRoute(
     onExit: () -> Unit,
     onOpenNext: (NextVolume) -> Unit,
     modifier: Modifier = Modifier,
+    /** Saving pages and regions of this comic; null offers none. */
+    clips: ComicClips? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     when (val current = state) {
@@ -63,6 +66,7 @@ fun ComicRoute(
                 modifier = modifier,
                 title = comic.title,
                 bookmarks = bookmarks,
+                clips = clips,
             )
         }
     }
