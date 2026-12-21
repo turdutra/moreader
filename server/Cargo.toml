@@ -13,6 +13,11 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+# Line tables are enough for backtraces; full debug info made every test binary huge and the
+# linker needed several GB of RAM per binary (CI sets the same through env).
+[profile.dev]
+debug = "line-tables-only"
+
 # argon2 is far too slow unoptimised (a login would take seconds in tests and `just dev`).
 [profile.dev.package.argon2]
 opt-level = 3
