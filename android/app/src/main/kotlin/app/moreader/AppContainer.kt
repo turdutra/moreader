@@ -64,6 +64,7 @@ import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.translate.MlKitTranslator
+import app.moreader.ui.clippings.PictureCache
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.PreferencesViewStore
@@ -199,6 +200,9 @@ class AppContainer(
     private val downloadScheduler by lazy {
         SystemDownloadScheduler(WorkDownloadScheduler(context), UserInitiatedJobs(context, appVisible = ::isAppVisible))
     }
+
+    /** The clipping pictures of the Journal; cleared with the other images at sign-out. */
+    val pictureCache = PictureCache()
 
     /** Which view of the Library comes back after a restart. */
     val viewStore: LibraryViewStore by lazy { PreferencesViewStore(context) }
@@ -535,6 +539,7 @@ class AppContainer(
             val loader = SingletonImageLoader.get(context)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()
+            pictureCache.clear()
             pageImageLoader.memoryCache?.clear()
             pageImageLoader.diskCache?.clear()
             BookCache.clear(context.cacheDir)

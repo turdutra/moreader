@@ -6,11 +6,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import app.moreader.R
 import app.moreader.data.journal.Clipping
@@ -23,6 +25,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.sync.MyReview
 import app.moreader.support.string
+import app.moreader.ui.clippings.ClippingPicture
 import app.moreader.ui.journal.Editing
 import app.moreader.ui.journal.JournalActions
 import app.moreader.ui.journal.JournalScreen
@@ -34,6 +37,7 @@ import app.moreader.ui.journal.JournalView
 import app.moreader.ui.journal.ReadWhen
 import app.moreader.ui.theme.MoreaderTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,7 +81,7 @@ class JournalUiTest {
         reviews: Map<Long, MyReview> = mapOf(2L to MyReview(8, "Loved it")),
     ) = JournalState(
         ui = JournalUi(view = view, editing = editing, draftReady = editing != null),
-        data = JournalData(buildJournal(reads, reviews, books::getValue), clippings, books),
+        data = JournalData(buildJournal(reads, reviews, { books[it] ?: JournalBook(it, "") }), clippings, books),
         year = 2025,
     )
 
@@ -161,5 +165,50 @@ class JournalUiTest {
         rule.onNodeWithText(string(R.string.cancel)).performScrollTo().performClick()
         rule.onNodeWithTag("draft-discard").performClick()
         assertEquals(1, cancelled)
+    }
+
+    @Test fun `stars alone still ask when the book was read`() {
+        show(state(editing = Editing("work-99", 99, needsDate = true), reviews = mapOf(99L to MyReview(8, ""))))
+        // The book is filed at the bottom, under "Earlier".
+        rule.onNodeWithTag(JournalTags.LIST).performScrollToNode(hasTestTag(JournalTags.EDITOR_BODY))
+        rule.onNodeWithTag(JournalTags.EDITOR_BODY).performTextInput("Years ago")
+        rule.onNodeWithTag(JournalTags.SAVE).performScrollTo().performClick()
+        // Month and year by default, not "just keep the review".
+        assertEquals(1, saved.size)
+        assertTrue(saved.single().third?.year != null)
+    }
+
+    @Test fun `a link is followed once, also after switching views`() {
+        rule.setContent {
+            var shown by remember { mutableStateOf(state()) }
+            val switching = actions.copy(onView = { shown = shown.copy(ui = shown.ui.copy(view = it)) })
+            MoreaderTheme { JournalScreen(shown, switching, target = JournalTarget(workId = 1, edit = true)) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(JournalTags.view(JournalView.Clippings)).performClick()
+        rule.onNodeWithTag(JournalTags.view(JournalView.Timeline)).performClick()
+        rule.waitForIdle()
+        assertEquals(1, edited.size)
+    }
+
+    @Test fun `a page of a book that is not on the phone is loaded only when asked`() {
+        val asked = mutableListOf<Boolean>()
+        val page = Clipping("p1", 3, 31, ItemKind.Pdf, ClippingKind.Page, null, null, null, 0, null, null, null, 1)
+        rule.setContent {
+            MoreaderTheme {
+                JournalScreen(
+                    state(view = JournalView.Clippings, clippings = listOf(page)),
+                    actions,
+                    loadImage = { _, _, download ->
+                        asked += download
+                        if (download) ClippingPicture.Unavailable else ClippingPicture.NotHere
+                    },
+                )
+            }
+        }
+        rule.onNodeWithText(string(R.string.clipping_image_not_here)).assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.loadPicture("p1")).performClick()
+        rule.onNodeWithText(string(R.string.clipping_image_missing)).assertIsDisplayed()
+        assertEquals(listOf(false, true), asked)
     }
 }

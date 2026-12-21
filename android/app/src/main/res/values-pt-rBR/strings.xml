@@ -633,4 +633,6 @@
     <string name="update_error_wrong_signature">A nova versão está assinada com uma chave diferente da atual, então não foi instalada. Uma versão de teste (debug) não pode ser atualizada por uma versão oficial.</string>
     <string name="update_error_not_newer">O arquivo baixado não é mais novo que o app instalado, então não foi instalado.</string>
     <string name="update_error_install">O Android não conseguiu instalar a atualização.</string>
+    <string name="clipping_image_not_here">A página não está neste aparelho.</string>
+    <string name="clipping_image_load">Carregar</string>
 </resources>

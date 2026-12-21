@@ -13,9 +13,12 @@ import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** The ebook formats the reader opens (`ItemKind` as the reader's [BookFormat]); null for audio and the rest. */
 fun ItemKind.toBookFormat(): BookFormat? =
@@ -71,6 +74,11 @@ class BookRepository(
     /** Positions, offline first: read and written through Room and the outbox. */
     private val progress: ProgressStore? = null,
 ) {
+    private companion object {
+        /** By cache folder and item: shared by every repository, as they share the files. */
+        val preparing = ConcurrentHashMap<String, Mutex>()
+    }
+
     /**
      * The local copy of the item's book, downloading or refreshing it first. [onProgress] reports
      * bytes (total is -1 when the server did not say). @throws IOException @throws ApiException
@@ -79,6 +87,25 @@ class BookRepository(
         itemId: Long,
         kind: ItemKind,
         onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): LocalBook {
+        // One at a time per item: two callers writing the same partial file would leave a broken book in the cache.
+        return preparing.getOrPut("${booksDir.path}/$itemId") { Mutex() }.withLock { prepareLocked(itemId, kind, onProgress) }
+    }
+
+    /** The copy of the book already on this phone (downloaded, or cached from an earlier read), or null. */
+    suspend fun localCopy(
+        itemId: Long,
+        kind: ItemKind,
+    ): LocalBook? {
+        val format = kind.toBookFormat() ?: return null
+        downloads?.bookFile(itemId)?.let { return LocalBook(it.file, format, it.sourceName) }
+        return cachedCopy(itemId, format)
+    }
+
+    private suspend fun prepareLocked(
+        itemId: Long,
+        kind: ItemKind,
+        onProgress: (bytes: Long, total: Long) -> Unit,
     ): LocalBook {
         val format = kind.toBookFormat() ?: throw IOException("This is not a book the reader opens.")
         // A downloaded book is the book: it opens at once, with or without a server (the downloads check it for changes).

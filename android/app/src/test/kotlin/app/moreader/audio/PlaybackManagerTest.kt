@@ -247,6 +247,98 @@ class PlaybackManagerTest {
         assertEquals(null, manager.state.value.visitReturnS)
     }
 
+    /** A moment from 20 s to 50 s of the loaded book, the listener's own place being 150 s. */
+    private fun visitMoment(play: Boolean = false) {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.open(9, play = play, startAtS = 20.0, spanS = 30.0)
+        await { positionPuts() == 1 }
+    }
+
+    private fun lastSaved() = fake.requests
+        .last { it.method == "PUT" }
+        .body!!
+        .utf8()
+
+    private fun assertContinued(at: Double) {
+        assertEquals(null, manager.state.value.visitReturnS)
+        await { positionPuts() > 1 }
+        assertTrue(lastSaved(), """"position_s":$at""" in lastSaved())
+    }
+
+    @Test fun `play within the moment keeps visiting, play after it ended is continue from here`() {
+        visitMoment()
+        manager.play()
+        manager.pause()
+        assertNotNull(manager.state.value.visitReturnS)
+        assertEquals(1, positionPuts())
+        // The ticker finds the end of the span: the player stops there, still visiting.
+        assertFalse(manager.stopAtMomentEnd(49.0))
+        manager.seekTo(20.0)
+        visitMomentEnd()
+        manager.toggle() // the mini player
+        assertContinued(20.0)
+    }
+
+    /** A new visit of the same moment, heard to its end. */
+    private fun visitMomentEnd() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        assertTrue(manager.stopAtMomentEnd(50.0))
+        assertNotNull(manager.state.value.visitReturnS)
+    }
+
+    @Test fun `play from the headset or lock screen after the moment ends the visit too`() {
+        visitMoment()
+        assertTrue(manager.stopAtMomentEnd(50.0))
+        // What the media session hands the system: its play goes straight to the player.
+        BookPlayer(manager.player(), manager).play()
+        assertContinued(20.0)
+    }
+
+    @Test fun `play after moving by hand ends the visit, from the app or the system seek bar`() {
+        visitMoment()
+        val system = BookPlayer(manager.player(), manager)
+        system.seekTo(60_000)
+        assertEquals(60.0, manager.state.value.positionS, 0.5)
+        assertNotNull(manager.state.value.visitReturnS)
+        assertEquals(1, positionPuts())
+        system.play()
+        assertContinued(60.0)
+    }
+
+    @Test fun `moving by hand while playing keeps visiting until play is pressed again`() {
+        visitMoment(play = true)
+        manager.seekTo(75.0)
+        assertNotNull(manager.state.value.visitReturnS)
+        assertEquals(1, positionPuts())
+        // A headset's "play" while it already plays is a press too.
+        BookPlayer(manager.player(), manager).play()
+        assertContinued(75.0)
+    }
+
+    @Test fun `continue from here keeps the place and goes on playing`() {
+        visitMoment()
+        assertTrue(manager.stopAtMomentEnd(50.0))
+        manager.continueFromHere()
+        assertTrue(manager.player().playWhenReady)
+        assertContinued(20.0)
+    }
+
+    @Test fun `a plain open returns to the saved place and ends the visit`() {
+        visitMoment()
+        manager.open(9, play = false) // "Listen" on the book page
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.visitReturnS)
+    }
+
+    @Test fun `a plain open while a moment is still loading loads the saved place`() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.visitReturnS)
+    }
+
     @Test fun `the playback service builds its session around the manager's player`() {
         // The service reads the manager from the application's container; this only checks that the
         // manifest entry, the session and the notification provider come up and go down cleanly.

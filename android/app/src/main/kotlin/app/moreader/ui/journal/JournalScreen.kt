@@ -40,11 +40,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -57,11 +59,12 @@ import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.filtered
 import app.moreader.data.journal.target
 import app.moreader.data.model.ReadStatus
+import app.moreader.ui.clippings.ClippingPicture
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.MessageState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.format.TextStyle
-import java.util.Locale
 
 /** A border that says "this is the one you asked for". */
 internal fun Modifier.highlight(on: Boolean): Modifier =
@@ -86,19 +89,29 @@ fun JournalScreen(
     actions: JournalActions,
     modifier: Modifier = Modifier,
     target: JournalTarget? = null,
-    loadImage: ClippingImageLoader = { null },
+    loadImage: ClippingImageLoader = { _, _, _ -> ClippingPicture.Unavailable },
     /** Set when the journal was opened from another screen. */
     onBack: (() -> Unit)? = null,
     /** The book of an editor for a book that is not in the journal yet. */
     unlistedBook: app.moreader.data.journal.JournalBook? = null,
 ) {
+    // Followed once, also when the user switches between the timeline and the clippings and back.
+    var followed by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
         Header(state, actions, onBack)
         val data = state.data
         when {
-            data == null -> CenteredProgress()
-            state.ui.view == JournalView.Timeline -> Timeline(state, actions, target, loadImage, unlistedBook)
-            else -> ClippingWall(state, actions, target, loadImage)
+            data == null -> {
+                CenteredProgress()
+            }
+
+            state.ui.view == JournalView.Timeline -> {
+                Timeline(state, actions, target.takeUnless { followed }, loadImage, unlistedBook) { followed = true }
+            }
+
+            else -> {
+                ClippingWall(state, actions, target.takeUnless { followed }, loadImage) { followed = true }
+            }
         }
     }
     NoteDialog(state, actions)
@@ -312,13 +325,13 @@ private fun Timeline(
     target: JournalTarget?,
     loadImage: ClippingImageLoader,
     unlistedBook: app.moreader.data.journal.JournalBook?,
+    onFollowed: () -> Unit,
 ) {
     val data = state.data ?: return
     val ui = state.ui
     val shown = data.journal.filtered(ui.filter)
     val rows = journalRows(shown)
     val list = rememberLazyListState()
-    var handled by rememberSaveable { mutableStateOf(false) }
     var highlighted by remember { mutableStateOf<String?>(null) }
     // The editor of a book with no entry on screen (never read, or filtered out) sits above everything.
     val pinned = ui.editing?.takeIf { rowIndexOf(rows, it.key) < 0 }
@@ -330,22 +343,25 @@ private fun Timeline(
         return EditorState(ui.draft, stored?.ratingHalfStars, stored?.body.orEmpty(), stored != null, ui.saveFailed)
     }
 
+    val scope = rememberCoroutineScope()
     LaunchedEffect(target, data.journal) {
-        if (handled || target == null || target.clippingId != null) return@LaunchedEffect
+        if (target == null || target.clippingId != null) return@LaunchedEffect
         val entry = data.journal.target(target.readId, target.workId)
         val workId = target.workId
         if (entry != null) {
-            handled = true
             actions.onExpand(entry.key)
             if (target.edit) actions.onEdit(Editing(entry.key, entry.workId, needsDate = entry.read == null))
             val index = rowIndexOf(journalRows(data.journal), entry.key)
-            if (index >= 0) list.scrollToItem(index)
-            highlighted = entry.key
-            delay(HIGHLIGHT_MS)
-            highlighted = null
+            onFollowed()
+            scope.launch {
+                if (index >= 0) list.scrollToItem(index)
+                highlighted = entry.key
+                delay(HIGHLIGHT_MS)
+                highlighted = null
+            }
         } else if (workId != null && target.edit) {
-            handled = true
             actions.onEdit(Editing("work-$workId", workId, needsDate = true))
+            onFollowed()
         }
     }
 
@@ -379,7 +395,8 @@ private fun Timeline(
                         if (month == null) {
                             stringResource(R.string.journal_earlier)
                         } else {
-                            month.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + month.year
+                            month.month.getDisplayName(TextStyle.FULL_STANDALONE, LocalConfiguration.current.locales[0]) +
+                                " " + month.year
                         },
                     )
                 }
@@ -472,21 +489,24 @@ private fun ClippingWall(
     actions: JournalActions,
     target: JournalTarget?,
     loadImage: ClippingImageLoader,
+    onFollowed: () -> Unit,
 ) {
     val data = state.data ?: return
     val shown = data.clippings.filtered(state.ui.clippingFilter, data::book)
     val list = rememberLazyListState()
-    var handled by rememberSaveable { mutableStateOf(false) }
     var highlighted by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(target, data.clippings.size) {
         val id = target?.clippingId ?: return@LaunchedEffect
         val index = data.clippings.indexOfFirst { it.id == id }
-        if (handled || index < 0) return@LaunchedEffect
-        handled = true
-        list.scrollToItem(index)
-        highlighted = id
-        delay(HIGHLIGHT_MS)
-        highlighted = null
+        if (index < 0) return@LaunchedEffect
+        onFollowed()
+        scope.launch {
+            list.scrollToItem(index)
+            highlighted = id
+            delay(HIGHLIGHT_MS)
+            highlighted = null
+        }
     }
     if (shown.isEmpty()) {
         if (state.ui.clippingFilter.active) {

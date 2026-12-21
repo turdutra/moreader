@@ -78,10 +78,13 @@ What works now:
   pages and regions of comics and PDFs (long press on a comic page, else the scissors menu), audiobook moments from
   the player. Written to Room with a client UUID and queued; they are their own lane of the outbox, so a server older
   than the Journal keeps them waiting without holding back positions or reviews. Images are cut on the phone from the
-  page (`ui/clippings/PageImages.kt`; PDF pages are drawn with `PdfRenderer`).
+  page (`ui/clippings/`; PDF pages are drawn with `PdfRenderer`), card sized, in a bounded cache, two at a time. A PDF
+  that is not on the phone shows "Load" instead of downloading a whole book for a thumbnail.
 - **Visits:** opening a clipping never moves the saved place. A reader saves again only after the user turns a page
-  themselves (taps, a drag, the slider, the contents); the player only after "Continue from here", and it stops at the
-  end of the moment. Both offer "Back to where I was".
+  themselves (taps, a drag, the slider, the contents) or starts read aloud. In the player a moment is a visit that
+  stops at the end of its span; the next Play press after that, or after moving by hand (also from the headset, the
+  notification and the lock screen), is "Continue from here". "Listen" on the book page goes back to the saved place.
+  Both offer "Back to where I was".
 - **Drafts:** a review or note is written to Room as it is typed; the editor closes once the text is stored, and
   "Cancel" asks first. Drafts survive a resync and go at sign-out.
 

@@ -63,6 +63,7 @@ object PersonalTags {
     const val REVIEW_TEXT = "personal-review-text"
     const val REVIEW_SAVE = "personal-review-save"
     const val REVIEW_SKIP = "personal-review-skip"
+    const val REVIEW_WRITE = "personal-review-write"
     const val REVIEW_DELETE = "personal-review-delete"
     const val FOLDERS = "personal-folders"
     const val STATUS = "personal-status"

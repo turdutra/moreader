@@ -120,10 +120,11 @@ import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.annotations.ExportDialog
 import app.moreader.ui.annotations.ExportViewModel
 import app.moreader.ui.annotations.ItemNotes
+import app.moreader.ui.clippings.ClippingPictures
 import app.moreader.ui.clippings.ClippingSavedHost
 import app.moreader.ui.clippings.CropOverlay
 import app.moreader.ui.clippings.PageImages
-import app.moreader.ui.clippings.clippingImage
+import app.moreader.ui.clippings.PictureCache
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LogoImage
@@ -237,6 +238,7 @@ fun AppRoot(container: AppContainer) {
                             languages = container.languages,
                             openBooks = container.openBooks,
                             viewStore = container.viewStore,
+                            pictureCache = container.pictureCache,
                             checkForUpdates = { container.updates.checkManually() },
                         )
                     }
@@ -430,6 +432,8 @@ class SignedInDeps(
     val openBooks: OpenBooks? = null,
     /** Which view of the Library comes back after a restart. */
     val viewStore: LibraryViewStore = VolatileViewStore(),
+    /** The clipping pictures of the Journal, bounded, for the whole app. */
+    val pictureCache: PictureCache = PictureCache(),
     /** "Check for updates" in the account menu; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
 )
@@ -804,7 +808,11 @@ fun SignedInRoot(
                     val clip = args.getString("clip").orEmpty().ifEmpty { null }
                     // -2: not a link to clippings; -1: all of them.
                     val clippingsOf = args.getLong("clippingsOf", -2L)
+                    // Once: not again after Back or a rotation, which would undo what the user chose since.
+                    var applied by rememberSaveable { mutableStateOf(false) }
                     LaunchedEffect(viewModel) {
+                        if (applied) return@LaunchedEffect
+                        applied = true
                         if (clippingsOf >= -1 || clip != null) {
                             viewModel.setView(JournalView.Clippings)
                             if (clippingsOf >= 0) viewModel.setClippingFilter(ClippingFilter(workId = clippingsOf))
@@ -1117,8 +1125,13 @@ private fun JournalRoute(
     val exporting by viewModel.export.collectAsStateWithLifecycle()
     val unlisted by viewModel.unlisted.collectAsStateWithLifecycle()
     val context = LocalContext.current.applicationContext
-    val images =
-        remember(account) { PageImages(context, account.api, deps.pageImageLoader, deps.books, account.downloads) }
+    val pictures =
+        remember(account) {
+            ClippingPictures(
+                PageImages(context, account.api, deps.pageImageLoader, deps.books, account.downloads),
+                deps.pictureCache,
+            )
+        }
     LaunchedEffect(viewModel) { viewModel.refresh() }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         JournalScreen(
@@ -1157,7 +1170,7 @@ private fun JournalRoute(
                 ),
             modifier = Modifier.padding(padding),
             target = target,
-            loadImage = { images.clippingImage(it) },
+            loadImage = pictures::load,
             onBack = onBack,
             unlistedBook = unlisted,
         )

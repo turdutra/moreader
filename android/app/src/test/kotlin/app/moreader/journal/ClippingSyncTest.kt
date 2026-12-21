@@ -247,6 +247,27 @@ class ClippingSyncTest {
             )
         }
 
+    @Test fun `a resync keeps the clippings the server has not heard of yet`() =
+        runBlocking {
+            val unsent = (a.clippings.savePage(5, 0) as ClipResult.Saved).id
+            fake.on("POST", "/api/v1/items/5/clippings") { FakeServer.jsonResponse("{}", 503) }
+            fake.json(
+                "GET",
+                "/api/v1/me/changes",
+                """{"server_time":100,"resync":true,"reviews":[],"reads":[],"collections":[],"collection_works":[],""" +
+                    """"hidden_works":[],"annotations":[],"clippings":[]}""",
+            )
+            fake.json("GET", "/api/v1/progress", """{"server_time":100,"progress":[]}""")
+            a.sync.sync()
+            assertEquals(
+                listOf(unsent),
+                a.clippings
+                    .observeAll()
+                    .first()
+                    .map { it.id },
+            )
+        }
+
     @Test fun `I read this before makes the read and the review at once, offline, and takes the server's ids`() =
         runBlocking {
             a.shelf.addPastRead(3, 9, "Long ago", 2011, 6)

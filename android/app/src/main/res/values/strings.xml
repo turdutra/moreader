@@ -623,4 +623,6 @@
     <string name="update_error_wrong_signature">The new version is signed with another key than this one, so it was not installed. A test (debug) build cannot be updated with a release.</string>
     <string name="update_error_not_newer">The downloaded file is not newer than the installed app, so it was not installed.</string>
     <string name="update_error_install">Android could not install the update.</string>
+    <string name="clipping_image_not_here">The page is not on this phone.</string>
+    <string name="clipping_image_load">Load</string>
 </resources>

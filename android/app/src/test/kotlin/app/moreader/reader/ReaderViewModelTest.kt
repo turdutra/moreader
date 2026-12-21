@@ -172,6 +172,18 @@ class ReaderViewModelTest {
             assertEquals(null, vm.returnTo.value)
         }
 
+    @Test fun `starting to read aloud ends a visit where the reader is`() =
+        runBlocking {
+            val spot = BookPosition("ch1.xhtml", totalProgression = 0.1)
+            val vm = viewModel(visit = { spot })
+            vm.ready()
+            vm.onPosition(spot.copy(totalProgression = 0.11))
+            assertTrue(puts().isEmpty())
+            vm.readHere()
+            withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
+            assertTrue("0.11" in puts().single().body!!.utf8())
+        }
+
     @Test fun `opens the book at the position the server holds`() =
         runBlocking {
             val vm =

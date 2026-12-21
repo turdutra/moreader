@@ -174,7 +174,10 @@ internal fun BookActions(
         if (mine != null && actions != null && onJournal != null) {
             PersonalLine(rating, body, actions, onJournal) {
                 clearing = it == null
-                if (it != null) picked = it
+                if (it != null) {
+                    picked = it
+                    dialog = BookDialog.PromptReview
+                }
             }
         }
         if (clearing && rating != null) {
@@ -219,7 +222,16 @@ internal fun BookActions(
         }
 
         BookDialog.PromptReview, BookDialog.EditReview -> {
-            if (actions != null) {
+            if (onJournal != null) {
+                // The writing happens in the Journal: here only the offer (ADR 0023).
+                ReviewPrompt(
+                    onWrite = {
+                        close()
+                        onJournal(true)
+                    },
+                    onSkip = close,
+                )
+            } else if (actions != null) {
                 val stars = picked ?: rating
                 ReviewDialog(
                     body = body,

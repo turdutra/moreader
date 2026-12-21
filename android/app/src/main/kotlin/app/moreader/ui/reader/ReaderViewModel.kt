@@ -164,6 +164,16 @@ class ReaderViewModel(
         if (visiting) turningUntil = clock() + TURN_MS
     }
 
+    /** Read aloud was started: deliberate reading, from what is on screen. */
+    fun readHere() {
+        if (!visiting) return
+        endVisit()
+        shown?.let {
+            mine = it
+            saver.report(it)
+        }
+    }
+
     /** "Back to where I was": the visit is over, and the reader goes to the returned place. */
     fun endVisit() {
         visiting = false
