@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { t, type MessageKey } from '../i18n/index.svelte';
 	import { THEME_PREFERENCES, type ThemePreference } from '../theme';
-	import { setThemePreference, theme } from '../theme.svelte';
+	import { chooseAppearance } from '../account.svelte';
+	import { theme } from '../theme.svelte';
+
+	// Settings saves the choice to the account; the first-login setup only previews it until the
+	// screen is confirmed.
+	let { onchange = chooseAppearance }: { onchange?: (preference: ThemePreference) => unknown } =
+		$props();
 
 	const labels = {
 		system: 'common.themeSystem',
@@ -19,7 +25,7 @@
 				name="theme"
 				{value}
 				checked={theme.preference === value}
-				onchange={() => setThemePreference(value)}
+				onchange={() => onchange(value)}
 			/>
 			{t(labels[value])}
 		</label>

@@ -57,13 +57,27 @@ function watchErrors(
 	return problems;
 }
 
-async function logIn(page: Page, username = user, secret = password) {
+/** Fill in the login form of a visitor without a session. */
+async function submitLogin(page: Page, username: string, secret: string) {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/login/);
 	await page.getByLabel('Username').fill(username);
 	await page.getByLabel('Password').fill(secret);
 	await page.getByRole('button', { name: 'Log in' }).click();
-	await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeAttached();
+}
+
+/** A new account is shown the first-login setup (ADR 0025): skip it if it is there. */
+async function skipSetup(page: Page) {
+	const skip = page.getByRole('button', { name: 'Skip' });
+	const library = page.getByRole('heading', { name: 'Library', level: 1 });
+	await expect(skip.or(library).first()).toBeAttached();
+	if (await skip.isVisible()) await skip.click();
+	await expect(library).toBeAttached();
+}
+
+async function logIn(page: Page, username = user, secret = password) {
+	await submitLogin(page, username, secret);
+	await skipSetup(page);
 }
 
 interface Ids {
@@ -1330,8 +1344,8 @@ test('an invite link makes one account, and only one', async ({ browser }) => {
 	await expect(other.getByRole('alert')).toHaveText('The two passwords are not the same.');
 	await other.getByLabel('Confirm password').fill('a long passphrase');
 	await other.getByRole('button', { name: 'Create account' }).click();
+	await skipSetup(other);
 	await expect(other).toHaveURL(/\/$/);
-	await expect(other.getByRole('heading', { name: 'Library', level: 1 })).toBeAttached();
 	await expect(other.getByTestId('cover').first()).toBeVisible();
 	expect(seen, seen.join('\n')).toEqual([]);
 	await visitor.close();
@@ -1353,6 +1367,54 @@ test('an invite link makes one account, and only one', async ({ browser }) => {
 	await page.reload();
 	await expect(invites.getByRole('button', { name: 'Create invite link' })).toBeVisible();
 	await expect(invites.getByRole('list', { name: 'Open invites' })).toHaveCount(0);
+});
+
+test('a new account sees the setup once; its choices follow it to another browser', async ({
+	browser
+}) => {
+	const newcomer = { name: 'newcomer', password: 'e2e-newcomer-pass' };
+	const made = await page.request.post('/api/v1/users', {
+		headers: CSRF,
+		data: { username: newcomer.name, password: newcomer.password }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+
+	const first = await browser.newContext({ baseURL });
+	const second = await browser.newContext({ baseURL });
+	try {
+		const setup = await first.newPage();
+		const seen = watchErrors(setup);
+		await submitLogin(setup, newcomer.name, newcomer.password);
+		await expect(setup).toHaveURL(/\/welcome$/);
+		await expect(setup.getByRole('heading', { name: 'Welcome to moreader' })).toBeVisible();
+		// Both choices show at once.
+		await setup.getByRole('radio', { name: 'Português (Brasil)' }).check();
+		await expect(setup.getByRole('heading', { name: 'Boas-vindas ao moreader' })).toBeVisible();
+		await setup.getByRole('radio', { name: 'Escuro' }).check();
+		await expect(setup.locator('html')).toHaveAttribute('data-theme', 'dark');
+		await setup.getByRole('button', { name: 'Continuar' }).click();
+		await expect(setup.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+
+		// A reload keeps it, and the setup does not come back, not even when asked for.
+		await setup.goto('/welcome');
+		await expect(setup).toHaveURL(/\/$/);
+		await expect(setup.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+		await expect(setup.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+		// Another browser, with nothing of its own saved: signing in brings the account's choices.
+		const elsewhere = await second.newPage();
+		const seenToo = watchErrors(elsewhere);
+		await submitLogin(elsewhere, newcomer.name, newcomer.password);
+		await expect(elsewhere.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+		await expect(elsewhere).toHaveURL(/\/$/);
+		await expect(elsewhere.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		await expect(elsewhere.locator('html')).toHaveAttribute('data-theme', 'dark');
+		expect(seen, seen.join('\n')).toEqual([]);
+		expect(seenToo, seenToo.join('\n')).toEqual([]);
+	} finally {
+		await first.close();
+		await second.close();
+	}
 });
 
 test('the language can be changed to Portuguese and back', async () => {

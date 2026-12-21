@@ -7,6 +7,7 @@
 	import MiniPlayer from '../lib/components/MiniPlayer.svelte';
 	import UserMenu from '../lib/components/UserMenu.svelte';
 	import { t } from '../lib/i18n/index.svelte';
+	import { needsSetup } from '../lib/account.svelte';
 	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
 	import { organisationOn, resetFolders } from '../lib/organise/folders.svelte';
@@ -32,7 +33,8 @@
 					{
 						setupRequired: session.info?.setup_required ?? false,
 						loggedIn: session.user !== null,
-						isAdmin
+						isAdmin,
+						needsSetup: needsSetup()
 					},
 					session.loggedOut ? '/' : page.url.pathname + page.url.search,
 					page.url.searchParams.get('next')
@@ -47,7 +49,8 @@
 		}
 	});
 
-	const bare = $derived(session.user === null);
+	// The first-login setup is one screen with no way around it but its own buttons.
+	const bare = $derived(session.user === null || page.url.pathname === '/welcome');
 
 	// Phones: the sections sit behind a menu button instead of a row that scrolls sideways.
 	let menuOpen = $state(false);

@@ -310,12 +310,19 @@
 		"libraryNone": "Não há bibliotecas para escolher.",
 		"identifiedBy": "Identificado por {name} · {date}",
 		"deletedUser": "um usuário excluído",
-		"isbnOptional": "ISBN (opcional)"
+		"isbnOptional": "ISBN (opcional)",
+		"setup": {
+			"title": "Boas-vindas ao moreader",
+			"intro": "Algumas escolhas para a sua conta. Você pode mudá-las depois nas configurações."
+		},
+		"appLanguage": "Idioma do app",
+		"appearance": "Aparência",
+		"dictionaries": "Dicionários"
 	},
 	"web": {
 		"language": {
 			"auto": "Automático (navegador)",
-			"help": "O idioma deste site, neste navegador."
+			"help": "O idioma do moreader, salvo na sua conta."
 		},
 		"nav": {
 			"main": "Principal",
@@ -770,7 +777,7 @@
 		"settings": {
 			"signedInAs": "Conectado como",
 			"appearance": "Aparência",
-			"appearanceHelp": "Claro, escuro ou igual ao sistema. Salvo apenas neste aparelho.",
+			"appearanceHelp": "Claro, escuro ou igual ao sistema. Salvo na sua conta.",
 			"changePassword": "Alterar senha",
 			"passwordHelp": "No mínimo 8 caracteres. Seus outros aparelhos serão desconectados; as senhas de aplicativo continuam funcionando.",
 			"repeatPassword": "Repita a nova senha",
@@ -788,7 +795,7 @@
 			"signOutOthers": "Desconectar os outros aparelhos",
 			"signOutEverywhere": "Sair de todos os aparelhos",
 			"colourTheme": "Tema de cores",
-			"translateHelp": "Usado quando você seleciona palavras em um livro. O padrão é o idioma do navegador. Salvo apenas neste aparelho."
+			"translateHelp": "Usado quando você seleciona palavras em um livro. O padrão é o idioma do navegador. Salvo na sua conta."
 		},
 		"hidden": {
 			"heading": "Livros ocultos",
@@ -1139,6 +1146,12 @@
 			"nothing": "Nada para mesclar.",
 			"merged": "{count, plural, one {# duplicado mesclado.} other {# duplicados mesclados.}}",
 			"keptApart": "{count, plural, one {# grupo de livros parecidos ficou para você conferir.} other {# grupos de livros parecidos ficaram para você conferir.}}"
+		},
+		"welcome": {
+			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",
+			"noDictionaries": "O servidor ainda não tem dicionários.",
+			"notInstalled": "{language} (não está no servidor)",
+			"saveFailed": "Não foi possível salvar: {why}"
 		}
 	},
 	"reader": {
@@ -1648,7 +1661,25 @@
 			"languages_app_system": "@common.themeSystem",
 			"download_action_size": "Baixar · {size}",
 			"download_action_done": "Baixado",
-			"download_choose_format": "Baixar outro formato"
+			"download_choose_format": "Baixar outro formato",
+			"setup_title": "@common.setup.title",
+			"setup_intro": "@common.setup.intro",
+			"setup_app_language": "@common.appLanguage",
+			"setup_appearance": "@common.appearance",
+			"setup_translate_into": "@common.translateInto",
+			"setup_dictionaries": "@common.dictionaries",
+			"setup_dictionaries_hint": "“Continuar” baixa os marcados.",
+			"setup_no_dictionaries": "O servidor ainda não tem dicionários.",
+			"setup_dictionaries_failed": "Não foi possível carregar a lista de dicionários. Você pode baixá-los depois em Idiomas.",
+			"setup_continue": "@common.continue",
+			"setup_skip": "@common.skip",
+			"theme_system": "@common.themeSystem",
+			"theme_light": "@common.themeLight",
+			"theme_dark": "@common.themeDark",
+			"menu_appearance": "@common.appearance",
+			"appearance_title": "@common.appearance",
+			"appearance_close": "@common.close",
+			"languages_on_account": "Escolhido na sua conta"
 		},
 		"reader": {
 			"reader_back": "@common.back",

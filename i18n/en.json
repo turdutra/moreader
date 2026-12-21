@@ -310,12 +310,19 @@
 		"libraryNone": "No libraries to pick.",
 		"identifiedBy": "Identified by {name} · {date}",
 		"deletedUser": "a deleted user",
-		"isbnOptional": "ISBN (optional)"
+		"isbnOptional": "ISBN (optional)",
+		"setup": {
+			"title": "Welcome to moreader",
+			"intro": "A few choices for your account. You can change them later in Settings."
+		},
+		"appLanguage": "App language",
+		"appearance": "Appearance",
+		"dictionaries": "Dictionaries"
 	},
 	"web": {
 		"language": {
 			"auto": "Automatic (browser)",
-			"help": "The language of this website, on this browser."
+			"help": "The language of moreader, saved with your account."
 		},
 		"nav": {
 			"main": "Main",
@@ -770,7 +777,7 @@
 		"settings": {
 			"signedInAs": "Signed in as",
 			"appearance": "Appearance",
-			"appearanceHelp": "Light, dark, or follow the system. Saved on this device only.",
+			"appearanceHelp": "Light, dark, or follow the system. Saved with your account.",
 			"changePassword": "Change password",
 			"passwordHelp": "At least 8 characters. Your other devices are signed out; app passwords keep working.",
 			"repeatPassword": "Repeat the new password",
@@ -788,7 +795,7 @@
 			"signOutOthers": "Sign out other devices",
 			"signOutEverywhere": "Sign out everywhere",
 			"colourTheme": "Colour theme",
-			"translateHelp": "Used when you select words in a book. Your browser's language is the default. Saved on this device only."
+			"translateHelp": "Used when you select words in a book. Your browser's language is the default. Saved with your account."
 		},
 		"hidden": {
 			"heading": "Hidden books",
@@ -1139,6 +1146,12 @@
 			"nothing": "Nothing to merge.",
 			"merged": "{count, plural, one {Merged # duplicate.} other {Merged # duplicates.}}",
 			"keptApart": "{count, plural, one {# group of look-alikes left for you to check.} other {# groups of look-alikes left for you to check.}}"
+		},
+		"welcome": {
+			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
+			"noDictionaries": "The server has no dictionaries yet.",
+			"notInstalled": "{language} (not on the server)",
+			"saveFailed": "Could not save: {why}"
 		}
 	},
 	"reader": {
@@ -1648,7 +1661,25 @@
 			"languages_app_system": "@common.themeSystem",
 			"download_action_size": "Download · {size}",
 			"download_action_done": "Downloaded",
-			"download_choose_format": "Download another format"
+			"download_choose_format": "Download another format",
+			"setup_title": "@common.setup.title",
+			"setup_intro": "@common.setup.intro",
+			"setup_app_language": "@common.appLanguage",
+			"setup_appearance": "@common.appearance",
+			"setup_translate_into": "@common.translateInto",
+			"setup_dictionaries": "@common.dictionaries",
+			"setup_dictionaries_hint": "“Continue” downloads the ticked ones.",
+			"setup_no_dictionaries": "The server has no dictionaries yet.",
+			"setup_dictionaries_failed": "The list of dictionaries could not be loaded. You can get them later under Languages.",
+			"setup_continue": "@common.continue",
+			"setup_skip": "@common.skip",
+			"theme_system": "@common.themeSystem",
+			"theme_light": "@common.themeLight",
+			"theme_dark": "@common.themeDark",
+			"menu_appearance": "@common.appearance",
+			"appearance_title": "@common.appearance",
+			"appearance_close": "@common.close",
+			"languages_on_account": "Chosen for your account"
 		},
 		"reader": {
 			"reader_back": "@common.back",
