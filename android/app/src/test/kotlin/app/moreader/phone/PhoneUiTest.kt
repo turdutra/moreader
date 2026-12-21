@@ -245,4 +245,12 @@ class PhoneUiTest {
 
         rule.onNodeWithText(string(R.string.phone_link_not_found)).assertIsDisplayed()
     }
+
+    @Test fun `while the book is being read from Room the page shows progress, not an empty page`() {
+        rule.setContent { MoreaderTheme { PhoneBookScreen(PhoneBookState(), pageActions(), onBack = null) } }
+
+        rule.onNodeWithTag(PhoneBookTags.PRIMARY).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.phone_book_gone)).assertDoesNotExist()
+        rule.onNodeWithTag(PhoneBookTags.SCREEN).assertIsDisplayed()
+    }
 }

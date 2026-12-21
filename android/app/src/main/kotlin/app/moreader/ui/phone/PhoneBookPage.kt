@@ -52,6 +52,7 @@ import app.moreader.data.model.WorkItem
 import app.moreader.data.phone.LinkResult
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneLinker
+import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
@@ -212,6 +213,11 @@ fun PhoneBookScreen(
                 // Removed, or linked to the server's copy meanwhile.
                 MessageState(stringResource(R.string.phone_book_gone), null)
                 LaunchedEffect(Unit) { if (onBack != null && state.linkResult == null) onBack() }
+            }
+
+            // Room has not answered yet: not an empty page.
+            else -> {
+                CenteredProgress()
             }
         }
     }
