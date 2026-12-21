@@ -1,5 +1,8 @@
 //! `GET /api/v1/items/{id}`: one item with the facts about its work that a reader or player needs
 //! (title, credits, cover), so a page that only has an item id can show itself.
+//!
+//! `GET /api/v1/items/by-fingerprint/{fingerprint}`: the item that holds a file with this content
+//! fingerprint (ADR 0004), so that a client with its own copy of a book can link it (ADR 0024).
 
 use axum::Json;
 use axum::extract::State;
@@ -50,6 +53,11 @@ pub(crate) async fn get(
 ) -> Result<Json<ItemDetail>, ApiError> {
     let db = &state.db;
     crate::access::require_item(&state, &user.access, item_id).await?;
+    detail(db, item_id).await.map(Json)
+}
+
+/// The detail of an item the caller has already been allowed to see.
+async fn detail(db: &db::Db, item_id: i64) -> Result<ItemDetail, ApiError> {
     let item = items::get(db, item_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such item."))?;
@@ -57,7 +65,7 @@ pub(crate) async fn get(
         .await?
         .ok_or_else(|| ApiError::internal("an item belongs to a work that does not exist"))?;
     let has_cover = covers::get(db, item.work_id).await?.is_some();
-    Ok(Json(ItemDetail {
+    Ok(ItemDetail {
         id: item.id,
         work_id: item.work_id,
         work_title: found.work.title,
@@ -69,5 +77,50 @@ pub(crate) async fn get(
         pages: item.pages,
         files_count: items::file_count(db, item.id).await?,
         missing: item.missing_since.is_some(),
+    })
+}
+
+/// A file of the library with the fingerprint that was asked for, and its item.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FingerprintMatch {
+    pub file_id: i64,
+    /// The size of the server's file in bytes (an MP3 with other tags has the same fingerprint and
+    /// another size).
+    pub file_size: i64,
+    pub item: ItemDetail,
+}
+
+/// Longer than any fingerprint the scanner makes.
+const MAX_FINGERPRINT: usize = 200;
+
+/// The item that has a file with this content fingerprint, among those the user may see.
+#[utoipa::path(
+    get, path = "/api/v1/items/by-fingerprint/{fingerprint}",
+    operation_id = "get_item_by_fingerprint", tag = "items",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("fingerprint" = String, Path, description = "Content fingerprint, `v2:...` (ADR 0004)")),
+    responses(
+        (status = 200, body = FingerprintMatch),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such file", body = ErrorBody),
+    )
+)]
+pub(crate) async fn by_fingerprint(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(fingerprint): ApiPath<String>,
+) -> Result<Json<FingerprintMatch>, ApiError> {
+    let db = &state.db;
+    let found = if fingerprint.len() <= MAX_FINGERPRINT {
+        items::find_visible_by_fingerprint(db, &user.access, &fingerprint).await?
+    } else {
+        None
+    };
+    let (file_id, item_id, file_size) =
+        found.ok_or_else(|| ApiError::not_found("No such file."))?;
+    Ok(Json(FingerprintMatch {
+        file_id,
+        file_size,
+        item: detail(db, item_id).await?,
     }))
 }

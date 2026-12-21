@@ -410,6 +410,7 @@ impl World {
             for (k, v) in [
                 ("work", work.to_string()),
                 ("item", item.to_string()),
+                ("fingerprint", format!("fp-epub-{tag}")),
                 ("file", file.to_string()),
                 ("comic_item", comic_item.to_string()),
                 ("comic_file", comic_file.to_string()),
@@ -698,6 +699,13 @@ const PROBES: &[Probe] = &[
         "GET",
         "/api/v1/items/{id}",
         "/api/v1/items/{item}",
+        None,
+        &[200],
+    ),
+    direct(
+        "GET",
+        "/api/v1/items/by-fingerprint/{fingerprint}",
+        "/api/v1/items/by-fingerprint/{fingerprint}",
         None,
         &[200],
     ),
@@ -1525,6 +1533,7 @@ async fn run_with(probe: &Probe, opts: Opts) {
                 missing.insert(k, "999999".to_owned());
             }
             missing.insert("bookmark", "no-such-bookmark".to_owned());
+            missing.insert("fingerprint", "v2:0-no-such-file".to_owned());
             let nothing = w.send(probe, probe.path, &missing).await;
             assert_eq!(
                 nothing.status,

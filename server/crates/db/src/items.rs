@@ -9,6 +9,7 @@
 
 use sqlx::FromRow;
 
+use crate::access::Access;
 use crate::{Db, ItemKind, Result};
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
@@ -176,6 +177,26 @@ pub async fn find_files_by_fingerprint(db: &Db, fingerprint: &str) -> Result<Vec
         .fetch_all(db.pool())
         .await?;
     Ok(files)
+}
+
+/// The first file with this fingerprint that is on disk and that `access` may see, as
+/// `(file id, item id, file size)`: how a client that has the same file (ADR 0024) finds it.
+pub async fn find_visible_by_fingerprint(
+    db: &Db,
+    access: &Access,
+    fingerprint: &str,
+) -> Result<Option<(i64, i64, i64)>> {
+    let sql = format!(
+        "SELECT f.id, f.item_id, f.size FROM item_files f JOIN items i ON i.id = f.item_id
+         WHERE f.fingerprint = ? AND f.missing_since IS NULL AND {}
+         ORDER BY f.item_id, f.id LIMIT 1",
+        access.item_cond("i")
+    );
+    let found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(fingerprint)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(found)
 }
 
 /// Mark one file missing since `now`. Keeps the earlier time if it was already missing (and then

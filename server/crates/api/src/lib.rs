@@ -88,7 +88,7 @@ pub use invites::{
     CreateInviteRequest, CreatedInvite, InviteCheckResponse, InviteCodeRequest, InviteInfo,
     InviteStatus, RedeemInviteRequest,
 };
-pub use item::ItemDetail;
+pub use item::{FingerprintMatch, ItemDetail};
 pub use koreader::{KoreaderProgress, partial_md5};
 pub use libraries::{
     CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, LibrarySummary, ScanAccepted,
@@ -320,6 +320,7 @@ impl Modify for SecurityAddon {
         me::my_stats,
         me::changes,
         item::get,
+        item::by_fingerprint,
         pages::list,
         pages::page,
         series::list,
@@ -343,7 +344,7 @@ impl Modify for SecurityAddon {
         ReadChange, ChangesInfo,
         FileInfo, covers::CoverSize, ProgressInfo, PutProgressRequest, ProgressConflict,
         ProgressSync, ListeningRequest, ListeningInfo, ContinueEntry, ChapterInfo,
-        ItemDetail,
+        ItemDetail, FingerprintMatch,
         FileInfo, covers::CoverSize, MatchState, CandidateInfo, MatchItem, WorkMatchInfo,
         MatchResult, MatchResponse, CandidateList, ApplyRequest, SeriesEdit, WorkEdit,
         editing::CoverUpload, MergeRequest, SplitResponse,
@@ -507,6 +508,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/me/ereaders/{id}", delete(send::delete))
         .route("/api/v1/files/{id}/send", post(send::send))
         .route("/api/v1/items/{id}", get(item::get))
+        .route(
+            "/api/v1/items/by-fingerprint/{fingerprint}",
+            get(item::by_fingerprint),
+        )
         .route("/api/v1/works/merge", post(editing::merge))
         .route("/api/v1/works/link-duplicates", post(link::link_duplicates))
         .route(
