@@ -134,6 +134,8 @@
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
+- Then: books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
+  "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
 - (started) full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
