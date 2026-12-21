@@ -356,6 +356,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/dictionaries/{lang}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete an installed dictionary (admin only). The copies on phones stay. */
+		delete: operations['delete_dictionary'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/dictionaries/{lang}/file': {
 		parameters: {
 			query?: never;
@@ -388,6 +405,25 @@ export interface paths {
 		put?: never;
 		post?: never;
 		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/dictionary-jobs': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** What can be installed and how the installation is going (admin only). */
+		get: operations['get_dictionary_setup'];
+		put?: never;
+		/** Install or rebuild a dictionary in the background (admin only). */
+		post: operations['start_dictionary_job'];
+		/** Stop the running job; what was installed before stays (admin only). */
+		delete: operations['cancel_dictionary_job'];
 		options?: never;
 		head?: never;
 		patch?: never;
@@ -2036,6 +2072,18 @@ export interface components {
 			last_seen: number;
 			name: string;
 		};
+		/** @description A language a dictionary can be built for. */
+		DictionaryChoice: {
+			code: string;
+			/** @description It can be downloaded from kaikki.org. */
+			downloadable: boolean;
+			name: string;
+			/**
+			 * Format: int64
+			 * @description The size of the file on the server (`<config>/dictionaries/import/`), if there is one.
+			 */
+			server_file_bytes?: number | null;
+		};
 		/** @description A headword with one part of speech. */
 		DictionaryEntry: {
 			/** @description Part of speech (`noun`, `verb`, `adj`, ...). */
@@ -2083,12 +2131,65 @@ export interface components {
 			 */
 			translations: number;
 		};
+		/** @description The running job, or how the last one ended. */
+		DictionaryJob: {
+			/** Format: int64 */
+			downloaded_bytes: number;
+			/**
+			 * Format: int64
+			 * @description Entries stored so far.
+			 */
+			entries: number;
+			/** @description Why it failed. */
+			error?: string | null;
+			/** Format: int64 */
+			finished_at?: number | null;
+			lang: string;
+			/**
+			 * Format: int64
+			 * @description Lines of the file read by the build.
+			 */
+			lines: number;
+			source: components['schemas']['DictionaryJobSource'];
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			started_at: number;
+			state: components['schemas']['DictionaryJobState'];
+			targets: string[];
+			/**
+			 * Format: int64
+			 * @description The size of the download, when the server of the file said it.
+			 */
+			total_bytes?: number | null;
+		};
+		/**
+		 * @description What a job builds from.
+		 * @enum {string}
+		 */
+		DictionaryJobSource: 'download' | 'server_file';
+		/** @enum {string} */
+		DictionaryJobState:
+			'downloading' | 'building' | 'finishing' | 'cancelling' | 'done' | 'failed' | 'cancelled';
+		/** @description A language code with its English name. */
+		DictionaryLanguage: {
+			code: string;
+			name: string;
+		};
 		/** @description A meaning. */
 		DictionarySense: {
 			/** @description Up to two. */
 			examples: string[];
 			/** @description From the general to the specific meaning; usually one. */
 			glosses: string[];
+		};
+		/** @description What can be installed, and the job. */
+		DictionarySetup: {
+			job?: components['schemas']['DictionaryJob'] | null;
+			languages: components['schemas']['DictionaryChoice'][];
+			/** @description Languages offered for translations. */
+			targets: components['schemas']['DictionaryLanguage'][];
 		};
 		/** @description A saved e-reader. */
 		EreaderInfo: {
@@ -3094,6 +3195,14 @@ export interface components {
 			 * @description The new work that now owns the item.
 			 */
 			work_id: number;
+		};
+		/** @description What to install. */
+		StartDictionaryJob: {
+			/** @description The language of the books (`en`). */
+			lang: string;
+			source: components['schemas']['DictionaryJobSource'];
+			/** @description Keep translations into these languages (none: keep none). */
+			targets?: string[];
 		};
 		/** @description Your reading statistics. Only `finished` reads count, in the year of their `finished_on`. */
 		StatsInfo: {
@@ -4841,6 +4950,63 @@ export interface operations {
 			};
 		};
 	};
+	delete_dictionary: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Language code */
+				lang: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no dictionary for this language */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is being built (`job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	download_dictionary: {
 		parameters: {
 			query?: never;
@@ -4943,6 +5109,157 @@ export interface operations {
 			};
 			/** @description Busy (`server_busy`) */
 			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_dictionary_setup: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DictionarySetup'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	start_dictionary_job: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['StartDictionaryJob'];
+			};
+		};
+		responses: {
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DictionaryJob'];
+				};
+			};
+			/** @description A bad code (`invalid_request`), a language that cannot be downloaded (`unsupported_language`), or no file on the server (`no_server_file`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A job is running (`job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	cancel_dictionary_job: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DictionaryJob'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no job is running */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

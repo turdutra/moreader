@@ -61,6 +61,7 @@ pub fn parse(
         input: input.with_context(|| format!("--input is missing\n{USAGE}"))?,
         dir: PathBuf::from(dir.unwrap_or_else(|| "/config".into())).join(dictionary::DIR),
         built_at,
+        max_input_bytes: dictionary::MAX_INPUT_BYTES,
     })
 }
 
@@ -70,7 +71,11 @@ pub async fn run(options: BuildOptions) -> anyhow::Result<()> {
         eprintln!("no --targets: the dictionary will have no translations");
     }
     let mut progress = |s: &BuildStats| {
-        eprintln!("{} lines read, {} entries", s.lines, s.entries);
+        if s.finishing {
+            eprintln!("{} lines read, finishing", s.lines);
+        } else if s.lines.is_multiple_of(100_000) {
+            eprintln!("{} lines read, {} entries", s.lines, s.entries);
+        }
     };
     let stats = dictionary::build(&options, &mut progress).await?;
     println!(

@@ -316,7 +316,10 @@ private fun TwoLines(
     }
 }
 
-/** Download for offline use, per format with its size. */
+/**
+ * Download for offline use, shaped like the Read button: the main part downloads the format Read would open (the
+ * one being read, else the first), the arrow lists every format with its size.
+ */
 @Composable
 private fun DownloadMenu(
     formats: List<Format>,
@@ -326,32 +329,64 @@ private fun DownloadMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     val offered = formats.filterNot { it.item.missing && downloads[it.item.id] == null }
-    Box {
-        OutlinedButton(onClick = { open = true }, enabled = offered.isNotEmpty(), modifier = Modifier.testTag(DetailTags.DOWNLOAD)) {
-            Text(stringResource(R.string.download_action))
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+    val primary = primaryFormat(offered) ?: offered.firstOrNull() ?: return
+
+    fun sizeOf(format: Format) = files[format.item.id]?.filterNot { it.missing }?.sumOf { it.size }?.takeIf { it > 0 }
+    val row = downloads[primary.item.id]
+    val choose = offered.size > 1
+    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+        OutlinedButton(
+            onClick = { onDownload(primary.item) },
+            // What is there or on its way is managed by its line under the buttons.
+            enabled = row == null && !primary.item.missing,
+            shape = if (choose) RoundedCornerShape(20.dp, 4.dp, 4.dp, 20.dp) else RoundedCornerShape(20.dp),
+            modifier = Modifier.testTag(DetailTags.DOWNLOAD),
+        ) {
+            Text(
+                when (row?.state) {
+                    null -> sizeOf(primary)?.let { stringResource(R.string.download_action_size, formatBytes(it)) }
+                        ?: stringResource(R.string.download_action)
+
+                    DownloadState.COMPLETE -> stringResource(R.string.download_action_done)
+
+                    DownloadState.FAILED -> stringResource(R.string.download_menu_failed)
+
+                    else -> stringResource(R.string.download_menu_running)
+                },
+            )
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for (format in offered) {
-                val row = downloads[format.item.id]
-                val size = files[format.item.id]?.filterNot { it.missing }?.sumOf { it.size }?.takeIf { it > 0 }
-                val detail =
-                    when (row?.state) {
-                        null -> size?.let { formatBytes(it) }
-                        DownloadState.COMPLETE -> stringResource(R.string.download_done, formatBytes(row.bytes))
-                        DownloadState.FAILED -> stringResource(R.string.download_menu_failed)
-                        else -> stringResource(R.string.download_menu_running)
+        if (choose) {
+            Box {
+                val spoken = stringResource(R.string.download_choose_format)
+                OutlinedButton(
+                    onClick = { open = true },
+                    shape = RoundedCornerShape(4.dp, 20.dp, 20.dp, 4.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier.width(40.dp).testTag(DetailTags.DOWNLOAD_CHOOSE).semantics { contentDescription = spoken },
+                ) {
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    for (format in offered) {
+                        val state = downloads[format.item.id]
+                        val detail =
+                            when (state?.state) {
+                                null -> sizeOf(format)?.let { formatBytes(it) }
+                                DownloadState.COMPLETE -> stringResource(R.string.download_done, formatBytes(state.bytes))
+                                DownloadState.FAILED -> stringResource(R.string.download_menu_failed)
+                                else -> stringResource(R.string.download_menu_running)
+                            }
+                        DropdownMenuItem(
+                            text = { TwoLines(format.name(), detail) },
+                            enabled = state == null,
+                            onClick = {
+                                open = false
+                                onDownload(format.item)
+                            },
+                            modifier = Modifier.testTag(DownloadTags.button(format.item.id)),
+                        )
                     }
-                DropdownMenuItem(
-                    text = { TwoLines(format.name(), detail) },
-                    // What is there or on its way is managed by its line under the buttons.
-                    enabled = row == null,
-                    onClick = {
-                        open = false
-                        onDownload(format.item)
-                    },
-                    modifier = Modifier.testTag(DownloadTags.button(format.item.id)),
-                )
+                }
             }
         }
     }

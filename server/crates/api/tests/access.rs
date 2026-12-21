@@ -521,7 +521,7 @@ enum Kind {
     },
     /// An admin-only operation: the restricted user gets 403.
     Admin,
-    /// An admin-only operation that does not admit to being there: 404 (ADR 0021).
+    /// An admin-only operation that does not say it exists: the restricted user gets 404.
     HiddenAdmin,
     /// No library data is touched (the reason says why), or a dedicated test below covers it.
     Exempt(&'static str),
@@ -583,12 +583,17 @@ const fn admin(method: &'static str, route: &'static str, path: &'static str) ->
     }
 }
 
-const fn hidden_admin(method: &'static str, route: &'static str, path: &'static str) -> Probe {
+const fn hidden_admin(
+    method: &'static str,
+    route: &'static str,
+    path: &'static str,
+    body: Option<&'static str>,
+) -> Probe {
     Probe {
         method,
         route,
         path,
-        body: None,
+        body,
         auth: Auth::Bearer,
         kind: Kind::HiddenAdmin,
     }
@@ -1148,9 +1153,9 @@ const PROBES: &[Probe] = &[
     ),
     admin("GET", "/api/v1/libraries", "/api/v1/libraries"),
     admin("POST", "/api/v1/libraries", "/api/v1/libraries"),
-    hidden_admin("GET", "/api/v1/invites", "/api/v1/invites"),
-    hidden_admin("POST", "/api/v1/invites", "/api/v1/invites"),
-    hidden_admin("DELETE", "/api/v1/invites/{id}", "/api/v1/invites/1"),
+    hidden_admin("GET", "/api/v1/invites", "/api/v1/invites", None),
+    hidden_admin("POST", "/api/v1/invites", "/api/v1/invites", None),
+    hidden_admin("DELETE", "/api/v1/invites/{id}", "/api/v1/invites/1", None),
     admin(
         "PATCH",
         "/api/v1/libraries/{id}",
@@ -1305,6 +1310,31 @@ const PROBES: &[Probe] = &[
         "GET",
         "/api/v1/dictionaries/{lang}/lookup",
         "looks up the words the client sends in Wiktionary text, no library data",
+    ),
+    // Installing and removing them (ADR 0020, amendment).
+    hidden_admin(
+        "GET",
+        "/api/v1/dictionary-jobs",
+        "/api/v1/dictionary-jobs",
+        None,
+    ),
+    hidden_admin(
+        "POST",
+        "/api/v1/dictionary-jobs",
+        "/api/v1/dictionary-jobs",
+        Some(r#"{"lang":"en","targets":["pt"],"source":"download"}"#),
+    ),
+    hidden_admin(
+        "DELETE",
+        "/api/v1/dictionary-jobs",
+        "/api/v1/dictionary-jobs",
+        None,
+    ),
+    hidden_admin(
+        "DELETE",
+        "/api/v1/dictionaries/{lang}",
+        "/api/v1/dictionaries/en",
+        None,
     ),
     exempt(
         "POST",

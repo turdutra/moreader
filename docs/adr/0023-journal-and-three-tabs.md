@@ -56,3 +56,27 @@ Series, Folders, Downloads) and the web menu has Library, Series, Folders, Histo
 - The Android bottom bar has three destinations; Series and Folders move into Library.
 - Built after the pt-BR translation (all new text in both languages) and the identify work merge,
   because all three touch the same navigation code.
+
+## Amendment (2026-12-21): Clippings / Recortes
+Arthur wants to keep favourite quotes, manga panels and audiobook moments, and to jump from the
+Journal back to the exact place. Highlighting did not say that it saves anything, and only text could
+be highlighted.
+
+- **Clippings** (pt-BR **Recortes**) are what the Journal keeps. Kinds, each with an optional note:
+  - **Quote**: selected text (EPUB, MOBI, FB2, text PDFs): "Save as clipping" in the selection popup.
+  - **Region**: a free-crop rectangle of a page (comics, manga, scanned PDFs, images in books):
+    long-press the page, a crop frame (whole page by default), drag, Save. No automatic panel
+    detection.
+  - **Page**: the whole page of a visual book ("Save page" in the reader menu).
+  - **Moment**: an audiobook position (time + an adjustable span of context, default 30 s).
+- Each clipping stores its exact place (text locator; page + normalised rectangle; time) and has its
+  own address. Tapping it in the Journal opens the reader there (the quote scrolled into view and
+  flashed, the region outlined, the moment playing); Back returns to the same clipping.
+- After saving: "Saved to your Journal · View". The reader menu shows "N clippings in this book".
+- In the Journal: a "Clippings (N)" strip under each book's entry, and a **Clippings** view (next to
+  the timeline) with all clippings across books: filter by kind and book, search. The Markdown export
+  includes quotes, moments as timestamps and regions/pages as image files next to the Markdown.
+- **Highlights are only highlights**: coloured markup in the text with an optional note, listed in the
+  reader's own annotations panel, and **never** shown in the Journal or counted as clippings. Existing
+  highlights stay highlights; a highlight offers "Save as clipping" to copy it into one.
+- Not now: sharing clippings as image cards.
