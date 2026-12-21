@@ -112,10 +112,12 @@ describe('timeline', () => {
 	});
 
 	it('opens the newest closed read, else the open one, else none', () => {
+		// In the server's order: newest first, undated last.
 		const reads = [
 			read(5, { status: 'reading', started_on: '2025-01-01' }),
+			read(3, { status: 'abandoned', finished_on: '2023-01-01' }),
 			read(2, { finished_on: '2020-01-01' }),
-			read(3, { status: 'abandoned', finished_on: '2023-01-01' })
+			read(1, { date_precision: 'unknown' })
 		];
 		expect(reviewReadId(reads)).toBe(3);
 		expect(reviewReadId([read(5, { status: 'reading' })])).toBe(5);

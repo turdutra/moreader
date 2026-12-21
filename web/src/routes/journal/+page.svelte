@@ -45,6 +45,10 @@
 	const SEARCH_DELAY_MS = 300;
 
 	const params = $derived(parseJournalUrl(page.url.searchParams));
+	// The link alone, so that another change of the address (opening the charts) does not land again.
+	const linkedRead = $derived(params.read);
+	const linkedBook = $derived(params.book);
+	const linkedEdit = $derived(params.edit);
 	/** What the server filters by: another value means another list. */
 	const filterKey = $derived(JSON.stringify([params.year, params.status, params.review, params.q]));
 	const filtered = $derived(
@@ -165,10 +169,29 @@
 		return p.book !== null ? `book-${p.book}` : null;
 	}
 
+	/**
+	 * Open the editor of a read. The book's review may be on another of its reads: it is fetched
+	 * first, so that the editor never starts empty and overwrites it.
+	 */
+	async function editRead(entry: JournalEntry) {
+		if (entry.has_review && !entry.review) {
+			try {
+				const review = await getMyReview(entry.work.id);
+				items = withReview(items, entry.work.id, entry.read.id, review);
+				readingNow = withReview(readingNow, entry.work.id, entry.read.id, review);
+			} catch (e) {
+				error = errorMessage(e);
+				return;
+			}
+		}
+		edit(`read:${entry.read.id}`);
+	}
+
 	/** Open the editor the link asks for and scroll to its entry. */
 	async function land() {
 		const p = params;
-		if (p.edit && p.read !== null) editing = `read:${p.read}`;
+		const linked = [...items, ...readingNow].find((e) => e.read.id === p.read);
+		if (p.edit && linked) await editRead(linked);
 		if (p.edit && p.book !== null && fresh?.work.id === p.book) editing = `book:${p.book}`;
 		const id = targetId(p);
 		if (!id) return;
@@ -188,8 +211,8 @@
 
 	// Another link while the page is open (the same filters).
 	$effect(() => {
-		const read = params.read;
-		const edit = params.edit;
+		const read = linkedRead;
+		const edit = linkedEdit;
 		untrack(() => {
 			if (read === null || loading) return;
 			const here = [...items, ...readingNow].some((e) => e.read.id === read);
@@ -200,8 +223,8 @@
 
 	// "Write a review" or "see my review" of a book: to its read, or to its own card.
 	$effect(() => {
-		const book = params.book;
-		const edit = params.edit;
+		const book = linkedBook;
+		const edit = linkedEdit;
 		let current = true;
 		untrack(() => (fresh = null));
 		if (book === null) return;
@@ -457,7 +480,7 @@
 			editing={editing === `read:${entry.read.id}`}
 			{busy}
 			error={saveError}
-			onedit={() => edit(`read:${entry.read.id}`)}
+			onedit={() => void editRead(entry)}
 			onsave={(written) =>
 				void saveReview(entry.work.id, entry.review ?? null, entry.read.id, written)}
 			oncancel={closeEditor}

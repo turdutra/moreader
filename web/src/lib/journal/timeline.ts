@@ -58,15 +58,14 @@ export function hasText(review: ReviewInfo | null | undefined): boolean {
 }
 
 /**
- * The read a book's "Write a review" opens: the newest finished or abandoned one (it carries the
- * review), else the one being read. `reads` are newest first, as the server lists them. `null`:
- * the book has no read, the Journal asks when it was read.
+ * The read a book's "Write a review" opens: the newest finished or abandoned one, else the one
+ * being read. `reads` come from the server newest first, in the order it uses to choose which read
+ * carries the review (undated ones last), so the first match is that one. `null`: the book has no
+ * read, the Journal asks when it was read.
  */
 export function reviewReadId(reads: readonly ReadInfo[]): number | null {
-	const closed = reads.filter((r) => r.status === 'finished' || r.status === 'abandoned');
-	const date = (r: ReadInfo) => r.finished_on ?? r.started_on ?? '';
-	const newest = [...closed].sort((a, b) => date(b).localeCompare(date(a)) || b.id - a.id)[0];
-	return newest?.id ?? reads.find((r) => r.status === 'reading')?.id ?? null;
+	const closed = reads.find((r) => r.status === 'finished' || r.status === 'abandoned');
+	return (closed ?? reads.find((r) => r.status === 'reading'))?.id ?? null;
 }
 
 /** The same book in every list after its review changed (every read of it says `has_review`). */
