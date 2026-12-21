@@ -197,6 +197,12 @@
   books rejoin by title, per-series and per-folder counts). Rule for all clients: visiting a clipping
   never moves the saved position; drafts of reviews and notes are never lost. New agents:
   claude-sonnet-5-6, medium effort.
+- Requested for v0.1.7 (Arthur, 2026-12-21): Downloads opens on the books, its options move to a
+  "Download settings" screen behind a gear and in the account menu (in #17); offline always works, local
+  data first, whatever is wrong with the network (branch t3/android-local-first, on top of #19).
+- Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
+  phone" filter in Library (only after local-first has been tried on a real phone); the account button
+  becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
 - v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
   together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
   Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
