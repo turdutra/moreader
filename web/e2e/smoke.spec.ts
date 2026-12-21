@@ -1149,6 +1149,44 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await page.unrouteAll({ behavior: 'wait' });
 });
 
+test('on a phone the sections are behind the menu button and nothing scrolls sideways', async () => {
+	const before = page.viewportSize();
+	await page.setViewportSize({ width: 390, height: 844 });
+	try {
+		await page.goto('/');
+		const nav = page.getByRole('navigation', { name: 'Main' });
+		const toggle = page.getByRole('button', { name: 'Menu' });
+		await expect(nav).toBeHidden();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		const wide = () =>
+			page.evaluate(
+				() => document.documentElement.scrollWidth > document.documentElement.clientWidth
+			);
+		expect(await wide()).toBe(false);
+
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		await expect(nav.getByRole('link', { name: 'Admin', exact: true })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(nav).toBeHidden();
+
+		await toggle.click();
+		await nav.getByRole('link', { name: 'Stats' }).click();
+		await expect(page).toHaveURL(/\/stats$/);
+		await expect(page.getByRole('heading', { name: 'Reading stats', level: 1 })).toBeVisible();
+		await expect(nav).toBeHidden();
+		expect(await wide()).toBe(false);
+
+		// A tap outside the header (below the open list, which covers the top of the page) closes it too.
+		await toggle.click();
+		await expect(nav).toBeVisible();
+		await page.mouse.click(195, 780);
+		await expect(nav).toBeHidden();
+	} finally {
+		if (before) await page.setViewportSize(before);
+	}
+});
+
 test('admin, then log out', async () => {
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toBeVisible();

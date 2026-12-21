@@ -48,6 +48,25 @@
 
 	const bare = $derived(session.user === null);
 
+	// Phones: the sections sit behind a menu button instead of a row that scrolls sideways.
+	let menuOpen = $state(false);
+	let headerEl: HTMLElement | undefined = $state();
+
+	// Any navigation (a section link, the logo, a link in the page) closes the menu.
+	$effect(() => {
+		void page.url.pathname;
+		menuOpen = false;
+	});
+
+	function onWindowClick(event: MouseEvent) {
+		// composedPath, not target.contains: the tapped icon may already be replaced (☰ becomes ✕).
+		if (menuOpen && headerEl && !event.composedPath().includes(headerEl)) menuOpen = false;
+	}
+
+	function onWindowKey(event: KeyboardEvent) {
+		if (menuOpen && event.key === 'Escape') menuOpen = false;
+	}
+
 	// Signing out (or an expired session) stops the audio: the next person must not hear it.
 	$effect(() => {
 		if (session.phase === 'ready' && session.user === null && player.itemId !== null) {
@@ -60,6 +79,8 @@
 		if (session.phase === 'ready' && session.user === null) resetFolders();
 	});
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKey} />
 
 <svelte:head>
 	<title>moreader</title>
@@ -75,13 +96,31 @@
 {:else if redirect}
 	<p class="status" role="status">Redirecting…</p>
 {:else}
-	<header>
+	<header bind:this={headerEl}>
+		{#if !bare && session.user}
+			<button
+				type="button"
+				class="menu-toggle"
+				aria-label="Menu"
+				aria-expanded={menuOpen}
+				aria-controls="main-nav"
+				onclick={() => (menuOpen = !menuOpen)}
+			>
+				<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+					{#if menuOpen}
+						<path d="M6 6l12 12M18 6L6 18" />
+					{:else}
+						<path d="M4 7h16M4 12h16M4 17h16" />
+					{/if}
+				</svg>
+			</button>
+		{/if}
 		<a class="brand" href={resolve('/')}>
 			<img src="/logo.png" alt="" width="30" height="30" />
 			<span class="wordmark">moreader</span>
 		</a>
 		{#if !bare && session.user}
-			<nav aria-label="Main">
+			<nav id="main-nav" aria-label="Main" class:open={menuOpen}>
 				<a href={resolve('/')} aria-current={page.url.pathname === '/' ? 'page' : undefined}>
 					Library
 				</a>
@@ -183,19 +222,71 @@
 		margin-left: auto;
 	}
 
-	/* Phones: logo and user menu on the first row, the sections as their own row underneath that
-	   scrolls sideways when it does not fit, so nothing pushes the page wider than the screen. */
+	.menu-toggle {
+		display: none;
+		align-items: center;
+		justify-content: center;
+		width: 2.5rem;
+		height: 2.5rem;
+		margin: -0.25rem 0 -0.25rem -0.5rem;
+		padding: 0;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--text);
+		cursor: pointer;
+	}
+
+	.menu-toggle:hover {
+		background: var(--accent-soft);
+	}
+
+	.menu-toggle svg {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+
+	/* Phones: the sections open from a menu button as a list under the header, so the header is one
+	   row that never makes the page wider than the screen. */
 	@media (max-width: 720px) {
-		nav {
-			order: 3;
-			flex: 1 0 100%;
-			overflow-x: auto;
-			scrollbar-width: none;
-			gap: 1.1rem;
+		header {
+			gap: 0.75rem;
+			flex-wrap: nowrap;
 		}
 
-		nav::-webkit-scrollbar {
+		.menu-toggle {
+			display: inline-flex;
+		}
+
+		nav {
 			display: none;
+			position: absolute;
+			top: 100%;
+			left: 0;
+			right: 0;
+			flex-direction: column;
+			gap: 0;
+			padding: 0.25rem 0;
+			background: var(--surface);
+			border-bottom: 1px solid var(--border);
+			box-shadow: var(--shadow-md);
+		}
+
+		nav.open {
+			display: flex;
+		}
+
+		nav a {
+			padding: 0.8rem clamp(1rem, 4vw, 2rem);
+			border-bottom: none;
+			border-left: 3px solid transparent;
+		}
+
+		nav a[aria-current='page'] {
+			border-left-color: var(--accent);
+			background: var(--accent-soft);
 		}
 	}
 
