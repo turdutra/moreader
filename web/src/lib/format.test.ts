@@ -8,6 +8,7 @@ import {
 	formatDuration,
 	groupCredits,
 	hueFromText,
+	identifiedText,
 	linkSummary,
 	loginErrorMessage,
 	seriesLabel,
@@ -140,5 +141,15 @@ describe('messages', () => {
 		]);
 		expect(summaryCounts('done')).toEqual([]);
 		expect(summaryCounts(null)).toEqual([]);
+	});
+});
+
+describe('who identified a book', () => {
+	it('names the user and the day, or says the account is gone', () => {
+		const day = new Date(1_800_000_000 * 1000).toLocaleDateString(undefined, {
+			dateStyle: 'medium'
+		});
+		expect(identifiedText('ana', 1_800_000_000)).toBe(`Identified by ana · ${day}`);
+		expect(identifiedText(null, 1_800_000_000)).toBe(`Identified by a deleted user · ${day}`);
 	});
 });

@@ -105,6 +105,8 @@ pub struct Access {
     pub allow_unrated: bool,
     /// When an admin last changed what this user may see (unix seconds), if ever.
     pub access_changed_at: Option<i64>,
+    /// May this user identify books (ADR 0022)? Ask [`Access::may_identify`], which counts admins.
+    pub can_identify: bool,
 }
 
 impl Access {
@@ -117,6 +119,7 @@ impl Access {
             max_age_rank: None,
             allow_unrated: true,
             access_changed_at: None,
+            can_identify: true,
         }
     }
 
@@ -134,6 +137,13 @@ impl Access {
             admin: true,
             ..Self::unrestricted(user_id)
         }
+    }
+
+    /// May the user identify books (ADR 0022): search the providers, apply a candidate and settle
+    /// the ones that need review? This is about what they may *change*; which works they may do
+    /// it to is decided like everything else (`work_cond` / `can_access_work`).
+    pub fn may_identify(&self) -> bool {
+        self.admin || self.can_identify
     }
 
     /// Does the user see everything (no condition is needed)?
@@ -396,6 +406,7 @@ pub async fn for_user(db: &Db, user: &User) -> Result<Access> {
             .map(|text| age_rank(text).unwrap_or(0)),
         allow_unrated: user.allow_unrated,
         access_changed_at: user.access_changed_at,
+        can_identify: user.can_identify,
     })
 }
 

@@ -407,6 +407,41 @@
     <string name="gear_notes">Notes and highlights…</string>
     <string name="gear_file_details">File details…</string>
     <string name="gear_open_in_browser">Open in browser (admin tools)</string>
+    <string name="gear_identify">Identify…</string>
+    <string name="gear_identify_offline">Needs a connection to the server</string>
+
+    <!-- Identify (ADR 0022): search the providers for a book and apply a result -->
+    <string name="detail_identified_by">Identified by %1$s · %2$s</string>
+    <string name="detail_identified_deleted_user">a deleted user</string>
+    <string name="identify_title">Identify</string>
+    <string name="identify_field_title">Title</string>
+    <string name="identify_field_author">Author</string>
+    <string name="identify_field_isbn">ISBN (optional)</string>
+    <string name="identify_search">Search</string>
+    <string name="identify_suggested">Suggested matches</string>
+    <string name="identify_results">Search results</string>
+    <string name="identify_hint">Tap a result to use it for this book.</string>
+    <string name="identify_nothing">Nothing found. Try fewer words, or only the title.</string>
+    <string name="identify_confirm_title">Use this result?</string>
+    <string name="identify_confirm_body">“%1$s” replaces the details and cover of this book, for everyone who uses this library. Fields edited by hand stay as they are.</string>
+    <string name="identify_confirm_use">Use it</string>
+    <string name="identify_none">None of these</string>
+    <string name="identify_none_title">Mark as having no match?</string>
+    <string name="identify_none_body">The book keeps its details and no longer waits for review, for everyone who uses this library.</string>
+    <string name="identify_none_confirm">No match</string>
+    <plurals name="identify_error_rate_limited">
+        <item quantity="one">Too many in a short time. Try again in %1$d second.</item>
+        <item quantity="other">Too many in a short time. Try again in %1$d seconds.</item>
+    </plurals>
+    <string name="identify_error_lookups_disabled">Online lookups are turned off for this library.</string>
+    <string name="identify_error_unavailable">The server cannot search online.</string>
+    <string name="identify_error_gone">That result is no longer known. Search again.</string>
+    <string name="identify_error_not_found">You can no longer identify this book.</string>
+    <string name="identify_error_isbn">That is not a valid ISBN.</string>
+    <string name="source_openlibrary" translatable="false">Open Library</string>
+    <string name="source_googlebooks" translatable="false">Google Books</string>
+    <string name="source_hardcover" translatable="false">Hardcover</string>
+    <string name="source_audnexus" translatable="false">Audnexus</string>
     <string name="gear_admin">Admin</string>
     <string name="personal_in_folders">In my folders:</string>
     <string name="personal_clear_question">Clear your rating of %1$s out of 5?</string>

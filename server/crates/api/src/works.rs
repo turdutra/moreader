@@ -129,8 +129,8 @@ pub struct WorkSummary {
     pub my_read_status: Option<ReadStatus>,
     /// You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`.
     pub hidden: bool,
-    /// Its metadata waits for a person (`match_state` `needs_review`). Only admins are told:
-    /// always false for other users.
+    /// Its metadata waits for a person (`match_state` `needs_review`). Only those who may
+    /// identify books are told (ADR 0022): always false for other users.
     pub needs_review: bool,
 }
 
@@ -212,6 +212,14 @@ pub struct WorkDetail {
     pub locked_fields: Vec<String>,
     /// Where the work is in metadata matching; null if it was never looked at.
     pub match_state: Option<crate::matching::MatchState>,
+    /// May you identify this book (ADR 0022): search the providers, apply a candidate, mark it
+    /// as having no match? Use it to offer "Identify".
+    pub can_identify: bool,
+    /// Who last applied a candidate to the work. Only admins are told; null for others, when
+    /// nobody did, and when that account was deleted since (`identified_at` is still set then).
+    pub identified_by: Option<String>,
+    /// When that was (unix seconds). Only admins are told.
+    pub identified_at: Option<i64>,
     /// Unix seconds.
     pub created_at: i64,
     /// Unix seconds.
@@ -450,6 +458,11 @@ pub(crate) async fn load_detail(
     let match_state = db::matching::get_match(db, id)
         .await?
         .map(|m| m.state.into());
+    let identified = if access.admin {
+        db::matching::identified(db, id).await?
+    } else {
+        None
+    };
     let mark = reads::marks(db, user_id, &[id])
         .await?
         .remove(&id)
@@ -482,6 +495,9 @@ pub(crate) async fn load_detail(
         tags,
         locked_fields,
         match_state,
+        can_identify: access.may_identify(),
+        identified_at: identified.as_ref().map(|i| i.at),
+        identified_by: identified.and_then(|i| i.by),
         authors: found.authors.into_iter().map(Into::into).collect(),
         items: item_infos,
         library_ids,

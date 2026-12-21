@@ -272,9 +272,15 @@ say. Titles and authors of your books are sent to those services (no other data,
   runs across the providers and every candidate gets a score (0 to 1).
 - A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`
   (default 0.85) and it is clearly ahead (0.05) of the best *different* book. Otherwise the best
-  candidates are stored and the book **needs review**: admins see a badge on its cover and a
-  "Needs review" filter in the library. In the book's gear menu, **Identify…** shows the stored
-  candidates side by side: accept one, search by hand, try again, or say "no match".
+  candidates are stored and the book **needs review**: admins, and users who may identify books, see
+  a badge on its cover and a "Needs review" filter in the library. In the book's gear menu,
+  **Identify…** shows the stored candidates side by side: accept one, search by title, author or
+  ISBN, or say "no match" (an admin can also run the automatic match again).
+- **Who may identify:** every user, for the books they can see, unless an admin turns it off in
+  Admin → Users → Access ([ADR 0022](docs/adr/0022-identify-for-everyone.md)). The library is shared,
+  so an identification changes the book for everyone; admins see who did it and when. Each user can
+  search 30 times and apply 20 results in 5 minutes. Also in the Android app. Editing fields stays
+  with the admin.
 - Applying a candidate fills empty fields and overwrites the others (title, subtitle, description,
   series and position, language, year, ISBN/ASIN, authors, narrators) and downloads the cover (at
   most 8 MB, JPEG, PNG, WebP or GIF). The provider's record is kept in the database

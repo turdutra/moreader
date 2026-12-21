@@ -18,6 +18,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 struct Fake {
     results: Mutex<Vec<Candidate>>,
     failing: Mutex<bool>,
+    /// What an ISBN lookup finds, by ISBN-13.
+    by_isbn: Mutex<Option<(String, Candidate)>>,
 }
 
 impl Fake {
@@ -25,6 +27,7 @@ impl Fake {
         Arc::new(Self {
             results: Mutex::new(results),
             failing: Mutex::new(false),
+            by_isbn: Mutex::new(None),
         })
     }
 }
@@ -34,8 +37,9 @@ impl MetadataProvider for Fake {
     fn name(&self) -> &'static str {
         "fake"
     }
-    async fn lookup_isbn(&self, _isbn: &str) -> metadata::Result<Option<Candidate>> {
-        Ok(None)
+    async fn lookup_isbn(&self, isbn: &str) -> metadata::Result<Option<Candidate>> {
+        let found = self.by_isbn.lock().unwrap().clone();
+        Ok(found.filter(|(known, _)| known == isbn).map(|(_, c)| c))
     }
     async fn search(&self, _query: &Query) -> metadata::Result<Vec<Candidate>> {
         if *self.failing.lock().unwrap() {
@@ -88,6 +92,10 @@ fn multipart(name: &str, filename: &str, body: &[u8]) -> (String, Vec<u8>) {
 
 /// An app with an admin, a plain user and a library, whose matcher uses `provider`.
 async fn rig(provider: Arc<Fake>) -> Library {
+    rig_with(provider, |state| state).await
+}
+
+async fn rig_with(provider: Arc<Fake>, settings: impl FnOnce(AppState) -> AppState) -> Library {
     let db = db::Db::open_in_memory().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let matcher = Matcher::with_cover_guard(
@@ -101,7 +109,7 @@ async fn rig(provider: Arc<Fake>) -> Library {
     let state = AppState::with_config(db, test_config())
         .with_config_dir(dir.path())
         .with_matcher(Arc::new(matcher));
-    let app = App::from_state(state, dir);
+    let app = App::from_state(settings(state), dir);
     let admin = app.setup_admin().await;
     app.create_user(&admin, "reader", "user").await;
     let user = app.token("reader", "test").await;
@@ -165,7 +173,7 @@ fn two_close() -> Vec<Candidate> {
 }
 
 #[tokio::test]
-async fn every_metadata_route_needs_an_admin() {
+async fn editing_and_rematching_need_an_admin() {
     let lib = rig(Fake::new(two_close())).await;
     let work = lib.work("Dune", "Frank Herbert").await;
     let (item, _) = lib
@@ -175,19 +183,7 @@ async fn every_metadata_route_needs_an_admin() {
         .await;
     let (ct, body) = multipart("file", "c.png", &png());
     let calls: Vec<(&str, String, Value)> = vec![
-        ("GET", format!("/api/v1/works/{work}/match"), Value::Null),
         ("POST", format!("/api/v1/works/{work}/match"), json!({})),
-        (
-            "GET",
-            format!("/api/v1/works/{work}/candidates?q=x"),
-            Value::Null,
-        ),
-        (
-            "POST",
-            format!("/api/v1/works/{work}/apply"),
-            json!({"provider": "fake", "external_id": "A"}),
-        ),
-        ("POST", format!("/api/v1/works/{work}/no-match"), json!({})),
         (
             "PATCH",
             format!("/api/v1/works/{work}"),
@@ -200,11 +196,6 @@ async fn every_metadata_route_needs_an_admin() {
         ),
         ("POST", format!("/api/v1/items/{item}/split"), json!({})),
         ("POST", "/api/v1/works/link-duplicates".into(), json!({})),
-        (
-            "GET",
-            format!("/api/v1/candidates/cover?work_id={work}&provider=fake&external_id=A"),
-            Value::Null,
-        ),
     ];
     for (verb, uri, body) in calls {
         let build = |token: Option<&str>| {
@@ -1046,4 +1037,626 @@ async fn an_admin_turns_lookups_off_for_a_library() {
     admin_patch(&lib, &uri, json!({"metadata_lookups": true})).await;
     let r = admin_get(&lib, &format!("/api/v1/works/{work}/candidates?q=x")).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}
+
+// ---- ADR 0022: identify for everyone ---------------------------------------------------------
+
+async fn user_id(lib: &Library, token: &str) -> i64 {
+    lib.app
+        .send(Req::get("/api/v1/auth/me").bearer(token))
+        .await
+        .json["id"]
+        .as_i64()
+        .unwrap()
+}
+
+async fn user_get(lib: &Library, uri: &str) -> common::Res {
+    lib.app.send(Req::get(uri).bearer(&lib.user)).await
+}
+
+async fn user_post(lib: &Library, uri: &str, body: Value) -> common::Res {
+    lib.app
+        .send(Req::post(uri).bearer(&lib.user).json(body))
+        .await
+}
+
+async fn set_permission(lib: &Library, id: i64, allowed: bool) {
+    let r = admin_patch(
+        lib,
+        &format!("/api/v1/users/{id}"),
+        json!({"can_identify": allowed}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["can_identify"], allowed);
+}
+
+/// Every identify route, for one work.
+async fn identify_calls(lib: &Library, token: &str, work: i64) -> Vec<(&'static str, common::Res)> {
+    let get = |uri: String| lib.app.send(Req::get(&uri).bearer(token));
+    let post = |uri: String, body: Value| lib.app.send(Req::post(&uri).bearer(token).json(body));
+    vec![
+        ("match", get(format!("/api/v1/works/{work}/match")).await),
+        (
+            "candidates",
+            get(format!("/api/v1/works/{work}/candidates?q=Dune")).await,
+        ),
+        (
+            "cover",
+            get(format!(
+                "/api/v1/candidates/cover?work_id={work}&provider=fake&external_id=A"
+            ))
+            .await,
+        ),
+        (
+            "apply",
+            post(
+                format!("/api/v1/works/{work}/apply"),
+                json!({"provider": "fake", "external_id": "A"}),
+            )
+            .await,
+        ),
+        (
+            "no-match",
+            post(format!("/api/v1/works/{work}/no-match"), json!({})).await,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_user_identifies_a_visible_book_and_it_is_recorded() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+
+    // New users may, and are told so; the book waits for a person and they are told that too.
+    assert_eq!(
+        user_get(&lib, "/api/v1/auth/me").await.json["can_identify"],
+        true
+    );
+    let detail = user_get(&lib, &format!("/api/v1/works/{work}")).await;
+    assert_eq!(detail.json["can_identify"], true);
+    assert_eq!(detail.json["identified_by"], Value::Null);
+    let list = user_get(&lib, "/api/v1/works").await;
+    assert_eq!(list.json["items"][0]["needs_review"], true);
+
+    let stored = user_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    assert_eq!(stored.status, StatusCode::OK, "{:?}", stored.json);
+    assert_eq!(stored.json["candidates"].as_array().unwrap().len(), 2);
+    let found = user_get(
+        &lib,
+        &format!("/api/v1/works/{work}/candidates?q=Dune&author=Herbert"),
+    )
+    .await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.json);
+    assert_eq!(found.json["candidates"].as_array().unwrap().len(), 2);
+
+    let before = detail.json["updated_at"].as_i64().unwrap();
+    let r = user_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "B"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["authors"][0]["name"], "Frank Herbert Jr");
+    assert_eq!(r.json["match_state"], "confirmed");
+    assert!(r.json["updated_at"].as_i64().unwrap() >= before);
+    // Who and when are for the admin, not for other users.
+    assert_eq!(r.json["identified_by"], Value::Null);
+    assert_eq!(r.json["identified_at"], Value::Null);
+    let seen = admin_get(&lib, &format!("/api/v1/works/{work}")).await;
+    assert_eq!(seen.json["identified_by"], "reader");
+    assert!(seen.json["identified_at"].as_i64().unwrap() > 1_700_000_000);
+
+    // The last one to identify it is the one on record.
+    admin_get(&lib, &format!("/api/v1/works/{work}/candidates?q=Dune")).await;
+    let r = admin_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "A"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["identified_by"], "admin");
+
+    // Rejecting the candidates of a book that needs review ("no match").
+    let other = inbox_work(&lib, "Emma").await;
+    let r = user_post(&lib, &format!("/api/v1/works/{other}/no-match"), json!({})).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        user_get(&lib, &format!("/api/v1/works/{other}")).await.json["match_state"],
+        "no_match"
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_account_leaves_the_time_of_its_identification() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+    let id = user_id(&lib, &lib.user).await;
+    let r = user_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "A"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let r = lib
+        .app
+        .send(Req::delete(&format!("/api/v1/users/{id}")).bearer(&lib.admin))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let seen = admin_get(&lib, &format!("/api/v1/works/{work}")).await;
+    assert_eq!(seen.json["identified_by"], Value::Null);
+    assert!(seen.json["identified_at"].as_i64().is_some());
+}
+
+#[tokio::test]
+async fn identify_is_404_for_a_book_the_user_cannot_see() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other_library = db::libraries::create(
+        lib.app.db(),
+        "Elsewhere",
+        elsewhere.path().to_str().unwrap(),
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+    let id = user_id(&lib, &lib.user).await;
+    let r = admin_patch(
+        &lib,
+        &format!("/api/v1/users/{id}"),
+        json!({"library_access": "some", "library_ids": [other_library]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["can_identify"], true, "another patch leaves it");
+
+    let before = admin_get(&lib, &format!("/api/v1/works/{work}")).await.json;
+    for (what, r) in identify_calls(&lib, &lib.user, work).await {
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{what}: {:?}", r.json);
+        assert_eq!(r.json["message"], "No such work.", "{what}");
+    }
+    assert_eq!(
+        admin_get(&lib, &format!("/api/v1/works/{work}")).await.json,
+        before,
+        "nothing changed"
+    );
+    assert_eq!(needing_review(&lib).await, 1);
+}
+
+#[tokio::test]
+async fn without_the_permission_identify_is_404_and_only_an_admin_gives_it_back() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+    let id = user_id(&lib, &lib.user).await;
+    let listed = admin_get(&lib, "/api/v1/users").await;
+    assert!(
+        listed
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|u| u["can_identify"] == true),
+        "on by default: {:?}",
+        listed.json
+    );
+    set_permission(&lib, id, false).await;
+
+    // From the next request on, without signing in again.
+    assert_eq!(
+        user_get(&lib, "/api/v1/auth/me").await.json["can_identify"],
+        false
+    );
+    let detail = user_get(&lib, &format!("/api/v1/works/{work}")).await;
+    assert_eq!(detail.json["can_identify"], false);
+    let list = user_get(&lib, "/api/v1/works").await;
+    assert_eq!(list.json["items"][0]["needs_review"], false);
+    for (what, r) in identify_calls(&lib, &lib.user, work).await {
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{what}: {:?}", r.json);
+        assert_eq!(r.json["message"], "No such work.", "{what}");
+    }
+    assert_eq!(needing_review(&lib).await, 1, "nothing changed");
+    let r = user_patch_self(&lib, id).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    set_permission(&lib, id, true).await;
+    let r = user_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+
+    // An admin may whatever the flag says.
+    let admin = user_id(&lib, &lib.admin).await;
+    set_permission(&lib, admin, false).await;
+    assert_eq!(
+        admin_get(&lib, "/api/v1/auth/me").await.json["can_identify"],
+        true
+    );
+    let r = admin_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+async fn user_patch_self(lib: &Library, id: i64) -> common::Res {
+    lib.app
+        .send(
+            Req::patch(&format!("/api/v1/users/{id}"))
+                .bearer(&lib.user)
+                .json(json!({"can_identify": true})),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_user_sees_file_names_but_not_folders_in_the_match() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    lib.item(
+        work,
+        ItemKind::Audio,
+        "Herbert/Dune",
+        &[("Herbert/Dune/01.mp3", 10)],
+    )
+    .await;
+    let r = user_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    assert_eq!(r.json["items"][0]["path"], "Dune", "{:?}", r.json);
+    assert_eq!(r.json["items"][0]["files"], json!(["01.mp3"]));
+    let r = admin_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    assert_eq!(r.json["items"][0]["path"], "Herbert/Dune");
+}
+
+#[tokio::test]
+async fn candidate_searches_are_limited_per_user() {
+    let lib = rig_with(Fake::new(two_close()), |state| {
+        state.with_search_limit(2, std::time::Duration::from_secs(600))
+    })
+    .await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let uri = format!("/api/v1/works/{work}/candidates?q=Dune");
+    // What is refused for another reason is not counted.
+    let r = user_get(&lib, "/api/v1/works/9999/candidates").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = user_get(&lib, &format!("{uri}&isbn=12")).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::BAD_REQUEST, "invalid_isbn")
+    );
+    for _ in 0..2 {
+        assert_eq!(user_get(&lib, &uri).await.status, StatusCode::OK);
+    }
+    let r = user_get(&lib, &uri).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    let wait: u64 = r.headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=600).contains(&wait), "{wait}");
+    // Each user has their own budget, and other routes are not affected.
+    assert_eq!(admin_get(&lib, &uri).await.status, StatusCode::OK);
+    let r = user_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_typed_isbn_is_looked_up() {
+    let provider = Fake::new(two_close());
+    let mut exact = candidate("I", "Dune (the edition in hand)", "Frank Herbert");
+    exact.isbn13 = Some("9780306406157".into());
+    *provider.by_isbn.lock().unwrap() = Some(("9780306406157".into(), exact));
+    let lib = rig(provider).await;
+    let work = lib.work("scan_garbage_01", "").await;
+
+    // An ISBN-10 with hyphens is the same number.
+    let r = user_get(
+        &lib,
+        &format!("/api/v1/works/{work}/candidates?isbn=0-306-40615-2"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["candidates"][0]["external_id"], "I");
+    assert_eq!(r.json["candidates"][0]["score"], 1.0);
+    assert_eq!(r.json["candidates"].as_array().unwrap().len(), 1);
+
+    // One nobody knows falls back to the title and author.
+    let r = user_get(
+        &lib,
+        &format!("/api/v1/works/{work}/candidates?q=Dune&isbn=9781402894626"),
+    )
+    .await;
+    assert_eq!(r.json["candidates"].as_array().unwrap().len(), 2);
+}
+
+const JPEG_HEAD: [u8; 4] = [0xFF, 0xD8, 0xFF, 0xE0];
+
+/// A mock provider picture at `route`, answering after `delay`.
+async fn serve_picture(server: &MockServer, route: &str, delay: std::time::Duration, times: u64) {
+    let mut jpeg = JPEG_HEAD.to_vec();
+    jpeg.resize(3000, 1);
+    Mock::given(method("GET"))
+        .and(path(route))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(jpeg)
+                .set_delay(delay),
+        )
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+fn with_cover(mut c: Candidate, server: &MockServer, route: &str) -> Candidate {
+    c.cover_urls = vec![format!("{}{route}", server.uri())];
+    c
+}
+
+#[tokio::test]
+async fn a_dropped_connection_leaves_no_unrecorded_change() {
+    let server = MockServer::start().await;
+    serve_picture(&server, "/slow.jpg", std::time::Duration::from_secs(2), 1).await;
+    let a = with_cover(
+        candidate("A", "Dune", "Frank Herbert"),
+        &server,
+        "/slow.jpg",
+    );
+    let lib = rig(Fake::new(vec![a])).await;
+    let work = lib.work("scan_garbage_01", "").await;
+    let r = user_get(&lib, &format!("/api/v1/works/{work}/candidates?q=Dune")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+
+    let db = lib.app.db();
+    let recorded = async {
+        while db::matching::identified(db, work).await.unwrap().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    // The client goes away while the cover is still downloading: the request is dropped.
+    let uri = format!("/api/v1/works/{work}/apply");
+    tokio::select! {
+        r = user_post(&lib, &uri, json!({"provider": "fake", "external_id": "A"})) => {
+            panic!("the answer came before the record could be seen: {:?}", r.json)
+        }
+        () = recorded => {}
+    }
+
+    // The change and who made it are there together.
+    let by = db::matching::identified(db, work).await.unwrap().unwrap();
+    assert_eq!(by.by.as_deref(), Some("reader"));
+    let state = db::matching::get_match(db, work).await.unwrap().unwrap();
+    assert_eq!(state.state, db::matching::MatchState::Confirmed);
+    let before = db::works::get(db, work).await.unwrap().unwrap().work;
+    assert_eq!(before.title, "Dune");
+    assert!(db::covers::get(db, work).await.unwrap().is_none());
+
+    // And the cover still arrives, moving `updated_at` so that clients fetch it.
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while db::covers::get(db, work).await.unwrap().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the cover is stored although nobody waits for it");
+    let after = db::works::get(db, work).await.unwrap().unwrap().work;
+    assert!(after.updated_at > before.updated_at);
+}
+
+#[tokio::test]
+async fn match_again_records_nobody() {
+    let lib = rig(Fake::new(vec![candidate("A", "Dune", "Frank Herbert")])).await;
+    let work = lib.work("dune", "frank herbert").await;
+    lib.item(work, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+        .await;
+    let r = admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await;
+    assert_eq!(r.json["result"], "applied", "{:?}", r.json);
+    assert_eq!(r.json["work"]["identified_by"], Value::Null);
+    assert_eq!(r.json["work"]["identified_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_user_who_applies_cannot_change_locked_fields_or_a_locked_cover() {
+    let server = MockServer::start().await;
+    // A locked cover is not even fetched.
+    serve_picture(&server, "/a.jpg", std::time::Duration::ZERO, 0).await;
+    let a = with_cover(candidate("A", "Dune", "Frank Herbert"), &server, "/a.jpg");
+    let lib = rig(Fake::new(vec![a])).await;
+    let work = lib.work("My own title", "Frank Herbert").await;
+    let r = admin_patch(
+        &lib,
+        &format!("/api/v1/works/{work}"),
+        json!({"title": "My own title"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let (ct, body) = multipart("file", "c.png", &png());
+    let r = lib
+        .app
+        .send(
+            Req::post(&format!("/api/v1/works/{work}/cover"))
+                .bearer(&lib.admin)
+                .bytes_body(&ct, body),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let cover = db::covers::get(lib.app.db(), work).await.unwrap().unwrap();
+
+    user_get(&lib, &format!("/api/v1/works/{work}/candidates?q=Dune")).await;
+    let r = user_post(
+        &lib,
+        &format!("/api/v1/works/{work}/apply"),
+        json!({"provider": "fake", "external_id": "A"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["title"], "My own title");
+    assert_eq!(r.json["description"], "From the provider", "not locked");
+    assert_eq!(r.json["locked_fields"], json!(["cover", "title"]));
+    let kept = db::covers::get(lib.app.db(), work).await.unwrap().unwrap();
+    assert_eq!(kept, cover);
+    assert_eq!(kept.source, "upload");
+}
+
+#[tokio::test]
+async fn the_match_of_a_work_in_two_libraries_lists_only_what_the_user_may_use() {
+    let lib = rig(Fake::new(vec![])).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let hidden = db::libraries::create(
+        lib.app.db(),
+        "Secret shelf",
+        elsewhere.path().to_str().unwrap(),
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    lib.item(work, ItemKind::Epub, "open.epub", &[("open.epub", 1)])
+        .await;
+    db::items::insert(
+        lib.app.db(),
+        &db::items::NewItem {
+            library_id: hidden,
+            work_id: work,
+            kind: ItemKind::Pdf,
+            root_path: "private/sealed.pdf".into(),
+            duration_s: None,
+            pages: None,
+            files: vec![db::items::NewItemFile {
+                path: "private/sealed.pdf".into(),
+                fingerprint: "sealed".into(),
+                size: 1,
+                track_no: None,
+                duration_s: None,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let id = user_id(&lib, &lib.user).await;
+    let r = admin_patch(
+        &lib,
+        &format!("/api/v1/users/{id}"),
+        json!({"library_access": "some", "library_ids": [lib.library_id]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+
+    let uri = format!("/api/v1/works/{work}/match");
+    let r = user_get(&lib, &uri).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["items"].as_array().unwrap().len(), 1, "{:?}", r.json);
+    assert_eq!(r.json["items"][0]["path"], "open.epub");
+    let text = r.json.to_string();
+    assert!(
+        !text.contains("Secret shelf") && !text.contains("sealed"),
+        "{text}"
+    );
+    let r = admin_get(&lib, &uri).await;
+    assert_eq!(r.json["items"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn applying_is_limited_per_user_apart_from_searching() {
+    let lib = rig_with(Fake::new(two_close()), |state| {
+        state.with_apply_limit(2, std::time::Duration::from_secs(600))
+    })
+    .await;
+    let work = inbox_work(&lib, "Dune").await;
+    user_get(&lib, &format!("/api/v1/works/{work}/candidates?q=Dune")).await;
+    let apply = |id: &str| json!({"provider": "fake", "external_id": id});
+    let uri = format!("/api/v1/works/{work}/apply");
+    // A work that is not there is not counted.
+    let r = user_post(&lib, "/api/v1/works/9999/apply", apply("A")).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    for id in ["A", "B"] {
+        let r = user_post(&lib, &uri, apply(id)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    }
+    let r = user_post(&lib, &uri, apply("A")).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    assert!(r.headers.contains_key("retry-after"));
+    let now = user_get(&lib, &format!("/api/v1/works/{work}")).await;
+    assert_eq!(
+        now.json["authors"][0]["name"], "Frank Herbert Jr",
+        "B stays"
+    );
+    // Its own budget: searching still works, and so does applying for somebody else.
+    let r = user_get(&lib, &format!("/api/v1/works/{work}/candidates?q=Dune")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = admin_post(&lib, &uri, apply("A")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}
+
+#[tokio::test]
+async fn fetching_uncached_candidate_covers_is_limited_per_user() {
+    let server = MockServer::start().await;
+    serve_picture(&server, "/a.jpg", std::time::Duration::ZERO, 1).await;
+    // A picture that cannot be fetched: asked once, then the limit holds it back.
+    Mock::given(method("GET"))
+        .and(path("/broken.jpg"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let a = with_cover(candidate("A", "Dune", "Frank Herbert"), &server, "/a.jpg");
+    let none = candidate("N", "Dune", "Frank Herbert");
+    let broken = with_cover(
+        candidate("X", "Dune", "Frank Herbert"),
+        &server,
+        "/broken.jpg",
+    );
+    let lib = rig_with(Fake::new(vec![a, none, broken]), |state| {
+        state.with_cover_fetch_limit(2, std::time::Duration::from_secs(600))
+    })
+    .await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    user_get(&lib, &format!("/api/v1/works/{work}/candidates?q=Dune")).await;
+    let cover = |id: &str| {
+        format!("/api/v1/candidates/cover?work_id={work}&provider=fake&external_id={id}")
+    };
+
+    // Nothing to fetch costs nothing.
+    for id in ["N", "nope", "N", "nope"] {
+        assert_eq!(
+            user_get(&lib, &cover(id)).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(user_get(&lib, &cover("A")).await.status, StatusCode::OK);
+    assert_eq!(user_get(&lib, &cover("A")).await.status, StatusCode::OK);
+    assert_eq!(
+        user_get(&lib, &cover("X")).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let r = user_get(&lib, &cover("X")).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    assert!(r.headers.contains_key("retry-after"));
+    assert_eq!(
+        user_get(&lib, &cover("A")).await.status,
+        StatusCode::OK,
+        "cached"
+    );
+}
+
+#[tokio::test]
+async fn only_an_admin_sees_what_a_provider_answered() {
+    let provider = Fake::new(vec![]);
+    *provider.failing.lock().unwrap() = true;
+    let lib = rig(provider).await;
+    let work = lib.work("Dune", "Frank Herbert").await;
+    let uri = format!("/api/v1/works/{work}/candidates?q=Dune");
+    let r = user_get(&lib, &uri).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["errors"], json!(["fake: unavailable"]));
+    let r = admin_get(&lib, &uri).await;
+    let detail = r.json["errors"][0].as_str().unwrap();
+    assert!(
+        detail.contains("503") && detail.contains("down"),
+        "{detail}"
+    );
 }

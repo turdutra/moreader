@@ -91,6 +91,13 @@
   migration 0013, admin create/list/revoke (404 for others), public check/redeem with a per-address
   limit, web (Admin → Users, `/invite/[code]`), Android ("I have an invite link" and the
   `moreader://invite` deep link), tests on all three.
+- 2026-12-21: Identify for everyone (ADR 0022): per-user "may identify books" (on by default,
+  Admin → Users → Access), identify and the needs-review flow for visible works (404 otherwise),
+  who/when recorded and shown to admins, 30 candidate searches per user in 5 minutes, ISBN field
+  (server + web), "Identify…" in the Android book menu (disabled offline). Editing, merge, split
+  and "Match again" stay admin-only. Migration 0014 (0013 is the invite links', 0015 title
+  linking), Room 8. Not run
+  on a real device or against live providers.
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone

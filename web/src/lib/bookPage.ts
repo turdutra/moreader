@@ -226,6 +226,8 @@ export function statusChange(status: ReadStatus, reads: ReadInfo[], today: strin
 
 export interface GearState {
 	admin: boolean;
+	/** The viewer may identify this book (ADR 0022): admins, and users with the permission. */
+	identify: boolean;
 	/** The server has folders and hiding (ADR 0014). */
 	organise: boolean;
 	/** The server has highlights and notes (ADR 0020). */
@@ -239,8 +241,9 @@ export interface GearState {
 }
 
 /**
- * The one menu of the book: what everyone may do, then what an admin may do. The second section
- * is only there for admins (the server checks every admin route itself).
+ * The one menu of the book: what everyone may do, then what an admin may do. "Identify" is in the
+ * first for whoever has the permission; the second section is only there for admins. (The server
+ * checks every route itself.)
  */
 export function gearSections(state: GearState): MenuSection[] {
 	const mine: MenuItem[] = [];
@@ -251,12 +254,10 @@ export function gearSections(state: GearState): MenuSection[] {
 	mine.push({ id: 'review', label: state.hasReview ? 'Edit review…' : 'Write a review…' });
 	if (state.annotations) mine.push({ id: 'notes', label: 'Notes and highlights…' });
 	mine.push({ id: 'details', label: 'File details…' });
+	if (state.identify) mine.push({ id: 'identify', label: 'Identify…' });
 	const sections: MenuSection[] = [{ id: 'mine', items: mine }];
 	if (state.admin) {
-		const admin: MenuItem[] = [
-			{ id: 'identify', label: 'Identify…' },
-			{ id: 'edit', label: 'Edit details…' }
-		];
+		const admin: MenuItem[] = [{ id: 'edit', label: 'Edit details…' }];
 		if (state.formats > 1) admin.push({ id: 'split', label: 'Split format…' });
 		admin.push({ id: 'merge', label: 'Merge into…' }, { id: 'rematch', label: 'Match again' });
 		for (const q of state.quarantined) {

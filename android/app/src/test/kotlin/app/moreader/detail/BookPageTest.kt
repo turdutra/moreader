@@ -97,6 +97,15 @@ class BookPageTest {
         assertEquals(listOf(GearEntry.FileDetails), gearSections(false, personal = false, hidden = false, hasReview = false).mine)
     }
 
+    @Test fun `identify is in everyone's part of the gear, for who may`() {
+        val user = gearSections(admin = false, personal = true, hidden = false, hasReview = false, identify = true)
+        assertEquals(GearEntry.Identify, user.mine.last())
+        assertTrue(user.admin.isEmpty())
+        val admin = gearSections(admin = true, personal = true, hidden = false, hasReview = false, identify = true)
+        assertTrue(GearEntry.Identify in admin.mine)
+        assertEquals(listOf(GearEntry.OpenInBrowser), admin.admin)
+    }
+
     @Test fun `tapping the current rating asks to clear it, any other sets it`() {
         assertEquals(StarPick.Set, starPick(null, 7))
         assertEquals(StarPick.Set, starPick(7, 8))

@@ -184,6 +184,7 @@ describe('the Status menu', () => {
 const gear = (over: Partial<GearState> = {}) =>
 	gearSections({
 		admin: false,
+		identify: false,
 		organise: true,
 		annotations: true,
 		hidden: false,
@@ -209,8 +210,14 @@ describe('the gear menu', () => {
 		]);
 	});
 
+	it('offers a user with the permission to identify, in the personal section', () => {
+		const sections = gear({ identify: true });
+		expect(sections.map((s) => s.id)).toEqual(['mine']);
+		expect(labels(sections).at(-1)).toBe('Identify…');
+	});
+
 	it('adds the admin section below it for an admin', () => {
-		const sections = gear({ admin: true, hidden: true, hasReview: true });
+		const sections = gear({ admin: true, identify: true, hidden: true, hasReview: true });
 		expect(sections.map((s) => [s.id, s.label])).toEqual([
 			['mine', undefined],
 			['admin', 'Admin']
@@ -250,15 +257,19 @@ describe('the gear menu', () => {
 	});
 
 	it('is drawn without the admin section for a user', () => {
-		const html = (admin: boolean) =>
-			render(Menu, { props: { label: 'Book menu', sections: gear({ admin }), initialOpen: true } })
-				.body;
-		expect(html(true)).toContain('Identify…');
-		expect(html(true)).toContain('role="separator"');
-		expect(html(false)).toContain('File details…');
-		expect(html(false)).not.toContain('Identify');
-		expect(html(false)).not.toContain('Admin');
-		expect(html(false)).not.toContain('role="separator"');
+		const html = (admin: boolean, identify: boolean) =>
+			render(Menu, {
+				props: { label: 'Book menu', sections: gear({ admin, identify }), initialOpen: true }
+			}).body;
+		expect(html(true, true)).toContain('Identify…');
+		expect(html(true, true)).toContain('role="separator"');
+		// With the permission: identify, but nothing of the admin's.
+		expect(html(false, true)).toContain('Identify…');
+		expect(html(false, true)).not.toContain('Edit details…');
+		expect(html(false, true)).not.toContain('role="separator"');
+		expect(html(false, false)).toContain('File details…');
+		expect(html(false, false)).not.toContain('Identify');
+		expect(html(false, false)).not.toContain('Admin');
 	});
 
 	it('is a closed menu button until it is opened', () => {
