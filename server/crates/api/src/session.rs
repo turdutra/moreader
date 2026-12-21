@@ -108,6 +108,28 @@ fn check_csrf(parts: &Parts) -> Result<(), ApiError> {
     }
 }
 
+/// Like [`AdminUser`], but anyone else gets 404, as for an address that does not exist (ADR
+/// 0021: the invite routes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenAdminUser(pub AuthUser);
+
+impl<S> FromRequestParts<S> for HiddenAdminUser
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        if user.is_admin() {
+            Ok(Self(user))
+        } else {
+            Err(ApiError::not_found("Not found."))
+        }
+    }
+}
+
 impl<S> FromRequestParts<S> for AuthUser
 where
     S: Send + Sync,

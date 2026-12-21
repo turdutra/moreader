@@ -11,6 +11,9 @@ What works now:
 - Onboarding: server address (checked with `GET /api/v1/info`, shows name and version, tells you to finish
   the setup in the web UI on a fresh server), login with a device name (defaults to the phone model),
   sign out (revokes the token on the server, then wipes the device).
+- Invite links (ADR 0021): "I have an invite link" on the first screen takes a pasted
+  `https://<server>/invite/<code>` and makes the account. `moreader://invite?server=...&code=...` (the web page's
+  "Open in the app") opens the same screen with the link filled in; nothing is sent until you press a button.
 - Library: grid of works with covers, search, format filter (EPUB / PDF / audiobooks), paging, a Continue
   row, pull to refresh, empty/error/offline states. On a tablet (840 dp or wider) the list and the detail
   of the selected book sit side by side.

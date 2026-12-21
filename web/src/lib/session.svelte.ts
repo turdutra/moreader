@@ -11,6 +11,7 @@ import {
 	type UserInfo
 } from './api/auth';
 import { setUnauthorizedHandler } from './api/client';
+import { redeemInvite } from './api/invites';
 import { getServerInfo, type ServerInfo } from './api/info';
 import { errorMessage } from './format';
 
@@ -58,6 +59,12 @@ export async function signUp(details: SetupDetails): Promise<void> {
 	session.user = await setup(details);
 	session.loggedOut = false;
 	if (session.info) session.info.setup_required = false;
+}
+
+/** Create an account with an invite link; the server signs it in. */
+export async function signUpWithInvite(details: Credentials & { code: string }): Promise<void> {
+	session.user = await redeemInvite(details);
+	session.loggedOut = false;
 }
 
 export async function signOut(): Promise<void> {

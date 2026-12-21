@@ -135,6 +135,17 @@ describe('guardRedirect', () => {
 		expect(guardRedirect('/setup', out)).toBe('/login');
 	});
 
+	it('lets anyone open an invite link, except before the setup', () => {
+		for (const who of [out, user, admin]) {
+			expect(guardRedirect('/invite/abc-_123', who)).toBeNull();
+		}
+		expect(guardRedirect('/invite/abc', { ...out, setupRequired: true })).toBe('/setup');
+		// Only the page of a code, nothing else that starts that way.
+		expect(guardRedirect('/invite', out)).toBe('/login?next=%2Finvite');
+		expect(guardRedirect('/invite/a/b', out)).toBe('/login?next=%2Finvite%2Fa%2Fb');
+		expect(guardRedirect('/invited', out)).toBe('/login?next=%2Finvited');
+	});
+
 	it('keeps signed-in users away from /login and /setup', () => {
 		expect(guardRedirect('/login', user)).toBe('/');
 		expect(guardRedirect('/setup', user)).toBe('/');

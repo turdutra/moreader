@@ -1,9 +1,11 @@
 package app.moreader
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import app.moreader.data.net.InviteLink
 import app.moreader.feature.reader.SafeFragmentFactory
 import app.moreader.ui.AppRoot
 import app.moreader.ui.theme.MoreaderTheme
@@ -17,10 +19,35 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val container = (application as MoreaderApplication).container
+        // Not again after a rotation: the screens keep what they took from the intent.
+        if (savedInstanceState == null) takeInviteLink(intent)
         setContent {
             MoreaderTheme {
                 AppRoot(container)
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeInviteLink(intent)
+    }
+
+    private fun takeInviteLink(intent: Intent?) {
+        val link = inviteLinkOf(intent) ?: return
+        (application as MoreaderApplication).container.pendingInvite.value = link
+    }
+}
+
+/**
+ * The `moreader://invite?...` link an intent carries (ADR 0021), if any. It is another app's words:
+ * it only fills the invite form, where it is checked, and nothing is sent until the user presses a
+ * button.
+ */
+internal fun inviteLinkOf(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    // The task reopened from the recents list is not a new tap on the link.
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    val data = intent.data ?: return null
+    return data.toString().takeIf { data.scheme == InviteLink.APP_SCHEME && data.host == InviteLink.APP_HOST }
 }

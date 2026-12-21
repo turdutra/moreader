@@ -1,14 +1,17 @@
 //! Deleting credentials nobody uses any more (ADR 0019): sessions idle beyond the idle timeout
 //! (they are dead already, only their rows are left) and, only if the admin asked for it, app
-//! passwords not used for a long time. Once at startup, then once a day.
+//! passwords not used for a long time. And invites (ADR 0021) long after they were used or
+//! expired. Once at startup, then once a day.
 
 use std::time::Duration;
 
-use db::{Db, app_passwords, devices};
+use db::{Db, app_passwords, devices, invites};
 use tokio::task::JoinHandle;
 
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const DAY_SECS: u64 = 24 * 60 * 60;
+/// How long a used or expired invite stays in the admin's list.
+const INVITE_KEPT: Duration = Duration::from_secs(30 * DAY_SECS);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rules {
@@ -34,14 +37,15 @@ fn cutoff(now: i64, max_idle: Duration) -> i64 {
     now.saturating_sub(i64::try_from(max_idle.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// Delete what is stale at `now` (unix seconds). Returns `(sessions, app passwords)`.
-pub async fn run_once(db: &Db, rules: &Rules, now: i64) -> db::Result<(u64, u64)> {
+/// Delete what is stale at `now` (unix seconds). Returns `(sessions, app passwords, invites)`.
+pub async fn run_once(db: &Db, rules: &Rules, now: i64) -> db::Result<(u64, u64, u64)> {
     let sessions = devices::delete_idle(db, cutoff(now, rules.session_idle)).await?;
     let apps = match rules.app_password_max_idle {
         Some(max_idle) => app_passwords::delete_idle(db, cutoff(now, max_idle)).await?,
         None => 0,
     };
-    Ok((sessions, apps))
+    let invites = invites::purge(db, cutoff(now, INVITE_KEPT)).await?;
+    Ok((sessions, apps, invites))
 }
 
 pub fn spawn(db: Db, rules: Rules) -> JoinHandle<()> {
@@ -55,9 +59,14 @@ async fn run(db: Db, rules: Rules, every: Duration, clock: impl Fn() -> i64 + Se
     loop {
         ticks.tick().await; // the first one is immediate: the purge at startup
         match run_once(&db, &rules, clock()).await {
-            Ok((0, 0)) => {}
-            Ok((sessions, app_passwords)) => {
-                tracing::info!(sessions, app_passwords, "deleted idle credentials");
+            Ok((0, 0, 0)) => {}
+            Ok((sessions, app_passwords, invites)) => {
+                tracing::info!(
+                    sessions,
+                    app_passwords,
+                    invites,
+                    "deleted idle credentials and old invites"
+                );
             }
             Err(e) => tracing::warn!(error = %e, "cannot delete idle credentials"),
         }
@@ -125,15 +134,15 @@ mod tests {
         let (db, user) = world(START).await;
         // Exactly at the limit a request is still accepted, so the row stays.
         let kept = run_once(&db, &rules(None), START + 90 * DAY).await.unwrap();
-        assert_eq!(kept, (0, 0));
+        assert_eq!(kept, (0, 0, 0));
         let gone = run_once(&db, &rules(None), START + 90 * DAY + 1)
             .await
             .unwrap();
-        assert_eq!(gone, (1, 0));
+        assert_eq!(gone, (1, 0, 0));
         let later = run_once(&db, &rules(None), START + 10_000 * DAY)
             .await
             .unwrap();
-        assert_eq!(later, (0, 0));
+        assert_eq!(later, (0, 0, 0));
         assert_eq!(left(&db, user).await, (0, 1));
     }
 
@@ -143,13 +152,44 @@ mod tests {
         let rules = rules(Some("30"));
         assert_eq!(
             run_once(&db, &rules, START + 30 * DAY).await.unwrap(),
-            (0, 0)
+            (0, 0, 0)
         );
         assert_eq!(
             run_once(&db, &rules, START + 30 * DAY + 1).await.unwrap(),
-            (0, 1)
+            (0, 1, 0)
         );
         assert_eq!(left(&db, user).await, (1, 0));
+    }
+
+    #[tokio::test]
+    async fn invites_go_thirty_days_after_they_were_used_or_expired() {
+        let db = Db::open_in_memory().await.unwrap();
+        let admin = users::create(&db, "a", "hash", UserRole::Admin)
+            .await
+            .unwrap()
+            .id;
+        let access = invites::InviteAccess::default();
+        for (hash, expires_at) in [
+            ("1", START + DAY),
+            ("2", START + DAY),
+            ("3", START + 90 * DAY),
+        ] {
+            let hash = hash.repeat(64);
+            invites::create(&db, &hash, admin, &access, START, expires_at)
+                .await
+                .unwrap();
+        }
+        let used = invites::redeem(&db, &"2".repeat(64), "b", "hash", START + 2)
+            .await
+            .unwrap();
+        assert!(matches!(used, invites::RedeemOutcome::Redeemed(_)));
+        let rules = rules(None);
+        // The used one (at START + 2) goes first, then the expired one (at START + DAY).
+        let gone = |now| run_once(&db, &rules, now);
+        assert_eq!(gone(START + 2 + 30 * DAY).await.unwrap().2, 0);
+        assert_eq!(gone(START + 3 + 30 * DAY).await.unwrap().2, 1);
+        assert_eq!(gone(START + 31 * DAY + 1).await.unwrap().2, 1);
+        assert_eq!(invites::list(&db).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

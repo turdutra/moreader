@@ -254,7 +254,7 @@ fn set_cookie(value: &str) -> Result<(header::HeaderName, HeaderValue), ApiError
 }
 
 /// Create a session for `user` and build the response (token in the body and in a cookie).
-async fn start_session(
+pub(crate) async fn start_session(
     state: &AppState,
     user: &users::User,
     given_name: Option<&str>,

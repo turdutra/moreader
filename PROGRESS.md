@@ -81,8 +81,14 @@
   changes, hiding, folders/reading lists/smart folders, filters, comic bookmarks, user access
   admin, send to e-reader (migrations 0008, 0009); web screens + generated types + e2e steps.
 
+- 2026-12-21: One-time invite links (ADR 0021), branch `t3/one-time-invite-links`, not merged:
+  migration 0013, admin create/list/revoke (404 for others), public check/redeem with a per-address
+  limit, web (Admin → Users, `/invite/[code]`), Android ("I have an invite link" and the
+  `moreader://invite` deep link), tests on all three.
 
 ## Next
+- Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
+  (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the
   app, R8 release 11.4/9.7 MB per ABI). Fable 5.2 review done: logs/fable-review.md (top 10).
 - 2026-12-21: Review items done and merged: #1-#4 scanner (17 MB scan peak instead of 517 MB,

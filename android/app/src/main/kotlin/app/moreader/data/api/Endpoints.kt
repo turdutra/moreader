@@ -17,6 +17,8 @@ object Endpoints {
     val login = Endpoint("login", "POST", "/api/v1/auth/login")
     val logout = Endpoint("logout", "POST", "/api/v1/auth/logout")
     val me = Endpoint("me", "GET", "/api/v1/auth/me")
+    val checkInvite = Endpoint("check_invite", "POST", "/api/v1/invite/check")
+    val redeemInvite = Endpoint("redeem_invite", "POST", "/api/v1/invite/redeem")
     val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind", "library_id", "include_hidden"))
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
@@ -75,6 +77,8 @@ object Endpoints {
             login,
             logout,
             me,
+            checkInvite,
+            redeemInvite,
             listWorks,
             getWork,
             getCover,
@@ -130,6 +134,9 @@ object ApiSchemas {
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,
+            "InviteCodeRequest" to InviteCodeRequestDto.serializer().descriptor,
+            "InviteCheckResponse" to InviteCheckDto.serializer().descriptor,
+            "RedeemInviteRequest" to RedeemInviteRequestDto.serializer().descriptor,
             "UserInfo" to UserInfoDto.serializer().descriptor,
             "ContributorInfo" to ContributorDto.serializer().descriptor,
             "SeriesRef" to SeriesRefDto.serializer().descriptor,

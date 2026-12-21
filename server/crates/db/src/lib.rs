@@ -4,7 +4,8 @@
 //! (ADR 0008), so every query has a test in `tests/`. One module per area: [`users`], [`devices`],
 //! [`libraries`], [`works`] (works, authors, series), [`items`] (items and their files),
 //! [`covers`] (cover rows and the cover files under the config folder), [`matching`] (match
-//! state, candidates, provider records) and [`edit`] (editing, locking, merging, splitting). Each
+//! state, candidates, provider records), [`edit`] (editing, locking, merging, splitting) and
+//! [`invites`] (one-time invite links). Each
 //! function takes a [`Db`]; the ones that write several rows do it in one transaction.
 //!
 //! Timestamps are unix seconds. Functions whose result depends on the clock take `now` as an
@@ -30,6 +31,7 @@ pub mod ereaders;
 pub mod filter;
 pub mod hidden;
 pub mod hidden_libraries;
+pub mod invites;
 pub mod items;
 pub mod kosync;
 pub mod libraries;

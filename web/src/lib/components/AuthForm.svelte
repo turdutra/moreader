@@ -1,6 +1,7 @@
 <script lang="ts">
-	// The form shared by /login and /setup: username + password, a busy state and a message.
-	import { onDestroy } from 'svelte';
+	// The form shared by /login, /setup and /invite: username + password, a busy state and a
+	// message.
+	import { onDestroy, type Snippet } from 'svelte';
 	import type { Credentials } from '../api/auth';
 	import { ApiError } from '../api/client';
 
@@ -11,6 +12,10 @@
 		newPassword?: boolean;
 		/** Ask for the first-run setup code too. */
 		setupCode?: boolean;
+		/** Ask for the new password twice. */
+		confirmPassword?: boolean;
+		/** Shown under the form. */
+		footer?: Snippet;
 		/** `setupCode` is empty unless the form asks for it. */
 		onsubmit: (credentials: Credentials, setupCode: string) => Promise<void>;
 		describe: (error: unknown) => string;
@@ -22,6 +27,8 @@
 		intro,
 		newPassword = false,
 		setupCode = false,
+		confirmPassword = false,
+		footer,
 		onsubmit,
 		describe
 	}: Props = $props();
@@ -30,6 +37,7 @@
 
 	let username = $state('');
 	let password = $state('');
+	let again = $state('');
 	let busy = $state(false);
 	let message = $state<string | null>(null);
 	// Seconds left before a rate-limited form may be sent again (429/503 with Retry-After).
@@ -52,6 +60,10 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		if (confirmPassword && password !== again) {
+			message = 'The two passwords are not the same.';
+			return;
+		}
 		busy = true;
 		message = null;
 		try {
@@ -104,12 +116,25 @@
 		/>
 		{#if newPassword}<span class="hint">At least 8 characters.</span>{/if}
 	</label>
+	{#if confirmPassword}
+		<label class="field">
+			Confirm password
+			<input
+				name="password_again"
+				type="password"
+				autocomplete="new-password"
+				required
+				bind:value={again}
+			/>
+		</label>
+	{/if}
 	<button class="btn" type="submit" disabled={busy || wait > 0}>
 		{wait > 0 ? `${submitLabel} (${wait}s)` : submitLabel}
 	</button>
 	{#if message}
 		<p class="alert" role="alert">{message}</p>
 	{/if}
+	{@render footer?.()}
 </form>
 
 <style>
