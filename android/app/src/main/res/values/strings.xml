@@ -80,7 +80,7 @@
     <string name="filter_pdf">PDF</string>
     <string name="filter_audio">Audiobooks</string>
     <string name="continue_title">Continue</string>
-    <string name="continue_item_percent">%1$s%%</string>
+    <string name="continue_item_percent">%1$d%%</string>
     <string name="library_offline">Offline: showing the books saved on this device.</string>
     <string name="library_empty_title">No books yet</string>
     <string name="library_empty_body">Add a library folder in the web UI and the books appear here after the scan.</string>
@@ -111,7 +111,7 @@
     <string name="error_offline">No connection to the server.</string>
     <string name="error_blocked">Plain http:// to %1$s is not allowed.</string>
     <string name="error_session_expired">Your session ended. Sign in again.</string>
-    <string name="error_server">The server answered with an error (%1$s).</string>
+    <string name="error_server">The server answered with an error (%1$d).</string>
     <string name="error_no_files">No file of this book is on the server\'s disk right now.</string>
     <string name="error_unexpected">Something went wrong.</string>
     <string name="detail_authors">By %1$s</string>
@@ -129,14 +129,14 @@
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>
     </plurals>
-    <string name="detail_published">Published %1$s</string>
+    <string name="detail_published">Published %1$d</string>
     <string name="detail_rating_description">Rated %1$s out of 5</string>
     <string name="status_want">Want to read</string>
     <string name="status_reading">Reading</string>
     <string name="status_finished">Finished</string>
     <string name="status_abandoned">Abandoned</string>
-    <string name="duration_hours_minutes">%1$s h %2$02d min</string>
-    <string name="duration_minutes">%1$s min</string>
+    <string name="duration_hours_minutes">%1$d h %2$02d min</string>
+    <string name="duration_minutes">%1$d min</string>
     <string name="notification_channel_playback">Audiobook playback</string>
     <string name="player_skip_back_action">Skip back</string>
     <string name="player_skip_forward_action">Skip forward</string>
@@ -147,7 +147,7 @@
     <string name="series_empty_body">Comics and books that belong together are grouped here after the scan.</string>
     <string name="series_error_title">Could not load the series</string>
     <string name="series_load_more_failed">Could not load more series</string>
-    <string name="series_read_count">%1$s of %2$s read</string>
+    <string name="series_read_count">%1$d of %2$d read</string>
     <string name="series_continue">Continue %1$s</string>
     <string name="series_start">Start reading %1$s</string>
     <string name="detail_age_rating">Age rating: %1$s</string>
@@ -165,8 +165,8 @@
     <string name="player_error">Could not play this book</string>
     <string name="player_previous_chapter">Previous chapter</string>
     <string name="player_next_chapter">Next chapter</string>
-    <string name="player_skip_back">Back %1$s seconds</string>
-    <string name="player_skip_forward">Forward %1$s seconds</string>
+    <string name="player_skip_back">Back %1$d seconds</string>
+    <string name="player_skip_forward">Forward %1$d seconds</string>
     <string name="player_speed">Speed</string>
     <string name="player_speed_value">%1$s×</string>
     <string name="player_sleep">Sleep timer</string>
@@ -183,7 +183,7 @@
     <string name="player_jump">Jump there</string>
     <string name="player_stay">Stay here</string>
     <string name="read_start">Read</string>
-    <string name="read_continue">Continue at %1$s%%</string>
+    <string name="read_continue">Continue at %1$d%%</string>
     <string name="reader_preparing">Getting the book…</string>
     <string name="reader_open_failed">The book did not open</string>
     <string name="reader_no_file">The server has no file for this book right now.</string>
@@ -192,7 +192,7 @@
     <string name="tab_downloads">Downloads</string>
     <string name="download_notification_title">Downloading %1$s</string>
     <string name="download_channel">Downloads</string>
-    <string name="download_batch_notification_title">Downloading: %1$s of %2$s done</string>
+    <string name="download_batch_notification_title">Downloading: %1$d of %2$d done</string>
     <string name="download_action">Download</string>
     <string name="download_done">On this device · %1$s</string>
     <string name="download_remove">Remove download</string>
@@ -215,20 +215,20 @@
         <item quantity="other">Download %1$d items?</item>
     </plurals>
     <string name="download_confirm_body">It takes about %1$s on this device. You can read and listen offline, and remove it again on the Downloads tab.</string>
-    <string name="download_confirm_skipped">%1$s more are already there.</string>
+    <string name="download_confirm_skipped">%1$d more are already there.</string>
     <string name="download_nothing_new">Everything is already on this device or on its way.</string>
     <string name="download_nothing">There is nothing to download here.</string>
     <string name="download_over_limit">That is %1$s and would pass your storage limit of %2$s (%3$s used). Remove something or raise the limit on the Downloads tab.</string>
     <string name="download_no_space">That needs %1$s and the device has %2$s free.</string>
     <string name="downloads_check">Check for changes</string>
     <string name="downloads_check_none">Nothing changed on the server.</string>
-    <string name="downloads_check_changed">%1$s downloads were changed or removed.</string>
+    <string name="downloads_check_changed">%1$d downloads were changed or removed.</string>
     <string name="downloads_delete_all">Remove all downloads</string>
     <string name="downloads_delete_all_title">Remove all downloads?</string>
     <string name="downloads_delete_all_body">This frees %1$s. Your library and your progress stay.</string>
     <string name="downloads_storage_limited">%1$s of %2$s used</string>
     <string name="downloads_storage_unlimited">%1$s used · %2$s free on this phone</string>
-    <string name="downloads_count">%1$s downloads</string>
+    <string name="downloads_count">%1$d downloads</string>
     <string name="downloads_sort">Sort: %1$s</string>
     <string name="downloads_sort_opened">Last opened</string>
     <string name="downloads_sort_size">Size</string>
@@ -259,7 +259,7 @@
     <string name="downloads_no_limit">No limit</string>
     <string name="downloads_comic_width">Comic page width</string>
     <string name="downloads_comic_original">Original</string>
-    <string name="downloads_comic_px">%1$s px</string>
+    <string name="downloads_comic_px">%1$d px</string>
     <string name="downloads_comic_hint">Comics are saved as page images at this width: smaller files, still sharp on a phone. Changing it applies to new downloads.</string>
     <string name="download_notifications_title">Show download progress?</string>
     <string name="download_notifications_body">With notifications allowed you can follow a download outside the app. Without them it still downloads, but you do not see its progress there.</string>
@@ -433,7 +433,7 @@
     <string name="notes_empty">Nothing marked in this book yet.</string>
     <string name="notes_highlight">Highlight</string>
     <string name="notes_bookmark">Bookmark</string>
-    <string name="notes_page">Page %1$s</string>
+    <string name="notes_page">Page %1$d</string>
     <string name="menu_libraries">Libraries</string>
     <string name="libraries_title">Libraries</string>
     <string name="libraries_intro">Untick a library to leave its books out of your library, series, search and Continue row. The choice follows you to your other devices. Downloads stay.</string>
@@ -446,7 +446,7 @@
     <string name="download_error_stopped_early">The download stopped early.</string>
     <string name="download_error_size_mismatch">The file does not have the size the server listed.</string>
     <string name="folder_refused_cannot_hold">That folder cannot hold folders.</string>
-    <string name="folder_refused_depth">Folders nest at most %1$s levels deep.</string>
+    <string name="folder_refused_depth">Folders nest at most %1$d levels deep.</string>
     <string name="folder_refused_smart_parent">A smart folder cannot hold folders.</string>
     <string name="folder_refused_into_itself">A folder cannot move into itself.</string>
     <string name="folder_refused_smart_works">Works cannot be added to a smart folder.</string>

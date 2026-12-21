@@ -188,19 +188,25 @@ export function escapeAndroid(text) {
 	return out;
 }
 
-/** One message as Android format text; `positions` maps argument names to `%n$` indexes. */
+/**
+ * One message as Android format text; `positions` maps argument names to their `%n$` index and
+ * conversion, both the English message's, so every language formats a value the same way.
+ */
 function androidText(parts, positions, countName, formatted) {
 	return parts
 		.map((part) => {
 			if (part.type === 'text') return formatted ? part.value.replace(/%/g, '%%') : part.value;
-			if (part.type === 'count') return `%${positions.get(countName)}$d`;
-			return `%${positions.get(part.name)}$${part.spec}`;
+			if (part.type === 'count') return `%${positions.get(countName).index}$d`;
+			const { index, spec } = positions.get(part.name);
+			return `%${index}$${spec}`;
 		})
 		.join('');
 }
 
 export function androidResource(name, english, message, locale = 'en') {
-	const positions = new Map([...argsOf(parse(english)).keys()].map((arg, i) => [arg, i + 1]));
+	const positions = new Map(
+		[...argsOf(parse(english))].map(([arg, spec], i) => [arg, { index: i + 1, spec }])
+	);
 	const parts = parse(message);
 	const formatted = positions.size > 0;
 	const plural = parts.find((p) => p.type === 'plural');
@@ -321,6 +327,22 @@ function changedResources(current, generated) {
 	return [...xmlResources(current)]
 		.filter(([key, text]) => known.has(key) && known.get(key) !== text)
 		.map(([key, text]) => ({ key, text }));
+}
+
+/**
+ * Arguments that are numbers (`%1$d`) in `current` and would be text (`%1$s`) in `generated`: the
+ * message needs `{name:d}`, or Android lint rejects the call that passes a number.
+ */
+export function lostNumberTypes(current, generated) {
+	const known = xmlResources(generated);
+	const formats = (text) =>
+		new Map([...text.matchAll(/%(\d)\$[0-9.]*([dfs])/g)].map((m) => [m[1], m[2]]));
+	return [...xmlResources(current)].flatMap(([key, text]) => {
+		const next = formats(known.get(key) ?? '');
+		return [...formats(text)]
+			.filter(([index, type]) => type !== 's' && next.get(index) === 's')
+			.map(([index, type]) => ({ key, index, type }));
+	});
 }
 
 const describeResource = ({ key, text }) => `${key.replace(' ', ' "')}" (${JSON.stringify(text)})`;
@@ -446,17 +468,23 @@ function main(argv) {
 						`add android.${module}.${resource.key.split(' ')[1]} to i18n/en.json and i18n/pt-BR.json`
 				);
 			}
+			const lost = xml ? lostNumberTypes(current, content) : [];
+			for (const { key, index, type } of lost)
+				problems.push(
+					`${path}: ${key.replace(' ', ' "')}": argument ${index} is a number (%${index}$${type}) but ` +
+						`would be written as text: give that placeholder ":${type}" in i18n/*.json`
+				);
 			if (check) {
 				if (xml && path.includes('/values/'))
 					for (const resource of changedResources(current, content))
 						problems.push(`${path}: ${describeResource(resource)} differs from the catalog`);
 				problems.push(`${path} is out of date: run 'just i18n'`);
-			} else if (unknown.length && !prune) {
+			} else if ((unknown.length || lost.length) && !prune) {
 				// Never drop what somebody wrote by hand (a merge brings such strings).
 				failed = true;
 				problems.push(
-					`${path} not written. Move those strings into the catalog first, ` +
-						'or, when they were removed from it on purpose, run `node scripts/i18n.mjs --prune`.'
+					`${path} not written. Fix the catalog first, ` +
+						'or, when the change is on purpose, run `node scripts/i18n.mjs --prune`.'
 				);
 			} else {
 				mkdirSync(dirname(full), { recursive: true });

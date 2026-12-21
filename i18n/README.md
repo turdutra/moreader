@@ -38,7 +38,11 @@ files.
 
 - `{name}`: a value. Both languages use the same names; their order may differ. Android gets
   `%1$s`, `%2$s` in the order in which the **English** message has them, so the Kotlin code passes
-  the arguments in that order. `{name:02d}` or `{name:.1f}` adds a printf format (Android).
+  the arguments in that order.
+- `{name:d}`: a value the Android code passes as a number. It is required there: without it the
+  resource says `%s` and Android lint fails the build. `{name:02d}` or `{name:.1f}` also set a printf
+  format. Both languages declare the same. Only for `android.*` messages: the web client does not
+  read these formats.
 - `{count, plural, one {# book} other {# books}}`: exactly the forms `one` and `other`, at most one
   plural in a message; `#` is the number. On the web `one` is used for exactly 1. Android follows
   its own rules (in Portuguese 0 also takes `one`); the generator repeats `other` as the `many`

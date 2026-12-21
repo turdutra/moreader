@@ -31,4 +31,8 @@ export declare function unknownResources(
 	generated: string
 ): { key: string; text: string }[];
 export declare function reportStrayResources(root?: string): string[];
+export declare function lostNumberTypes(
+	current: string,
+	generated: string
+): { key: string; index: string; type: string }[];
 export declare function reportAndroid(root?: string): string[];

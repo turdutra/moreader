@@ -8,6 +8,7 @@ import {
 	escapeAndroid,
 	flatten,
 	loadCatalogs,
+	lostNumberTypes,
 	parse,
 	readSources,
 	reportStrayResources,
@@ -94,6 +95,28 @@ describe('Android strings', () => {
 		const made = androidResource('s', message, message, 'pt-BR');
 		expect(made).toContain('<item quantity="many">%1$d livros</item>');
 		expect(androidResource('s', message, message, 'en')).not.toContain('"many"');
+	});
+
+	it('formats a number as a number in every language', () => {
+		const english = '{done:d} of {total:d} from {name}';
+		expect(text(english)).toContain('>%1$d of %2$d from %3$s<');
+		// The English message decides, also where a translation says less or repeats a value.
+		expect(androidResource('s', english, '{name}: {total} / {done} ({done})', 'pt-BR')).toContain(
+			'>%3$s: %2$d / %1$d (%1$d)<'
+		);
+		const plural = '{n, plural, one {# file, {n} in all} other {# files, {n} in all}}';
+		expect(text(plural)).toContain('>%1$d files, %1$d in all<');
+		expect(() => loadCatalogs({ en: { a: '{n:d}' }, 'pt-BR': { a: '{n}' } })).toThrow(
+			'a: placeholders differ'
+		);
+	});
+
+	it('refuses to turn a number back into text', () => {
+		const xml = (value: string) => `<resources><string name="s">${value}</string></resources>`;
+		expect(lostNumberTypes(xml('%1$d of %2$s'), xml('%1$s of %2$s'))).toEqual([
+			{ key: 'string s', index: '1', type: 'd' }
+		]);
+		expect(lostNumberTypes(xml('%1$s'), xml('%1$d'))).toEqual([]);
 	});
 
 	it('writes plurals as <plurals>, with the text around them in both forms', () => {

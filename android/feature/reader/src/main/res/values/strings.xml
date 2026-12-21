@@ -8,7 +8,7 @@
     <string name="reader_loading">Opening the book…</string>
     <string name="reader_position">Position in the book</string>
     <string name="reader_page_label">Page %1$s</string>
-    <string name="reader_percent">%1$s%%</string>
+    <string name="reader_percent">%1$d%%</string>
     <string name="reader_error_title">This book cannot be opened</string>
     <string name="reader_error_webview">The web view of this phone is too old to show this format. Update \"Android System WebView\" in the Play Store.</string>
     <string name="reader_theme">Theme</string>
@@ -17,7 +17,7 @@
     <string name="reader_theme_sepia">Sepia</string>
     <string name="reader_theme_night">Night</string>
     <string name="reader_font_size">Text size</string>
-    <string name="reader_font_size_value">%1$s%%</string>
+    <string name="reader_font_size_value">%1$d%%</string>
     <string name="reader_font_smaller">Smaller text</string>
     <string name="reader_font_larger">Larger text</string>
     <string name="reader_font">Font</string>
@@ -46,8 +46,8 @@
     <string name="reader_external_open">Open</string>
     <string name="reader_cancel">Cancel</string>
     <string name="reader_newer_title">Newer position</string>
-    <string name="reader_newer_body">%1$s saved a newer position at %2$s%%. Jump to that place?</string>
-    <string name="reader_newer_body_unknown_device">Another device saved a newer position at %1$s%%. Jump to that place?</string>
+    <string name="reader_newer_body">%1$s saved a newer position at %2$d%%. Jump to that place?</string>
+    <string name="reader_newer_body_unknown_device">Another device saved a newer position at %1$d%%. Jump to that place?</string>
     <string name="reader_newer_jump">Jump there</string>
     <string name="reader_newer_keep">Stay here</string>
     <string name="reader_bookmark_add">Bookmark this page</string>
@@ -59,8 +59,8 @@
     <string name="reader_search_none">Nothing found.</string>
     <string name="reader_search_failed">This book cannot be searched.</string>
     <string name="reader_search_short">Type at least 2 characters.</string>
-    <string name="reader_search_truncated">Only the first %1$s results are shown.</string>
-    <string name="reader_search_result_of">%1$s of %2$s</string>
+    <string name="reader_search_truncated">Only the first %1$d results are shown.</string>
+    <string name="reader_search_result_of">%1$d of %2$d</string>
     <string name="reader_search_previous">Previous result</string>
     <string name="reader_search_next">Next result</string>
     <string name="reader_search_close">End the search</string>
@@ -68,7 +68,7 @@
     <string name="reader_marks_empty">Nothing yet. Select text to highlight it, or bookmark a page with the button at the top.</string>
     <string name="reader_marks_export">Export as Markdown</string>
     <string name="reader_mark_bookmark">Bookmark</string>
-    <string name="reader_mark_at">%1$s%% of the book</string>
+    <string name="reader_mark_at">%1$d%% of the book</string>
     <string name="reader_mark_edit">Edit</string>
     <string name="reader_mark_delete">Delete</string>
     <string name="reader_mark_note">Note</string>

@@ -8,7 +8,7 @@
     <string name="reader_loading">Abrindo o livro…</string>
     <string name="reader_position">Posição no livro</string>
     <string name="reader_page_label">Página %1$s</string>
-    <string name="reader_percent">%1$s%%</string>
+    <string name="reader_percent">%1$d%%</string>
     <string name="reader_error_title">Este livro não pode ser aberto</string>
     <string name="reader_error_webview">O WebView deste celular é antigo demais para mostrar este formato. Atualize o “Android System WebView” na Play Store.</string>
     <string name="reader_theme">Tema</string>
@@ -17,7 +17,7 @@
     <string name="reader_theme_sepia">Sépia</string>
     <string name="reader_theme_night">Noite</string>
     <string name="reader_font_size">Tamanho do texto</string>
-    <string name="reader_font_size_value">%1$s%%</string>
+    <string name="reader_font_size_value">%1$d%%</string>
     <string name="reader_font_smaller">Diminuir o texto</string>
     <string name="reader_font_larger">Aumentar o texto</string>
     <string name="reader_font">Fonte</string>
@@ -46,8 +46,8 @@
     <string name="reader_external_open">Abrir</string>
     <string name="reader_cancel">Cancelar</string>
     <string name="reader_newer_title">Posição mais recente</string>
-    <string name="reader_newer_body">%1$s salvou uma posição mais recente em %2$s%%. Ir para lá?</string>
-    <string name="reader_newer_body_unknown_device">Outro aparelho salvou uma posição mais recente em %1$s%%. Ir para lá?</string>
+    <string name="reader_newer_body">%1$s salvou uma posição mais recente em %2$d%%. Ir para lá?</string>
+    <string name="reader_newer_body_unknown_device">Outro aparelho salvou uma posição mais recente em %1$d%%. Ir para lá?</string>
     <string name="reader_newer_jump">Ir para lá</string>
     <string name="reader_newer_keep">Ficar aqui</string>
     <string name="reader_bookmark_add">Marcar esta página</string>
@@ -59,8 +59,8 @@
     <string name="reader_search_none">Nada encontrado.</string>
     <string name="reader_search_failed">Não é possível buscar neste livro.</string>
     <string name="reader_search_short">Digite pelo menos 2 caracteres.</string>
-    <string name="reader_search_truncated">Só os primeiros %1$s resultados são mostrados.</string>
-    <string name="reader_search_result_of">%1$s de %2$s</string>
+    <string name="reader_search_truncated">Só os primeiros %1$d resultados são mostrados.</string>
+    <string name="reader_search_result_of">%1$d de %2$d</string>
     <string name="reader_search_previous">Resultado anterior</string>
     <string name="reader_search_next">Próximo resultado</string>
     <string name="reader_search_close">Encerrar a busca</string>
@@ -68,7 +68,7 @@
     <string name="reader_marks_empty">Ainda não há nada. Selecione um texto para destacá-lo ou marque uma página com o botão no topo.</string>
     <string name="reader_marks_export">Exportar como Markdown</string>
     <string name="reader_mark_bookmark">Marcador</string>
-    <string name="reader_mark_at">%1$s%% do livro</string>
+    <string name="reader_mark_at">%1$d%% do livro</string>
     <string name="reader_mark_edit">Editar</string>
     <string name="reader_mark_delete">Excluir</string>
     <string name="reader_mark_note">Nota</string>
