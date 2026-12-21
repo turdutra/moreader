@@ -3,6 +3,7 @@ package app.moreader.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -381,13 +382,13 @@ fun defaultDeviceName(): String {
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
-private const val ROUTE_FOLDER = "folder/{id}"
+private const val ROUTE_FOLDER = "folder/{id}?kind={kind}"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_JOURNAL = "journal"
 
 /** The journal opened at an entry, a clipping or a book's clippings (from a book page, a reader, the snackbar). */
 private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}&clip={clip}&clippingsOf={clippingsOf}"
-private const val ROUTE_SERIES_DETAIL = "series/{id}"
+private const val ROUTE_SERIES_DETAIL = "series/{id}?kind={kind}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_IDENTIFY = "identify/{id}"
@@ -593,12 +594,22 @@ fun SignedInRoot(
                                 { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
                             },
                         seriesView = { modifier ->
-                            SeriesLibraryView(libraryViewModel, seriesListViewModel, { navController.navigate("series/$it") }, modifier)
+                            SeriesLibraryView(
+                                libraryViewModel,
+                                seriesListViewModel,
+                                { navController.navigate("series/$it" + chipArgument(libraryViewModel)) },
+                                modifier,
+                            )
                         },
                         foldersView =
                             foldersViewModel?.let { folders ->
                                 { modifier ->
-                                    FoldersLibraryView(libraryViewModel, folders, { navController.navigate("folder/$it") }, modifier)
+                                    FoldersLibraryView(
+                                        libraryViewModel,
+                                        folders,
+                                        { navController.navigate("folder/$it" + chipArgument(libraryViewModel)) },
+                                        modifier,
+                                    )
                                 }
                             },
                         detailPane = { id ->
@@ -623,10 +634,9 @@ fun SignedInRoot(
                         },
                     )
                 }
-                composable(ROUTE_SERIES_DETAIL, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                composable(ROUTE_SERIES_DETAIL, arguments = detailArguments) { entry ->
                     val id = entry.arguments?.getLong("id") ?: return@composable
-                    val kind =
-                        libraryViewModel.kind.value.takeIf { libraryViewModel.view.value == LibraryView.Series }
+                    val kind = chipOf(entry.arguments)
                     val viewModel: SeriesDetailViewModel =
                         viewModel(
                             key = "series-${session.serverId}-${session.signedInAt}-$id-${kind?.wire.orEmpty()}",
@@ -705,7 +715,7 @@ fun SignedInRoot(
                     val id = entry.arguments?.getLong("id") ?: return@composable
                     IdentifyRoute(libraryViewModel.repository, id, onBack = { navController.popBackStack() })
                 }
-                composable(ROUTE_FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                composable(ROUTE_FOLDER, arguments = detailArguments) { entry ->
                     val id = entry.arguments?.getLong("id") ?: return@composable
                     val account = deps.account ?: return@composable
                     val viewModel: FolderViewModel =
@@ -728,8 +738,7 @@ fun SignedInRoot(
                             null,
                         )
                     ).collectAsStateWithLifecycle()
-                    val kind =
-                        libraryViewModel.kind.value.takeIf { libraryViewModel.view.value == LibraryView.Folders }
+                    val kind = chipOf(entry.arguments)
                     FolderScreen(
                         // The chip of the Folders view filters inside too.
                         state = if (kind == null) state else state.copy(works = state.works.filter { kind in it.kinds }),
@@ -1027,6 +1036,23 @@ fun SignedInRoot(
             }
         }
     }
+}
+
+/** A series or folder, with the chip of the Library view it was opened from, which filters inside it too. */
+private val detailArguments =
+    listOf(
+        navArgument("id") { type = NavType.LongType },
+        navArgument("kind") {
+            type = NavType.StringType
+            defaultValue = ""
+        },
+    )
+
+private fun chipArgument(library: LibraryViewModel): String = library.kind.value?.let { "?kind=${it.wire}" }.orEmpty()
+
+private fun chipOf(arguments: Bundle?): ItemKind? {
+    val wire = arguments?.getString("kind").orEmpty()
+    return ItemKind.entries.firstOrNull { it.wire == wire }
 }
 
 /** A tab keeps what was on it for when the user comes back. */

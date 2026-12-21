@@ -165,6 +165,7 @@ fun LibraryTop(
                 item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
                 item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
                 item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
+                // "On this phone" (books added from the phone) gets its chip here.
                 if (onShowHiddenChange != null) {
                     item {
                         FilterChip(
