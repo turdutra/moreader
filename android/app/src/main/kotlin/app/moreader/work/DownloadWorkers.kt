@@ -1,5 +1,6 @@
 package app.moreader.work
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -22,20 +23,19 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.moreader.MoreaderApplication
 import app.moreader.R
+import app.moreader.data.download.BatchProgress
 import app.moreader.data.download.DownloadManager
+import app.moreader.data.download.DownloadRunner
 import app.moreader.data.download.DownloadScheduler
-import app.moreader.data.download.RunResult
+import app.moreader.data.download.DownloadState
 import app.moreader.data.net.NetworkPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
- * The WorkManager side of downloads (ADR 0015 and its amendment): one job per downloaded item ([DownloadWorker]) and,
+ * The WorkManager side of downloads (ADR 0015 and its amendments): one job per downloaded item ([DownloadWorker]) and,
  * while a download waits for Wi-Fi, a periodic re-check ([DownloadWaitWorker]). A job asks only for a connected network;
  * whether "Wi-Fi only" allows it is decided when it runs ([NetworkPolicy]).
  */
@@ -161,7 +161,7 @@ interface DownloadEnvironment {
     fun awaitWifi()
 }
 
-private class AppDownloadEnvironment(
+internal class AppDownloadEnvironment(
     private val context: Context,
 ) : DownloadEnvironment {
     private val container get() = (context as MoreaderApplication).container
@@ -208,13 +208,16 @@ class DownloadWorker(
     override suspend fun doWork(): Result {
         // Signed out, or another account: nothing to download for.
         val downloads = environment.downloads(serverId, userId) ?: return Result.failure()
-        val title = downloads.titleOf(itemId) ?: return Result.success()
-        val key = WorkDownloadScheduler.name(serverId, userId, itemId)
-        val wifiOnly = environment.wifiOnly()
-        if (!environment.network.allows(wifiOnly)) return waitForWifi(downloads)
-        val result =
+        val row = downloads.row(itemId) ?: return Result.success()
+        // One owner per item: a leftover job of an item that now waits its turn, or that the user-initiated job
+        // transfers, leaves it alone.
+        if (row.state != DownloadState.COMPLETE && row.runner != DownloadRunner.WORK) return Result.success()
+        val foreground = ForegroundPromoter(environment.foreground) { setForeground(it) }
+        val outcome =
             try {
-                runWhileAllowed(downloads, title, wifiOnly)
+                ItemTransfer(environment).run(downloads, serverId, userId, itemId) { bytes, total ->
+                    foreground.show { notifications.info(itemId.toInt(), row.title, bytes, total) }
+                }
             } catch (e: CancellationException) {
                 // Stopped by the system (Android 15's dataSync time limit, the job quota, lost constraints) or by the
                 // user. The row is queued again and the partial file stays; WorkManager runs a stopped job again, and
@@ -222,89 +225,13 @@ class DownloadWorker(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Log.i(TAG, "Download $itemId stopped, reason $stopReason")
                 throw e
             }
-        return when (result) {
-            null -> {
-                waitForWifi(downloads)
-            }
-
-            RunResult.Complete, RunResult.AccessLost, RunResult.Gone -> {
-                environment.failures.clear(key)
-                Result.success()
-            }
-
-            is RunResult.Retry -> {
-                when {
-                    // The transfer broke because Wi-Fi went away: that is waiting, not failing.
-                    !environment.network.allows(wifiOnly) -> {
-                        waitForWifi(downloads)
-                    }
-
-                    environment.failures.add(key) >= MAX_FAILURES -> {
-                        environment.failures.clear(key)
-                        Result.failure()
-                    }
-
-                    else -> {
-                        Result.retry()
-                    }
-                }
-            }
-
-            is RunResult.Failed -> {
-                environment.failures.clear(key)
-                Result.failure()
-            }
+        return when (outcome) {
+            TransferOutcome.Done -> Result.success()
+            TransferOutcome.WaitForWifi -> waitForWifi(downloads)
+            TransferOutcome.Retry -> Result.retry()
+            TransferOutcome.GaveUp -> Result.failure()
         }
     }
-
-    /** Runs the download and cancels it when the network stops being allowed (null then). */
-    private suspend fun runWhileAllowed(
-        downloads: DownloadManager,
-        title: String,
-        wifiOnly: Boolean,
-    ): RunResult? =
-        coroutineScope {
-            var blocked = false
-            val foreground = ForegroundPromoter(environment.foreground) { setForeground(it) }
-
-            suspend fun show(
-                bytes: Long,
-                total: Long,
-            ) = foreground.show { notifications.info(itemId.toInt(), title, bytes, total) }
-            val download =
-                async {
-                    show(0, 0)
-                    downloads.run(itemId) { bytes, total ->
-                        // The VPN can move to mobile data without breaking the connection: look while bytes arrive.
-                        if (!environment.network.allows(wifiOnly)) {
-                            blocked = true
-                            throw CancellationException("Wi-Fi only")
-                        }
-                        show(bytes, total)
-                    }
-                }
-            val watcher =
-                if (wifiOnly) {
-                    launch {
-                        environment.network.changes().collect {
-                            if (!environment.network.allows(true)) {
-                                blocked = true
-                                download.cancel()
-                            }
-                        }
-                    }
-                } else {
-                    null
-                }
-            try {
-                download.await()
-            } catch (e: CancellationException) {
-                if (!blocked) throw e
-                null
-            } finally {
-                watcher?.cancel()
-            }
-        }
 
     private suspend fun waitForWifi(downloads: DownloadManager): Result {
         downloads.markWaitingForWifi(itemId)
@@ -314,7 +241,6 @@ class DownloadWorker(
 
     private companion object {
         const val TAG = "moreader.download"
-        const val MAX_FAILURES = 8
     }
 }
 
@@ -358,21 +284,40 @@ class DownloadNotifications(
         bytes: Long,
         total: Long,
     ): ForegroundInfo {
-        ensureChannel()
-        val builder =
-            NotificationCompat
-                .Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(context.getString(R.string.download_notification_title, title))
-                .setOnlyAlertOnce(true)
-                .setOngoing(true)
-                .setProgress(if (total > 0) 100 else 0, if (total > 0) (bytes * 100 / total).toInt().coerceIn(0, 100) else 0, total <= 0)
-        val notification = builder.build()
+        val notification = progress(context.getString(R.string.download_notification_title, title), bytes, total)
         return if (Build.VERSION.SDK_INT >= 29) {
             ForegroundInfo(NOTIFICATION_BASE + id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             ForegroundInfo(NOTIFICATION_BASE + id, notification)
         }
+    }
+
+    /** The one notification of a user-initiated job: how many items of the request are there (null: not known yet). */
+    fun batch(progress: BatchProgress?): Notification =
+        progress(
+            if (progress == null) {
+                context.getString(R.string.download_channel)
+            } else {
+                context.getString(R.string.download_batch_notification_title, progress.done, progress.items)
+            },
+            progress?.bytes ?: 0,
+            progress?.total ?: 0,
+        )
+
+    private fun progress(
+        title: String,
+        bytes: Long,
+        total: Long,
+    ): Notification {
+        ensureChannel()
+        return NotificationCompat
+            .Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setProgress(if (total > 0) 100 else 0, if (total > 0) (bytes * 100 / total).toInt().coerceIn(0, 100) else 0, total <= 0)
+            .build()
     }
 
     private fun ensureChannel() {

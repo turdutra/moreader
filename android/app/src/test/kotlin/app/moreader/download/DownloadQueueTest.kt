@@ -53,7 +53,7 @@ class DownloadQueueTest {
     @Test fun `the first item of a tap is expedited, the rest of a batch are not, and retry is a tap again`() =
         runBlocking {
             queue(1, 2, 3)
-            assertEquals(listOf(true, false, false), a.scheduler.expedited)
+            assertEquals("two at a time: the third waits", listOf(true, false), a.scheduler.expedited)
             a.downloads.retry(3)
             assertEquals(true, a.scheduler.expedited.last())
         }

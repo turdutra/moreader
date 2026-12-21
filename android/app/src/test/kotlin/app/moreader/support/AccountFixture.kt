@@ -9,6 +9,8 @@ import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadScheduler
 import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.FileFetcher
+import app.moreader.data.download.FinishedDownloads
+import app.moreader.data.download.OpenBooks
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.net.AuthState
@@ -39,12 +41,44 @@ class RecordingScheduler : DownloadScheduler {
     val cancelled = mutableListOf<Long>()
     var cancelledAll = false
 
+    /** Whether a request for several items may become one user-initiated job. */
+    var takesBatches = false
+    val batches = mutableListOf<Long>()
+    val pendingBatches = mutableSetOf<Long>()
+    val cancelledBatches = mutableListOf<Long>()
+
+    override fun scheduleBatch(
+        serverId: Long,
+        userId: Long,
+        batchId: Long,
+        bytes: Long,
+    ): Boolean {
+        onScheduleBatch()
+        if (!takesBatches) return false
+        batches += batchId
+        pendingBatches += batchId
+        return true
+    }
+
+    override fun isBatchScheduled(batchId: Long) = batchId in pendingBatches
+
+    override fun cancelBatch(batchId: Long) {
+        cancelledBatches += batchId
+        pendingBatches -= batchId
+    }
+
+    /** Runs inside each call: a test cancels its caller there, between two writes of the manager. */
+    var onSchedule: () -> Unit = {}
+    var onScheduleBatch: () -> Unit = {}
+    var onCancel: () -> Unit = {}
+
     override fun schedule(
         serverId: Long,
         userId: Long,
         itemId: Long,
         expedited: Boolean,
     ) {
+        onSchedule()
         scheduled += Triple(serverId, userId, itemId)
         this.expedited += expedited
     }
@@ -60,6 +94,7 @@ class RecordingScheduler : DownloadScheduler {
         userId: Long,
         itemId: Long,
     ) {
+        onCancel()
         cancelled += itemId
     }
 
@@ -92,7 +127,7 @@ class AccountFixture(
     val writer = SyncWriter(outbox, serverId, userId) { kicks += Unit }
     val scheduler = RecordingScheduler()
     val progress = ProgressStore(api, db.personal(), writer) { unauthorized++ }
-    val shelf = ShelfRepository(db.personal(), writer) { seconds }
+    val openBooks = OpenBooks()
     val hidden = HiddenRepository(db.personal(), writer) { seconds }
     val bookmarks = BookmarkRepository(db.personal(), writer, { seconds }, newId = { "bm-${++ids}" })
     private var ids = 0
@@ -114,7 +149,11 @@ class AccountFixture(
             { unauthorized++ },
             { usableSpace },
             { now },
+            openBooks::isOpen,
         )
+    val finished =
+        FinishedDownloads(downloads, preference = { settings.afterFinish }, remember = { settings = settings.copy(afterFinish = it) })
+    val shelf = ShelfRepository(db.personal(), writer, { seconds }, finished::onFinishedChanged)
     var flushes = 0
     var afterResync = 0
 

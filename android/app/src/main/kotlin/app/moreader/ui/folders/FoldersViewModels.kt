@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -150,7 +151,20 @@ class FolderViewModel(
         viewModelScope.launch { repository.reorder(folderId, order) }
     }
 
+    /**
+     * Downloads the folder's works in its reading order. The order is the membership's, so works whose details this
+     * device has not cached yet are included; a smart folder has what the server last answered.
+     */
     fun downloadAll() {
-        downloads?.request(state.value.works.map { it.id })
+        val requester = downloads ?: return
+        viewModelScope.launch {
+            val ids =
+                if (state.value.folder?.smart == true) {
+                    state.value.works.map { it.id }
+                } else {
+                    repository.observeWorkIds(folderId).first()
+                }
+            if (ids.isNotEmpty()) requester.request(ids)
+        }
     }
 }
