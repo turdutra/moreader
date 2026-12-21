@@ -71,10 +71,13 @@ fun DownloadsScreen(
     coverUrl: (DownloadEntity) -> String?,
     actions: DownloadsActions,
     modifier: Modifier = Modifier,
+    /** The "Background downloads" section (it reads system state, so the caller gives it). */
+    background: @Composable () -> Unit = {},
 ) {
     var confirmAll by remember { mutableStateOf(false) }
     LazyColumn(modifier.testTag(DownloadsTags.LIST), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { SettingsCard(state.settings, actions) }
+        item { background() }
         item {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -143,7 +146,7 @@ private fun DownloadRow(
                         DownloadState.COMPLETE -> stringResource(R.string.download_done, formatBytes(row.bytes))
                         DownloadState.FAILED -> stringResource(R.string.download_failed, row.error.orEmpty())
                         DownloadState.RUNNING -> downloadProgressText(row)
-                        else -> stringResource(if (row.error != null) R.string.download_waiting_network else R.string.download_queued)
+                        else -> queuedText(row)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (row.state ==

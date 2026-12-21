@@ -89,11 +89,15 @@ import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
+import app.moreader.ui.downloads.BackgroundDownloadsSection
 import app.moreader.ui.downloads.DownloadPromptDialog
 import app.moreader.ui.downloads.DownloadRequester
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsViewModel
+import app.moreader.ui.downloads.NotificationPrompt
+import app.moreader.ui.downloads.NotificationPromptDialog
+import app.moreader.ui.downloads.rememberNotificationPrompt
 import app.moreader.ui.folders.FolderScreen
 import app.moreader.ui.folders.FolderViewModel
 import app.moreader.ui.folders.FoldersActions
@@ -287,6 +291,9 @@ fun SignedInRoot(
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = player.active && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
+    // Asked once, before the first download; every screen that can start one goes through it.
+    val notificationPrompt = rememberNotificationPrompt()
+    NotificationPromptDialog(notificationPrompt)
 
     fun openWork(id: Long) {
         libraryViewModel.select(id)
@@ -332,6 +339,7 @@ fun SignedInRoot(
                             } else {
                                 WorkDetailRoute(
                                     session,
+                                    notificationPrompt,
                                     deps.account,
                                     libraryViewModel,
                                     id,
@@ -382,7 +390,12 @@ fun SignedInRoot(
                         onBack = { navController.popBackStack() },
                         onRetry = viewModel::refresh,
                         onOpenVolume = ::openVolume,
-                        onDownloadAll = if (viewModel.canDownload) viewModel::downloadAll else null,
+                        onDownloadAll =
+                            if (viewModel.canDownload) {
+                                { notificationPrompt.start(viewModel::downloadAll) }
+                            } else {
+                                null
+                            },
                     )
                     DownloadPromptDialog(prompt, onConfirm = viewModel::confirmDownload, onDismiss = viewModel::dismissDownload)
                 }
@@ -397,6 +410,7 @@ fun SignedInRoot(
                     } else {
                         WorkDetailRoute(
                             session,
+                            notificationPrompt,
                             deps.account,
                             libraryViewModel,
                             id,
@@ -412,6 +426,7 @@ fun SignedInRoot(
                     val id = entry.arguments?.getLong("id") ?: return@composable
                     WorkDetailRoute(
                         session,
+                        notificationPrompt,
                         deps.account,
                         libraryViewModel,
                         id,
@@ -473,7 +488,7 @@ fun SignedInRoot(
                         onOpenWork = { navController.navigate("book/$it") },
                         onRemove = viewModel::remove,
                         onMove = viewModel::move,
-                        onDownloadAll = viewModel::downloadAll,
+                        onDownloadAll = { notificationPrompt.start(viewModel::downloadAll) },
                     )
                     DownloadPromptDialog(
                         prompt,
@@ -517,6 +532,7 @@ fun SignedInRoot(
                                         onOpen = { navController.navigate("book/${it.workId}") },
                                     ),
                                 modifier = Modifier.padding(padding),
+                                background = { BackgroundDownloadsSection() },
                             )
                         }
                     }
@@ -691,6 +707,7 @@ private fun rememberNotificationPermissionRequest(): () -> Unit {
 @Composable
 private fun WorkDetailRoute(
     session: ActiveSession,
+    notificationPrompt: NotificationPrompt,
     account: AccountServices?,
     library: LibraryViewModel,
     workId: Long,
@@ -707,7 +724,10 @@ private fun WorkDetailRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     WorkDetailScreen(
         state,
-        personalActions = viewModel.actions,
+        personalActions =
+            viewModel.actions?.let { actions ->
+                actions.copy(onDownload = { item -> notificationPrompt.start { actions.onDownload(item) } })
+            },
         onRetry = viewModel::refresh,
         onBack = onBack,
         onListen = onListen,

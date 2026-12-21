@@ -131,3 +131,55 @@ GitHub secrets exist. See `android/README.md`.
 - Not testable without a device: the foreground service and its notification, WorkManager's real scheduling and
   constraints, notification permission, free-space behaviour on a full phone, ExoPlayer playing real local files, Coil
   decoding real downloaded pages, and R8's effect on a real install (the release APK is built and linted, not run).
+
+## Amendment (2026-12-21): background downloads
+
+Prompted by background-upload bugs of another self-hosted Android app (immich-app/immich #32320, #32955) and by ADR
+0005: the server is reached over Tailscale, a VPN. This replaces "constrained to an unmetered network" under
+"Downloads / How" above.
+
+### "Wi-Fi only" is decided when the job runs
+WorkManager's `UNMETERED` constraint may never be met behind a VPN: Android counts a VPN as metered unless the VPN app
+says otherwise, and some Wi-Fi networks do not report `NOT_METERED`. A download job therefore asks only for a
+**connected** network (and storage not low), and `NetworkPolicy` (`data/net`) decides:
+
+| Active network | Allowed with "Wi-Fi only" |
+| --- | --- |
+| no VPN | Wi-Fi, Ethernet, or `NOT_METERED` (so a Wi-Fi marked metered, such as a phone hotspot, is allowed) |
+| VPN whose capabilities name Wi-Fi or Ethernet | yes |
+| VPN whose capabilities name another transport (mobile data) | only if `NOT_METERED` |
+| VPN that names no transport | a validated Wi-Fi or Ethernet network exists, else all validated networks are `NOT_METERED` |
+
+Android normally copies the transports of the underlying networks into a VPN's capabilities. `getUnderlyingNetworks` is not in
+the public SDK, so the last row looks at all networks of the device instead.
+
+- A job that may not run returns `retry` at once, without a request to the server; the row says "Waiting for Wi-Fi".
+- It starts again through a network callback while the process lives, and otherwise through a periodic
+  `DownloadWaitWorker` (15 minutes, only while something waits, cancels itself). No polling loop.
+- A running download stops when the network stops being allowed (network callback, and a check as bytes arrive: a VPN
+  can move to mobile data without breaking the connection). The partial file stays.
+
+### Urgency, foreground service, stops
+- What the user just tapped (one item, the first of a "Download all", a retry) is **expedited**
+  (`RUN_AS_NON_EXPEDITED_WORK_REQUEST` when the quota is used up); everything else is ordinary work.
+- `setForeground` is called only when a foreground service may be started: below Android 12, or the app is on screen, or
+  it is exempt from battery optimisation. Expedited work alone does not permit it. A refusal
+  (`ForegroundServiceStartNotAllowedException`) is logged once and the download goes on without a notification.
+- A job the system stops (Android 15: `dataSync` services get 6 hours per 24 hours, then `onTimeout`; also the job
+  time limit of a background job) is cancelled, its row goes back to "queued", WorkManager runs it again and the
+  transfer continues with `Range`.
+- A job gives up after 8 **real** failures. It keeps its own count: WorkManager's `runAttemptCount` also counts waits for
+  Wi-Fi and system stops.
+- At sign-in, a queued download without a job that can run (including one of an earlier version still waiting for
+  `UNMETERED`) is scheduled again.
+
+### What the user is told
+- Before the first download on Android 13+ without the notification permission: what it is for, then the system's
+  question. The download starts whatever the answer.
+- Downloads tab, "Background downloads": whether the app is exempt from battery optimisation, a button to the system's
+  list (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, not the direct request dialog: the user decides there), whether
+  notifications are off, and a note that some manufacturers kill background apps (dontkillmyapp.com, as text).
+
+### Not testable without a device
+How a real Tailscale VPN reports its transports on each Android version, the hand-over between Wi-Fi and mobile data,
+expedited quota, the Android 15 timeout, Doze delaying the 15-minute re-check, and manufacturer task killers.

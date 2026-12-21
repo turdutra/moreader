@@ -30,7 +30,10 @@ import java.io.File
 /** A scheduler that only remembers what it was asked. */
 class RecordingScheduler : DownloadScheduler {
     val scheduled = mutableListOf<Triple<Long, Long, Long>>()
-    val wifi = mutableListOf<Boolean>()
+    val expedited = mutableListOf<Boolean>()
+
+    /** Items whose job is gone. */
+    val lost = mutableSetOf<Long>()
     val cancelled = mutableListOf<Long>()
     var cancelledAll = false
 
@@ -38,11 +41,17 @@ class RecordingScheduler : DownloadScheduler {
         serverId: Long,
         userId: Long,
         itemId: Long,
-        wifiOnly: Boolean,
+        expedited: Boolean,
     ) {
         scheduled += Triple(serverId, userId, itemId)
-        wifi += wifiOnly
+        this.expedited += expedited
     }
+
+    override suspend fun isScheduled(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ) = itemId !in lost
 
     override fun cancel(
         serverId: Long,

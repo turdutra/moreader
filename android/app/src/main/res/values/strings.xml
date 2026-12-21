@@ -208,6 +208,7 @@
     <string name="download_remove">Remove download</string>
     <string name="download_failed">Download failed: %1$s</string>
     <string name="download_waiting_network">Waiting for the network…</string>
+    <string name="download_waiting_wifi">Waiting for Wi-Fi…</string>
     <string name="download_queued">Waiting to start…</string>
     <string name="download_progress">Downloading %1$s of %2$s</string>
     <string name="download_progress_unknown">Downloading %1$s</string>
@@ -237,13 +238,26 @@
     <string name="downloads_empty">Nothing downloaded</string>
     <string name="downloads_empty_body">Open a book, comic or audiobook and tap Download to read and listen offline.</string>
     <string name="downloads_wifi_only">Download on Wi-Fi only</string>
-    <string name="downloads_wifi_only_hint">Waits for an unmetered network.</string>
+    <string name="downloads_wifi_only_hint">Waits for Wi-Fi, Ethernet or an unmetered network, also through a VPN such as Tailscale.</string>
     <string name="downloads_limit">Storage limit</string>
     <string name="downloads_no_limit">No limit</string>
     <string name="downloads_comic_width">Comic page width</string>
     <string name="downloads_comic_original">Original</string>
     <string name="downloads_comic_px">%1$d px</string>
     <string name="downloads_comic_hint">Comics are saved as page images at this width: smaller files, still sharp on a phone. Changing it applies to new downloads.</string>
+
+    <!-- Downloads in the background -->
+    <string name="download_notifications_title">Show download progress?</string>
+    <string name="download_notifications_body">With notifications allowed you can follow a download outside the app. Without them it still downloads, but you do not see its progress there.</string>
+    <string name="download_notifications_allow">Allow notifications</string>
+    <string name="download_notifications_not_now">Not now</string>
+    <string name="background_title">Background downloads</string>
+    <string name="background_exempt">moreader is exempt from battery optimisation: Android does not hold its downloads back to save power.</string>
+    <string name="background_optimised">Battery optimisation is on for moreader: Android may pause or delay downloads while you are not using the app. They continue later. To exempt moreader, open the settings and choose it in the list of all apps.</string>
+    <string name="background_battery_settings">Battery optimisation settings</string>
+    <string name="background_notifications_off">Notifications are off: downloads still run, but their progress is not shown outside the app.</string>
+    <string name="background_notification_settings">Notification settings</string>
+    <string name="background_manufacturers">Some manufacturers also stop background apps in their own way, whatever Android says. dontkillmyapp.com explains what to change for your phone.</string>
 
     <!-- Phase 7: folders and hiding -->
     <string name="folder_new">New folder</string>

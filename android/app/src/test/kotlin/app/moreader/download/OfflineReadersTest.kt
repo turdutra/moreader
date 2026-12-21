@@ -25,7 +25,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -60,6 +62,12 @@ class OfflineReadersTest {
     private lateinit var a: AccountFixture
     private lateinit var filesDir: File
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // The view models' writes (bookmarks, positions) run here, apart from the DataStore actor on
+    // [scope]: tearDown waits for them before closing the database, so a write that is still
+    // running cannot fail the next test ("attempt to re-open an already-closed object").
+    private val saveJob = SupervisorJob()
+    private val saveScope = CoroutineScope(saveJob + Dispatchers.Default)
 
     private val epub = ByteArray(2000) { (it * 11).toByte() }
     private val track = ByteArray(1500) { (it * 3).toByte() }
@@ -137,6 +145,9 @@ class OfflineReadersTest {
 
     @After fun tearDown() {
         Dispatchers.resetMain()
+        runBlocking { saveJob.children.toList().joinAll() }
+        saveScope.cancel()
+        scope.cancel()
         a.close()
         fake.stop()
     }
@@ -220,7 +231,7 @@ class OfflineReadersTest {
                 a.api,
                 SeriesRepository(a.api) {},
                 settings,
-                scope,
+                saveScope,
                 30,
                 progress = a.progress,
                 downloads = a.downloads,
@@ -244,7 +255,9 @@ class OfflineReadersTest {
             assertEquals("the same arguments give an equal model", comic.source.imageRequest(1, 800), comic.source.imageRequest(1, 1200))
         }
         // bookmarks work offline too
-        vm.toggleBookmark(2, 2)
+        // Wait for the write itself (bookmark row and outbox entry), so nothing is left running when the
+        // database closes in tearDown.
+        runBlocking { vm.toggleBookmark(2, 2)?.join() }
         val bookmarks = runBlocking { vm.bookmarks.first() }
         assertEquals(listOf(2), bookmarks.map { it.page })
     }

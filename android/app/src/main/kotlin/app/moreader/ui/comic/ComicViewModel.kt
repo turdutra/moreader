@@ -22,6 +22,7 @@ import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.PageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,13 +120,16 @@ class ComicViewModel(
 
     val hasBookmarks: Boolean get() = bookmarkStore != null
 
-    /** Adds a bookmark on [page] (1-based), or removes the one there. */
+    /**
+     * Adds a bookmark on [page] (1-based), or removes the one there. The write runs on [saveScope] (it outlives the
+     * screen); the returned job lets a caller (a test) wait for it. Null when this reader has no bookmarks.
+     */
     fun toggleBookmark(
         page: Int,
         pages: Int,
-    ) {
-        val store = bookmarkStore ?: return
-        saveScope.launch { store.toggle(itemId, page, pages) }
+    ): Job? {
+        val store = bookmarkStore ?: return null
+        return saveScope.launch { store.toggle(itemId, page, pages) }
     }
 
     private suspend fun savedPosition(local: Boolean): ProgressInfoDto? =
