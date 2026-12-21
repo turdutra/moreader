@@ -29,7 +29,8 @@ Playwright drives Chromium against the real server binary with the embedded web 
 `Range` request (206), the organisation features of ADR 0014 (hide and unhide, folders and
 subfolders, multi-select, reading order, move and delete, a filter saved as a smart folder, comic
 bookmarks, a second user limited to one library and to "Teen", no send-to-e-reader without SMTP),
-settings, admin, log out. It fails on any console error, which includes Content-Security-Policy
+every action of the book page (buttons, menus and dialogs) as the admin and as a user, who gets no
+admin section in the gear, settings, admin, log out. It fails on any console error, which includes Content-Security-Policy
 violations (a step that provokes an error on purpose, such as the 404 of a book a user may not see,
 says which one it expects). It is **not** part of `just test`; CI runs it as the separate
 `e2e` job after the `server` job.

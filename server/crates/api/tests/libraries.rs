@@ -624,7 +624,7 @@ async fn a_full_scan_can_be_asked_for() {
 }
 
 #[tokio::test]
-async fn the_inbox_lists_files_set_aside_and_an_admin_can_retry_one() {
+async fn an_admin_lists_the_files_set_aside_and_can_retry_one() {
     let db = db::Db::open_in_memory().await.unwrap();
     let recorder = Arc::new(Recorder::default());
     let dir = tempfile::tempdir().unwrap();
@@ -657,10 +657,11 @@ async fn the_inbox_lists_files_set_aside_and_an_admin_can_retry_one() {
     .await
     .unwrap();
 
-    let r = app.send(Req::get("/api/v1/inbox").bearer(&admin)).await;
+    let r = app
+        .send(Req::get("/api/v1/quarantine").bearer(&admin))
+        .await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.json["total"], 0, "not works that need a person to match");
-    let list = r.json["quarantined"].as_array().unwrap();
+    let list = r.json.as_array().unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[0]["path"], "loop.cbr");
     assert_eq!(list[0]["reason"], "timed_out");
@@ -674,8 +675,10 @@ async fn the_inbox_lists_files_set_aside_and_an_admin_can_retry_one() {
     assert_eq!(r.status, StatusCode::ACCEPTED);
     assert_eq!(r.json["library_id"], library);
     assert_eq!(*recorder.0.lock().unwrap(), [library]);
-    let r = app.send(Req::get("/api/v1/inbox").bearer(&admin)).await;
-    assert_eq!(r.json["quarantined"].as_array().unwrap().len(), 1);
+    let r = app
+        .send(Req::get("/api/v1/quarantine").bearer(&admin))
+        .await;
+    assert_eq!(r.json.as_array().unwrap().len(), 1);
 
     let r = app.send(Req::post(&uri).bearer(&admin)).await;
     assert_eq!(

@@ -190,7 +190,7 @@ export interface paths {
 		};
 		/**
 		 * The cover image of a candidate, fetched by the server (never by the browser). Only for
-		 *     candidates the server knows from the Inbox or a recent search.
+		 *     candidates the server has stored or found in a recent search.
 		 */
 		get: operations['get_candidate_cover'];
 		put?: never;
@@ -452,26 +452,6 @@ export interface paths {
 		 *     filter is answered with `valid: false`, not an HTTP error.
 		 */
 		post: operations['validate_filter'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/v1/inbox': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		/**
-		 * The works that need a person to choose: oldest first, with their candidates and where their
-		 *     files are.
-		 */
-		get: operations['list_inbox'];
-		put?: never;
-		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -899,6 +879,28 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/libraries': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The libraries you left out of your view. */
+		get: operations['get_my_libraries'];
+		/**
+		 * Choose the libraries you do not want to see (the whole list; empty shows everything). Their
+		 *     books leave your library, series, Continue row, search, smart folders and OPDS feeds, as
+		 *     hidden works do. This is not access control: the books still open.
+		 */
+		put: operations['set_my_libraries'];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/reads': {
 		parameters: {
 			query?: never;
@@ -942,6 +944,23 @@ export interface paths {
 		};
 		/** All of the signed-in user's progress rows stored at or after `since`. */
 		get: operations['list_progress'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/quarantine': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The files no scan reads any more (they crashed or hung it), newest first (at most 200). */
+		get: operations['list_quarantined'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -1234,7 +1253,7 @@ export interface paths {
 		 * Apply a candidate to a work: fills empty fields and overwrites the ones a person has not
 		 *     locked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),
 		 *     downloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes
-		 *     from the Inbox or a recent search; the provider is asked for a fresh copy when it can be.
+		 *     from the stored ones or a recent search; the provider is asked for a fresh copy when it can be.
 		 */
 		post: operations['apply_candidate'];
 		delete?: never;
@@ -1296,11 +1315,15 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		get?: never;
+		/**
+		 * Where a work stands in matching: its state, the stored candidates, where its files are and
+		 *     which of them the scanner set aside.
+		 */
+		get: operations['get_work_match'];
 		put?: never;
 		/**
 		 * Look the work up again at the providers (ISBN/ASIN first, then title and author) and apply
-		 *     the best candidate if it is clearly right, else put the work in the Inbox. Fields a person
+		 *     the best candidate if it is clearly right, else mark the work as needing review. Fields a person
 		 *     locked are never changed. Works that were already confirmed are matched again too.
 		 */
 		post: operations['match_work'];
@@ -1320,7 +1343,7 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Say that a work has no match: it leaves the Inbox and the background job leaves it alone
+		 * Say that a work has no match: it needs no review any more and the background job leaves it alone
 		 *     (a manual match or `POST /api/v1/works/{id}/match` still works).
 		 */
 		post: operations['mark_no_match'];
@@ -1368,26 +1391,6 @@ export interface paths {
 		post?: never;
 		/** Delete your review of a work. */
 		delete: operations['delete_my_review'];
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/v1/works/{id}/reviews': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		/**
-		 * The other users' public reviews of a work, newest first. Yours is not in the list, and
-		 *     reviews marked private never are.
-		 */
-		get: operations['list_work_reviews'];
-		put?: never;
-		post?: never;
-		delete?: never;
 		options?: never;
 		head?: never;
 		patch?: never;
@@ -1598,6 +1601,11 @@ export interface components {
 			annotations: components['schemas']['AnnotationChange'][];
 			collection_works: components['schemas']['CollectionWorkChange'][];
 			collections: components['schemas']['CollectionChange'][];
+			/**
+			 * @description The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list
+			 *     every time, not only changes. Books only in these are left out of lists.
+			 */
+			hidden_libraries: number[];
 			hidden_works: components['schemas']['HiddenChange'][];
 			reads: components['schemas']['ReadChange'][];
 			/**
@@ -2057,55 +2065,6 @@ export interface components {
 			 */
 			hidden: number;
 		};
-		/** @description A work that waits for a person. */
-		InboxEntry: {
-			authors: components['schemas']['ContributorInfo'][];
-			/**
-			 * Format: double
-			 * @description The score of the best candidate, if there is one.
-			 */
-			best_score?: number | null;
-			/** @description Best first (at most 5). */
-			candidates: components['schemas']['CandidateInfo'][];
-			cover_url?: string | null;
-			items: components['schemas']['InboxItem'][];
-			state: components['schemas']['MatchState'];
-			subtitle?: string | null;
-			title: string;
-			/** Format: int64 */
-			work_id: number;
-		};
-		/** @description One file or folder of an item, as the Inbox shows where a book comes from. */
-		InboxItem: {
-			/** @description The first files (at most 5; audiobooks may have hundreds). */
-			files: string[];
-			/** Format: int64 */
-			files_count: number;
-			/** Format: int64 */
-			id: number;
-			kind: components['schemas']['ItemKind'];
-			library: string;
-			/** @description The file, or the folder of an audiobook, relative to the library folder. */
-			path: string;
-		};
-		/** @description One page of the Inbox. */
-		InboxPage: {
-			items: components['schemas']['InboxEntry'][];
-			/** Format: int64 */
-			limit: number;
-			/** Format: int64 */
-			offset: number;
-			/**
-			 * @description Files no scan will read until an admin retries them, newest first (at most 200; not
-			 *     paged and not counted in `total`).
-			 */
-			quarantined: components['schemas']['QuarantinedFile'][];
-			/**
-			 * Format: int64
-			 * @description How many works wait in all (the badge in the admin menu).
-			 */
-			total: number;
-		};
 		/** @description An item (one format of a work) with its work's title, credits and cover. */
 		ItemDetail: {
 			authors: components['schemas']['ContributorInfo'][];
@@ -2232,6 +2191,8 @@ export interface components {
 		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed' | 'comics';
 		/** @description A library as any signed-in user may see it: no folder path (that is the admin's business). */
 		LibrarySummary: {
+			/** @description You chose not to see this library (`PUT /api/v1/me/libraries`). */
+			hidden: boolean;
 			/** Format: int64 */
 			id: number;
 			kind_hint?: components['schemas']['LibraryKind'] | null;
@@ -2305,6 +2266,19 @@ export interface components {
 			/** @description Each word on its own, for a selection of two or more words; else empty. */
 			words: components['schemas']['WordLookup'][];
 		};
+		/** @description One file or folder of an item: where a book comes from. */
+		MatchItem: {
+			/** @description The first files (at most 5; audiobooks may have hundreds). */
+			files: string[];
+			/** Format: int64 */
+			files_count: number;
+			/** Format: int64 */
+			id: number;
+			kind: components['schemas']['ItemKind'];
+			library: string;
+			/** @description The file, or the folder of an audiobook, relative to the library folder. */
+			path: string;
+		};
 		/** @description The answer of `POST /api/v1/works/{id}/match`. */
 		MatchResponse: {
 			/** @description What went wrong (`failed`), or which candidate was applied. */
@@ -2358,6 +2332,13 @@ export interface components {
 			 *     null for the top level.
 			 */
 			parent_id?: number | null;
+		};
+		/**
+		 * @description The libraries you chose not to see. (What you may see is the admin's choice: these are only
+		 *     the ones you unticked among them.)
+		 */
+		MyLibraries: {
+			hidden_library_ids: number[];
 		};
 		/** @description One page of a comic. */
 		PageInfo: {
@@ -2446,24 +2427,6 @@ export interface components {
 			 *     was made, so no row is ever missed; rows from the margin come again, and that is harmless.
 			 */
 			server_time: number;
-		};
-		/** @description Someone else's public review. */
-		PublicReviewInfo: {
-			/** @description Plain text (show it as text, never as HTML). */
-			body: string;
-			/**
-			 * Format: int64
-			 * @description Unix seconds.
-			 */
-			created_at: number;
-			/** Format: int64 */
-			rating_half_stars?: number | null;
-			/**
-			 * Format: int64
-			 * @description Unix seconds.
-			 */
-			updated_at: number;
-			username: string;
 		};
 		/** @description A position to store. */
 		PutProgressRequest: {
@@ -2602,7 +2565,7 @@ export interface components {
 			 * @description Unix seconds.
 			 */
 			created_at: number;
-			/** @description True: only you see it. False: the other users of this server see it too. */
+			/** @description Always true: reviews are private. Kept so that older clients can read the answer. */
 			private: boolean;
 			/**
 			 * Format: int64
@@ -2621,7 +2584,7 @@ export interface components {
 		ReviewRequest: {
 			/** @description Plain text, at most 20000 characters. Default empty. */
 			body?: string;
-			/** @description Default false. */
+			/** @description Ignored (reviews are always private). Accepted so that older clients can still send it. */
 			private?: boolean;
 			/**
 			 * Format: int64
@@ -3244,6 +3207,20 @@ export interface components {
 			/** @description At most 500. */
 			work_ids: number[];
 		};
+		/** @description Where one work stands in metadata matching, with what an admin needs to settle it. */
+		WorkMatchInfo: {
+			/**
+			 * Format: double
+			 * @description The score of the best candidate, if there is one.
+			 */
+			best_score?: number | null;
+			/** @description The candidates stored by the last match (at most 5), best first. */
+			candidates: components['schemas']['CandidateInfo'][];
+			items: components['schemas']['MatchItem'][];
+			/** @description Files of this book that no scan reads until an admin retries them. */
+			quarantined: components['schemas']['QuarantinedFile'][];
+			state?: components['schemas']['MatchState'] | null;
+		};
 		/** @description One page of the list of works. */
 		WorkPage: {
 			items: components['schemas']['WorkSummary'][];
@@ -3282,6 +3259,11 @@ export interface components {
 			 */
 			my_rating_half_stars?: number | null;
 			my_read_status?: components['schemas']['ReadStatus'] | null;
+			/**
+			 * @description Its metadata waits for a person (`match_state` `needs_review`). Only admins are told:
+			 *     always false for other users.
+			 */
+			needs_review: boolean;
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
@@ -4973,56 +4955,6 @@ export interface operations {
 			};
 		};
 	};
-	list_inbox: {
-		parameters: {
-			query?: {
-				/** @description Page size, 0 to 100 (default 20). 0 only asks for the total. */
-				limit?: number;
-				offset?: number;
-			};
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['InboxPage'];
-				};
-			};
-			/** @description Bad paging (`invalid_request`) */
-			400: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-			/** @description Not signed in */
-			401: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-			/** @description Not an admin (`admin_required`) */
-			403: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-		};
-	};
 	info: {
 		parameters: {
 			query?: never;
@@ -6540,6 +6472,84 @@ export interface operations {
 			};
 		};
 	};
+	get_my_libraries: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['MyLibraries'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	set_my_libraries: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['MyLibraries'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['MyLibraries'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A library does not exist or you may not use it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_my_reads: {
 		parameters: {
 			query?: {
@@ -6667,6 +6677,43 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_quarantined: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['QuarantinedFile'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -8047,6 +8094,55 @@ export interface operations {
 			};
 		};
 	};
+	get_work_match: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkMatchInfo'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	match_work: {
 		parameters: {
 			query?: never;
@@ -8414,46 +8510,6 @@ export interface operations {
 				};
 			};
 			/** @description You have no review of it */
-			404: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-		};
-	};
-	list_work_reviews: {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				/** @description Work id */
-				id: number;
-			};
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['PublicReviewInfo'][];
-				};
-			};
-			/** @description Not signed in */
-			401: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;

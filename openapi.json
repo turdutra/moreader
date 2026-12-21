@@ -903,7 +903,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server knows from the Inbox or a recent search.",
+        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server has stored or found in a recent search.",
         "operationId": "get_candidate_cover",
         "parameters": [
           {
@@ -2313,85 +2313,6 @@
           },
           "401": {
             "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          }
-        ]
-      }
-    },
-    "/api/v1/inbox": {
-      "get": {
-        "tags": [
-          "metadata"
-        ],
-        "summary": "The works that need a person to choose: oldest first, with their candidates and where their\nfiles are.",
-        "operationId": "list_inbox",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 0 to 100 (default 20). 0 only asks for the total.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InboxPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad paging (`invalid_request`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Not an admin (`admin_required`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4574,6 +4495,110 @@
         ]
       }
     },
+    "/api/v1/me/libraries": {
+      "get": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "The libraries you left out of your view.",
+        "operationId": "get_my_libraries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyLibraries"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Choose the libraries you do not want to see (the whole list; empty shows everything). Their\nbooks leave your library, series, Continue row, search, smart folders and OPDS feeds, as\nhidden works do. This is not access control: the books still open.",
+        "operationId": "set_my_libraries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MyLibraries"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyLibraries"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A library does not exist or you may not use it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/reads": {
       "get": {
         "tags": [
@@ -4774,6 +4799,57 @@
           },
           "401": {
             "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quarantine": {
+      "get": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "The files no scan reads any more (they crashed or hung it), newest first (at most 200).",
+        "operationId": "list_quarantined",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QuarantinedFile"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6339,7 +6415,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the Inbox or a recent search; the provider is asked for a fresh copy when it can be.",
+        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the stored ones or a recent search; the provider is asked for a fresh copy when it can be.",
         "operationId": "apply_candidate",
         "parameters": [
           {
@@ -6746,11 +6822,79 @@
       }
     },
     "/api/v1/works/{id}/match": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Where a work stands in matching: its state, the stored candidates, where its files are and\nwhich of them the scanner set aside.",
+        "operationId": "get_work_match",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkMatchInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "metadata"
         ],
-        "summary": "Look the work up again at the providers (ISBN/ASIN first, then title and author) and apply\nthe best candidate if it is clearly right, else put the work in the Inbox. Fields a person\nlocked are never changed. Works that were already confirmed are matched again too.",
+        "summary": "Look the work up again at the providers (ISBN/ASIN first, then title and author) and apply\nthe best candidate if it is clearly right, else mark the work as needing review. Fields a person\nlocked are never changed. Works that were already confirmed are matched again too.",
         "operationId": "match_work",
         "parameters": [
           {
@@ -6840,7 +6984,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Say that a work has no match: it leaves the Inbox and the background job leaves it alone\n(a manual match or `POST /api/v1/works/{id}/match` still works).",
+        "summary": "Say that a work has no match: it needs no review any more and the background job leaves it alone\n(a manual match or `POST /api/v1/works/{id}/match` still works).",
         "operationId": "mark_no_match",
         "parameters": [
           {
@@ -7259,69 +7403,6 @@
           },
           "404": {
             "description": "You have no review of it",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          }
-        ]
-      }
-    },
-    "/api/v1/works/{id}/reviews": {
-      "get": {
-        "tags": [
-          "reviews"
-        ],
-        "summary": "The other users' public reviews of a work, newest first. Yours is not in the list, and\nreviews marked private never are.",
-        "operationId": "list_work_reviews",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Work id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PublicReviewInfo"
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {
@@ -7813,7 +7894,8 @@
           "collections",
           "collection_works",
           "hidden_works",
-          "annotations"
+          "annotations",
+          "hidden_libraries"
         ],
         "properties": {
           "annotations": {
@@ -7833,6 +7915,14 @@
             "items": {
               "$ref": "#/components/schemas/CollectionChange"
             }
+          },
+          "hidden_libraries": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list\nevery time, not only changes. Books only in these are left out of lists."
           },
           "hidden_works": {
             "type": "array",
@@ -8927,147 +9017,6 @@
           }
         }
       },
-      "InboxEntry": {
-        "type": "object",
-        "description": "A work that waits for a person.",
-        "required": [
-          "work_id",
-          "title",
-          "authors",
-          "state",
-          "items",
-          "candidates"
-        ],
-        "properties": {
-          "authors": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ContributorInfo"
-            }
-          },
-          "best_score": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The score of the best candidate, if there is one."
-          },
-          "candidates": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CandidateInfo"
-            },
-            "description": "Best first (at most 5)."
-          },
-          "cover_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InboxItem"
-            }
-          },
-          "state": {
-            "$ref": "#/components/schemas/MatchState"
-          },
-          "subtitle": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "work_id": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "InboxItem": {
-        "type": "object",
-        "description": "One file or folder of an item, as the Inbox shows where a book comes from.",
-        "required": [
-          "id",
-          "kind",
-          "library",
-          "path",
-          "files",
-          "files_count"
-        ],
-        "properties": {
-          "files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The first files (at most 5; audiobooks may have hundreds)."
-          },
-          "files_count": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/ItemKind"
-          },
-          "library": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string",
-            "description": "The file, or the folder of an audiobook, relative to the library folder."
-          }
-        }
-      },
-      "InboxPage": {
-        "type": "object",
-        "description": "One page of the Inbox.",
-        "required": [
-          "total",
-          "limit",
-          "offset",
-          "items",
-          "quarantined"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InboxEntry"
-            }
-          },
-          "limit": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "offset": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "quarantined": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QuarantinedFile"
-            },
-            "description": "Files no scan will read until an admin retries them, newest first (at most 200; not\npaged and not counted in `total`)."
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many works wait in all (the badge in the admin menu)."
-          }
-        }
-      },
       "ItemDetail": {
         "type": "object",
         "description": "An item (one format of a work) with its work's title, credits and cover.",
@@ -9339,9 +9288,14 @@
         "required": [
           "id",
           "name",
-          "work_count"
+          "work_count",
+          "hidden"
         ],
         "properties": {
+          "hidden": {
+            "type": "boolean",
+            "description": "You chose not to see this library (`PUT /api/v1/me/libraries`)."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -9508,6 +9462,45 @@
           }
         }
       },
+      "MatchItem": {
+        "type": "object",
+        "description": "One file or folder of an item: where a book comes from.",
+        "required": [
+          "id",
+          "kind",
+          "library",
+          "path",
+          "files",
+          "files_count"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The first files (at most 5; audiobooks may have hundreds)."
+          },
+          "files_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "library": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "The file, or the folder of an audiobook, relative to the library folder."
+          }
+        }
+      },
       "MatchResponse": {
         "type": "object",
         "description": "The answer of `POST /api/v1/works/{id}/match`.",
@@ -9618,6 +9611,22 @@
             ],
             "format": "int64",
             "description": "The folder to move it into (one of yours, a normal folder, not itself or inside itself);\nnull for the top level."
+          }
+        }
+      },
+      "MyLibraries": {
+        "type": "object",
+        "description": "The libraries you chose not to see. (What you may see is the admin's choice: these are only\nthe ones you unticked among them.)",
+        "required": [
+          "hidden_library_ids"
+        ],
+        "properties": {
+          "hidden_library_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         }
       },
@@ -9780,42 +9789,6 @@
             "type": "integer",
             "format": "int64",
             "description": "The server's clock when it answered, 5 seconds back (unix seconds): pass it as `since`\nnext time. The margin covers a write that was waiting for the database while this answer\nwas made, so no row is ever missed; rows from the margin come again, and that is harmless."
-          }
-        }
-      },
-      "PublicReviewInfo": {
-        "type": "object",
-        "description": "Someone else's public review.",
-        "required": [
-          "username",
-          "body",
-          "created_at",
-          "updated_at"
-        ],
-        "properties": {
-          "body": {
-            "type": "string",
-            "description": "Plain text (show it as text, never as HTML)."
-          },
-          "created_at": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Unix seconds."
-          },
-          "rating_half_stars": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "updated_at": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Unix seconds."
-          },
-          "username": {
-            "type": "string"
           }
         }
       },
@@ -10150,7 +10123,7 @@
           },
           "private": {
             "type": "boolean",
-            "description": "True: only you see it. False: the other users of this server see it too."
+            "description": "Always true: reviews are private. Kept so that older clients can read the answer."
           },
           "rating_half_stars": {
             "type": [
@@ -10181,7 +10154,7 @@
           },
           "private": {
             "type": "boolean",
-            "description": "Default false."
+            "description": "Ignored (reviews are always private). Accepted so that older clients can still send it."
           },
           "rating_half_stars": {
             "type": [
@@ -11704,6 +11677,56 @@
           }
         }
       },
+      "WorkMatchInfo": {
+        "type": "object",
+        "description": "Where one work stands in metadata matching, with what an admin needs to settle it.",
+        "required": [
+          "items",
+          "candidates",
+          "quarantined"
+        ],
+        "properties": {
+          "best_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The score of the best candidate, if there is one."
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateInfo"
+            },
+            "description": "The candidates stored by the last match (at most 5), best first."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchItem"
+            }
+          },
+          "quarantined": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuarantinedFile"
+            },
+            "description": "Files of this book that no scan reads until an admin retries them."
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MatchState",
+                "description": "Null if the work was never looked at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "WorkPage": {
         "type": "object",
         "description": "One page of the list of works.",
@@ -11744,7 +11767,8 @@
           "authors",
           "kinds",
           "missing",
-          "hidden"
+          "hidden",
+          "needs_review"
         ],
         "properties": {
           "authors": {
@@ -11806,6 +11830,10 @@
                 "type": "null"
               }
             ]
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "Its metadata waits for a person (`match_state` `needs_review`). Only admins are told:\nalways false for other users."
           },
           "series": {
             "oneOf": [
@@ -11925,7 +11953,7 @@
     },
     {
       "name": "metadata",
-      "description": "Metadata matching, the Inbox and editing works (admin only)"
+      "description": "Metadata matching and editing works (admin only)"
     }
   ]
 }

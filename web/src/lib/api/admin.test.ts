@@ -28,11 +28,11 @@ describe('admin API', () => {
 		expect(new URL(sent(full).url).searchParams.get('full')).toBe('true');
 	});
 
-	it('reads the set-aside files from the inbox and retries one', async () => {
+	it('reads the set-aside files and retries one', async () => {
 		const file = { id: 9, path: 'a.pdf' };
-		const list = jsonFetch({ total: 0, limit: 0, offset: 0, items: [], quarantined: [file] });
+		const list = jsonFetch([file]);
 		expect(await listQuarantined(client(list))).toEqual([file]);
-		expect(new URL(sent(list).url).searchParams.get('limit')).toBe('0');
+		expect(new URL(sent(list).url).pathname).toBe('/api/v1/quarantine');
 
 		const retry = jsonFetch({ library_id: 1, status: 'requested' }, 202);
 		await retryQuarantined(9, client(retry));

@@ -1,5 +1,6 @@
-//! Metadata matching for admins: the Inbox (works that need a person), candidates from the
-//! providers, applying a candidate, and "no match".
+//! Metadata matching for admins: where one work stands (stored candidates, files), candidates
+//! from the providers, applying a candidate, and "no match". The books that need a person are
+//! found with the `match_state` filter of the works list.
 //!
 //! The work is done by [`matcher::Matcher`] (see its docs for the rules); these routes only turn
 //! its answers into JSON. Candidates are shown with their cover through
@@ -19,7 +20,7 @@ use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::scan::QuarantinedFile;
 use crate::session::AdminUser;
 use crate::state::{AppState, unix_now};
-use crate::works::{ContributorInfo, ItemKind, WorkDetail, load_detail};
+use crate::works::{ItemKind, WorkDetail, load_detail};
 
 /// Where a work is in metadata matching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -29,7 +30,7 @@ pub enum MatchState {
     Unmatched,
     /// A candidate was good enough and was applied without asking.
     AutoMatched,
-    /// Nothing was clearly right: a person must choose (the Inbox).
+    /// Nothing was clearly right: a person must choose.
     NeedsReview,
     /// A person chose a candidate.
     Confirmed,
@@ -75,7 +76,7 @@ pub struct CandidateInfo {
 }
 
 const DESCRIPTION_CHARS: usize = 1000;
-const QUARANTINE_LIMIT: i64 = 200;
+pub(crate) const QUARANTINE_LIMIT: i64 = 200;
 
 impl CandidateInfo {
     fn new(work_id: i64, score: f64, c: &Candidate) -> Self {
@@ -117,9 +118,9 @@ fn percent(text: &str) -> String {
     percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
-/// One file or folder of an item, as the Inbox shows where a book comes from.
+/// One file or folder of an item: where a book comes from.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct InboxItem {
+pub struct MatchItem {
     pub id: i64,
     pub kind: ItemKind,
     pub library: String,
@@ -130,41 +131,18 @@ pub struct InboxItem {
     pub files_count: i64,
 }
 
-/// A work that waits for a person.
+/// Where one work stands in metadata matching, with what an admin needs to settle it.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct InboxEntry {
-    pub work_id: i64,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub authors: Vec<ContributorInfo>,
-    pub cover_url: Option<String>,
-    pub state: MatchState,
+pub struct WorkMatchInfo {
+    /// Null if the work was never looked at.
+    pub state: Option<MatchState>,
     /// The score of the best candidate, if there is one.
     pub best_score: Option<f64>,
-    pub items: Vec<InboxItem>,
-    /// Best first (at most 5).
+    pub items: Vec<MatchItem>,
+    /// The candidates stored by the last match (at most 5), best first.
     pub candidates: Vec<CandidateInfo>,
-}
-
-/// One page of the Inbox.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct InboxPage {
-    /// How many works wait in all (the badge in the admin menu).
-    pub total: i64,
-    pub limit: i64,
-    pub offset: i64,
-    pub items: Vec<InboxEntry>,
-    /// Files no scan will read until an admin retries them, newest first (at most 200; not
-    /// paged and not counted in `total`).
+    /// Files of this book that no scan reads until an admin retries them.
     pub quarantined: Vec<QuarantinedFile>,
-}
-
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct InboxQuery {
-    /// Page size, 0 to 100 (default 20). 0 only asks for the total.
-    limit: Option<i64>,
-    offset: Option<i64>,
 }
 
 fn no_matcher() -> ApiError {
@@ -191,71 +169,49 @@ pub(crate) fn matcher_error(e: matcher::Error) -> ApiError {
     }
 }
 
-/// The works that need a person to choose: oldest first, with their candidates and where their
-/// files are.
+/// Where a work stands in matching: its state, the stored candidates, where its files are and
+/// which of them the scanner set aside.
 #[utoipa::path(
-    get, path = "/api/v1/inbox", operation_id = "list_inbox", tag = "metadata",
+    get, path = "/api/v1/works/{id}/match", operation_id = "get_work_match", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),
-    params(InboxQuery),
+    params(("id" = i64, Path, description = "Work id")),
     responses(
-        (status = 200, body = InboxPage),
-        (status = 400, description = "Bad paging (`invalid_request`)", body = ErrorBody),
+        (status = 200, body = WorkMatchInfo),
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`)", body = ErrorBody),
+        (status = 404, description = "No such work", body = ErrorBody),
     )
 )]
-pub(crate) async fn inbox(
+pub(crate) async fn work_match(
     State(state): State<AppState>,
     _admin: AdminUser,
-    ApiQuery(query): ApiQuery<InboxQuery>,
-) -> Result<Json<InboxPage>, ApiError> {
-    let limit = query.limit.unwrap_or(20);
-    let offset = query.offset.unwrap_or(0);
-    if !(0..=100).contains(&limit) || offset < 0 {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "limit must be 0 to 100 and offset at least 0.",
-        ));
-    }
+    ApiPath(id): ApiPath<i64>,
+) -> Result<Json<WorkMatchInfo>, ApiError> {
     let db = &state.db;
-    let total = store::needs_review_count(db).await?;
-    let quarantined = db::quarantine::list(db, QUARANTINE_LIMIT)
-        .await?
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    let mut items = Vec::new();
-    if limit > 0 {
-        for m in store::needs_review(db, limit, offset).await? {
-            if let Some(entry) = inbox_entry(&state, &m).await? {
-                items.push(entry);
-            }
-        }
+    if db::works::get(db, id).await?.is_none() {
+        return Err(ApiError::not_found("No such work."));
     }
-    Ok(Json(InboxPage {
-        total,
-        limit,
-        offset,
-        items,
-        quarantined,
-    }))
-}
-
-async fn inbox_entry(
-    state: &AppState,
-    m: &store::WorkMatch,
-) -> Result<Option<InboxEntry>, ApiError> {
-    let db = &state.db;
-    let Some(found) = db::works::get(db, m.work_id).await? else {
-        return Ok(None);
-    };
+    let found = store::get_match(db, id).await?;
+    let set_aside = db::quarantine::list(db, QUARANTINE_LIMIT).await?;
     let mut items = Vec::new();
-    for item in db::items::for_work(db, m.work_id).await? {
+    let mut quarantined = Vec::new();
+    for item in db::items::for_work(db, id).await? {
         let library = db::libraries::get(db, item.library_id)
             .await?
             .map_or_else(String::new, |l| l.name);
         let files = db::items::files(db, item.id).await?;
-        items.push(InboxItem {
+        // A set-aside file of this book: one of its files, or inside its folder.
+        let inside = format!("{}/", item.root_path);
+        for q in &set_aside {
+            let is_ours = q.library_id == item.library_id
+                && (files.iter().any(|f| f.path.as_bytes() == q.path)
+                    || q.path == item.root_path.as_bytes()
+                    || (!item.root_path.is_empty() && q.path.starts_with(inside.as_bytes())));
+            if is_ours && !quarantined.iter().any(|x: &QuarantinedFile| x.id == q.id) {
+                quarantined.push(q.clone().into());
+            }
+        }
+        items.push(MatchItem {
             id: item.id,
             kind: item.kind.into(),
             library,
@@ -264,25 +220,20 @@ async fn inbox_entry(
             files: files.into_iter().take(5).map(|f| f.path).collect(),
         });
     }
-    let candidates = store::candidates(db, m.work_id)
+    let candidates = store::candidates(db, id)
         .await?
         .into_iter()
         .filter_map(|s| {
             let c: Candidate = serde_json::from_str(&s.candidate_json).ok()?;
-            Some(CandidateInfo::new(m.work_id, s.score, &c))
+            Some(CandidateInfo::new(id, s.score, &c))
         })
         .collect();
-    let has_cover = db::covers::get(db, m.work_id).await?.is_some();
-    Ok(Some(InboxEntry {
-        work_id: m.work_id,
-        title: found.work.title,
-        subtitle: found.work.subtitle,
-        authors: found.authors.into_iter().map(Into::into).collect(),
-        cover_url: has_cover.then(|| format!("/api/v1/works/{}/cover", m.work_id)),
-        state: m.state.into(),
-        best_score: m.score,
+    Ok(Json(WorkMatchInfo {
+        state: found.as_ref().map(|m| m.state.into()),
+        best_score: found.and_then(|m| m.score),
         items,
         candidates,
+        quarantined,
     }))
 }
 
@@ -292,7 +243,7 @@ async fn inbox_entry(
 pub enum MatchResult {
     /// A candidate was good enough and was applied.
     Applied,
-    /// Nothing was clearly right: the work is in the Inbox with the best candidates.
+    /// Nothing was clearly right: the work needs review, with the best candidates stored.
     NeedsReview,
     /// A provider could not be reached; nothing was changed. Try again later.
     Failed,
@@ -311,7 +262,7 @@ pub struct MatchResponse {
 }
 
 /// Look the work up again at the providers (ISBN/ASIN first, then title and author) and apply
-/// the best candidate if it is clearly right, else put the work in the Inbox. Fields a person
+/// the best candidate if it is clearly right, else mark the work as needing review. Fields a person
 /// locked are never changed. Works that were already confirmed are matched again too.
 #[utoipa::path(
     post, path = "/api/v1/works/{id}/match", operation_id = "match_work", tag = "metadata",
@@ -439,7 +390,7 @@ pub struct ApplyRequest {
 /// Apply a candidate to a work: fills empty fields and overwrites the ones a person has not
 /// locked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),
 /// downloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes
-/// from the Inbox or a recent search; the provider is asked for a fresh copy when it can be.
+/// from the stored ones or a recent search; the provider is asked for a fresh copy when it can be.
 #[utoipa::path(
     post, path = "/api/v1/works/{id}/apply", operation_id = "apply_candidate", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),
@@ -468,7 +419,7 @@ pub(crate) async fn apply(
     Ok(Json(load_detail(&state.db, &admin.access, id).await?))
 }
 
-/// Say that a work has no match: it leaves the Inbox and the background job leaves it alone
+/// Say that a work has no match: it needs no review any more and the background job leaves it alone
 /// (a manual match or `POST /api/v1/works/{id}/match` still works).
 #[utoipa::path(
     post, path = "/api/v1/works/{id}/no-match", operation_id = "mark_no_match", tag = "metadata",
@@ -504,7 +455,7 @@ pub struct CandidateCoverQuery {
 }
 
 /// The cover image of a candidate, fetched by the server (never by the browser). Only for
-/// candidates the server knows from the Inbox or a recent search.
+/// candidates the server has stored or found in a recent search.
 #[utoipa::path(
     get, path = "/api/v1/candidates/cover", operation_id = "get_candidate_cover", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),

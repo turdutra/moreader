@@ -81,7 +81,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_APP_PASSWORD_MAX_IDLE_DAYS` | unset (never) | Revoke app passwords (OPDS, KOReader) that have not been used for this many days. `0` is the same as unset. Checked at startup and once a day. |
 | `MOREADER_TRUST_PROXY` | off | Set to `1` when a reverse proxy such as `tailscale serve` is in front: `X-Forwarded-For` is then used as the client address for the login rate limit. Leave it off when clients connect directly. |
 | `MOREADER_LIBRARIES` | unset | Library folders to create at startup, e.g. `Books=/books,Audiobooks=/audiobooks`. See [Libraries](#libraries). |
-| `MOREADER_MATCH_THRESHOLD` | `0.85` | Score (0 to 1) a metadata candidate needs to be applied without asking. Below it, or when two different books are close, the book goes to the Inbox. See [Metadata matching](#metadata-matching). |
+| `MOREADER_MATCH_THRESHOLD` | `0.85` | Score (0 to 1) a metadata candidate needs to be applied without asking. Below it, or when two different books are close, the book needs review. See [Metadata matching](#metadata-matching). |
 | `MOREADER_AUTO_MATCH` | on | Set to `0`, `false` or `off` to stop the background job that asks the metadata providers about new books after each scan. Matching by hand still works. |
 | `MOREADER_HARDCOVER_TOKEN` | unset | Hardcover API token. Hardcover is off without it. |
 | `MOREADER_GOOGLE_BOOKS_KEY` | unset | Google Books API key. Without one Google Books is usually rate limited. Open Library and Audnexus need no key. |
@@ -243,17 +243,19 @@ keep that from happening on its own.
   runs across the providers and every candidate gets a score (0 to 1).
 - A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`
   (default 0.85) and it is clearly ahead (0.05) of the best *different* book. Otherwise the best
-  candidates are stored and the book waits in the **Inbox** (`/inbox`, admins: a badge in the menu
-  counts them). There you accept a candidate, search by hand, try again, or say "no match".
+  candidates are stored and the book **needs review**: admins see a badge on its cover and a
+  "Needs review" filter in the library. In the book's gear menu, **Identify…** shows the stored
+  candidates side by side: accept one, search by hand, try again, or say "no match".
 - Applying a candidate fills empty fields and overwrites the others (title, subtitle, description,
   series and position, language, year, ISBN/ASIN, authors, narrators) and downloads the cover (at
   most 8 MB, JPEG, PNG, WebP or GIF). The provider's record is kept in the database
   (`metadata_sources`). **Nothing is ever written to your book files.**
-- **Editing and locks:** on a book's page an admin can edit the fields, upload a cover, match again,
-  merge another book into this one, or split a format off into its own book. A field you edit (or a
-  cover you upload) is **locked** and matching never changes it; tick the field to unlock it.
+- **Editing and locks:** from the gear menu of a book's page an admin can edit the fields, upload a
+  cover, match again, merge the book with another copy (either way round), or split a format off into
+  its own book. A field you edit (or a cover you upload) is **locked** and matching never changes it;
+  tick the field to unlock it.
 - If a provider is down or rate limits us, the book is tried again later (5 minutes, then twice as
-  long each time, at most a day) and goes to the Inbox after 6 failures. What is left to do is in
+  long each time, at most a day) and needs review after 6 failures. What is left to do is in
   the database, so a restart resumes where it stopped.
 
 ## Highlights, bookmarks and their export
@@ -317,6 +319,11 @@ All of this is **per user** and never touches the library folders (they stay rea
   Ask for `?include_hidden=true` (works, series, continue) to see them again, marked `hidden`;
   `DELETE /api/v1/me/hidden/{work_id}` shows one again. Hiding is a convenience, not a lock: you can
   always unhide, and a hidden work can still be opened and downloaded.
+- **Choose your libraries** (Settings, `GET`/`PUT /api/v1/me/libraries`
+  `{"hidden_library_ids": [...]}`): an unticked library's books leave the same lists as hidden works
+  do (a book that is also in another library stays). It only narrows your own view: what you may see
+  is the admin's choice.
+- **Ratings and reviews** are yours alone: nobody else, admins included, can read them.
 - **Folders** (`/api/v1/collections`) are a tree of up to 8 levels. A work can be in any number of
   folders. A folder can be a **reading list** (`ordered`: you set the order with
   `PUT /collections/{id}/order`, for example a cross-series reading order), or a **smart folder**
@@ -328,7 +335,7 @@ All of this is **per user** and never touches the library folders (they stay rea
   `POST /api/v1/filters/validate`): `{"all": [...]}` / `{"any": [...]}` of conditions on `kind`,
   `library_id`, `author`, `narrator`, `series`, `genre`, `tag`, `language`, `age_rating`,
   `read_status` (yours), `rating` (yours, half stars), `finished_on`, `added_at`, `has_progress`,
-  `in_collection` and `text`. A bad filter is a `400 invalid_filter` that names the place
+  `in_collection` and `text` (and, for admins, `match_state`). A bad filter is a `400 invalid_filter` that names the place
   (`all[2].kind: ...`). Values are never put into SQL text, only passed as parameters. `sort`:
   `title`, `added`, `series`, `rating`, `last_read` (`-` in front reverses).
 - **Comic bookmarks** (`/api/v1/items/{id}/bookmarks`, `/api/v1/bookmarks/{id}`): one per page,
@@ -431,11 +438,12 @@ cookie) and answers errors as `{"error", "message"}`.
 | `GET /api/v1/items/{id}/files` | The files of an item in play order: relative path, size, track, duration. |
 | `GET /api/v1/files/{id}/content[?download=1]` | The file itself, with one `Range` (`206`, `416`), `ETag`, `Last-Modified`. `404 file_missing` if it is gone from the disk. |
 | `/api/v1/libraries…` | Library configuration, scan requests and scan status (admin). |
-| `GET /api/v1/inbox?limit&offset` | Admin. Books that need a person, oldest first, with their files and candidates; `total` is the badge count (`limit=0` asks only for it). |
+| `GET /api/v1/works/{id}/match` | Admin. Where the book stands in matching: state, stored candidates, files, and files of it the scanner set aside. |
+| `GET /api/v1/quarantine` | Admin. The files no scan reads any more (they crashed or hung it). |
 | `POST /api/v1/works/{id}/match` | Admin. Look the book up again; answers what happened and the book. |
 | `GET /api/v1/works/{id}/candidates?q&author` | Admin. Search the providers by hand. Nothing is stored. |
-| `POST /api/v1/works/{id}/apply` | Admin. `{provider, external_id}`: apply that candidate (it comes from the Inbox or a recent search). |
-| `POST /api/v1/works/{id}/no-match` | Admin. Leave the Inbox; the background job skips the book. |
+| `POST /api/v1/works/{id}/apply` | Admin. `{provider, external_id}`: apply that candidate (a stored one or one of a recent search). |
+| `POST /api/v1/works/{id}/no-match` | Admin. No review needed any more; the background job skips the book. |
 | `PATCH /api/v1/works/{id}` | Admin. Edit fields (they become locked); `unlock` lists fields to give back. |
 | `POST /api/v1/works/{id}/cover` | Admin. Multipart upload (`file`), at most 8 MiB; the cover is locked. |
 | `POST /api/v1/works/merge` | Admin. `{into, from: [...]}`: move the items of the other books into one and delete the others. |

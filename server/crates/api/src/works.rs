@@ -126,6 +126,9 @@ pub struct WorkSummary {
     pub my_read_status: Option<ReadStatus>,
     /// You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`.
     pub hidden: bool,
+    /// Its metadata waits for a person (`match_state` `needs_review`). Only admins are told:
+    /// always false for other users.
+    pub needs_review: bool,
 }
 
 /// A folder of yours, as a work lists the ones it is in.
@@ -366,6 +369,7 @@ pub(crate) async fn summaries_for(
             cover_url: cover_url(s.work.id, s.has_cover),
             missing: s.missing,
             hidden: s.hidden,
+            needs_review: s.needs_review,
         })
         .collect())
 }

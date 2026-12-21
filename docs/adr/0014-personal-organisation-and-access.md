@@ -223,3 +223,27 @@ and gets this. The check is inclusive and `server_time` is 5 seconds behind the 
 that syncs again within five seconds of a change may get a second, harmless resync.
 Not covered: a work whose *own* rating or libraries change (rescan, an admin editing the library
 list) is a catalogue change that clients see through the work lists, not through these feeds.
+
+## Amendment (2026-12-21): the book page, "needs review" and my libraries
+
+### No Inbox
+The web client's Inbox page is gone: what it did for a book is in that book's gear menu
+("Identify…"), and books that need a person are found in the library itself. `GET /api/v1/inbox`
+is replaced by:
+- the filter condition `match_state` (`needs_review`, ...), **admins only**: refused with
+  `400 invalid_filter` for others, and it matches nothing when a non-admin evaluates a shared smart
+  folder that uses it;
+- `WorkSummary.needs_review` (always `false` for non-admins), for a badge on the cover;
+- `GET /api/v1/works/{id}/match` (admin): the stored candidates, files and set-aside files of one work;
+- `GET /api/v1/quarantine` (admin): the set-aside files, shown on the Libraries admin page.
+
+### My libraries
+A user can untick libraries in Settings: `GET`/`PUT /api/v1/me/libraries
+{hidden_library_ids}`, table `user_hidden_libraries` (migration `0012`). It works like hiding, and
+like hiding it is **not** a security boundary: a work whose visible items are all in unticked
+libraries leaves the works list and search, series, Continue, smart folders and OPDS feeds unless
+`include_hidden=true`; it still opens by id, and it is not marked `hidden` (that flag is about hidden
+works). Normal folders list what was put in them. One function renders the rule
+(`Access::shown_cond`). `LibrarySummary` has `hidden`, and `GET /me/changes` sends
+`hidden_libraries`, the whole current list each time (no tombstones needed), so that an offline
+client can apply it to its cache. The Android app does not read it yet.

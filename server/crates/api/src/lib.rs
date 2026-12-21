@@ -75,7 +75,7 @@ pub use dictionaries::{
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
-pub use hidden::{HideRequest, HideResponse};
+pub use hidden::{HideRequest, HideResponse, MyLibraries};
 pub use item::ItemDetail;
 pub use koreader::{KoreaderProgress, partial_md5};
 pub use libraries::{
@@ -84,8 +84,8 @@ pub use libraries::{
 };
 pub use limiter::LimiterConfig;
 pub use matching::{
-    ApplyRequest, CandidateInfo, CandidateList, InboxEntry, InboxItem, InboxPage, MatchResponse,
-    MatchResult, MatchState,
+    ApplyRequest, CandidateInfo, CandidateList, MatchItem, MatchResponse, MatchResult, MatchState,
+    WorkMatchInfo,
 };
 pub use me::{
     AnnotationChange, ChangesInfo, CollectionChange, CollectionWorkChange, HiddenChange,
@@ -98,8 +98,8 @@ pub use progress::{
     ProgressSync, PutProgressRequest,
 };
 pub use reviews::{
-    CreateReadRequest, PublicReviewInfo, ReadFormat, ReadInfo, ReadStatus, ReviewInfo,
-    ReviewRequest, UpdateReadRequest,
+    CreateReadRequest, ReadFormat, ReadInfo, ReadStatus, ReviewInfo, ReviewRequest,
+    UpdateReadRequest,
 };
 pub use scan::{
     ChannelScanTrigger, LoggingScanTrigger, QuarantineReason, QuarantinedFile, ScanBoard,
@@ -236,12 +236,15 @@ impl Modify for SecurityAddon {
         libraries::scan,
         libraries::scan_status,
         libraries::retry_quarantined,
+        libraries::list_quarantined,
         works::list,
         works::get,
         works::validate_filter,
         hidden::list,
         hidden::hide,
         hidden::unhide,
+        hidden::my_libraries,
+        hidden::set_my_libraries,
         collections::list,
         collections::create,
         collections::get,
@@ -271,7 +274,7 @@ impl Modify for SecurityAddon {
         send::delete,
         send::send,
         covers::get,
-        matching::inbox,
+        matching::work_match,
         matching::match_work,
         matching::candidates,
         matching::apply,
@@ -286,7 +289,6 @@ impl Modify for SecurityAddon {
         reviews::get_review,
         reviews::put_review,
         reviews::delete_review,
-        reviews::list_reviews,
         reviews::list_reads,
         reviews::create_read,
         reviews::update_read,
@@ -313,20 +315,20 @@ impl Modify for SecurityAddon {
         ScanCounts, QuarantinedFile, QuarantineReason, ContributorRole,
         ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
         FileInfo, covers::CoverSize, ReadStatus, ReadFormat, ReviewInfo, ReviewRequest,
-        PublicReviewInfo, ReadInfo, CreateReadRequest, UpdateReadRequest, ReadWork, ReadEntry,
+        ReadInfo, CreateReadRequest, UpdateReadRequest, ReadWork, ReadEntry,
         ReadPage, MonthCount, YearCount, TopAuthor, ScopeInfo, StatsInfo, ReviewChange,
         ReadChange, ChangesInfo,
         FileInfo, covers::CoverSize, ProgressInfo, PutProgressRequest, ProgressConflict,
         ProgressSync, ListeningRequest, ListeningInfo, ContinueEntry, ChapterInfo,
         ItemDetail,
-        FileInfo, covers::CoverSize, MatchState, CandidateInfo, InboxItem, InboxEntry, InboxPage,
+        FileInfo, covers::CoverSize, MatchState, CandidateInfo, MatchItem, WorkMatchInfo,
         MatchResult, MatchResponse, CandidateList, ApplyRequest, SeriesEdit, WorkEdit,
         editing::CoverUpload, MergeRequest, SplitResponse,
         FileInfo, covers::CoverSize, AppPurpose, AppPasswordInfo, CreateAppPasswordRequest,
         CreatedAppPassword, KoreaderProgress,
         PagesResponse, PageInfo, ReadingDirection, SeriesPage, SeriesSummary, SeriesDetail, SeriesWork,
         Features, CollectionRef, ValidateFilterRequest, ValidateFilterResponse, HideRequest,
-        HideResponse, CollectionKind, Visibility, CollectionInfo, CreateCollectionRequest,
+        HideResponse, MyLibraries, CollectionKind, Visibility, CollectionInfo, CreateCollectionRequest,
         UpdateCollectionRequest, WorkIds, AddedWorks, MoveRequest, BookmarkInfo,
         CreateBookmarkRequest, UpdateBookmarkRequest, EreaderInfo, CreateEreaderRequest,
         SendRequest, SendResponse, LibraryAccess, UpdateUserRequest, CollectionChange,
@@ -349,7 +351,7 @@ impl Modify for SecurityAddon {
         (name = "annotations", description = "Your highlights and bookmarks, and their Markdown export (ADR 0020)"),
         (name = "dictionaries", description = "Offline dictionaries, lookups and translation (ADR 0020)"),
         (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
-        (name = "metadata", description = "Metadata matching, the Inbox and editing works (admin only)")
+        (name = "metadata", description = "Metadata matching and editing works (admin only)")
     )
 )]
 pub struct ApiDoc;
@@ -403,6 +405,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/works", get(works::list))
         .route("/api/v1/filters/validate", post(works::validate_filter))
         .route("/api/v1/me/hidden", get(hidden::list).post(hidden::hide))
+        .route(
+            "/api/v1/me/libraries",
+            get(hidden::my_libraries).put(hidden::set_my_libraries),
+        )
         .route("/api/v1/me/hidden/{work_id}", delete(hidden::unhide))
         .route(
             "/api/v1/collections",
@@ -473,8 +479,11 @@ pub fn routes() -> Router<AppState> {
                 .post(editing::upload_cover)
                 .layer(editing::cover_upload_limit()),
         )
-        .route("/api/v1/inbox", get(matching::inbox))
-        .route("/api/v1/works/{id}/match", post(matching::match_work))
+        .route("/api/v1/quarantine", get(libraries::list_quarantined))
+        .route(
+            "/api/v1/works/{id}/match",
+            get(matching::work_match).post(matching::match_work),
+        )
         .route("/api/v1/works/{id}/candidates", get(matching::candidates))
         .route("/api/v1/works/{id}/apply", post(matching::apply))
         .route("/api/v1/works/{id}/no-match", post(matching::no_match))
@@ -488,7 +497,6 @@ pub fn routes() -> Router<AppState> {
                 .put(reviews::put_review)
                 .delete(reviews::delete_review),
         )
-        .route("/api/v1/works/{id}/reviews", get(reviews::list_reviews))
         .route(
             "/api/v1/works/{id}/reads",
             get(reviews::list_reads).post(reviews::create_read),

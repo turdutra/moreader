@@ -33,7 +33,7 @@
 	let libraries = $state<LibrarySummary[]>([]);
 	onMount(() => {
 		listLibrarySummaries().then(
-			(l) => (libraries = l),
+			(l) => (libraries = l.filter((x) => !x.hidden)),
 			() => {}
 		);
 	});

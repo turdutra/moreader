@@ -1,0 +1,78 @@
+<script lang="ts">
+	// Write or change the text of my review. After a new rating it is only an offer ("Skip");
+	// reviews are private.
+	import { untrack } from 'svelte';
+	import Modal from './Modal.svelte';
+
+	const MAX_BODY = 20000;
+
+	interface Props {
+		/** `prompt`: just rated. `edit`: asked for. */
+		mode: 'prompt' | 'edit';
+		body: string;
+		busy?: boolean;
+		error?: string | null;
+		onsave: (body: string) => void;
+		/** Edit mode, with a text: remove it (the rating stays). */
+		ondelete?: () => void;
+		onclose: () => void;
+	}
+
+	let { mode, body, busy = false, error = null, onsave, ondelete, onclose }: Props = $props();
+
+	let draft = $state(untrack(() => body));
+	const had = $derived(body !== '');
+</script>
+
+<Modal title={mode === 'prompt' ? 'Write a review? (optional)' : 'Your review'} {onclose}>
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			onsave(draft);
+		}}
+	>
+		<label class="field">
+			<span class="visually-hidden">Your review</span>
+			<textarea
+				rows="7"
+				maxlength={MAX_BODY}
+				placeholder="What did you think? Only you can read it."
+				bind:value={draft}
+				disabled={busy}></textarea>
+			<span class="count">{draft.length} / {MAX_BODY}</span>
+		</label>
+		{#if error}<p class="alert" role="alert">{error}</p>{/if}
+		<div class="row">
+			<button class="btn" type="submit" disabled={busy}>Save</button>
+			<button class="btn secondary" type="button" onclick={onclose}>
+				{mode === 'prompt' ? 'Skip' : 'Cancel'}
+			</button>
+			{#if mode === 'edit' && had && ondelete}
+				<button class="btn secondary delete" type="button" disabled={busy} onclick={ondelete}>
+					Delete review
+				</button>
+			{/if}
+		</div>
+	</form>
+</Modal>
+
+<style>
+	form {
+		display: grid;
+		gap: 0.75rem;
+	}
+
+	textarea {
+		width: 100%;
+		resize: vertical;
+		line-height: 1.5;
+	}
+
+	.count {
+		font-size: var(--text-xs);
+	}
+
+	.delete {
+		margin-left: auto;
+	}
+</style>

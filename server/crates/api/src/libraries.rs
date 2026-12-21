@@ -94,6 +94,8 @@ pub struct LibrarySummary {
     pub kind_hint: Option<LibraryKind>,
     /// Works that have an item in this library: the `total` of `GET /api/v1/works?library_id=...`.
     pub work_count: i64,
+    /// You chose not to see this library (`PUT /api/v1/me/libraries`).
+    pub hidden: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -312,12 +314,14 @@ pub(crate) async fn summary(
     user: AuthUser,
 ) -> Result<Json<Vec<LibrarySummary>>, ApiError> {
     let mut out = Vec::new();
+    let hidden = db::hidden_libraries::list(&state.db, &user.access).await?;
     // Only the libraries the user may use, with the works they may see in them (ADR 0014).
     for library in libraries::list(&state.db).await? {
         if !user.access.can_use_library(library.id) {
             continue;
         }
         out.push(LibrarySummary {
+            hidden: hidden.contains(&library.id),
             work_count: libraries::work_count_visible(&state.db, &user.access, library.id).await?,
             id: library.id,
             name: library.name,
@@ -325,6 +329,24 @@ pub(crate) async fn summary(
         });
     }
     Ok(Json(out))
+}
+
+/// The files no scan reads any more (they crashed or hung it), newest first (at most 200).
+#[utoipa::path(
+    get, path = "/api/v1/quarantine", operation_id = "list_quarantined", tag = "libraries",
+    security(("bearer" = []), ("cookie" = [])),
+    responses(
+        (status = 200, body = Vec<crate::scan::QuarantinedFile>),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Not an admin (`admin_required`)", body = ErrorBody),
+    )
+)]
+pub(crate) async fn list_quarantined(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+) -> Result<Json<Vec<crate::scan::QuarantinedFile>>, ApiError> {
+    let list = db::quarantine::list(&state.db, crate::matching::QUARANTINE_LIMIT).await?;
+    Ok(Json(list.into_iter().map(Into::into).collect()))
 }
 
 /// Add a library folder. The folder must exist and be readable.

@@ -94,7 +94,6 @@ async fn the_changes_feed_has_the_same_margin() {
     let review = db::reviews::NewReview {
         rating_half_stars: Some(8),
         body: "Late".into(),
-        private: true,
     };
     db::reviews::upsert(lib.app.db(), user, work, &review, now() - 3)
         .await

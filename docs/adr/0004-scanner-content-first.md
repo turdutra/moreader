@@ -31,3 +31,7 @@ See PLAN.md, "Scanner for a messy library".
 ## Rejected
 - Requiring an `Author/Title/` layout: does not match how the library is actually used.
 - Moving files into order automatically: needs write access to the whole library; risky.
+
+## Note (2026-12-21)
+The "Inbox" screen is replaced by a "Needs review" filter in the library and "Identify…" in each
+book's menu (see ADR 0014, amendment of the same date). The matching rules are unchanged.

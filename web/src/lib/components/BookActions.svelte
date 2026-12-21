@@ -1,0 +1,576 @@
+<script lang="ts">
+	// The one row of buttons of a book page (Read or Listen, Download, the stars, Status and the
+	// gear), my review under it, and the dialogs they open.
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { onMount, untrack } from 'svelte';
+	import { getWorkMatch, matchWork } from '../api/metadata';
+	import { retryQuarantined, type QuarantinedFile } from '../api/admin';
+	import { canSend, hideWorks, organisationOf, unhideWork, type FolderRef } from '../api/organise';
+	import {
+		createRead,
+		deleteMyReview,
+		getMyReview,
+		listMyReadsOfWork,
+		putMyReview,
+		updateRead,
+		type ReadInfo,
+		type ReadStatus,
+		type ReviewInfo
+	} from '../api/reviews';
+	import { fileContentUrl, type WorkDetail } from '../api/works';
+	import {
+		currentStatus,
+		downloadSections,
+		formatSections,
+		formatsOf,
+		gearSections,
+		isLongReview,
+		primaryFormat,
+		primaryLabel,
+		reviewWrite,
+		starPick,
+		statusChange,
+		statusLabel,
+		statusSections,
+		type LoadedItem
+	} from '../bookPage';
+	import { todayLocal } from '../dates';
+	import { errorMessage } from '../format';
+	import { matchResultText } from '../metadata';
+	import { openAudio, player, togglePlay } from '../player/player.svelte';
+	import { readError } from '../reads';
+	import { starsText } from '../rating';
+	import EditWorkDialog from './EditWorkDialog.svelte';
+	import FileDetailsDialog from './FileDetailsDialog.svelte';
+	import IdentifyDialog from './IdentifyDialog.svelte';
+	import Menu from './Menu.svelte';
+	import MergeDialog from './MergeDialog.svelte';
+	import NotesDialog from './NotesDialog.svelte';
+	import ReadingHistoryDialog from './ReadingHistoryDialog.svelte';
+	import ReviewDialog from './ReviewDialog.svelte';
+	import SendToEreaderDialog from './SendToEreaderDialog.svelte';
+	import SplitDialog from './SplitDialog.svelte';
+	import StarRating from './StarRating.svelte';
+	import WorkFoldersDialog from './WorkFoldersDialog.svelte';
+
+	interface Props {
+		work: WorkDetail;
+		items: LoadedItem[];
+		admin: boolean;
+		/** The server has folders and hiding. */
+		organise: boolean;
+		/** The server has highlights and notes. */
+		annotations: boolean;
+		/** The server can mail to e-readers. */
+		send: boolean;
+		/** The work changed on the server: load it and its files again. */
+		onchanged: () => Promise<void>;
+		/** Folders or hidden changed: what the page shows about them. */
+		onorganised?: (state: { hidden: boolean; folders: FolderRef[] }) => void;
+	}
+
+	let { work, items, admin, organise, annotations, send, onchanged, onorganised }: Props = $props();
+
+	type Dialog =
+		| 'review'
+		| 'history'
+		| 'send'
+		| 'folders'
+		| 'notes'
+		| 'details'
+		| 'identify'
+		| 'edit'
+		| 'split'
+		| 'merge';
+	let dialog = $state<Dialog | null>(null);
+
+	let review = $state<ReviewInfo | null>(null);
+	let reads = $state<ReadInfo[] | null>(null);
+	let quarantined = $state<QuarantinedFile[]>([]);
+	const organised = untrack(() => organisationOf(work));
+	let hidden = $state(organised.hidden);
+	let inFolders = $state<FolderRef[]>(organised.collections);
+
+	let busy = $state(false);
+	let error = $state<string | null>(null);
+	let note = $state<{ text: string; workId?: number } | null>(null);
+	let reviewMode = $state<'prompt' | 'edit'>('edit');
+	let clearing = $state(false);
+	let expanded = $state(false);
+
+	// A reload of the work (an edit, a merge) brings fresh values.
+	$effect(() => {
+		const fresh = organisationOf(work);
+		untrack(() => {
+			hidden = fresh.hidden;
+			inFolders = fresh.collections;
+		});
+	});
+
+	async function loadMine() {
+		try {
+			[review, reads] = await Promise.all([getMyReview(work.id), listMyReadsOfWork(work.id)]);
+		} catch (e) {
+			error = errorMessage(e);
+		}
+	}
+
+	async function loadQuarantined() {
+		if (!admin) return;
+		// Only for the gear's "retry" entry: a failure just leaves it out.
+		quarantined = (await getWorkMatch(work.id).catch(() => null))?.quarantined ?? [];
+	}
+
+	onMount(() => {
+		void loadMine();
+		void loadQuarantined();
+	});
+
+	// --- Read / Listen ---
+
+	const readHref = (itemId: number) => resolve('/read/[itemId]', { itemId: String(itemId) });
+	const formats = $derived(formatsOf(items));
+	const primary = $derived(primaryFormat(formats));
+	const label = $derived(
+		primary
+			? primaryLabel(primary, {
+					itemId: player.itemId,
+					ready: player.status === 'ready',
+					playing: player.playing
+				})
+			: 'Missing'
+	);
+
+	function listen(itemId: number) {
+		if (player.itemId === itemId && player.status === 'ready') void togglePlay();
+		else void openAudio(itemId, { autoplay: true });
+	}
+
+	function chooseFormat(id: string) {
+		const itemId = Number(id.slice('format:'.length));
+		// The other formats are links; only the audio ones need code.
+		if (formats.find((f) => f.item.id === itemId)?.audio)
+			void openAudio(itemId, { autoplay: true });
+	}
+
+	// --- Download ---
+
+	const sendable = $derived(
+		items.filter((i) => canSend(i.item.kind)).flatMap((i) => i.files.filter((f) => !f.missing))
+	);
+	const downloads = $derived(
+		downloadSections(items, {
+			fileHref: (id) => fileContentUrl(id, true),
+			send: send && sendable.length > 0
+		})
+	);
+
+	// --- rating and review ---
+
+	async function run(action: () => Promise<void>) {
+		if (busy) return;
+		busy = true;
+		error = null;
+		note = null;
+		try {
+			await action();
+		} catch (e) {
+			error = readError(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function writeReview(rating: number | null, body: string) {
+		const write = reviewWrite(review, rating, body);
+		if (write?.kind === 'delete') {
+			await deleteMyReview(work.id);
+			review = null;
+		} else if (write) {
+			review = await putMyReview(work.id, write.body);
+		}
+	}
+
+	const rating = $derived(review?.rating_half_stars ?? 0);
+
+	function pick(halfStars: number) {
+		const what = starPick(rating, halfStars);
+		if (what === 'none') return;
+		if (what === 'confirm-clear') {
+			clearing = true;
+			return;
+		}
+		clearing = false;
+		void run(async () => {
+			await writeReview(halfStars, review?.body ?? '');
+			reviewMode = 'prompt';
+			dialog = 'review';
+		});
+	}
+
+	function clearRating() {
+		void run(async () => {
+			await writeReview(null, review?.body ?? '');
+			clearing = false;
+		});
+	}
+
+	function saveReview(body: string) {
+		void run(async () => {
+			await writeReview(review?.rating_half_stars ?? null, body);
+			dialog = null;
+		});
+	}
+
+	function editReview() {
+		reviewMode = 'edit';
+		error = null;
+		dialog = 'review';
+	}
+
+	// --- status ---
+
+	const status = $derived(reads ? currentStatus(reads) : (work.my_read_status ?? null));
+
+	async function reloadReads() {
+		reads = await listMyReadsOfWork(work.id);
+	}
+
+	function chooseStatus(id: string) {
+		if (id === 'history') {
+			dialog = 'history';
+			return;
+		}
+		const next = id.slice('status:'.length) as ReadStatus;
+		void run(async () => {
+			await reloadReads();
+			const change = statusChange(next, reads ?? [], todayLocal());
+			if (!change) return;
+			if (change.kind === 'create') await createRead(work.id, change.body);
+			else await updateRead(change.id, change.body);
+			await reloadReads();
+		});
+	}
+
+	// --- the gear ---
+
+	const gear = $derived(
+		gearSections({
+			admin,
+			organise,
+			annotations,
+			hidden,
+			hasReview: (review?.body ?? '') !== '',
+			formats: items.length,
+			quarantined
+		})
+	);
+
+	function organisedNow() {
+		onorganised?.({ hidden, folders: inFolders });
+	}
+
+	function chooseGear(id: string) {
+		error = null;
+		note = null;
+		if (id === 'hide') {
+			void run(async () => {
+				if (hidden) await unhideWork(work.id);
+				else await hideWorks([work.id]);
+				hidden = !hidden;
+				organisedNow();
+				note = {
+					text: hidden
+						? 'Hidden from your library. Show hidden books in the library filters to find it again.'
+						: 'Back in your library.'
+				};
+			});
+		} else if (id === 'review') {
+			editReview();
+		} else if (id === 'rematch') {
+			void run(async () => {
+				const r = await matchWork(work.id);
+				await changed();
+				note = { text: matchResultText(r.result, r.message) };
+			});
+		} else if (id.startsWith('retry:')) {
+			const file = quarantined.find((q) => q.id === Number(id.slice('retry:'.length)));
+			if (!file) return;
+			void run(async () => {
+				await retryQuarantined(file.id);
+				note = {
+					text: `“${file.path}” will be read again: a scan of ${file.library} was requested.`
+				};
+				await loadQuarantined();
+			});
+		} else {
+			dialog = id as Dialog;
+		}
+	}
+
+	/** Something changed on the server: the work, and with a merge also my reads and review. */
+	async function changed(text?: string) {
+		if (text) note = { text };
+		await onchanged();
+		await Promise.all([loadMine(), loadQuarantined()]);
+	}
+
+	function merged(into: number, text: string) {
+		if (into === work.id) {
+			void changed(text);
+			return;
+		}
+		void goto(resolve('/works/[id]', { id: String(into) }));
+	}
+</script>
+
+<div class="actions" data-testid="book-actions">
+	{#if primary}
+		<div class="split">
+			{#if primary.audio}
+				<button class="btn" type="button" onclick={() => listen(primary.item.id)}>{label}</button>
+			{:else}
+				<a class="btn" href={readHref(primary.item.id)}>{label}</a>
+			{/if}
+			{#if formats.length > 1}
+				<Menu
+					label="Choose a format"
+					sections={formatSections(formats, readHref)}
+					onselect={chooseFormat}
+					buttonClass="btn caret"
+				>
+					{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
+				</Menu>
+			{/if}
+		</div>
+	{:else}
+		<button class="btn" type="button" disabled>{label}</button>
+	{/if}
+
+	<Menu
+		label="Download"
+		sections={downloads}
+		disabled={downloads.length === 0}
+		onselect={(id) => {
+			if (id === 'send') dialog = 'send';
+		}}
+	/>
+
+	<StarRating
+		value={rating}
+		onpick={pick}
+		disabled={busy || reads === null}
+		label={`Your rating of ${work.title}`}
+	/>
+
+	<Menu
+		label={statusLabel(status)}
+		sections={statusSections(status)}
+		onselect={chooseStatus}
+		disabled={busy}
+	/>
+
+	<Menu label="Book menu" sections={gear} onselect={chooseGear} buttonClass="btn secondary gear">
+		{#snippet icon()}
+			<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+				<path
+					d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6a.5.5 0 0 0 .1-.6l-1.9-3.3a.5.5 0 0 0-.6-.2l-2.4 1a7.3 7.3 0 0 0-1.7-1l-.4-2.5a.5.5 0 0 0-.5-.4h-3.8a.5.5 0 0 0-.5.4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.4-1a.5.5 0 0 0-.6.2L2.7 8.8a.5.5 0 0 0 .1.6L4.8 11a7.6 7.6 0 0 0 0 2l-2 1.6a.5.5 0 0 0-.1.6l1.9 3.3c.1.2.4.3.6.2l2.4-1c.5.4 1.1.7 1.7 1l.4 2.5c0 .2.3.4.5.4h3.8c.3 0 .5-.2.5-.4l.4-2.5a7.3 7.3 0 0 0 1.7-1l2.4 1c.2.1.5 0 .6-.2l1.9-3.3a.5.5 0 0 0-.1-.6zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"
+					fill="currentColor"
+				/>
+			</svg>
+		{/snippet}
+	</Menu>
+</div>
+
+{#if clearing}
+	<div class="row confirm" role="group" aria-label="Confirm clearing the rating">
+		<span>Clear your rating of {starsText(rating)} out of 5?</span>
+		<button class="btn small" type="button" disabled={busy} onclick={clearRating}>
+			Clear rating
+		</button>
+		<button class="btn secondary small" type="button" onclick={() => (clearing = false)}>
+			Keep it
+		</button>
+	</div>
+{/if}
+
+{#if error && dialog !== 'review'}<p class="alert" role="alert">{error}</p>{/if}
+{#if note}
+	<p class="alert ok" role="status">
+		{note.text}
+		{#if note.workId}
+			<a href={resolve('/works/[id]', { id: String(note.workId) })}>open it</a>
+		{/if}
+	</p>
+{/if}
+
+{#if review && review.body !== ''}
+	<section class="review" aria-label="Your review">
+		<button
+			class={['text', !expanded && isLongReview(review.body) && 'folded']}
+			type="button"
+			title="Edit your review"
+			onclick={editReview}
+		>
+			<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
+			<span class="plain">{review.body}</span>
+			<span class="visually-hidden">(edit your review)</span>
+		</button>
+		{#if isLongReview(review.body)}
+			<button
+				class="more"
+				type="button"
+				aria-expanded={expanded}
+				onclick={() => (expanded = !expanded)}
+			>
+				{expanded ? 'Show less' : 'Show all'}
+			</button>
+		{/if}
+	</section>
+{/if}
+
+{#if dialog === 'review'}
+	<ReviewDialog
+		mode={reviewMode}
+		body={review?.body ?? ''}
+		{busy}
+		{error}
+		onsave={saveReview}
+		ondelete={() => saveReview('')}
+		onclose={() => {
+			dialog = null;
+			error = null;
+		}}
+	/>
+{:else if dialog === 'history'}
+	<ReadingHistoryDialog
+		workId={work.id}
+		reads={reads ?? []}
+		onchanged={reloadReads}
+		onclose={() => (dialog = null)}
+	/>
+{:else if dialog === 'send'}
+	<SendToEreaderDialog files={sendable} onclose={() => (dialog = null)} />
+{:else if dialog === 'folders'}
+	<WorkFoldersDialog
+		workId={work.id}
+		title={work.title}
+		containing={inFolders}
+		onchanged={(folders) => {
+			inFolders = folders;
+			organisedNow();
+		}}
+		onclose={() => (dialog = null)}
+	/>
+{:else if dialog === 'notes'}
+	<NotesDialog workId={work.id} {items} onclose={() => (dialog = null)} />
+{:else if dialog === 'details'}
+	<FileDetailsDialog {work} {items} {admin} onclose={() => (dialog = null)} />
+{:else if dialog === 'identify' && admin}
+	<IdentifyDialog {work} onchanged={changed} onclose={() => (dialog = null)} />
+{:else if dialog === 'edit' && admin}
+	<EditWorkDialog
+		{work}
+		comic={items.some((i) => i.item.kind === 'comic')}
+		onchanged={changed}
+		onclose={() => (dialog = null)}
+	/>
+{:else if dialog === 'split' && admin}
+	<SplitDialog
+		{items}
+		onsplit={async (workId) => {
+			await changed();
+			note = { text: 'Moved to its own book:', workId };
+		}}
+		onclose={() => (dialog = null)}
+	/>
+{:else if dialog === 'merge' && admin}
+	<MergeDialog {work} onmerged={merged} onclose={() => (dialog = null)} />
+{/if}
+
+<style>
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem;
+		align-items: center;
+		margin: var(--space-4) 0 var(--space-3);
+	}
+
+	.split {
+		display: inline-flex;
+		align-items: stretch;
+		gap: 1px;
+	}
+
+	.split :global(> .btn) {
+		display: inline-flex;
+		align-items: center;
+	}
+
+	.split:has(:global(.caret)) :global(> .btn) {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+
+	.split :global(.caret) {
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
+		height: 100%;
+	}
+
+	.actions :global(.gear) {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.55rem 0.7rem;
+	}
+
+	.confirm {
+		margin-bottom: var(--space-3);
+	}
+
+	.review {
+		margin-bottom: var(--space-4);
+		max-width: 65ch;
+	}
+
+	.text {
+		display: block;
+		width: 100%;
+		padding: var(--space-2) var(--space-3);
+		border: 0;
+		border-left: 3px solid var(--border-strong);
+		background: transparent;
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.text:hover {
+		background: var(--accent-soft);
+	}
+
+	.plain {
+		display: block;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.folded .plain {
+		display: -webkit-box;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.more {
+		padding: 0 var(--space-3);
+		border: 0;
+		background: transparent;
+		color: var(--accent);
+		cursor: pointer;
+		font-size: var(--text-sm);
+	}
+</style>

@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use db::reads::{ReadFilter, ReadWithWork};
 use db::stats::{self, FormatCounts, ScopeStats};
-use db::{annotations, collections, dates, hidden, reads, reviews};
+use db::{annotations, collections, dates, hidden, hidden_libraries, reads, reviews};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -383,6 +383,9 @@ pub struct ChangesInfo {
     pub collection_works: Vec<CollectionWorkChange>,
     pub hidden_works: Vec<HiddenChange>,
     pub annotations: Vec<AnnotationChange>,
+    /// The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list
+    /// every time, not only changes. Books only in these are left out of lists.
+    pub hidden_libraries: Vec<i64>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -437,9 +440,11 @@ pub(crate) async fn changes(
     let member_rows = collections::members_changed_since(&state.db, access, since).await?;
     let hidden_rows = hidden::changed_since(&state.db, access, since).await?;
     let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
+    let hidden_libraries = hidden_libraries::list(&state.db, access).await?;
     Ok(Json(ChangesInfo {
         server_time,
         resync,
+        hidden_libraries,
         collections: collection_rows
             .into_iter()
             .map(|c| CollectionChange {

@@ -14,7 +14,7 @@
 	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
-	import { describeCondition, parseFilterText } from '../lib/organise/filter';
+	import { describeCondition, parseFilterText, withNeedsReview } from '../lib/organise/filter';
 	import { loadFolders, organisationOn } from '../lib/organise/folders.svelte';
 	import { afterHiddenChange } from '../lib/organise/hidden';
 	import { session } from '../lib/session.svelte';
@@ -54,9 +54,27 @@
 
 	const hasMore = $derived(works.length < total);
 	const isAdmin = $derived(session.user?.role === 'admin');
+	/** Admins: only the books whose metadata needs a person. */
+	const reviewOnly = $derived(isAdmin && organise && filter.review === true);
 	const filtered = $derived(
-		filter.q !== '' || filter.kind !== null || filter.library !== null || filter.filter !== null
+		filter.q !== '' ||
+			filter.kind !== null ||
+			filter.library !== null ||
+			filter.filter !== null ||
+			reviewOnly
 	);
+
+	// How many books need review, for the admin's switch (shown only when there are some). A
+	// failure just hides it.
+	let toReview = $state(0);
+	$effect(() => {
+		if (!isAdmin || !organise) return;
+		void works.length; // after an action or a reload, count again
+		listWorks({ filter: withNeedsReview(null, true), limit: 1 }).then(
+			(page) => (toReview = page.total),
+			() => {}
+		);
+	});
 
 	// The library filter only makes sense with several libraries. A failure just hides it.
 	let libraries = $state<LibrarySummary[]>([]);
@@ -74,6 +92,9 @@
 	const selected = new SvelteSet<number>();
 	let addingSelected = $state(false);
 	let savingSmart = $state(false);
+
+	/** The libraries I did not untick in Settings. */
+	const shownLibraries = $derived(libraries.filter((l) => !l.hidden));
 
 	const appliedFilter = $derived.by(() => {
 		if (!filter.filter) return null;
@@ -106,7 +127,9 @@
 				q: f.q,
 				kind: f.kind ?? undefined,
 				libraryId: f.library ?? undefined,
-				filter: enabled ? (f.filter ?? undefined) : undefined,
+				filter: enabled
+					? withNeedsReview(f.filter ?? null, isAdmin && f.review === true)
+					: undefined,
 				sort: enabled ? (f.sort ?? undefined) : undefined,
 				includeHidden: enabled && f.hidden === true,
 				limit: PAGE_SIZE,
@@ -138,12 +161,12 @@
 
 	// A new filter starts a new list.
 	$effect(() => {
-		const { q, kind, library, filter: custom, sort, hidden } = filter; // all are dependencies
+		const { q, kind, library, filter: custom, sort, hidden, review } = filter; // all are dependencies
 		const enabled = organise;
 		untrack(() => {
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
 			if (searchInput !== document.activeElement && searchText.trim() !== q) searchText = q;
-			void [kind, library, custom, sort, hidden, enabled];
+			void [kind, library, custom, sort, hidden, review, enabled];
 			selected.clear();
 			note = null;
 			actionError = null;
@@ -189,7 +212,7 @@
 
 	function clearFilter() {
 		searchText = '';
-		navigate({ q: '', kind: null, library: null, filter: null });
+		navigate({ q: '', kind: null, library: null, filter: null, review: false });
 	}
 
 	function applyBuilder() {
@@ -259,11 +282,11 @@
 		bind:value={searchText}
 		oninput={onSearchInput}
 	/>
-	{#if libraries.length > 1}
+	{#if shownLibraries.length > 1}
 		<label class="visually-hidden" for="library">Library</label>
 		<select id="library" value={filter.library ?? ''} onchange={onLibraryChange}>
 			<option value="">All libraries</option>
-			{#each libraries as library (library.id)}
+			{#each shownLibraries as library (library.id)}
 				<option value={library.id}>{library.name} ({library.work_count})</option>
 			{/each}
 		</select>
@@ -293,6 +316,16 @@
 			/>
 			Show hidden
 		</label>
+		{#if isAdmin && (toReview > 0 || filter.review)}
+			<label class="check">
+				<input
+					type="checkbox"
+					checked={filter.review === true}
+					onchange={(e) => navigate({ review: e.currentTarget.checked })}
+				/>
+				Needs review ({toReview})
+			</label>
+		{/if}
 		<button
 			class="btn secondary small"
 			type="button"

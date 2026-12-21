@@ -1,8 +1,8 @@
 //! Ratings, reviews and reads of the signed-in user (ADR 0006: they belong to the work, so the
-//! ebook and the audiobook share them), and the other users' reviews of a work.
+//! ebook and the audiobook share them).
 //!
-//! A user only ever reads and writes their own rows. Reviews are shown to the other users of the
-//! server unless the author marked them `private`. Deleting keeps a tombstone for sync.
+//! A user only ever reads and writes their own rows: reviews are private. Deleting keeps a
+//! tombstone for sync.
 
 use axum::Json;
 use axum::extract::State;
@@ -86,7 +86,7 @@ pub struct ReviewInfo {
     pub rating_half_stars: Option<i64>,
     /// Plain text (show it as text, never as HTML). May be empty.
     pub body: String,
-    /// True: only you see it. False: the other users of this server see it too.
+    /// Always true: reviews are private. Kept so that older clients can read the answer.
     pub private: bool,
     /// Unix seconds.
     pub created_at: i64,
@@ -100,7 +100,7 @@ impl From<reviews::Review> for ReviewInfo {
             work_id: r.work_id,
             rating_half_stars: r.rating_half_stars,
             body: r.body,
-            private: r.private,
+            private: true,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -115,22 +115,10 @@ pub struct ReviewRequest {
     /// Plain text, at most 20000 characters. Default empty.
     #[serde(default)]
     pub body: String,
-    /// Default false.
+    /// Ignored (reviews are always private). Accepted so that older clients can still send it.
     #[serde(default)]
+    #[allow(dead_code)]
     pub private: bool,
-}
-
-/// Someone else's public review.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct PublicReviewInfo {
-    pub username: String,
-    pub rating_half_stars: Option<i64>,
-    /// Plain text (show it as text, never as HTML).
-    pub body: String,
-    /// Unix seconds.
-    pub created_at: i64,
-    /// Unix seconds.
-    pub updated_at: i64,
 }
 
 /// One time the signed-in user read, wants to read or dropped a work.
@@ -277,7 +265,6 @@ pub(crate) async fn put_review(
     let new = NewReview {
         rating_half_stars: req.rating_half_stars,
         body: req.body,
-        private: req.private,
     };
     reviews::normalize(&new)?; // a bad review is a 400 even for a work that does not exist
     require_work(&state, &user.access, work_id).await?;
@@ -312,38 +299,6 @@ pub(crate) async fn delete_review(
             "You have not reviewed this book.",
         ))
     }
-}
-
-/// The other users' public reviews of a work, newest first. Yours is not in the list, and
-/// reviews marked private never are.
-#[utoipa::path(
-    get, path = "/api/v1/works/{id}/reviews", operation_id = "list_work_reviews", tag = "reviews",
-    security(("bearer" = []), ("cookie" = [])),
-    params(("id" = i64, Path, description = "Work id")),
-    responses(
-        (status = 200, body = Vec<PublicReviewInfo>),
-        (status = 401, description = "Not signed in", body = ErrorBody),
-        (status = 404, description = "No such work", body = ErrorBody),
-    )
-)]
-pub(crate) async fn list_reviews(
-    State(state): State<AppState>,
-    user: AuthUser,
-    ApiPath(work_id): ApiPath<i64>,
-) -> Result<Json<Vec<PublicReviewInfo>>, ApiError> {
-    require_work(&state, &user.access, work_id).await?;
-    let list = reviews::list_public(&state.db, work_id, user.id).await?;
-    Ok(Json(
-        list.into_iter()
-            .map(|r| PublicReviewInfo {
-                username: r.username,
-                rating_half_stars: r.rating_half_stars,
-                body: r.body,
-                created_at: r.created_at,
-                updated_at: r.updated_at,
-            })
-            .collect(),
-    ))
 }
 
 /// Your reads of a work, newest first.

@@ -23,7 +23,8 @@
 //!   work. When an admin first sets a limit, `allow_unrated` defaults to off.
 //!
 //! # The SQL fragments
-//! [`Access::work_cond`], [`Access::item_cond`] and [`Access::not_hidden_cond`] return a boolean
+//! [`Access::work_cond`], [`Access::item_cond`], [`Access::not_hidden_cond`] and
+//! [`Access::shown_cond`] return a boolean
 //! SQL expression over a table alias the caller gives (`w` for a `works` row, `i` for an `items`
 //! row). They never contain anything a user typed: the library ids are integers read from the
 //! database and the rating names are constants of this file, so they are written into the SQL
@@ -229,6 +230,32 @@ impl Access {
             "NOT EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {} \
              AND hw.work_id = {w}.id AND hw.deleted_at IS NULL)",
             self.user_id
+        )
+    }
+
+    /// A boolean SQL expression: the work aliased `w` is not only in libraries the user chose to
+    /// leave out of their view (Settings, "Libraries"). A work with an item they may use in a
+    /// library they did not untick stays. Like hiding, this is a convenience and **not** a
+    /// security boundary: the work still opens by id.
+    pub fn not_in_hidden_library_cond(&self, w: &str) -> String {
+        let user = self.user_id;
+        format!(
+            "NOT (EXISTS (SELECT 1 FROM items hi JOIN user_hidden_libraries hl \
+             ON hl.library_id = hi.library_id AND hl.user_id = {user} WHERE hi.work_id = {w}.id) \
+             AND NOT EXISTS (SELECT 1 FROM items vi WHERE vi.work_id = {w}.id AND {visible} \
+             AND vi.library_id NOT IN (SELECT library_id FROM user_hidden_libraries \
+             WHERE user_id = {user})))",
+            visible = self.item_cond("vi"),
+        )
+    }
+
+    /// What lists show by default: neither a hidden work ([`Self::not_hidden_cond`]) nor one that
+    /// is only in libraries the user unticked ([`Self::not_in_hidden_library_cond`]).
+    pub fn shown_cond(&self, w: &str) -> String {
+        format!(
+            "({} AND {})",
+            self.not_hidden_cond(w),
+            self.not_in_hidden_library_cond(w)
         )
     }
 

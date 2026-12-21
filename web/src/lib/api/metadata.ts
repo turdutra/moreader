@@ -1,11 +1,9 @@
-// Metadata matching, the Inbox and editing works (admin only): see /api/v1/inbox and friends.
+// Metadata matching and editing works (admin only): see /api/v1/works/{id}/match and friends.
 import { api, call, type Api } from './client';
 import type { components } from './schema';
 import type { WorkDetail } from './works';
 
-export type InboxPage = components['schemas']['InboxPage'];
-export type InboxEntry = components['schemas']['InboxEntry'];
-export type InboxItem = components['schemas']['InboxItem'];
+export type WorkMatchInfo = components['schemas']['WorkMatchInfo'];
 export type CandidateInfo = components['schemas']['CandidateInfo'];
 export type CandidateList = components['schemas']['CandidateList'];
 export type MatchResponse = components['schemas']['MatchResponse'];
@@ -13,14 +11,9 @@ export type MatchState = components['schemas']['MatchState'];
 export type WorkEdit = components['schemas']['WorkEdit'];
 export type SplitResponse = components['schemas']['SplitResponse'];
 
-/** One page of the Inbox, oldest first. `limit` 0 only asks for the total. */
-export function getInbox(limit = 20, offset = 0, client: Api = api): Promise<InboxPage> {
-	return call(client.GET('/api/v1/inbox', { params: { query: { limit, offset } } }));
-}
-
-/** How many works wait for a person (the badge in the admin menu). */
-export async function getInboxCount(client: Api = api): Promise<number> {
-	return (await getInbox(0, 0, client)).total;
+/** Where a work stands in matching: its candidates, files and set-aside files. */
+export function getWorkMatch(id: number, client: Api = api): Promise<WorkMatchInfo> {
+	return call(client.GET('/api/v1/works/{id}/match', { params: { path: { id } } }));
 }
 
 /** Look the work up again at the providers. */

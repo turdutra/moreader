@@ -1,9 +1,10 @@
 //! Reviews: one row per user and work holding a star rating, some text, or both (ADR 0006: they
 //! belong to the work, so the ebook and the audiobook share them).
 //!
-//! Visibility: a review is shown to the other users of the server ([`list_public`]) unless its
-//! author marked it `private`. Deleting a review keeps a tombstone (`deleted_at`) for the changes
-//! feed; every function here except [`changed_since`] ignores tombstones.
+//! Reviews are private (ADR 0006, note of 2026-12-21): only their author reads them. The table
+//! still has the `private` column of the time when they could be shared; it is written as 1 and
+//! never read. Deleting a review keeps a tombstone (`deleted_at`) for the changes feed; every
+//! function here except [`changed_since`] ignores tombstones.
 //!
 //! [`move_reviews_and_reads`] (or its `_tx` form) is what a merge of two works must call; see
 //! `edit::merge_works`.
@@ -22,7 +23,6 @@ pub struct Review {
     /// 1 to 10 (0.5 to 5 stars); `None` for a review that is only text.
     pub rating_half_stars: Option<i64>,
     pub body: String,
-    pub private: bool,
     pub created_at: i64,
     pub updated_at: i64,
     /// Set on a tombstone (only [`changed_since`] returns those).
@@ -34,7 +34,6 @@ pub struct Review {
 pub struct NewReview {
     pub rating_half_stars: Option<i64>,
     pub body: String,
-    pub private: bool,
 }
 
 /// Check and clean a review: the rating is 1 to 10, line endings become `\n`, the text is
@@ -62,7 +61,6 @@ pub fn normalize(new: &NewReview) -> Result<NewReview> {
     Ok(NewReview {
         rating_half_stars: new.rating_half_stars,
         body,
-        private: new.private,
     })
 }
 
@@ -92,11 +90,11 @@ pub async fn upsert(
     let review = sqlx::query_as(
         "INSERT INTO reviews (user_id, work_id, rating_half_stars, body, private,
                               created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
          ON CONFLICT (user_id, work_id) DO UPDATE SET
              rating_half_stars = excluded.rating_half_stars,
              body = excluded.body,
-             private = excluded.private,
+             private = 1,
              created_at = CASE WHEN reviews.deleted_at IS NULL
                                THEN reviews.created_at ELSE excluded.created_at END,
              updated_at = excluded.updated_at,
@@ -107,7 +105,6 @@ pub async fn upsert(
     .bind(work_id)
     .bind(new.rating_half_stars)
     .bind(&new.body)
-    .bind(new.private)
     .bind(now)
     .fetch_one(db.pool())
     .await?;
@@ -119,7 +116,7 @@ pub async fn upsert(
 pub async fn delete(db: &Db, user_id: i64, work_id: i64, now: i64) -> Result<bool> {
     let done = sqlx::query(
         "UPDATE reviews
-         SET deleted_at = ?1, updated_at = ?1, rating_half_stars = NULL, body = '', private = 0
+         SET deleted_at = ?1, updated_at = ?1, rating_half_stars = NULL, body = '', private = 1
          WHERE user_id = ?2 AND work_id = ?3 AND deleted_at IS NULL",
     )
     .bind(now)
@@ -128,32 +125,6 @@ pub async fn delete(db: &Db, user_id: i64, work_id: i64, now: i64) -> Result<boo
     .execute(db.pool())
     .await?;
     Ok(done.rows_affected() > 0)
-}
-
-/// A review as the other users of the server see it.
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
-pub struct PublicReview {
-    pub username: String,
-    pub rating_half_stars: Option<i64>,
-    pub body: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// The reviews of a work by everyone except `except_user_id`, leaving out private ones and
-/// deleted ones. Most recently changed first.
-pub async fn list_public(db: &Db, work_id: i64, except_user_id: i64) -> Result<Vec<PublicReview>> {
-    let reviews = sqlx::query_as(
-        "SELECT u.username, r.rating_half_stars, r.body, r.created_at, r.updated_at
-         FROM reviews r JOIN users u ON u.id = r.user_id
-         WHERE r.work_id = ? AND r.user_id <> ? AND r.private = 0 AND r.deleted_at IS NULL
-         ORDER BY r.updated_at DESC, u.username COLLATE NOCASE",
-    )
-    .bind(work_id)
-    .bind(except_user_id)
-    .fetch_all(db.pool())
-    .await?;
-    Ok(reviews)
 }
 
 /// Every review of the user that changed at or after `since` (unix seconds), tombstones included

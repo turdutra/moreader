@@ -106,12 +106,12 @@ Keys and tokens come from environment variables only (`metadata::providers_from_
   the work is `needs_review`.
 - Errors: `Unsupported` and `InvalidInput` are ignored; `Error::is_retryable()` failures (rate
   limit, network, 5xx) put the work back with a back-off (5 min, doubling, at most 24 h, or the
-  provider's `Retry-After` if longer) and after 6 failures the work goes to the Inbox. A failure
+  provider's `Retry-After` if longer) and after 6 failures the work needs review. A failure
   that is not retryable (a wrong key) is only retried when no provider answered at all.
 - The raw record is stored whole (`Candidate` JSON, including `raw`) in
   `metadata_sources.raw_json`, with `applied_at` set when it was applied.
 - Covers are downloaded by the server only (HTTP(S), 5 s connect / 30 s total timeout, 8 MB cap,
-  checked to be a JPEG, PNG, WebP or GIF and not a tiny placeholder). The Inbox shows candidate
+  checked to be a JPEG, PNG, WebP or GIF and not a tiny placeholder). "Identify" shows candidate
   covers through `GET /api/v1/candidates/cover`, so the browser never contacts a provider.
 - **A cover URL comes from a provider's answer, so it is untrusted** (SSRF guard,
   `matcher::ssrf`): the download refuses every address that is not a normal public one (loopback,

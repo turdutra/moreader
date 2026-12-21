@@ -134,7 +134,15 @@ async fn admin_get(lib: &Library, uri: &str) -> common::Res {
     lib.app.send(Req::get(uri).bearer(&lib.admin)).await
 }
 
-/// Make a work in the Inbox: two candidates that are too close to call.
+/// How many works need review, as the admin's filter of the works list counts them.
+async fn needing_review(lib: &Library) -> i64 {
+    let filter = "%7B%22match_state%22%3A%22needs_review%22%7D";
+    let r = admin_get(lib, &format!("/api/v1/works?filter={filter}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    r.json["total"].as_i64().unwrap()
+}
+
+/// Make a work that needs review: two candidates that are too close to call.
 async fn inbox_work(lib: &Library, title: &str) -> i64 {
     let work = lib.work(title, "Frank Herbert").await;
     lib.item(
@@ -167,7 +175,7 @@ async fn every_metadata_route_needs_an_admin() {
         .await;
     let (ct, body) = multipart("file", "c.png", &png());
     let calls: Vec<(&str, String, Value)> = vec![
-        ("GET", "/api/v1/inbox".into(), Value::Null),
+        ("GET", format!("/api/v1/works/{work}/match"), Value::Null),
         ("POST", format!("/api/v1/works/{work}/match"), json!({})),
         (
             "GET",
@@ -276,7 +284,7 @@ async fn cookie_sessions_need_the_csrf_header_for_the_new_writes() {
 }
 
 #[tokio::test]
-async fn the_inbox_lists_works_that_need_review_with_candidates_and_files() {
+async fn a_work_that_needs_review_has_its_candidates_and_files() {
     let lib = rig(Fake::new(two_close())).await;
     let a = inbox_work(&lib, "Dune").await;
     let settled = lib.work("Settled", "Someone").await;
@@ -290,47 +298,20 @@ async fn the_inbox_lists_works_that_need_review_with_candidates_and_files() {
     .await
     .unwrap();
 
-    let r = admin_get(&lib, "/api/v1/inbox").await;
+    assert_eq!(needing_review(&lib).await, 1);
+    let r = admin_get(&lib, &format!("/api/v1/works/{a}/match")).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
-    assert_eq!(r.json["total"], 1);
-    let entry = &r.json["items"][0];
-    assert_eq!(entry["work_id"], a);
-    assert_eq!(entry["title"], "Dune");
-    assert_eq!(entry["state"], "needs_review");
-    assert_eq!(entry["authors"][0]["name"], "Frank Herbert");
-    assert_eq!(entry["items"][0]["kind"], "epub");
-    assert_eq!(entry["items"][0]["library"], "Books");
-    assert_eq!(entry["items"][0]["path"], "Dune.epub");
-    assert_eq!(entry["items"][0]["files"][0], "Dune.epub");
-    let candidates = entry["candidates"].as_array().unwrap();
+    assert_eq!(r.json["state"], "needs_review");
+    assert_eq!(r.json["items"][0]["kind"], "epub");
+    assert_eq!(r.json["items"][0]["library"], "Books");
+    assert_eq!(r.json["items"][0]["path"], "Dune.epub");
+    assert_eq!(r.json["items"][0]["files"][0], "Dune.epub");
+    let candidates = r.json["candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), 2);
     assert_eq!(candidates[0]["provider"], "fake");
     assert!(candidates[0]["score"].as_f64().unwrap() >= candidates[1]["score"].as_f64().unwrap());
     assert_eq!(candidates[0]["description"], "From the provider");
     assert_eq!(candidates[0]["cover_url"], Value::Null, "no cover to show");
-
-    // Paging, and "just the count" for the badge.
-    let r = admin_get(&lib, "/api/v1/inbox?limit=0").await;
-    assert_eq!(
-        (
-            r.json["total"].as_i64(),
-            r.json["items"].as_array().unwrap().len()
-        ),
-        (Some(1), 0)
-    );
-    let r = admin_get(&lib, "/api/v1/inbox?offset=5").await;
-    assert_eq!(
-        (
-            r.json["total"].as_i64(),
-            r.json["items"].as_array().unwrap().len()
-        ),
-        (Some(1), 0)
-    );
-    for bad in ["limit=-1", "limit=101", "offset=-1", "limit=x"] {
-        let r = admin_get(&lib, &format!("/api/v1/inbox?{bad}")).await;
-        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
-        assert_eq!(r.error_code(), "invalid_request");
-    }
 }
 
 #[tokio::test]
@@ -398,8 +379,10 @@ async fn without_a_matcher_the_matching_routes_answer_503() {
         assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{what}");
         assert_eq!(r.error_code(), "metadata_unavailable");
     }
-    // Editing and the inbox do not need providers.
-    let r = app.send(Req::get("/api/v1/inbox").bearer(&admin)).await;
+    // Editing and the matching state do not need providers.
+    let r = app
+        .send(Req::get(&format!("/api/v1/works/{work}/match")).bearer(&admin))
+        .await;
     assert_eq!(r.status, StatusCode::OK);
 }
 
@@ -480,7 +463,7 @@ async fn a_search_that_hits_an_outage_says_so() {
 }
 
 #[tokio::test]
-async fn choosing_a_candidate_from_the_inbox_empties_the_inbox() {
+async fn choosing_a_candidate_ends_the_review() {
     let lib = rig(Fake::new(two_close())).await;
     let work = inbox_work(&lib, "Dune").await;
     let r = admin_post(
@@ -491,16 +474,16 @@ async fn choosing_a_candidate_from_the_inbox_empties_the_inbox() {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
     assert_eq!(r.json["authors"][0]["name"], "Frank Herbert Jr");
-    assert_eq!(admin_get(&lib, "/api/v1/inbox").await.json["total"], 0);
+    assert_eq!(needing_review(&lib).await, 0);
 }
 
 #[tokio::test]
-async fn no_match_leaves_the_inbox_and_the_job_alone() {
+async fn no_match_ends_the_review_and_the_job_leaves_it_alone() {
     let lib = rig(Fake::new(two_close())).await;
     let work = inbox_work(&lib, "Dune").await;
     let r = admin_post(&lib, &format!("/api/v1/works/{work}/no-match"), json!({})).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
-    assert_eq!(admin_get(&lib, "/api/v1/inbox").await.json["total"], 0);
+    assert_eq!(needing_review(&lib).await, 0);
     assert_eq!(
         lib.get(&format!("/api/v1/works/{work}")).await.json["match_state"],
         "no_match"
@@ -769,8 +752,8 @@ async fn candidate_covers_are_fetched_by_the_server() {
     let lib = rig(Fake::new(vec![a, b])).await;
     let work = inbox_work(&lib, "Dune").await;
 
-    let inbox = admin_get(&lib, "/api/v1/inbox").await;
-    let cands = inbox.json["items"][0]["candidates"].as_array().unwrap();
+    let found = admin_get(&lib, &format!("/api/v1/works/{work}/match")).await;
+    let cands = found.json["candidates"].as_array().unwrap();
     let with = cands.iter().find(|c| c["external_id"] == "A").unwrap();
     let without = cands.iter().find(|c| c["external_id"] == "B").unwrap();
     assert_eq!(without["cover_url"], Value::Null);

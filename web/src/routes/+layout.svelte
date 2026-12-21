@@ -8,7 +8,6 @@
 	import UserMenu from '../lib/components/UserMenu.svelte';
 	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
-	import { inbox, refreshInboxCount } from '../lib/inbox.svelte';
 	import { organisationOn, resetFolders } from '../lib/organise/folders.svelte';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
 	import { initTheme } from '../lib/theme.svelte';
@@ -59,12 +58,6 @@
 	// The next person to sign in must not see the folder list of the last one.
 	$effect(() => {
 		if (session.phase === 'ready' && session.user === null) resetFolders();
-	});
-
-	// The badge of the Inbox: asked again whenever an admin goes to another page.
-	$effect(() => {
-		void page.url.pathname;
-		if (isAdmin) void refreshInboxCount();
 	});
 </script>
 
@@ -119,15 +112,6 @@
 					Stats
 				</a>
 				{#if isAdmin}
-					<a
-						href={resolve('/inbox')}
-						aria-current={page.url.pathname === '/inbox' ? 'page' : undefined}
-					>
-						Inbox
-						{#if inbox.count > 0}
-							<span class="badge" aria-label="{inbox.count} to review">{inbox.count}</span>
-						{/if}
-					</a>
 					<a
 						href={resolve('/admin')}
 						aria-current={page.url.pathname === '/admin' ? 'page' : undefined}
@@ -202,20 +186,6 @@
 
 	nav a[aria-current='page'] {
 		border-bottom-color: var(--accent);
-	}
-
-	.badge {
-		display: inline-block;
-		min-width: 1.35rem;
-		padding: 0 0.4rem;
-		margin-left: 0.2rem;
-		border-radius: 999px;
-		background: var(--accent);
-		color: var(--accent-text);
-		font-size: 0.75rem;
-		font-weight: 700;
-		line-height: 1.35rem;
-		text-align: center;
 	}
 
 	main {

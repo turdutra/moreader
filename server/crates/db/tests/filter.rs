@@ -196,7 +196,6 @@ impl Lib {
             &reviews::NewReview {
                 rating_half_stars: Some(half_stars),
                 body: String::new(),
-                private: false,
             },
             1000,
         )

@@ -171,7 +171,7 @@ pub async fn continue_list(
     let hidden = if include_hidden {
         "1".to_owned()
     } else {
-        access.not_hidden_cond("w")
+        access.shown_cond("w")
     };
     let rows: Vec<ContinueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.*, i.work_id, i.kind, i.duration_s AS item_duration_s, w.title, w.subtitle,

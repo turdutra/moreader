@@ -71,7 +71,8 @@ fn openapi_marks_every_library_route_as_authenticated() {
         "/api/v1/files",
         "/api/v1/progress",
         "/api/v1/continue",
-        "/api/v1/inbox",
+        "/api/v1/quarantine",
+        "/api/v1/me",
         "/api/v1/candidates",
     ];
     let mut checked = 0;

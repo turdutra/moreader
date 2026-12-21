@@ -1,0 +1,178 @@
+<script lang="ts">
+	// Identify a book by hand (admins): the stored candidates side by side, a search of the
+	// providers, and "No match". Nothing is written to the book files.
+	import { onMount } from 'svelte';
+	import {
+		applyCandidate,
+		getWorkMatch,
+		markNoMatch,
+		matchWork,
+		type CandidateInfo,
+		type WorkMatchInfo
+	} from '../api/metadata';
+	import type { WorkDetail } from '../api/works';
+	import { errorMessage, groupCredits, joinNames, joinText, basename } from '../format';
+	import { MATCH_STATE_LABELS, matchResultText } from '../metadata';
+	import { kindLabel } from '../reader/route';
+	import CandidateCard from './CandidateCard.svelte';
+	import MetadataSearch from './MetadataSearch.svelte';
+	import Modal from './Modal.svelte';
+
+	interface Props {
+		work: WorkDetail;
+		/** The work changed on the server; `note` says what happened. */
+		onchanged: (note: string) => void;
+		onclose: () => void;
+	}
+
+	let { work, onchanged, onclose }: Props = $props();
+
+	let info = $state<WorkMatchInfo | null>(null);
+	let busy = $state(false);
+	let searching = $state(false);
+	let error = $state<string | null>(null);
+	let note = $state<string | null>(null);
+
+	const author = $derived(joinNames(groupCredits(work.authors).authors));
+
+	async function load() {
+		try {
+			info = await getWorkMatch(work.id);
+			searching = searching || info.candidates.length === 0;
+		} catch (e) {
+			error = errorMessage(e);
+		}
+	}
+
+	onMount(load);
+
+	async function run(action: () => Promise<void>) {
+		if (busy) return;
+		busy = true;
+		error = null;
+		note = null;
+		try {
+			await action();
+		} catch (e) {
+			error = errorMessage(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	function done(message: string) {
+		onchanged(message);
+		onclose();
+	}
+
+	function apply(candidate: CandidateInfo) {
+		void run(async () => {
+			await applyCandidate(work.id, candidate.provider, candidate.external_id);
+			done('Metadata applied. Fields you locked were left alone.');
+		});
+	}
+
+	function noMatch() {
+		void run(async () => {
+			await markNoMatch(work.id);
+			done('Marked as having no match.');
+		});
+	}
+
+	function again() {
+		void run(async () => {
+			const r = await matchWork(work.id);
+			if (r.result === 'applied') {
+				done(matchResultText(r.result, r.message));
+				return;
+			}
+			note = matchResultText(r.result, r.message);
+			onchanged(note);
+			await load();
+		});
+	}
+</script>
+
+<Modal title="Identify “{work.title}”" wide {onclose}>
+	{#if info}
+		<p class="muted">{MATCH_STATE_LABELS[info.state ?? 'unmatched']}</p>
+		<ul class="where muted">
+			{#each info.items as item (item.id)}
+				<li>
+					<strong>{kindLabel(item.kind)}</strong>
+					<code>{item.library}: {item.path}</code>
+					{#if item.files_count > 1}
+						<span>
+							({item.files_count} files, e.g. {joinText(item.files.map(basename).slice(0, 2))})
+						</span>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+
+		{#if info.candidates.length > 0}
+			<h3>Candidates</h3>
+			<div class="candidates">
+				{#each info.candidates as candidate (`${candidate.provider}/${candidate.external_id}`)}
+					<CandidateCard {candidate} {busy} onuse={apply} />
+				{/each}
+			</div>
+		{:else}
+			<p class="muted">No candidates are stored for this book.</p>
+		{/if}
+	{:else if !error}
+		<p class="muted" role="status">Loading…</p>
+	{/if}
+
+	{#if error}<p class="alert" role="alert">{error}</p>{/if}
+	{#if note}<p class="alert ok" role="status">{note}</p>{/if}
+
+	<div class="row">
+		{#if !searching}
+			<button class="btn secondary small" type="button" onclick={() => (searching = true)}>
+				Search by hand
+			</button>
+		{/if}
+		<button class="btn secondary small" type="button" disabled={busy} onclick={again}>
+			Try again
+		</button>
+		<button class="btn secondary small" type="button" disabled={busy} onclick={noMatch}>
+			No match
+		</button>
+	</div>
+
+	{#if info && searching}
+		<MetadataSearch
+			workId={work.id}
+			title={work.title}
+			{author}
+			autoSearch
+			onapplied={() => done('Metadata applied. Fields you locked were left alone.')}
+		/>
+	{/if}
+</Modal>
+
+<style>
+	p,
+	h3 {
+		margin: 0;
+	}
+
+	h3 {
+		font-size: var(--text-base);
+	}
+
+	.where {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
+	}
+
+	.candidates {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+		gap: 0.75rem;
+	}
+</style>

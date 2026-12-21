@@ -68,7 +68,6 @@ async fn everything_needs_a_session() {
         (Method::GET, format!("/api/v1/works/{work}/review")),
         (Method::PUT, format!("/api/v1/works/{work}/review")),
         (Method::DELETE, format!("/api/v1/works/{work}/review")),
-        (Method::GET, format!("/api/v1/works/{work}/reviews")),
         (Method::GET, format!("/api/v1/works/{work}/reads")),
         (Method::POST, format!("/api/v1/works/{work}/reads")),
         (Method::PATCH, "/api/v1/reads/1".to_owned()),
@@ -137,7 +136,7 @@ async fn my_review_lifecycle() {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
     assert_eq!(r.json["rating_half_stars"], 7);
     assert_eq!(r.json["body"], "Lovely.\nSecond line");
-    assert_eq!(r.json["private"], false);
+    assert_eq!(r.json["private"], true);
     assert_eq!(r.json["work_id"], work);
     assert_eq!(w.get(&w.alice, &uri).await.json, r.json);
 
@@ -237,78 +236,50 @@ async fn reviews_are_validated() {
 }
 
 #[tokio::test]
-async fn users_see_only_each_others_public_reviews() {
+async fn reviews_are_private() {
     let w = world().await;
     let admin = w.lib.admin.clone();
     let work = w.lib.work("W", "A").await;
     let uri = format!("/api/v1/works/{work}/review");
-    let list = format!("/api/v1/works/{work}/reviews");
 
-    w.put(
-        &w.alice,
-        &uri,
-        json!({"rating_half_stars": 9, "body": "<b>alice</b> public"}),
-    )
-    .await;
-    w.put(
-        &w.bob,
-        &uri,
-        json!({"rating_half_stars": 2, "body": "bob private notes", "private": true}),
-    )
-    .await;
-    w.put(&admin, &uri, json!({"body": "admin words"})).await;
-
-    // Bob sees alice's and the admin's, not his own, and the text is returned as it was written.
-    let r = w.get(&w.bob, &list).await;
+    // An older client still sends the flag: it is accepted and ignored.
+    let r = w
+        .put(
+            &w.alice,
+            &uri,
+            json!({"rating_half_stars": 9, "body": "<b>alice</b> only", "private": false}),
+        )
+        .await;
     assert_eq!(r.status, StatusCode::OK);
-    let seen: Vec<_> = r
-        .json
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x["username"].as_str().unwrap())
-        .collect();
-    assert_eq!(seen.len(), 2);
-    assert!(seen.contains(&"reader") && seen.contains(&"admin"));
-    let alices = r
-        .json
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["username"] == "reader")
-        .unwrap();
-    assert_eq!(alices["body"], "<b>alice</b> public");
-    assert_eq!(alices["rating_half_stars"], 9);
-    assert!(alices.get("user_id").is_none() && alices.get("private").is_none());
+    assert_eq!(r.json["private"], true);
+    assert_eq!(r.json["body"], "<b>alice</b> only", "the text as written");
 
-    // Alice does not see bob's private review, nor her own.
-    let r = w.get(&w.alice, &list).await;
-    let seen: Vec<_> = r
-        .json
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x["username"].as_str().unwrap())
-        .collect();
-    assert_eq!(seen, ["admin"]);
-
-    // Each one's own review is their own.
-    assert_eq!(w.get(&w.bob, &uri).await.json["body"], "bob private notes");
-    assert_eq!(w.get(&w.alice, &uri).await.json["rating_half_stars"], 9);
-
-    // Making it private, or deleting it, hides it.
-    w.put(
-        &w.alice,
-        &uri,
-        json!({"rating_half_stars": 9, "private": true}),
-    )
-    .await;
-    w.delete(&admin, &uri).await;
-    assert_eq!(w.get(&w.bob, &list).await.json, json!([]));
-    assert_eq!(
-        w.get(&w.bob, "/api/v1/works/9999/reviews").await.status,
-        StatusCode::NOT_FOUND
-    );
+    // Nobody else reads it: not their own review, not a list, not the changes feed, not the
+    // work. Not an admin either.
+    for token in [&w.bob, &admin] {
+        assert_eq!(w.get(token, &uri).await.json, Value::Null);
+        assert_eq!(
+            w.get(token, &format!("/api/v1/works/{work}/reviews"))
+                .await
+                .status,
+            StatusCode::NOT_FOUND,
+            "the list of other people's reviews is gone"
+        );
+        for path in [
+            "/api/v1/me/changes".to_owned(),
+            format!("/api/v1/works/{work}"),
+            "/api/v1/works".to_owned(),
+        ] {
+            let r = w.get(token, &path).await;
+            assert!(
+                !String::from_utf8_lossy(&r.body).contains("alice"),
+                "{path}: {:?}",
+                r.json
+            );
+        }
+    }
+    let feed = w.get(&w.alice, "/api/v1/me/changes").await;
+    assert_eq!(feed.json["reviews"][0]["private"], true);
 }
 
 #[tokio::test]
@@ -1026,12 +997,6 @@ async fn merging_works_keeps_ratings_reviews_and_reads_of_every_user() {
         statuses(w.get(&w.bob, &reads(keep)).await),
         ["finished", "finished"]
     );
-    // bob sees alice's public review on the merged work.
-    let list = w
-        .get(&w.bob, &format!("/api/v1/works/{keep}/reviews"))
-        .await;
-    assert_eq!(list.json.as_array().unwrap().len(), 1);
-
     // The changes feed of each user shows the moved rows.
     let feed = w
         .get(&w.bob, &format!("/api/v1/me/changes?since={before}"))

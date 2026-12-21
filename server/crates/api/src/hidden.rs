@@ -1,10 +1,12 @@
-//! Hidden works (ADR 0014): `GET/POST /api/v1/me/hidden` and `DELETE /api/v1/me/hidden/{work_id}`.
-//! A convenience per user, not a security boundary: see [`db::hidden`].
+//! What a user chose not to see: hidden works (ADR 0014: `GET/POST /api/v1/me/hidden`,
+//! `DELETE /api/v1/me/hidden/{work_id}`) and unticked libraries (`GET/PUT /api/v1/me/libraries`).
+//! A convenience per user, not a security boundary: see [`db::hidden`] and
+//! [`db::hidden_libraries`].
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use db::hidden;
+use db::{hidden, hidden_libraries};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -129,5 +131,56 @@ pub(crate) async fn unhide(
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found("You have not hidden this work."))
+    }
+}
+
+/// The libraries you chose not to see. (What you may see is the admin's choice: these are only
+/// the ones you unticked among them.)
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MyLibraries {
+    pub hidden_library_ids: Vec<i64>,
+}
+
+/// The libraries you left out of your view.
+#[utoipa::path(
+    get, path = "/api/v1/me/libraries", operation_id = "get_my_libraries", tag = "libraries",
+    security(("bearer" = []), ("cookie" = [])),
+    responses(
+        (status = 200, body = MyLibraries),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn my_libraries(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<MyLibraries>, ApiError> {
+    Ok(Json(MyLibraries {
+        hidden_library_ids: hidden_libraries::list(&state.db, &user.access).await?,
+    }))
+}
+
+/// Choose the libraries you do not want to see (the whole list; empty shows everything). Their
+/// books leave your library, series, Continue row, search, smart folders and OPDS feeds, as
+/// hidden works do. This is not access control: the books still open.
+#[utoipa::path(
+    put, path = "/api/v1/me/libraries", operation_id = "set_my_libraries", tag = "libraries",
+    security(("bearer" = []), ("cookie" = [])),
+    request_body = MyLibraries,
+    responses(
+        (status = 200, body = MyLibraries),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "A library does not exist or you may not use it", body = ErrorBody),
+    )
+)]
+pub(crate) async fn set_my_libraries(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(req): ApiJson<MyLibraries>,
+) -> Result<Json<MyLibraries>, ApiError> {
+    match hidden_libraries::set(&state.db, &user.access, &req.hidden_library_ids).await {
+        Ok(()) => my_libraries(State(state), user).await,
+        Err(db::Error::Invalid(_)) => Err(ApiError::not_found("No such library.")),
+        Err(e) => Err(e.into()),
     }
 }
