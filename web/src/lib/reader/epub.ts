@@ -520,6 +520,7 @@ export function createEpubEngine(): EpubEngine {
 			// foliate's own `relocate` has the position in the whole book but not inside the chapter;
 			// the renderer's has the chapter fraction. The view's handler runs first (it was registered
 			// first), so `lastLocation` is already current when this one runs.
+			guardRender(v.renderer);
 			v.renderer.addEventListener('relocate', (event) => {
 				const detail = (event as CustomEvent<{ fraction?: number }>).detail;
 				const loc = v.lastLocation;
@@ -755,6 +756,26 @@ export function createEpubEngine(): EpubEngine {
 			view?.remove();
 			view = null;
 			host = null;
+		}
+	};
+}
+
+/**
+ * foliate's paginator lays the chapter out again on every resize (`render()`), also while the next
+ * chapter's document is still loading and has no `<body>` yet; that throws a TypeError ("Cannot
+ * destructure property 'style' of null") and left the page half laid out. The chapter's `load` lays it
+ * out again, so such a render is skipped. Assigning on the instance also covers foliate's own
+ * `this.render()` calls and its ResizeObserver.
+ */
+function guardRender(renderer: unknown): void {
+	const target = renderer as { render?: () => void } | null;
+	const original = target?.render?.bind(target);
+	if (!target || !original) return;
+	target.render = () => {
+		try {
+			original();
+		} catch (error) {
+			if (!(error instanceof TypeError)) throw error;
 		}
 	};
 }
