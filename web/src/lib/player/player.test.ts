@@ -87,8 +87,17 @@ vi.stubGlobal('window', target);
 vi.stubGlobal('document', { ...target, visibilityState: 'visible' });
 vi.stubGlobal('navigator', {});
 
-const { closePlayer, continueFromHere, openAudio, player, pause, play } =
-	await import('./player.svelte');
+const {
+	closePlayer,
+	continueFromHere,
+	openAudio,
+	player,
+	pause,
+	play,
+	seek,
+	togglePlay,
+	userPlay
+} = await import('./player.svelte');
 const { goBack, visiting } = await import('../reader/visit.svelte');
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -138,6 +147,50 @@ describe('a moment opened on its own', () => {
 		FakeAudio.last.emit('ended');
 		await closePlayer();
 		await settle();
+		expect(sent()).toEqual([]);
+	});
+
+	it('takes Play after the end of the moment as "Continue from here"', async () => {
+		await visit();
+		FakeAudio.last.at(531);
+		await togglePlay();
+		await settle();
+		expect(visiting(1)).toBe(false);
+		expect(FakeAudio.last.paused).toBe(false);
+		expect(sent()).toEqual([531]);
+	});
+
+	it('takes Play after moving by hand as "Continue from here"', async () => {
+		await visit();
+		pause();
+		seek(640);
+		expect(visiting(1)).toBe(true);
+		await userPlay();
+		await settle();
+		expect(visiting(1)).toBe(false);
+		expect(sent()).toEqual([640]);
+	});
+
+	it('keeps visiting when the moment is only paused and played on', async () => {
+		await visit();
+		FakeAudio.last.at(510);
+		pause();
+		await togglePlay();
+		expect(visiting(1)).toBe(true);
+		FakeAudio.last.at(531);
+		expect(FakeAudio.last.paused).toBe(true);
+		await settle();
+		expect(sent()).toEqual([]);
+	});
+
+	it('goes back to the saved position when the book is opened without a time', async () => {
+		await visit();
+		FakeAudio.last.at(531);
+		await openAudio(1, { autoplay: true });
+		await settle();
+		expect(visiting(1)).toBe(false);
+		expect(player.position).toBe(100);
+		expect(FakeAudio.last.paused).toBe(false);
 		expect(sent()).toEqual([]);
 	});
 

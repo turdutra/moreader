@@ -17,7 +17,7 @@ import { fileContentUrl, listItemFiles } from '../api/works';
 import { basename, errorMessage, sortTracks } from '../format';
 import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 import { audioLocator, audioPercent } from '../reader/locator';
-import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+import { endVisit, goBack, startVisit, visiting } from '../reader/visit.svelte';
 import { ListeningTracker, type ListeningChunk } from './listening';
 import { sleepDue, startSleep, type SleepSpec, type SleepTimer } from './sleepTimer';
 import {
@@ -90,6 +90,11 @@ let openToken = 0;
 let momentEnd: number | null = null;
 /** The pause on the way back from a visit: nothing moved, so it saves nothing. */
 let quietPause = false;
+/**
+ * During a visit: the moment is over (it played to its end, or the listener moved by hand), so the
+ * next press of Play means "Continue from here".
+ */
+let playContinues = false;
 let sleepInterval: ReturnType<typeof setInterval> | undefined;
 let lastPositionStateAt = 0;
 const deviceKey = randomKey();
@@ -144,8 +149,9 @@ export interface Moment {
 
 /**
  * Load an audiobook into the player (resuming where the server says) and, with `autoplay`, start it.
- * Opening the one that is already loaded just plays it. With `moment` it is visited instead: that
- * stretch plays and stops, and the saved position does not move (visit.svelte.ts).
+ * Opening the one that is already loaded just plays it, from the saved position if a moment of it
+ * was being visited. With `moment` it is visited instead: that stretch plays and stops, and the
+ * saved position does not move (visit.svelte.ts).
  */
 export async function openAudio(
 	itemId: number,
@@ -155,6 +161,7 @@ export async function openAudio(
 	const moment = options.moment;
 	if (player.itemId === itemId && player.status === 'ready') {
 		if (moment) visitMoment(itemId, moment);
+		else if (visiting(itemId)) goBack(itemId);
 		if (options.autoplay) await play();
 		return;
 	}
@@ -203,6 +210,7 @@ export async function openAudio(
 		if (moment) {
 			startVisit(itemId, () => returnTo(resume, false));
 			momentEnd = start + moment.span;
+			playContinues = false;
 		}
 		player.position = start;
 		refreshTimelineState();
@@ -238,6 +246,7 @@ function visitMoment(itemId: number, moment: Moment): void {
 	}
 	seek(moment.at);
 	momentEnd = clampPosition(timeline, moment.at) + moment.span;
+	playContinues = false;
 }
 
 /** "Back to where I was": called while still visiting, so nothing is saved on the way. */
@@ -350,9 +359,18 @@ export function pause(): void {
 	audio?.pause();
 }
 
+/**
+ * Play, as the listener asked (the buttons, the media keys). After a visited moment has ended, or
+ * after moving by hand, it is "Continue from here".
+ */
+export async function userPlay(): Promise<void> {
+	if (playContinues && visiting(player.itemId)) continueFromHere();
+	else await play();
+}
+
 export async function togglePlay(): Promise<void> {
 	if (player.playing) pause();
-	else await play();
+	else await userPlay();
 }
 
 /** Go to `position` seconds on the whole-book timeline (changes file when needed). */
@@ -361,8 +379,10 @@ export function seek(position: number): void {
 	if (!a || player.status !== 'ready') return;
 	const target = clampPosition(timeline, position);
 	const { index, offset } = locate(timeline, target);
-	// The listener moved: the moment no longer ends playback.
+	// The listener moved: the moment no longer ends playback. (The visit's own moves set this
+	// back, or end the visit.)
 	momentEnd = null;
+	playContinues = true;
 	player.position = target;
 	player.chapterIndex = chapterIndexAt(player.chapters, target);
 	tracker?.reset();
@@ -516,6 +536,7 @@ function onTime(): void {
 		if (checkSleep()) return;
 		if (momentEnd !== null && position >= momentEnd) {
 			momentEnd = null;
+			playContinues = true;
 			pause();
 			return;
 		}
@@ -649,7 +670,7 @@ function setupMediaSession(): void {
 			// this browser does not support the action
 		}
 	};
-	set('play', () => void play());
+	set('play', () => void userPlay());
 	set('pause', () => pause());
 	set('seekbackward', (d) => skipBy(-(d.seekOffset ?? REWIND_S)));
 	set('seekforward', (d) => skipBy(d.seekOffset ?? FORWARD_S));

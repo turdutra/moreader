@@ -598,6 +598,18 @@ test('visiting a clipping does not move the saved position: ebook', async () => 
 	await expect(banner).toHaveCount(0);
 	await expect.poll(async () => (await progressOf(page, ids.aliceItem))?.percent).not.toBe(50);
 
+	// Reading aloud from the visited place is reading on too.
+	await setProgress(page, ids.aliceItem, middle);
+	await page.goto(`/read/${ids.aliceItem}?clipping=${clip}`);
+	await opened();
+	await page.waitForTimeout(1000);
+	await expect(banner).toBeVisible();
+	const aloud = page.getByRole('button', { name: 'Read aloud' });
+	await aloud.click();
+	await expect(banner).toHaveCount(0);
+	await expect.poll(async () => (await progressOf(page, ids.aliceItem))?.percent).not.toBe(50);
+	await aloud.click();
+
 	// A jump from inside the book, and back to where I was.
 	await setProgress(page, ids.aliceItem, middle);
 	await page.goto(`/read/${ids.aliceItem}`);
@@ -1173,14 +1185,14 @@ test('a part of a comic page saved as a clipping is outlined when opened', async
 	for (let i = 0; i < 10; i += 1) await page.keyboard.press('Shift+ArrowUp');
 
 	// Escape does not throw a typed note away without asking.
-	await dialog.getByLabel('Note').fill('the best panel');
+	await dialog.getByRole('textbox', { name: 'Note' }).fill('the best panel');
 	await page.keyboard.press('Escape');
 	const ask = dialog.getByRole('group', { name: 'Discard your note?' });
 	await ask.getByRole('button', { name: 'Keep writing' }).click();
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeVisible();
-	await expect(dialog.getByLabel('Note')).toHaveValue('the best panel');
+	await expect(dialog.getByRole('textbox', { name: 'Note' })).toHaveValue('the best panel');
 
 	// A save that fails says so inside the dialog.
 	const clippings = `**/api/v1/items/${comic!.item}/clippings`;
@@ -1288,14 +1300,15 @@ test('a moment plays without moving the saved position, until "Continue from her
 	// It plays, and stops at the end of the span.
 	await expect.poll(clock, { timeout: 20_000 }).toBe(false);
 	await expect.poll(clock, { timeout: 20_000 }).toBe(true);
-	await player.getByRole('button', { name: 'Play', exact: true }).click();
-	await player.getByRole('button', { name: 'Pause', exact: true }).click();
 	await player.getByRole('button', { name: 'Close player' }).click();
 	await page.waitForTimeout(500);
 	expect(await progressOf(page, ids.audioItem)).toEqual(saved);
 
+	// Play after the moment is over is "Continue from here".
 	await card.getByRole('button', { name: /Play this moment/ }).click();
-	await banner.getByRole('button', { name: 'Continue from here' }).click();
+	await expect.poll(clock, { timeout: 20_000 }).toBe(false);
+	await expect.poll(clock, { timeout: 20_000 }).toBe(true);
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
 	await expect(banner).toHaveCount(0);
 	await expect
 		.poll(async () => (await progressOf(page, ids.audioItem))?.position_s ?? 0, { timeout: 20_000 })

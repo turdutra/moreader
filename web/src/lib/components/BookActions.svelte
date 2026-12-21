@@ -44,6 +44,7 @@
 	import { hasText, reviewReadId } from '../journal/timeline';
 	import { journalHref } from '../journal/url';
 	import { openAudio, player, togglePlay } from '../player/player.svelte';
+	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
 	import EditWorkDialog from './EditWorkDialog.svelte';
@@ -139,7 +140,7 @@
 	const label = $derived(
 		primary
 			? primaryLabel(primary, {
-					itemId: player.itemId,
+					itemId: visiting(player.itemId) ? null : player.itemId,
 					ready: player.status === 'ready',
 					playing: player.playing
 				})
@@ -147,7 +148,9 @@
 	);
 
 	function listen(itemId: number) {
-		if (player.itemId === itemId && player.status === 'ready') void togglePlay();
+		// Listening to a moment of it: "Listen" here means from where I was.
+		if (player.itemId === itemId && player.status === 'ready' && !visiting(itemId))
+			void togglePlay();
 		else void openAudio(itemId, { autoplay: true });
 	}
 

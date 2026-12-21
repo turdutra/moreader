@@ -219,6 +219,11 @@
 		}
 		tools.close();
 		tracking = true;
+		// Listening from here on is reading on: a visit ends and this place counts.
+		if (visiting(itemId)) {
+			endVisit(itemId);
+			if (here) save(here);
+		}
 		// Some browsers only speak if the first call comes straight from a tap.
 		speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 		aloud = true;
@@ -236,7 +241,9 @@
 		const snapshot = $state.snapshot(settings);
 		const dark = systemDark;
 		saveSettings(typeof localStorage === 'undefined' ? null : localStorage, snapshot);
-		if (phase === 'ready') engine?.apply(snapshot, dark);
+		// The engine reports the new layout from inside `apply`: what that handler reads and writes
+		// must not become this effect's business, or it runs itself without end.
+		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark));
 	});
 
 	/** Ignored while visiting a clipping (progressSaver.ts). */
