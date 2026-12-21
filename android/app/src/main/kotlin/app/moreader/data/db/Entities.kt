@@ -85,6 +85,8 @@ data class WorkDetailEntity(
     /** JSON arrays of strings. */
     @ColumnInfo(defaultValue = "[]") val genresJson: String = "[]",
     @ColumnInfo(defaultValue = "[]") val tagsJson: String = "[]",
+    /** Where the work is in metadata matching (database version 5); `needs_review` is shown to admins. */
+    val matchState: String? = null,
 )
 
 @Entity(tableName = "items", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])
@@ -291,4 +293,30 @@ data class DownloadEntity(
     val error: String?,
     val createdAt: Long,
     val completedAt: Long,
+)
+
+// ---- Database version 5: the libraries the user chose not to see (ADR 0014, "My libraries"). ----
+
+/** A library the user unticked. The server sends the whole list with every pull, so there are no tombstones. */
+@Entity(tableName = "hidden_libraries", primaryKeys = ["serverId", "libraryId"])
+data class HiddenLibraryEntity(
+    val serverId: Long,
+    val libraryId: Long,
+)
+
+/** A library the user may use, for the settings screen (also offline). */
+@Entity(tableName = "libraries", primaryKeys = ["serverId", "id"])
+data class LibraryEntity(
+    val serverId: Long,
+    val id: Long,
+    val name: String,
+    val workCount: Long,
+)
+
+/** Which libraries a work has files in: the works list does not say, and offline filtering needs it. */
+@Entity(tableName = "work_libraries", primaryKeys = ["serverId", "workId", "libraryId"])
+data class WorkLibraryEntity(
+    val serverId: Long,
+    val workId: Long,
+    val libraryId: Long,
 )

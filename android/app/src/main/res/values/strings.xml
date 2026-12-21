@@ -112,8 +112,6 @@
     <string name="detail_translators">Translated by %1$s</string>
     <string name="detail_series">%1$s, book %2$s</string>
     <string name="detail_series_no_index">Series: %1$s</string>
-    <string name="detail_description">About</string>
-    <string name="detail_formats">Formats</string>
     <string name="detail_no_items">No files.</string>
     <string name="detail_refresh_failed">Could not refresh: showing the saved details.</string>
     <plurals name="detail_pages">
@@ -125,8 +123,6 @@
         <item quantity="other">%1$d files</item>
     </plurals>
     <string name="detail_published">Published %1$d</string>
-    <string name="detail_language">Language: %1$s</string>
-    <string name="detail_rating">Your rating</string>
     <string name="detail_rating_description">Rated %1$s out of 5</string>
     <string name="status_want">Want to read</string>
     <string name="status_reading">Reading</string>
@@ -152,9 +148,6 @@
     <string name="series_continue">Continue %1$s</string>
     <string name="series_start">Start reading %1$s</string>
     <string name="detail_age_rating">Age rating: %1$s</string>
-    <string name="detail_reading_direction">Reads: %1$s</string>
-    <string name="detail_genres">Genres: %1$s</string>
-    <string name="detail_tags">Tags: %1$s</string>
 
     <!-- Comic reader -->
     <string name="comic_open_failed">Could not open the comic</string>
@@ -192,7 +185,6 @@
 
     <string name="read_start">Read</string>
     <string name="read_continue">Continue at %1$d%%</string>
-    <string name="read_again">Read again</string>
     <string name="reader_preparing">Getting the book…</string>
     <string name="reader_open_failed">The book did not open</string>
     <string name="reader_no_file">The server has no file for this book right now.</string>
@@ -292,17 +284,8 @@
     <string name="series_download_all">Download all</string>
     <string name="filter_show_hidden">Show hidden</string>
     <string name="work_hidden">Hidden</string>
-    <string name="personal_title">Your shelf</string>
-    <string name="personal_hidden_note">You hid this work: it is out of your library until you unhide it.</string>
-    <string name="personal_rate">Rate</string>
-    <string name="personal_no_rating">No rating</string>
-    <string name="personal_write_review">Write a review</string>
-    <string name="personal_edit_review">Edit review</string>
     <string name="personal_review_title">Your review</string>
-    <string name="personal_review_private">Only I can see it</string>
-    <string name="personal_hide">Hide</string>
     <string name="personal_unhide">Unhide</string>
-    <string name="personal_folders">Folders (%1$d)</string>
     <string name="personal_folders_title">Put in folders</string>
     <string name="personal_no_folders">You have no folders yet. Make one on the Folders tab.</string>
 
@@ -345,4 +328,67 @@
     <string name="lookup_unsupported">%1$s cannot be translated on this phone.</string>
     <string name="lookup_unavailable">Translation is not available: this phone has no Google Play services.</string>
     <string name="lookup_failed">The translation failed.</string>
+
+    <!-- Book page -->
+    <string name="detail_choose_format">Choose a format</string>
+    <string name="detail_status">Status</string>
+    <string name="detail_status_selected">Selected</string>
+    <string name="detail_not_rated">Not rated</string>
+    <string name="detail_rate_stars">Rate %1$s out of 5</string>
+    <string name="detail_needs_review">Needs review</string>
+    <string name="detail_file_details_title">File details</string>
+    <string name="detail_files_unavailable">The list of files needs a connection.</string>
+    <string name="detail_no_browser">No browser on this device can open it.</string>
+    <string name="progress_not_started">Not started</string>
+    <string name="progress_finished">Finished</string>
+    <string name="show_all">Show all</string>
+    <string name="show_less">Show less</string>
+    <string name="player_close_dialog">Close</string>
+    <string name="download_menu_failed">Download failed</string>
+    <string name="download_menu_running">Downloading</string>
+    <string name="gear_menu">Book menu</string>
+    <string name="gear_folders">Folders…</string>
+    <string name="gear_hide">Hide from my library</string>
+    <string name="gear_write_review">Write a review…</string>
+    <string name="gear_edit_review">Edit review…</string>
+    <string name="gear_notes">Notes and highlights…</string>
+    <string name="gear_file_details">File details…</string>
+    <string name="gear_open_in_browser">Open in browser (admin tools)</string>
+    <string name="gear_admin">Admin</string>
+    <string name="personal_in_folders">In my folders:</string>
+    <string name="personal_clear_question">Clear your rating of %1$s out of 5?</string>
+    <string name="personal_clear_rating">Clear rating</string>
+    <string name="personal_keep_rating">Keep it</string>
+    <string name="personal_review_prompt_title">Write a review? (optional)</string>
+    <string name="personal_review_hint">What did you think? Only you can read it.</string>
+    <string name="personal_review_skip">Skip</string>
+    <string name="personal_review_delete">Delete review</string>
+    <string name="history_menu">Reading history…</string>
+    <string name="history_title">Reading history</string>
+    <string name="history_empty">No reads yet.</string>
+    <string name="history_edit">Edit</string>
+    <string name="history_add">Add a past read…</string>
+    <string name="history_ebook">Ebook</string>
+    <string name="history_format_unsaid">Not said</string>
+    <string name="history_started">Started</string>
+    <string name="history_finished">Finished</string>
+    <string name="history_gave_up">Gave up on</string>
+    <string name="history_date_hint">YYYY-MM-DD</string>
+    <string name="history_bad_start">The start date is not a real date (YYYY-MM-DD).</string>
+    <string name="history_finish_missing">A finished book needs a finish date.</string>
+    <string name="history_bad_finish">The finish date is not a real date (YYYY-MM-DD).</string>
+    <string name="history_finish_before_start">The finish date is before the start date.</string>
+    <string name="history_open_exists">You already have an open read of this book.</string>
+    <string name="notes_title">Notes and highlights</string>
+    <string name="notes_empty">Nothing marked in this book yet.</string>
+    <string name="notes_highlight">Highlight</string>
+    <string name="notes_bookmark">Bookmark</string>
+    <string name="notes_page">Page %1$d</string>
+
+    <!-- Settings: the libraries I want to see -->
+    <string name="menu_libraries">Libraries</string>
+    <string name="libraries_title">Libraries</string>
+    <string name="libraries_intro">Untick a library to leave its books out of your library, series, search and Continue row. The choice follows you to your other devices. Downloads stay.</string>
+    <string name="libraries_none">No library yet.</string>
+    <string name="libraries_refresh_failed">Showing the saved list: %1$s</string>
 </resources>

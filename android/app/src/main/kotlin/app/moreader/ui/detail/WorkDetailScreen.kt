@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,51 +13,46 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.moreader.R
-import app.moreader.data.db.DownloadEntity
 import app.moreader.data.model.ContributorRole
-import app.moreader.data.model.ItemKind
-import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
-import app.moreader.data.repo.toBookFormat
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
-import app.moreader.ui.common.formatClock
-import app.moreader.ui.common.formatDuration
+import app.moreader.ui.common.formatNumber
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
-import app.moreader.ui.common.ratingStars
-import app.moreader.ui.common.ratingText
 import app.moreader.ui.common.volumeChapterLabel
-import app.moreader.ui.downloads.DownloadControl
 import app.moreader.ui.downloads.DownloadPromptDialog
 
 object DetailTags {
@@ -66,10 +63,21 @@ object DetailTags {
     const val DIRECTION = "detail-direction"
     const val GENRES = "detail-genres"
     const val TAGS = "detail-tags"
+    const val CHOOSE = "detail-choose-format"
+    const val PRIMARY_MISSING = "detail-missing"
+    const val DOWNLOAD = "detail-download"
+    const val GEAR = "detail-gear"
+    const val ADMIN_SECTION = "detail-admin"
+    const val FILE_DETAILS = "detail-file-details"
+    const val OPEN_IN_BROWSER = "detail-open-in-browser"
+    const val NEEDS_REVIEW = "detail-needs-review"
+    const val SHOW_ALL = "detail-show-all"
 
     fun listen(itemId: Long) = "detail-listen-$itemId"
 
     fun read(itemId: Long) = "detail-read-$itemId"
+
+    fun format(itemId: Long) = "detail-format-$itemId"
 }
 
 /** The detail of a work. [onBack] is null in the tablet's detail pane, which has no back button. */
@@ -86,6 +94,9 @@ fun WorkDetailScreen(
     onOpenSeries: (seriesId: Long) -> Unit = {},
     /** Status, rating, review, hide, folders and downloads (ADR 0014/0015); null hides them. */
     personalActions: WorkPersonalActions? = null,
+    /** The book in the web client, for admins only; null for everyone else. */
+    onOpenInBrowser: (() -> Unit)? = null,
+    onOpenFolder: (folderId: Long) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier,
@@ -116,7 +127,37 @@ fun WorkDetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
-                    DetailBody(work, state.progress, onListen, onRead, onOpenSeries, state.personal, personalActions)
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val sideBySide = maxWidth >= 520.dp
+                        Column(
+                            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Header(work, sideBySide, state.personal, onOpenSeries, isAdmin = onOpenInBrowser != null)
+                            // Keyed: on a tablet the pane is reused, and a half-done "clear the rating?" must not move to the next book.
+                            key(work.summary.id) {
+                                BookActions(
+                                    work = work,
+                                    formats = formatsOf(work.items, state.progress),
+                                    files = state.files,
+                                    personal = state.personal,
+                                    actions = personalActions,
+                                    onListen = onListen,
+                                    onRead = onRead,
+                                    onOpenInBrowser = onOpenInBrowser,
+                                    onOpenFolder = onOpenFolder,
+                                )
+                            }
+                            work.description?.let { Description(it) }
+                        }
+                    }
+                    if (state.personal != null && personalActions != null) {
+                        DownloadPromptDialog(
+                            state.personal.downloadPrompt,
+                            onConfirm = personalActions.onConfirmDownload,
+                            onDismiss = personalActions.onDismissDownload,
+                        )
+                    }
                 }
 
                 state.error != null -> {
@@ -137,79 +178,41 @@ fun WorkDetailScreen(
 }
 
 @Composable
-private fun DetailBody(
+private fun Header(
     work: WorkDetail,
-    progress: Map<Long, ItemProgress>,
-    onListen: (Long) -> Unit,
-    onRead: ((WorkItem) -> Unit)?,
-    onOpenSeries: (Long) -> Unit,
+    sideBySide: Boolean,
     personal: WorkPersonal?,
-    personalActions: WorkPersonalActions?,
+    onOpenSeries: (Long) -> Unit,
+    isAdmin: Boolean,
 ) {
-    val summary = work.summary
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val sideBySide = maxWidth >= 520.dp
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            val header: @Composable () -> Unit = {
-                CoverImage(
-                    work.coverFullUrl,
-                    summary.title,
-                    Modifier.width(if (sideBySide) 180.dp else 200.dp).aspectRatio(CoverAspect),
-                )
-            }
-            if (sideBySide) {
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    header()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries, personal) }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    header()
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Facts(work, onOpenSeries, personal) }
-                }
-            }
-            if (personal != null && personalActions != null) PersonalSection(personal, personalActions)
-            work.description?.let {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.detail_description), style = MaterialTheme.typography.titleMedium)
-                    Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(DetailTags.DESCRIPTION))
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.detail_formats), style = MaterialTheme.typography.titleMedium)
-                if (work.items.isEmpty() && work.hasDetail) {
-                    Text(stringResource(R.string.detail_no_items), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                work.items.forEach { ItemRow(it, progress[it.id], onListen, onRead, personal?.downloads?.get(it.id), personalActions) }
-            }
-        }
-    }
-    if (personal != null && personalActions != null) {
-        DownloadPromptDialog(
-            personal.downloadPrompt,
-            onConfirm = personalActions.onConfirmDownload,
-            onDismiss = personalActions.onDismissDownload,
+    val cover: @Composable () -> Unit = {
+        CoverImage(
+            work.coverFullUrl,
+            work.summary.title,
+            Modifier.width(if (sideBySide) 180.dp else 200.dp).aspectRatio(CoverAspect),
         )
+    }
+    val facts: @Composable () -> Unit = { Facts(work, onOpenSeries, personal?.hidden == true, isAdmin) }
+    if (sideBySide) {
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            cover()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { facts() }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            cover()
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { facts() }
+        }
     }
 }
 
-/** "Read", "Continue at 42%" or "Read again" (an item that was read to the end). */
-@Composable
-private fun readLabel(percent: Double?): String =
-    when {
-        percent == null || percent < 1.0 -> stringResource(R.string.read_start)
-        percent >= 99.5 -> stringResource(R.string.read_again)
-        else -> stringResource(R.string.read_continue, percent.toInt())
-    }
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Facts(
     work: WorkDetail,
     onOpenSeries: (Long) -> Unit,
-    personal: WorkPersonal?,
+    hidden: Boolean,
+    isAdmin: Boolean,
 ) {
     val summary = work.summary
     Text(
@@ -228,7 +231,7 @@ private fun Facts(
         Text(stringResource(R.string.detail_translators, it.joinToString(", ") { c -> c.name }))
     }
     summary.series?.let { series ->
-        val index = series.index?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }
+        val index = series.index?.let { formatNumber(it) }
         Text(
             if (index != null) {
                 stringResource(R.string.detail_series, series.name, index)
@@ -242,115 +245,70 @@ private fun Facts(
     volumeChapterLabel(summary.volumeNumber, summary.chapterNumber)?.let {
         Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag(DetailTags.VOLUME))
     }
-    work.readingDirection?.takeIf { it != ReadingDirection.Unknown }?.let {
-        Text(stringResource(R.string.detail_reading_direction, it.label()), modifier = Modifier.testTag(DetailTags.DIRECTION))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (isAdmin && work.needsReview) {
+            Chip(stringResource(R.string.detail_needs_review), DetailTags.NEEDS_REVIEW, MaterialTheme.colorScheme.tertiaryContainer)
+        }
+        work.ageRating?.let { Chip(stringResource(R.string.detail_age_rating, it)) }
+        if (work.genres.isNotEmpty()) Chips(work.genres, DetailTags.GENRES)
+        if (work.tags.isNotEmpty()) Chips(work.tags, DetailTags.TAGS)
+        work.language?.let { Chip(it) }
+        work.publishedYear?.let { Chip(it.toString()) }
+        work.readingDirection?.takeIf { it != ReadingDirection.Unknown }?.let { Chip(it.label(), DetailTags.DIRECTION) }
+        if (hidden) Chip(stringResource(R.string.work_hidden), PersonalTags.HIDDEN_BADGE)
     }
-    work.ageRating?.let { Text(stringResource(R.string.detail_age_rating, it), style = MaterialTheme.typography.bodySmall) }
-    if (work.genres.isNotEmpty()) {
-        Text(
-            stringResource(R.string.detail_genres, work.genres.joinToString(", ")),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag(DetailTags.GENRES),
-        )
-    }
-    if (work.tags.isNotEmpty()) {
-        Text(
-            stringResource(R.string.detail_tags, work.tags.joinToString(", ")),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag(DetailTags.TAGS),
-        )
-    }
-    // What was changed on this phone shows before the server's cached answer does.
-    (personal?.review?.ratingHalfStars ?: summary.ratingHalfStars)?.let {
-        val spoken = stringResource(R.string.detail_rating_description, ratingText(it))
-        Text(
-            stringResource(R.string.detail_rating) + ": " + ratingStars(it) + " (" + ratingText(it) + ")",
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { contentDescription = spoken },
-        )
-    }
-    (personal?.status ?: summary.readStatus)?.let { Text(it.label(), style = MaterialTheme.typography.labelLarge) }
-    val facts =
-        listOfNotNull(
-            work.publishedYear?.let { stringResource(R.string.detail_published, it) },
-            work.language?.let { stringResource(R.string.detail_language, it) },
-            work.isbn?.let { "ISBN $it" },
-            work.asin?.let { "ASIN $it" },
-        )
-    if (facts.isNotEmpty()) {
-        Text(
-            facts.joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Chips(
+    items: List<String>,
+    tag: String,
+) {
+    FlowRow(
+        Modifier.testTag(tag),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items.forEach { Chip(it) }
     }
 }
 
 @Composable
-private fun ItemRow(
-    item: WorkItem,
-    progress: ItemProgress?,
-    onListen: (Long) -> Unit,
-    onRead: ((WorkItem) -> Unit)?,
-    download: DownloadEntity? = null,
-    personalActions: WorkPersonalActions? = null,
+private fun Chip(
+    text: String,
+    tag: String? = null,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.kind.label(), style = MaterialTheme.typography.titleSmall)
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            val details =
-                listOfNotNull(
-                    item.durationSeconds?.let { formatDuration(it) },
-                    item.pages?.let { pluralStringResource(R.plurals.detail_pages, it, it) },
-                    pluralStringResource(R.plurals.detail_files, item.filesCount, item.filesCount),
-                    if (item.missing) stringResource(R.string.work_missing) else null,
-                )
-            Text(
-                details.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (item.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (!item.missing && item.kind == ItemKind.Audio) {
-                val at = progress?.takeIf { !it.finished }?.positionSeconds?.takeIf { it >= 1.0 }
-                Button(onClick = { onListen(item.id) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.listen(item.id))) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Text(
-                        if (at !=
-                            null
-                        ) {
-                            stringResource(R.string.action_listen_continue, formatClock(at))
-                        } else {
-                            stringResource(R.string.action_listen)
-                        },
-                    )
-                }
-            }
-            if (onRead != null && !item.missing && (item.kind == ItemKind.Comic || item.kind.toBookFormat() != null)) {
-                Button(onClick = { onRead(item) }, modifier = Modifier.padding(top = 8.dp).testTag(DetailTags.read(item.id))) {
-                    Text(readLabel(progress?.percent))
-                }
-                if (item.kind == ItemKind.Comic) {
-                    progress?.takeIf { it.percent > 0 }?.let {
-                        LinearProgressIndicator(progress = {
-                            (it.percent / 100).toFloat().coerceIn(0f, 1f)
-                        }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                    }
-                }
-            }
-            if (personalActions != null && !item.missing &&
-                (item.kind == ItemKind.Audio || item.kind == ItemKind.Comic || item.kind.toBookFormat() != null)
-            ) {
-                DownloadControl(
-                    row = download,
-                    onDownload = { personalActions.onDownload(item) },
-                    onRemove = { personalActions.onRemoveDownload(item.id) },
-                    onRetry = { personalActions.onRetryDownload(item.id) },
-                    modifier = Modifier.padding(top = 8.dp),
-                    itemId = item.id,
-                )
+    Surface(
+        color = color,
+        shape = RoundedCornerShape(12.dp),
+        modifier = if (tag == null) Modifier else Modifier.testTag(tag),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+    }
+}
+
+/** Plain text, folded when it is long. */
+@Composable
+private fun Description(text: String) {
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    var overflows by remember(text) { mutableStateOf(false) }
+    Column {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = if (expanded) Int.MAX_VALUE else DESCRIPTION_LINES,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
+            modifier = Modifier.testTag(DetailTags.DESCRIPTION),
+        )
+        if (overflows || expanded) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag(DetailTags.SHOW_ALL)) {
+                Text(stringResource(if (expanded) R.string.show_less else R.string.show_all))
             }
         }
     }
 }
+
+private const val DESCRIPTION_LINES = 6

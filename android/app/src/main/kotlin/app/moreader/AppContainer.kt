@@ -48,6 +48,7 @@ import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
@@ -152,7 +153,16 @@ class AppContainer(
     }
 
     private fun AccountServices.outboxHandlers() =
-        OutboxHandlers(api, db.personal(), outbox, session.serverId, session.user.id, unauthorizedHandler(session)).all()
+        OutboxHandlers(
+            api,
+            db.personal(),
+            db.visibility(),
+            outbox,
+            session.serverId,
+            session.user.id,
+            unauthorizedHandler(session),
+            onLibrariesSent = { libraries.onSent() },
+        ).all()
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
 
@@ -201,6 +211,7 @@ class AppContainer(
                 settings = { downloadSettings.current() },
                 onUnauthorized = onUnauthorized,
             )
+        val libraries = LibraryVisibilityRepository(database.visibility(), writer, api)
         val sync =
             SyncRepository(
                 api = api,
@@ -213,6 +224,7 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 onUnauthorized = onUnauthorized,
+                afterSync = libraries::afterSync,
             )
         return AccountServices(
             session = session,
@@ -229,6 +241,7 @@ class AppContainer(
             mappers = mappers,
             annotations = AnnotationRepository(database.personal(), writer),
             exporter = AnnotationExporter(api, context.cacheDir) { outboxRunner.drainNow(ignoreBackoff = true) },
+            libraries = libraries,
         )
     }
 

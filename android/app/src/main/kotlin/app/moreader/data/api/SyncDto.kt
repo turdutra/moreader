@@ -15,7 +15,6 @@ import kotlinx.serialization.json.JsonObject
 data class ReviewInfoDto(
     @SerialName("work_id") val workId: Long,
     val body: String,
-    @SerialName("private") val isPrivate: Boolean,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long,
     @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
@@ -25,7 +24,6 @@ data class ReviewInfoDto(
 data class ReviewChangeDto(
     @SerialName("work_id") val workId: Long,
     val body: String,
-    @SerialName("private") val isPrivate: Boolean,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long,
     val deleted: Boolean,
@@ -134,6 +132,22 @@ data class ChangesInfoDto(
     @SerialName("hidden_works") val hiddenWorks: List<HiddenChangeDto>,
     val annotations: List<AnnotationChangeDto>,
     val resync: Boolean = false,
+    /** The libraries the user unticked, the whole list every time; null from a server that does not send it. */
+    @SerialName("hidden_libraries") val hiddenLibraries: List<Long>? = null,
+)
+
+/** A library the user may use. */
+@Serializable
+data class LibrarySummaryDto(
+    val id: Long,
+    val name: String,
+    @SerialName("work_count") val workCount: Long,
+    val hidden: Boolean,
+)
+
+@Serializable
+data class MyLibrariesDto(
+    @SerialName("hidden_library_ids") val hiddenLibraryIds: List<Long>,
 )
 
 @Serializable
@@ -145,7 +159,6 @@ data class ProgressSyncDto(
 @Serializable
 data class ReviewRequestDto(
     val body: String = "",
-    @SerialName("private") val isPrivate: Boolean = false,
     @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
 )
 

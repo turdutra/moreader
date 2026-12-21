@@ -1,0 +1,497 @@
+package app.moreader.ui.detail
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.moreader.R
+import app.moreader.data.db.DownloadEntity
+import app.moreader.data.download.DownloadState
+import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.WorkDetail
+import app.moreader.data.model.WorkItem
+import app.moreader.ui.common.formatBytes
+import app.moreader.ui.common.formatClock
+import app.moreader.ui.common.label
+import app.moreader.ui.common.ratingText
+import app.moreader.ui.downloads.DownloadControl
+import app.moreader.ui.downloads.DownloadTags
+
+/** A file of an item, for sizes and the file details. */
+data class BookFile(
+    val path: String,
+    val size: Long,
+    val missing: Boolean,
+    val durationSeconds: Double? = null,
+)
+
+private enum class BookDialog { PromptReview, EditReview, History, Folders, Notes, Details }
+
+private val STATUSES = listOf(ReadStatus.Want, ReadStatus.Reading, ReadStatus.Finished, ReadStatus.Abandoned)
+
+@Composable
+private fun Format.name(): String = item.kind.label() + (number?.let { " $it" } ?: "")
+
+/**
+ * The one row of buttons of a book page (Read or Listen, Download, the stars, Status and the gear), my review and the
+ * downloads under it, and the dialogs they open.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BookActions(
+    work: WorkDetail,
+    formats: List<Format>,
+    files: Map<Long, List<BookFile>>,
+    personal: WorkPersonal?,
+    actions: WorkPersonalActions?,
+    onListen: (Long) -> Unit,
+    onRead: ((WorkItem) -> Unit)?,
+    /** Set for admins only: the admin tools are in the web client. */
+    onOpenInBrowser: (() -> Unit)?,
+    onOpenFolder: (Long) -> Unit,
+) {
+    var dialog by rememberSaveable { mutableStateOf<BookDialog?>(null) }
+    // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
+    var picked by rememberSaveable { mutableStateOf<Int?>(null) }
+    var clearing by rememberSaveable { mutableStateOf(false) }
+    val mine = personal?.takeIf { actions != null }
+    val rating =
+        if (mine != null && (mine.review != null || mine.reviewKnown)) {
+            mine.review?.ratingHalfStars
+        } else {
+            work.summary.ratingHalfStars
+        }
+    val status =
+        if (mine != null && (mine.status != null || mine.readsKnown)) mine.status else work.summary.readStatus
+    val body = mine?.review?.body.orEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReadButton(formats, work, onListen, onRead)
+            if (mine != null && actions != null) {
+                DownloadMenu(formats, files, mine.downloads, actions.onDownload)
+                StarRating(
+                    halfStars = rating,
+                    onPick = { half ->
+                        if (starPick(rating, half) == StarPick.ConfirmClear) {
+                            clearing = true
+                        } else {
+                            clearing = false
+                            picked = half
+                            actions.onRating(half)
+                            dialog = BookDialog.PromptReview
+                        }
+                    },
+                )
+                StatusMenu(status, actions.onStatus) { dialog = BookDialog.History }
+            }
+            GearMenu(
+                gearSections(onOpenInBrowser != null, mine != null, mine?.hidden == true, body.isNotBlank()),
+            ) { entry ->
+                when (entry) {
+                    GearEntry.Folders -> dialog = BookDialog.Folders
+                    GearEntry.Hide -> actions?.onHide?.invoke()
+                    GearEntry.Unhide -> actions?.onUnhide?.invoke()
+                    GearEntry.WriteReview, GearEntry.EditReview -> dialog = BookDialog.EditReview
+                    GearEntry.Notes -> dialog = BookDialog.Notes
+                    GearEntry.FileDetails -> dialog = BookDialog.Details
+                    GearEntry.OpenInBrowser -> onOpenInBrowser?.invoke()
+                }
+            }
+        }
+        if (clearing && rating != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.personal_clear_question, ratingText(rating)))
+                Button(
+                    onClick = {
+                        clearing = false
+                        actions?.onRating?.invoke(null)
+                    },
+                    modifier = Modifier.testTag(PersonalTags.CLEAR),
+                ) {
+                    Text(stringResource(R.string.personal_clear_rating))
+                }
+                TextButton(onClick = { clearing = false }, modifier = Modifier.testTag(PersonalTags.KEEP)) {
+                    Text(stringResource(R.string.personal_keep_rating))
+                }
+            }
+        }
+        if (mine != null && actions != null) {
+            Downloads(formats, mine.downloads, actions)
+            if (body.isNotBlank()) Review(body) { dialog = BookDialog.EditReview }
+            val inside = mine.folders.filter { it.id in mine.inFolders }
+            if (inside.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.personal_in_folders), style = MaterialTheme.typography.bodySmall)
+                    for (folder in inside) {
+                        TextButton(onClick = { onOpenFolder(folder.id) }, contentPadding = PaddingValues(4.dp)) { Text(folder.name) }
+                    }
+                }
+            }
+        }
+    }
+
+    val close = {
+        dialog = null
+        picked = null
+    }
+    when (dialog) {
+        null -> {
+            Unit
+        }
+
+        BookDialog.PromptReview, BookDialog.EditReview -> {
+            if (actions != null) {
+                val stars = picked ?: rating
+                ReviewDialog(
+                    body = body,
+                    prompt = dialog == BookDialog.PromptReview,
+                    onSave = {
+                        actions.onSaveReview(stars, it)
+                        close()
+                    },
+                    onDelete = {
+                        actions.onSaveReview(stars, "")
+                        close()
+                    },
+                    onDismiss = close,
+                )
+            }
+        }
+
+        BookDialog.History -> {
+            if (mine != null && actions != null) {
+                HistoryDialog(mine.reads, actions.onSaveRead, actions.onDeleteRead, close)
+            }
+        }
+
+        BookDialog.Folders -> {
+            if (mine != null && actions != null) FoldersDialog(mine, actions.onToggleFolder, close)
+        }
+
+        BookDialog.Notes -> {
+            if (mine != null && actions != null) {
+                NotesDialog(work.items, mine.marks, actions.onDeleteMark, actions.onExportNotes, close)
+            }
+        }
+
+        BookDialog.Details -> {
+            FileDetailsDialog(work, files, admin = onOpenInBrowser != null, onDismiss = close)
+        }
+    }
+}
+
+/** Read / Listen / Continue for the format used last, and behind ▾ all the formats with how far they are. */
+@Composable
+private fun ReadButton(
+    formats: List<Format>,
+    work: WorkDetail,
+    onListen: (Long) -> Unit,
+    onRead: ((WorkItem) -> Unit)?,
+) {
+    fun open(format: Format) {
+        if (format.audio) onListen(format.item.id) else onRead?.invoke(format.item)
+    }
+    // Without a reader only the audiobooks can be opened.
+    val usable = if (onRead == null) formats.filter { it.audio } else formats
+    val primary = primaryFormat(usable)
+    if (primary == null) {
+        if (work.hasDetail && (work.items.isEmpty() || work.items.all { it.missing })) {
+            Button(onClick = {}, enabled = false, modifier = Modifier.testTag(DetailTags.PRIMARY_MISSING)) {
+                Text(stringResource(R.string.work_missing))
+            }
+        }
+        return
+    }
+    var menu by remember { mutableStateOf(false) }
+    val choose = usable.size > 1
+    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+        Button(
+            onClick = { open(primary) },
+            shape = if (choose) RoundedCornerShape(20.dp, 4.dp, 4.dp, 20.dp) else RoundedCornerShape(20.dp),
+            modifier = Modifier.testTag(if (primary.audio) DetailTags.listen(primary.item.id) else DetailTags.read(primary.item.id)),
+        ) {
+            Text(
+                when (val label = primaryLabel(primary)) {
+                    PrimaryLabel.Read -> stringResource(R.string.read_start)
+                    PrimaryLabel.Listen -> stringResource(R.string.action_listen)
+                    is PrimaryLabel.ContinuePercent -> stringResource(R.string.read_continue, label.percent)
+                    is PrimaryLabel.ContinueAt -> stringResource(R.string.action_listen_continue, formatClock(label.seconds))
+                },
+            )
+        }
+        if (choose) {
+            Box {
+                val spoken = stringResource(R.string.detail_choose_format)
+                Button(
+                    onClick = { menu = true },
+                    shape = RoundedCornerShape(4.dp, 20.dp, 20.dp, 4.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier.width(40.dp).testTag(DetailTags.CHOOSE).semantics { contentDescription = spoken },
+                ) {
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    for (format in usable) {
+                        DropdownMenuItem(
+                            text = { TwoLines(format.name(), progressText(formatProgress(format))) },
+                            enabled = !format.item.missing,
+                            onClick = {
+                                menu = false
+                                open(format)
+                            },
+                            modifier = Modifier.testTag(DetailTags.format(format.item.id)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun progressText(progress: FormatProgress): String =
+    when (progress) {
+        FormatProgress.Missing -> stringResource(R.string.work_missing)
+        FormatProgress.NotStarted -> stringResource(R.string.progress_not_started)
+        FormatProgress.Finished -> stringResource(R.string.progress_finished)
+        is FormatProgress.Percent -> stringResource(R.string.continue_item_percent, progress.percent)
+        is FormatProgress.Time -> formatClock(progress.seconds) + " · " + stringResource(R.string.continue_item_percent, progress.percent)
+    }
+
+@Composable
+private fun TwoLines(
+    title: String,
+    detail: String?,
+) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text(title)
+        if (detail != null) {
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Download for offline use, per format with its size. */
+@Composable
+private fun DownloadMenu(
+    formats: List<Format>,
+    files: Map<Long, List<BookFile>>,
+    downloads: Map<Long, DownloadEntity>,
+    onDownload: (WorkItem) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val offered = formats.filterNot { it.item.missing && downloads[it.item.id] == null }
+    Box {
+        OutlinedButton(onClick = { open = true }, enabled = offered.isNotEmpty(), modifier = Modifier.testTag(DetailTags.DOWNLOAD)) {
+            Text(stringResource(R.string.download_action))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (format in offered) {
+                val row = downloads[format.item.id]
+                val size = files[format.item.id]?.filterNot { it.missing }?.sumOf { it.size }?.takeIf { it > 0 }
+                val detail =
+                    when (row?.state) {
+                        null -> size?.let { formatBytes(it) }
+                        DownloadState.COMPLETE -> stringResource(R.string.download_done, formatBytes(row.bytes))
+                        DownloadState.FAILED -> stringResource(R.string.download_menu_failed)
+                        else -> stringResource(R.string.download_menu_running)
+                    }
+                DropdownMenuItem(
+                    text = { TwoLines(format.name(), detail) },
+                    // What is there or on its way is managed by its line under the buttons.
+                    enabled = row == null,
+                    onClick = {
+                        open = false
+                        onDownload(format.item)
+                    },
+                    modifier = Modifier.testTag(DownloadTags.button(format.item.id)),
+                )
+            }
+        }
+    }
+}
+
+/** The downloads of this book: progress, cancel, retry, remove. */
+@Composable
+private fun Downloads(
+    formats: List<Format>,
+    downloads: Map<Long, DownloadEntity>,
+    actions: WorkPersonalActions,
+) {
+    for (format in formats) {
+        val row = downloads[format.item.id] ?: continue
+        Column {
+            if (formats.size > 1) Text(format.name(), style = MaterialTheme.typography.labelMedium)
+            DownloadControl(
+                row = row,
+                onDownload = { actions.onDownload(format.item) },
+                onRemove = { actions.onRemoveDownload(format.item.id) },
+                onRetry = { actions.onRetryDownload(format.item.id) },
+                itemId = format.item.id,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusMenu(
+    status: ReadStatus?,
+    onStatus: (ReadStatus) -> Unit,
+    onHistory: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag(PersonalTags.STATUS)) {
+            Text(status?.takeIf { it != ReadStatus.Unknown }?.label() ?: stringResource(R.string.detail_status))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (s in STATUSES) {
+                DropdownMenuItem(
+                    text = { Text(s.label()) },
+                    trailingIcon =
+                        if (status == s) {
+                            { Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.detail_status_selected)) }
+                        } else {
+                            null
+                        },
+                    onClick = {
+                        open = false
+                        onStatus(s)
+                    },
+                    modifier = Modifier.testTag(PersonalTags.status(s)),
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.history_menu)) },
+                onClick = {
+                    open = false
+                    onHistory()
+                },
+                modifier = Modifier.testTag(PersonalTags.HISTORY),
+            )
+        }
+    }
+}
+
+private fun GearEntry.tag() =
+    when (this) {
+        GearEntry.Folders -> PersonalTags.FOLDERS
+        GearEntry.Hide -> PersonalTags.HIDE
+        GearEntry.Unhide -> PersonalTags.UNHIDE
+        GearEntry.WriteReview, GearEntry.EditReview -> PersonalTags.REVIEW
+        GearEntry.Notes -> PersonalTags.NOTES
+        GearEntry.FileDetails -> DetailTags.FILE_DETAILS
+        GearEntry.OpenInBrowser -> DetailTags.OPEN_IN_BROWSER
+    }
+
+private fun GearEntry.title() =
+    when (this) {
+        GearEntry.Folders -> R.string.gear_folders
+        GearEntry.Hide -> R.string.gear_hide
+        GearEntry.Unhide -> R.string.personal_unhide
+        GearEntry.WriteReview -> R.string.gear_write_review
+        GearEntry.EditReview -> R.string.gear_edit_review
+        GearEntry.Notes -> R.string.gear_notes
+        GearEntry.FileDetails -> R.string.gear_file_details
+        GearEntry.OpenInBrowser -> R.string.gear_open_in_browser
+    }
+
+@Composable
+private fun GearMenu(
+    sections: GearSections,
+    onSelect: (GearEntry) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(DetailTags.GEAR)) {
+            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.gear_menu))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val item: @Composable (GearEntry) -> Unit = { entry ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(entry.title())) },
+                    onClick = {
+                        open = false
+                        onSelect(entry)
+                    },
+                    modifier = Modifier.testTag(entry.tag()),
+                )
+            }
+            sections.mine.forEach { item(it) }
+            if (sections.admin.isNotEmpty()) {
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.gear_admin),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag(DetailTags.ADMIN_SECTION),
+                )
+                sections.admin.forEach { item(it) }
+            }
+        }
+    }
+}
+
+/** My review under the buttons: folded when long, a tap edits it. */
+@Composable
+private fun Review(
+    body: String,
+    onEdit: () -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column {
+        TextButton(onClick = onEdit, modifier = Modifier.testTag(PersonalTags.REVIEW_BODY), contentPadding = PaddingValues(0.dp)) {
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (expanded || !isLongReview(body)) Int.MAX_VALUE else 3,
+            )
+        }
+        if (isLongReview(body)) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(stringResource(if (expanded) R.string.show_less else R.string.show_all))
+            }
+        }
+    }
+}

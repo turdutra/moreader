@@ -53,6 +53,8 @@ class SyncRepository(
     private val afterResync: suspend () -> Unit = {},
     private val onUnauthorized: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** After a successful pull (what needs more than the feeds); its failure does not fail the pull. */
+    private val afterSync: suspend (resynced: Boolean) -> Unit = {},
 ) {
     private val personal = db.personal()
     private val mutex = Mutex()
@@ -61,6 +63,7 @@ class SyncRepository(
         mutex.withLock {
             try {
                 val waiting = flushOutbox()
+                val librariesBefore = db.visibility().hiddenLibraries(serverId)
                 var state = personal.syncState(serverId, userId) ?: SyncStateEntity(serverId, userId, 0, 0, 0)
                 var changes = api.changes(state.changesSince)
                 var resynced = false
@@ -75,6 +78,7 @@ class SyncRepository(
                 var rows = 0
                 db.withTransaction {
                     rows += apply(changes)
+                    applyLibraries(changes, librariesBefore)
                     for (p in progress.progress) if (personal.mergeProgress(p.toEntity(serverId))) rows++
                     personal.upsertSyncState(
                         SyncStateEntity(serverId, userId, changes.serverTime, progress.serverTime, clock()),
@@ -82,6 +86,13 @@ class SyncRepository(
                     personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                 }
                 if (resynced) afterResync()
+                try {
+                    afterSync(resynced)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // the pull itself worked
+                }
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {
                 throw e
@@ -95,11 +106,26 @@ class SyncRepository(
             }
         }
 
+    /**
+     * The feed's list of unticked libraries replaces ours, unless a choice made here has not reached the server (still
+     * in the outbox, or made while the answer was on its way).
+     */
+    private suspend fun applyLibraries(
+        changes: ChangesInfoDto,
+        before: List<Long>,
+    ) {
+        val theirs = changes.hiddenLibraries ?: return
+        val waiting = db.outbox().all(serverId, userId).any { it.kind == OutboxKinds.LIBRARIES_PUT }
+        if (waiting || db.visibility().hiddenLibraries(serverId) != before) return
+        db.visibility().replaceHiddenLibraries(serverId, theirs)
+    }
+
     /** Drops what was cached from the server for this login: mirrors, cursors and the library cache. The outbox stays. */
     private suspend fun wipeServerData() {
         db.withTransaction {
             personal.wipeMirrors(serverId)
             db.library().wipeServer(serverId)
+            db.visibility().wipeCache(serverId)
         }
     }
 

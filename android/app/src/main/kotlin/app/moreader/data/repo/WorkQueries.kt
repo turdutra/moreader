@@ -1,6 +1,7 @@
 package app.moreader.data.repo
 
 import androidx.sqlite.db.SimpleSQLiteQuery
+import app.moreader.data.db.EXCLUDED_WORKS_SQL
 import app.moreader.data.model.ItemKind
 import java.util.Locale
 
@@ -28,6 +29,8 @@ internal object WorkQueries {
         if (!includeHidden) {
             sql.append(" AND id NOT IN (SELECT workId FROM hidden_works WHERE serverId = ? AND deleted = 0)")
             args += serverId
+            sql.append(" AND id NOT IN (").append(EXCLUDED_WORKS_SQL.replace(":serverId", "?")).append(')')
+            repeat(EXCLUDED_WORKS_SQL.split(":serverId").size - 1) { args += serverId }
         }
         sql.append(" ORDER BY sortTitle, id LIMIT ? OFFSET ?")
         args += limit

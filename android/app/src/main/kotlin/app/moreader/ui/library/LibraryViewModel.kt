@@ -9,6 +9,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.LibraryVisibilityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -30,6 +31,8 @@ class LibraryViewModel(
     private val hidden: HiddenRepository? = null,
     /** Pulls the server's changes (pull to refresh); null when there is no account. */
     private val syncNow: (suspend () -> Unit)? = null,
+    /** The libraries the user unticked; null when there is no account. */
+    visibility: LibraryVisibilityRepository? = null,
 ) : ViewModel() {
     private val _showHidden = MutableStateFlow(false)
 
@@ -44,7 +47,22 @@ class LibraryViewModel(
 
     fun onShowHiddenChange(value: Boolean) {
         _showHidden.value = value
+        refreshContinue()
     }
+
+    /** Works only in unticked libraries. */
+    private val excluded: Flow<Set<Long>> = visibility?.observeExcludedWorkIds() ?: flowOf(emptySet())
+
+    /** A new choice reached the server: what it listed before is stale. */
+    private val sent: Flow<Int> = visibility?.sent ?: flowOf(0)
+
+    private data class GridKey(
+        val query: String,
+        val kind: ItemKind?,
+        val showHidden: Boolean,
+        val excluded: Set<Long>,
+        val sent: Int,
+    )
 
     /** Pull to refresh: sends what waits and pulls the server's changes (silent when offline). */
     fun sync() {
@@ -78,15 +96,23 @@ class LibraryViewModel(
             _query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
             _kind,
             _showHidden,
-        ) { query, kind, showHidden -> Triple(query.trim(), kind, showHidden) }
+            excluded,
+            sent,
+        ) { query, kind, showHidden, excluded, sent -> GridKey(query.trim(), kind, showHidden, excluded, sent) }
             .distinctUntilChanged()
-            .flatMapLatest { (query, kind, showHidden) -> repository.works(query.ifEmpty { null }, kind, showHidden) }
+            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.kind, it.showHidden, it.excluded) }
             .cachedIn(viewModelScope)
 
+    /** The Continue row, without what was hidden or unticked here (also before the server knows). */
     val continueItems: StateFlow<List<ContinueItem>> =
-        repository
-            .continueReading()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        combine(
+            repository.continueReading(),
+            hidden?.observeHiddenIds() ?: flowOf(emptySet()),
+            excluded,
+            _showHidden,
+        ) { items, hiddenNow, excludedNow, showHidden ->
+            if (showHidden) items else items.filterNot { it.workId in hiddenNow || it.workId in excludedNow }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         refreshContinue()

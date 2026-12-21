@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -63,53 +64,58 @@ class WorkDetailUiTest {
             WorkItem(11, 1, ItemKind.Audio, 14, false, 0, 7380.0, null),
         )
 
-    @Test fun `shows title, credits, series, rating, status, description and formats`() {
+    @Test fun `shows title, credits, series, description and the row of buttons`() {
         rule.setContent {
-            MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book, items = items), false), {}, onBack = {}) }
+            MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book, items = items), false), {}, onBack = {}, onRead = {}) }
         }
         rule.onNodeWithText("Dune").assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_authors, "Frank Herbert")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_narrators, "Scott Brick")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_translators, "A. Translator")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_series, "Dune Chronicles", "1")).assertIsDisplayed()
-        rule.onNodeWithContentDescription(string(R.string.detail_rating_description, "4.5")).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.status_reading)).assertIsDisplayed()
-        rule.onNodeWithText("A long story.").assertIsDisplayed()
-        // The formats are below the fold of the scrolling page: they exist, scrolling shows them.
-        rule.onNodeWithText("612 pages · 1 file").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("2 h 03 min · 14 files").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("A long story.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.read(10)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.CHOOSE).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun `a book has a Read button that says where you left off, an audiobook has none`() {
+    @Test fun `the main button continues the format used last, and the menu lists all of them with their progress`() {
         val reading = WorkItem(10, 1, ItemKind.Epub, 1, false, 0, null, 612)
         val finished = WorkItem(12, 1, ItemKind.Pdf, 1, false, 0, null, 40)
-        val fresh = WorkItem(13, 1, ItemKind.Mobi, 1, false, 0, null, null)
         val missing = WorkItem(14, 1, ItemKind.Fb2, 1, true, 0, null, null)
         val audio = WorkItem(11, 1, ItemKind.Audio, 14, false, 0, 7380.0, null)
         val opened = mutableListOf<Long>()
+        val listened = mutableListOf<Long>()
         rule.setContent {
             MoreaderTheme {
                 WorkDetailScreen(
                     WorkDetailState(
-                        detail(book, items = listOf(reading, finished, fresh, missing, audio)),
+                        detail(book, items = listOf(reading, finished, missing, audio)),
                         false,
-                        progress = mapOf(10L to ItemProgress(42.4, null, null), 12L to ItemProgress(100.0, null, null)),
+                        progress =
+                            mapOf(
+                                10L to ItemProgress(42.4, null, null, updatedAt = 50),
+                                12L to ItemProgress(100.0, null, null, updatedAt = 10),
+                                11L to ItemProgress(50.4, 3_725.0, null, updatedAt = 40),
+                            ),
                     ),
                     {},
                     onBack = {},
                     onRead = { opened += it.id },
+                    onListen = { listened += it },
                 )
             }
         }
-        rule.onNodeWithTag(DetailTags.read(10)).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.read_continue, 42)).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.read_again)).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag(DetailTags.read(13)).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.read_start)).assertIsDisplayed()
-        rule.onNodeWithTag(DetailTags.read(11)).assertDoesNotExist()
-        rule.onNodeWithTag(DetailTags.read(14)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.read_continue, 42)).assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.read(10)).performClick()
+        rule.onNodeWithTag(DetailTags.CHOOSE).performClick()
+        rule.onNodeWithText(string(R.string.progress_finished)).assertIsDisplayed()
+        rule.onNodeWithText("1:02:05 · 50%").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.work_missing)).assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.format(14)).assertIsNotEnabled()
+        rule.onNodeWithTag(DetailTags.format(11)).performClick()
         assertEquals(listOf(10L), opened)
+        assertEquals(listOf(11L), listened)
     }
 
     @Test fun `without a reader there is no Read button`() {
@@ -210,6 +216,7 @@ class WorkDetailUiTest {
         val state = WorkDetailState(detail(book, items = listOf(audioItem.copy(missing = true))), false)
         rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}) } }
         rule.onNodeWithText(string(R.string.action_listen)).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.PRIMARY_MISSING).assertIsNotEnabled()
     }
 
     @Test fun `a comic offers Read`() {
@@ -218,7 +225,6 @@ class WorkDetailUiTest {
         rule.setContent { MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}, onRead = { read += it.id }) } }
         rule.onNodeWithTag(DetailTags.read(12)).performScrollTo().performClick()
         assertEquals(listOf(12L), read)
-        rule.onNodeWithText(string(R.string.kind_comic)).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun `comic details show volume and chapter, reading direction, age rating, genres and tags`() {
@@ -242,10 +248,9 @@ class WorkDetailUiTest {
             }
         }
         rule.onNodeWithText("Vol. 2 Ch. 10").assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.detail_reading_direction, string(R.string.direction_rtl))).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.direction_rtl)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_age_rating, "Mature")).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.detail_genres, "Sci-Fi, Action")).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.detail_tags, "cyberpunk, dystopia")).assertIsDisplayed()
+        for (chip in listOf("Sci-Fi", "Action", "cyberpunk", "dystopia", "en", "1999")) rule.onNodeWithText(chip).assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.SERIES).performClick()
         assertEquals(3L, openedSeries)
     }

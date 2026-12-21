@@ -64,6 +64,8 @@ data class WorkDetail(
     val ageRating: String? = null,
     val genres: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
+    /** The metadata match waits for a person; only admins are shown this. */
+    val needsReview: Boolean = false,
 )
 
 data class ContinueItem(
@@ -101,6 +103,8 @@ data class ItemProgress(
     val positionSeconds: Double?,
     /** Comics: 1-based, 0 = not started. */
     val page: Int?,
+    /** When the position was saved (unix seconds): the format used last is the one "Read" opens. */
+    val updatedAt: Long = 0,
 ) {
     val finished: Boolean get() = percent >= 99.0
 }

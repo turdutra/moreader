@@ -451,6 +451,37 @@ class MoreaderApi(
 
     suspend fun unhideWork(workId: Long) = sendNoContent(Endpoints.unhideWork, pathArgs = mapOf("work_id" to workId.toString()))
 
+    // ---- the libraries the user chose not to see ----
+
+    suspend fun librarySummaries(): List<LibrarySummaryDto> =
+        get(Endpoints.librarySummaries, ListSerializer(LibrarySummaryDto.serializer()))
+
+    suspend fun myLibraries(): MyLibrariesDto = get(Endpoints.getMyLibraries, MyLibrariesDto.serializer())
+
+    suspend fun setMyLibraries(hiddenLibraryIds: List<Long>): MyLibrariesDto =
+        send(
+            Endpoints.setMyLibraries,
+            MyLibrariesDto.serializer(),
+            body = json.encodeToString(MyLibrariesDto.serializer(), MyLibrariesDto(hiddenLibraryIds)),
+        )
+
+    /** One page of every work (hidden ones included) with files in [libraryId]. */
+    suspend fun libraryWorks(
+        libraryId: Long,
+        limit: Int,
+        offset: Int,
+    ): WorkPageDto =
+        get(
+            Endpoints.listWorks,
+            WorkPageDto.serializer(),
+            query = mapOf(
+                "library_id" to libraryId.toString(),
+                "limit" to limit.toString(),
+                "offset" to offset.toString(),
+                "include_hidden" to "true",
+            ),
+        )
+
     suspend fun createBookmark(
         itemId: Long,
         body: CreateBookmarkRequestDto,

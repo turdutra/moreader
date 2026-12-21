@@ -565,6 +565,13 @@ abstract class PersonalDao {
     @Query("DELETE FROM progress WHERE serverId = :serverId")
     abstract suspend fun deleteProgress(serverId: Long)
 
+    /** Whether anything (deletions included) is known about the work's reads: then the cached summary is not asked. */
+    @Query("SELECT COUNT(*) > 0 FROM reads WHERE serverId = :serverId AND workId = :workId")
+    abstract fun observeHasReadRows(
+        serverId: Long,
+        workId: Long,
+    ): Flow<Boolean>
+
     @Query("DELETE FROM reads WHERE serverId = :serverId")
     abstract suspend fun deleteReads(serverId: Long)
 
@@ -703,4 +710,95 @@ abstract class DownloadDao {
 
     @Query("DELETE FROM downloads")
     abstract suspend fun deleteAll()
+}
+
+/**
+ * The works that are only in libraries the user unticked, from what is cached: their library rows and the items of
+ * the works whose detail was loaded. A work with nothing known about it is not in this list.
+ */
+const val EXCLUDED_WORKS_SQL =
+    "SELECT workId FROM (SELECT workId, libraryId FROM work_libraries WHERE serverId = :serverId " +
+        "UNION SELECT workId, libraryId FROM items WHERE serverId = :serverId) " +
+        "GROUP BY workId HAVING SUM(CASE WHEN libraryId IN " +
+        "(SELECT libraryId FROM hidden_libraries WHERE serverId = :serverId) THEN 0 ELSE 1 END) = 0"
+
+/** The libraries the user chose not to see, and what is needed to apply that offline (database version 5). */
+@Dao
+abstract class VisibilityDao {
+    @Query("SELECT libraryId FROM hidden_libraries WHERE serverId = :serverId ORDER BY libraryId")
+    abstract fun observeHiddenLibraries(serverId: Long): Flow<List<Long>>
+
+    @Query("SELECT libraryId FROM hidden_libraries WHERE serverId = :serverId ORDER BY libraryId")
+    abstract suspend fun hiddenLibraries(serverId: Long): List<Long>
+
+    @Query("SELECT * FROM libraries WHERE serverId = :serverId ORDER BY name COLLATE NOCASE, id")
+    abstract fun observeLibraries(serverId: Long): Flow<List<LibraryEntity>>
+
+    @Query("SELECT * FROM libraries WHERE serverId = :serverId ORDER BY name COLLATE NOCASE, id")
+    abstract suspend fun libraries(serverId: Long): List<LibraryEntity>
+
+    @Query(EXCLUDED_WORKS_SQL)
+    abstract fun observeExcludedWorks(serverId: Long): Flow<List<Long>>
+
+    @Query(EXCLUDED_WORKS_SQL)
+    abstract suspend fun excludedWorks(serverId: Long): List<Long>
+
+    @Query("DELETE FROM hidden_libraries WHERE serverId = :serverId")
+    abstract suspend fun deleteHiddenLibraries(serverId: Long)
+
+    @Upsert
+    abstract suspend fun upsertHiddenLibraries(rows: List<HiddenLibraryEntity>)
+
+    @Transaction
+    open suspend fun replaceHiddenLibraries(
+        serverId: Long,
+        ids: List<Long>,
+    ) {
+        deleteHiddenLibraries(serverId)
+        upsertHiddenLibraries(ids.map { HiddenLibraryEntity(serverId, it) })
+    }
+
+    @Query("DELETE FROM libraries WHERE serverId = :serverId")
+    abstract suspend fun deleteLibraries(serverId: Long)
+
+    @Upsert
+    abstract suspend fun upsertLibraries(rows: List<LibraryEntity>)
+
+    @Transaction
+    open suspend fun replaceLibraries(
+        serverId: Long,
+        rows: List<LibraryEntity>,
+    ) {
+        deleteLibraries(serverId)
+        upsertLibraries(rows)
+    }
+
+    @Query("DELETE FROM work_libraries WHERE serverId = :serverId")
+    abstract suspend fun deleteWorkLibraries(serverId: Long)
+
+    @Upsert
+    abstract suspend fun upsertWorkLibraries(rows: List<WorkLibraryEntity>)
+
+    @Transaction
+    open suspend fun replaceWorkLibraries(
+        serverId: Long,
+        rows: List<WorkLibraryEntity>,
+    ) {
+        deleteWorkLibraries(serverId)
+        upsertWorkLibraries(rows)
+    }
+
+    /** What is cached from the server (a resync). The user's choice stays: the next pull brings the server's. */
+    @Transaction
+    open suspend fun wipeCache(serverId: Long) {
+        deleteLibraries(serverId)
+        deleteWorkLibraries(serverId)
+    }
+
+    /** Everything (sign-out). */
+    @Transaction
+    open suspend fun wipeServer(serverId: Long) {
+        wipeCache(serverId)
+        deleteHiddenLibraries(serverId)
+    }
 }
