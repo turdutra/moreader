@@ -91,7 +91,12 @@ class PhoneLinkerTest {
             },
         )
 
-    private fun outboxKinds() = runBlocking { a.db.outbox().all(a.serverId, a.userId).map { it.kind } }
+    private fun outboxKinds() = runBlocking {
+        a.db
+            .outbox()
+            .all(a.serverId, a.userId)
+            .map { it.kind }
+    }
 
     private val locator =
         buildJsonObject {
@@ -102,7 +107,11 @@ class PhoneLinkerTest {
     @Test fun `a book the server has becomes its download, with what was read and marked here`() =
         runBlocking {
             val row = add(PhoneFixtures.source("book.epub"))
-            a.progress.put(row.itemId, app.moreader.data.api.PutProgressRequestDto(locator, 40.0, 500))
+            a.progress.put(
+                row.itemId,
+                app.moreader.data.api
+                    .PutProgressRequestDto(locator, 40.0, 500),
+            )
             a.annotations.highlight(row.itemId, locator, "yellow", "mine")
             assertTrue("nothing about a phone book is sent", fake.requests.isEmpty() && outboxKinds().isEmpty())
             val size = PhoneFixtures.file("book.epub").length()
@@ -119,10 +128,29 @@ class PhoneLinkerTest {
             assertArrayEquals(PhoneFixtures.file("book.epub").readBytes(), book.file.readBytes())
             assertNull(books.get(row.itemId))
             assertTrue(!books.dirOf(row.itemId).exists())
-            assertEquals(40.0, a.db.personal().progress(a.serverId, 41)!!.percent, 0.0)
+            assertEquals(
+                40.0,
+                a.db
+                    .personal()
+                    .progress(a.serverId, 41)!!
+                    .percent,
+                0.0,
+            )
             assertNull(a.db.personal().progress(PhoneIds.SERVER_ID, row.itemId))
-            assertEquals("mine", a.db.personal().annotations(a.serverId, 41).single().note)
-            assertTrue(a.db.personal().annotations(PhoneIds.SERVER_ID, row.itemId).isEmpty())
+            assertEquals(
+                "mine",
+                a.db
+                    .personal()
+                    .annotations(a.serverId, 41)
+                    .single()
+                    .note,
+            )
+            assertTrue(
+                a.db
+                    .personal()
+                    .annotations(PhoneIds.SERVER_ID, row.itemId)
+                    .isEmpty(),
+            )
             assertEquals(listOf("progress_put", "annotation_create"), outboxKinds())
         }
 
@@ -180,11 +208,20 @@ class PhoneLinkerTest {
 
             assertEquals(LinkResult.Linked("Server title", 41), linker.link(row.itemId))
 
-            val file = a.downloads.manifest(41)!!.files.single()
+            val file = a.downloads
+                .manifest(41)!!
+                .files
+                .single()
             assertEquals(PhoneFixtures.file("track1-retagged.mp3").length(), file.size)
             assertEquals(server, file.serverSize)
             assertTrue(a.downloads.checkForUpdates().isEmpty())
-            assertTrue("the position names the server's file", "\"file_id\":11" in a.db.personal().progress(1, 41)!!.locatorJson)
+            assertTrue(
+                "the position names the server's file",
+                "\"file_id\":11" in a.db
+                    .personal()
+                    .progress(1, 41)!!
+                    .locatorJson,
+            )
         }
 
     @Test fun `an audiobook with other tracks than the server's stays on the phone`() =

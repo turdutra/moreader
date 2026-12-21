@@ -359,8 +359,14 @@ class SessionManagerTest {
         runTest {
             val (sessions, _, _) = manager()
             signIn(sessions)
-            val id = db.phone().insert(app.moreader.data.db.PhoneBookEntity(0, "epub", "Dune", "", 10, "v2:1-a", 1))
-            db.personal().upsertProgress(app.moreader.data.db.ProgressEntity(0, -id, "{}", 40.0, null, 10, 0, null))
+            val id = db.phone().insert(
+                app.moreader.data.db
+                    .PhoneBookEntity(0, "epub", "Dune", "", 10, "v2:1-a", 1),
+            )
+            db.personal().upsertProgress(
+                app.moreader.data.db
+                    .ProgressEntity(0, -id, "{}", 40.0, null, 10, 0, null),
+            )
 
             sessions.signOut()
 

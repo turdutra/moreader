@@ -7,7 +7,7 @@ import app.moreader.data.phone.ImportSource
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
-import app.moreader.data.phone.PhoneNotes
+import app.moreader.data.export.PhoneNotes
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.NoReadableFileException
 import app.moreader.data.repo.SaveOutcome
@@ -51,12 +51,26 @@ class PhoneReadingTest {
     }
 
     private fun add(vararg sources: ImportSource): Long =
-        runBlocking { PhoneIds.itemId(books.import(sources.toList(), 0, 0, false).added.single().id) }
+        runBlocking {
+            PhoneIds.itemId(
+                books
+                    .import(sources.toList(), 0, 0, false)
+                    .added
+                    .single()
+                    .id,
+            )
+        }
 
     private fun nothingSent() =
         runBlocking {
             assertEquals(emptyList<String>(), fake.requests.map { it.url.encodedPath })
-            assertEquals(0, a.db.outbox().all(a.serverId, a.userId).size)
+            assertEquals(
+                0,
+                a.db
+                    .outbox()
+                    .all(a.serverId, a.userId)
+                    .size,
+            )
         }
 
     private fun repository() =

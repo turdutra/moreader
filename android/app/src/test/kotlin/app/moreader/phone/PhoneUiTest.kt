@@ -69,7 +69,21 @@ class PhoneUiTest {
         val calls = mutableListOf<String>()
         val download =
             app.moreader.data.db.DownloadEntity(
-                0, 0, itemId, itemId, "epub", row.title, null, null, "complete", row.bytes, row.bytes, 0, null, 1, 1,
+                0,
+                0,
+                itemId,
+                itemId,
+                "epub",
+                row.title,
+                null,
+                null,
+                "complete",
+                row.bytes,
+                row.bytes,
+                0,
+                null,
+                1,
+                1,
             )
         rule.setContent {
             MoreaderTheme {
@@ -110,7 +124,8 @@ class PhoneUiTest {
 
     @Test fun `marking it finished asks, and Remove deletes the copy`() {
         val finished =
-            app.moreader.data.download.FinishedDownloads(a.downloads, { a.settings.afterFinish }, {}, phone = books)
+            app.moreader.data.download
+                .FinishedDownloads(a.downloads, { a.settings.afterFinish }, {}, phone = books)
         rule.setContent { MoreaderTheme { FinishedDownloadsHost(finished) } }
 
         runBlocking { finished.onPhoneBookFinished(itemId, true) }
