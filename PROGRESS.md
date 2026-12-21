@@ -171,6 +171,11 @@
   3121256, only verification left), in-app updates (t3/android-in-app-updates 12bcad7), pt-BR
   (t3/add-web-android-i18n). Running: review fixes of dictionaries (PR #5) and title linking (PR #4).
   Resume two at a time. v0.1.4 released; v0.1.5-rc.1 (ML Kit R8 keep rules) building on GitHub.
+- 2026-12-21 evening: v0.1.5 released (dictionaries admin, title linking, bulk downloads + storage,
+  Download split button, EPUB fixes, ML Kit R8 keep rules). Merged: #9 identify. Open: #11 pt-BR (last
+  catch-up), #10 in-app updater (review fixes). Started: Journal + Clippings server API (agent).
+  Agents now build light locally and push PRs; GitHub CI runs the suites
+  (/home/coder/projects/.toolchains/AGENT-WORKFLOW.md).
 - Next after pt-BR + identify merge: Journal / Diário and the three-tab layout (ADR 0023): Library
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
