@@ -199,6 +199,132 @@ async fn futures_all(lib: &Library, uris: &[String]) -> Vec<common::Res> {
     out
 }
 
+/// Three pages of about `kb` KB each that do not compress to nothing.
+fn heavy_pages(kb: usize) -> Vec<(String, Vec<u8>)> {
+    (1..=3u8)
+        .map(|i| {
+            let data: Vec<u8> = (0..kb as u32 * 1024)
+                .map(|n| (n.wrapping_mul(u32::from(i) * 7919) >> 5) as u8)
+                .collect();
+            (format!("{i:03}.png"), data)
+        })
+        .collect()
+}
+
+/// The bytes of everything in the page cache.
+fn cache_size(lib: &Library) -> u64 {
+    cache_dirs(lib)
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .map(|f| f.metadata().map_or(0, |m| m.len()))
+        .sum()
+}
+
+#[tokio::test]
+async fn a_solid_archive_bigger_than_the_cache_is_refused_without_filling_it() {
+    let lib = Library::new().await;
+    let p = heavy_pages(100);
+    write_7z(&lib.dir.path().join("Seven v01.cb7"), &borrowed(&p));
+    write_rar(&lib.dir.path().join("Rar v02.cbr"), &borrowed(&p), true);
+    write_zip(&lib.dir.path().join("Zip v03.cbz"), &borrowed(&p));
+    ingest(&lib).await;
+    let _ = lib.app.state.clone().with_page_cache_limit(250 * 1024);
+
+    for file in ["Seven v01.cb7", "Rar v02.cbr"] {
+        let item = item_at(&lib, file).await;
+        let listing = lib.get(&format!("/api/v1/items/{item}/pages")).await;
+        assert_eq!(listing.status, StatusCode::OK, "listing reads no pages");
+        for _ in 0..2 {
+            let r = lib.get(&format!("/api/v1/items/{item}/pages/0")).await;
+            assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{file}");
+            assert_eq!(r.error_code(), "comic_too_large", "{file}");
+        }
+        assert_eq!(cache_size(&lib), 0, "{file}");
+    }
+    // A zip is read page by page: its size does not matter.
+    let item = item_at(&lib, "Zip v03.cbz").await;
+    let r = lib.get(&format!("/api/v1/items/{item}/pages/2")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body, p[2].1);
+}
+
+#[tokio::test]
+async fn an_extraction_evicts_the_others_to_stay_within_the_cache_limit() {
+    let lib = Library::new().await;
+    let p = heavy_pages(100);
+    write_7z(&lib.dir.path().join("Seven v01.cb7"), &borrowed(&p));
+    write_rar(&lib.dir.path().join("Rar v02.cbr"), &borrowed(&p), true);
+    ingest(&lib).await;
+    // Room for one of the two (300 KB of pages each).
+    let limit = 500 * 1024;
+    let _ = lib.app.state.clone().with_page_cache_limit(limit);
+    let seven = item_at(&lib, "Seven v01.cb7").await;
+    let rar = item_at(&lib, "Rar v02.cbr").await;
+
+    for item in [seven, rar, seven] {
+        for (i, (_, bytes)) in p.iter().enumerate() {
+            let r = lib.get(&format!("/api/v1/items/{item}/pages/{i}")).await;
+            assert_eq!(r.status, StatusCode::OK, "item {item} page {i}");
+            assert_eq!(&r.body, bytes);
+            assert_eq!(r.header("content-length"), bytes.len().to_string());
+        }
+        assert_eq!(cache_dirs(&lib).len(), 1, "the other one is gone");
+        assert!(cache_size(&lib) <= limit, "{}", cache_size(&lib));
+    }
+
+    // A page that went missing from a finished extraction is made again.
+    let folder = &cache_dirs(&lib)[0];
+    std::fs::remove_file(folder.join("p00001")).unwrap();
+    let r = lib.get(&format!("/api/v1/items/{seven}/pages/1")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body, p[1].1);
+}
+
+#[tokio::test]
+async fn two_solid_archives_asked_for_together_are_both_served() {
+    let lib = Library::new().await;
+    let p = pages();
+    write_7z(&lib.dir.path().join("Seven v01.cb7"), &borrowed(&p));
+    write_rar(&lib.dir.path().join("Rar v02.cbr"), &borrowed(&p), true);
+    ingest(&lib).await;
+    let seven = item_at(&lib, "Seven v01.cb7").await;
+    let rar = item_at(&lib, "Rar v02.cbr").await;
+    let uris: Vec<String> = [seven, rar]
+        .iter()
+        .flat_map(|item| (0..3).map(move |i| format!("/api/v1/items/{item}/pages/{i}?width=200")))
+        .collect();
+    for r in futures_all(&lib, &uris).await {
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        assert_eq!(dimensions(&r.body), (200, 300));
+    }
+}
+
+#[tokio::test]
+async fn a_page_over_the_cap_is_refused() {
+    let lib = Library::new().await;
+    let pages_dir = lib.dir.path().join("Folder");
+    std::fs::create_dir(&pages_dir).unwrap();
+    std::fs::write(pages_dir.join("001.png"), png(10, 10, 1)).unwrap();
+    std::fs::write(pages_dir.join("002.png"), png(10, 10, 2)).unwrap();
+    ingest(&lib).await;
+    let item = item_at(&lib, "Folder").await;
+    // Grown after the scan.
+    let file = std::fs::File::options()
+        .write(true)
+        .open(pages_dir.join("002.png"))
+        .unwrap();
+    file.set_len(32 * 1024 * 1024 + 1).unwrap();
+    let r = lib.get(&format!("/api/v1/items/{item}/pages/1")).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.json);
+    assert!(
+        r.json["message"].as_str().unwrap().contains("32 MiB"),
+        "{:?}",
+        r.json
+    );
+    let r = lib.get(&format!("/api/v1/items/{item}/pages/0")).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn pages_can_be_scaled_and_are_cached_and_revalidated() {
     let lib = Library::new().await;

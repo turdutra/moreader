@@ -87,6 +87,9 @@ impl MatcherConfig {
 pub enum Error {
     #[error("no such work")]
     NoSuchWork,
+    /// Every item of the work is in a library that opted out of lookups.
+    #[error("online lookups are turned off for this library")]
+    LookupsDisabled,
     /// The candidate is not stored and not in the recent searches: search again.
     #[error("candidate {provider}/{external_id} is not known (any more): search again")]
     CandidateGone {
@@ -144,6 +147,8 @@ pub enum MatchOutcome {
     Skipped { state: MatchState },
     /// No provider is enabled.
     NoProviders,
+    /// The work's libraries opted out of lookups: nothing was sent.
+    LookupsDisabled,
     /// The work was deleted (merged into another) while the providers were asked; nothing was
     /// written for it.
     WorkGone,
@@ -319,6 +324,15 @@ impl Matcher {
         }
     }
 
+    /// Nothing about a work may leave the server if all its libraries opted out.
+    async fn require_lookups(&self, work_id: i64) -> Result<()> {
+        if db::matching::lookups_allowed(&self.db, work_id).await? {
+            Ok(())
+        } else {
+            Err(Error::LookupsDisabled)
+        }
+    }
+
     /// What we know about the work, as a provider query.
     async fn query_for(&self, work: &WorkWithAuthors) -> Result<Query> {
         let items = db::items::for_work(&self.db, work.work.id).await?;
@@ -408,6 +422,9 @@ impl Matcher {
         }
         if self.providers.is_empty() {
             return Ok(MatchOutcome::NoProviders);
+        }
+        if !db::matching::lookups_allowed(&self.db, work_id).await? {
+            return Ok(MatchOutcome::LookupsDisabled);
         }
 
         let query = self.query_for(&work).await?;
@@ -507,6 +524,7 @@ impl Matcher {
         let work = db::works::get(&self.db, work_id)
             .await?
             .ok_or(Error::NoSuchWork)?;
+        self.require_lookups(work_id).await?;
         let mut query = self.query_for(&work).await?;
         let typed = title.is_some() || author.is_some();
         if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
@@ -550,6 +568,7 @@ impl Matcher {
         let work = db::works::get(&self.db, work_id)
             .await?
             .ok_or(Error::NoSuchWork)?;
+        self.require_lookups(work_id).await?;
         let stored = db::matching::candidate(&self.db, work_id, provider, external_id).await?;
         let candidate =
             match stored.and_then(|s| serde_json::from_str::<Candidate>(&s.candidate_json).ok()) {
@@ -611,6 +630,8 @@ impl Matcher {
         provider: &str,
         external_id: &str,
     ) -> Option<Downloaded> {
+        // The cover's address is at the provider: asking for it says which book this is.
+        self.require_lookups(work_id).await.ok()?;
         if let Some(hit) = self
             .covers
             .lock()

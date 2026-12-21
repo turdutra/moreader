@@ -5,6 +5,7 @@ import CandidateCard from './CandidateCard.svelte';
 import AppPasswords from './AppPasswords.svelte';
 import Cover from './Cover.svelte';
 import KindBadge from './KindBadge.svelte';
+import QuarantineList from './QuarantineList.svelte';
 
 describe('KindBadge', () => {
 	it('says ebook, audiobook or both', () => {
@@ -107,5 +108,30 @@ describe('AppPasswords', () => {
 		expect(html).toContain('Create app password');
 		// Nothing is shown before a password is made.
 		expect(html).not.toContain('shown only once');
+	});
+});
+
+describe('QuarantineList', () => {
+	it('names each file with its library and reason, and offers a retry', () => {
+		const html = render(QuarantineList, {
+			props: {
+				files: [
+					{
+						id: 3,
+						library_id: 1,
+						library: 'Books',
+						path: 'Author/<b>.pdf',
+						reason: 'crashed_scanner' as const,
+						message: 'crashed the scanner',
+						since: 1700000000
+					}
+				],
+				onretry: () => {}
+			}
+		}).body;
+		expect(html).toContain('Books');
+		expect(html).toContain('Author/&lt;b>.pdf'); // a file name is text, never HTML
+		expect(html).toContain('crashed the scanner');
+		expect(html).toContain('Retry');
 	});
 });

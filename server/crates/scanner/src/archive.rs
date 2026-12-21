@@ -13,7 +13,7 @@
 //! is what the server does for those two formats (and caches).
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 
 use crate::limits::{
     BOMB_RATIO_MIN_BYTES, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
@@ -137,6 +137,27 @@ enum Inner {
     Rar(Box<rars::Archive>),
 }
 
+/// Why [`ComicArchive::extract_pages`] stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtractError {
+    /// The pages add up to more than the caller allowed.
+    TooLarge,
+    /// The archive cannot be decoded or a page cannot be written.
+    Failed(String),
+}
+
+impl From<String> for ExtractError {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<&str> for ExtractError {
+    fn from(why: &str) -> Self {
+        Self::Failed(why.to_owned())
+    }
+}
+
 /// An open comic archive: its pages in reading order.
 pub struct ComicArchive {
     format: ArchiveFormat,
@@ -166,17 +187,6 @@ fn read_capped(reader: &mut dyn Read, cap: u64) -> Result<Vec<u8>, String> {
         return Err(format!("an entry is larger than {cap} bytes"));
     }
     Ok(out)
-}
-
-/// Copy up to `cap` bytes from `reader` to `out`; an entry that has more is an error.
-fn copy_capped(reader: &mut dyn Read, out: &mut dyn Write, cap: u64) -> Result<u64, String> {
-    let mut limited = reader.take(cap + 1);
-    let copied =
-        std::io::copy(&mut limited, out).map_err(|e| format!("cannot extract an entry: {e}"))?;
-    if copied > cap {
-        return Err(format!("an entry is larger than {cap} bytes"));
-    }
-    Ok(copied)
 }
 
 impl ComicArchive {
@@ -232,8 +242,9 @@ impl ComicArchive {
             // (a big data file) the archive is still a comic.
             if is_page_name(&big.name) {
                 return Err(format!(
-                    "page {:?} is larger than {MAX_PAGE_BYTES} bytes",
-                    big.name
+                    "page {:?} is larger than {} MiB",
+                    big.name,
+                    MAX_PAGE_BYTES >> 20
                 ));
             }
         }
@@ -301,11 +312,16 @@ impl ComicArchive {
     /// Decode the whole archive once and write page `i` to `dest(i)` for every page (files that
     /// already exist are overwritten). The cheap way to read many pages of a solid archive.
     /// Pages are written through a temporary name and renamed, so a half-written page is never
-    /// seen under its final name.
+    /// seen under its final name. They are not synced to disk: they are a cache.
+    ///
+    /// At most `max_total` bytes are written, whatever the archive declares; the page that would
+    /// pass it is not kept and the answer is [`ExtractError::TooLarge`]. Pages written before
+    /// stay: the caller removes them.
     pub fn extract_pages(
         &mut self,
+        max_total: u64,
         dest: &dyn Fn(usize) -> std::path::PathBuf,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExtractError> {
         let wanted: Vec<(usize, usize)> = self
             .pages
             .iter()
@@ -313,7 +329,11 @@ impl ComicArchive {
             .map(|(i, p)| (p.id, i))
             .collect();
         let inner = &mut self.inner;
-        catch_panic("archive parser", move || extract_all(inner, &wanted, dest))
+        // `catch_panic` speaks strings: the outer layer is the panic, the inner the extraction.
+        catch_panic("archive parser", move || {
+            Ok(extract_all(inner, &wanted, max_total, dest))
+        })
+        .map_err(ExtractError::Failed)?
     }
 }
 
@@ -368,22 +388,42 @@ fn read_entry_capped(inner: &mut Inner, id: usize, cap: u64) -> Result<Vec<u8>, 
 fn extract_all(
     inner: &mut Inner,
     wanted: &[(usize, usize)],
+    max_total: u64,
     dest: &dyn Fn(usize) -> std::path::PathBuf,
-) -> Result<(), String> {
-    let write = |reader: &mut dyn Read, page: usize| -> Result<(), String> {
+) -> Result<(), ExtractError> {
+    let mut written = 0u64;
+    let mut write = |reader: &mut dyn Read, page: usize| -> Result<(), ExtractError> {
+        let room = max_total.saturating_sub(written);
+        let cap = MAX_PAGE_BYTES.min(room);
         let path = dest(page);
         let tmp = path.with_extension("tmp");
         let result = (|| {
             let mut out = File::create(&tmp).map_err(|e| format!("cannot write a page: {e}"))?;
-            copy_capped(reader, &mut out, MAX_PAGE_BYTES)?;
-            out.sync_all()
-                .map_err(|e| format!("cannot write a page: {e}"))?;
-            std::fs::rename(&tmp, &path).map_err(|e| format!("cannot write a page: {e}"))
+            let copied = std::io::copy(&mut reader.take(cap + 1), &mut out)
+                .map_err(|e| format!("cannot extract an entry: {e}"))?;
+            if copied > cap {
+                return Err(if copied > MAX_PAGE_BYTES {
+                    ExtractError::Failed(format!(
+                        "a page is larger than {} MiB",
+                        MAX_PAGE_BYTES >> 20
+                    ))
+                } else {
+                    ExtractError::TooLarge
+                });
+            }
+            std::fs::rename(&tmp, &path).map_err(|e| format!("cannot write a page: {e}"))?;
+            Ok(copied)
         })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+        match result {
+            Ok(copied) => {
+                written += copied;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
         }
-        result
     };
     match inner {
         Inner::Zip(zip) => {
@@ -408,9 +448,13 @@ fn extract_all(
             let by_id: std::collections::HashMap<usize, usize> = wanted.iter().copied().collect();
             let mut reader = sevenz_reader(file)?;
             let mut at = 0usize;
-            let mut failure: Option<String> = None;
+            let mut failure: Option<ExtractError> = None;
             reader
                 .for_each_entries(|_entry, data| {
+                    // `false` only skips the rest of the current block: stop writing for good.
+                    if failure.is_some() {
+                        return Ok(false);
+                    }
                     let here = at;
                     at += 1;
                     if let Some(&page) = by_id.get(&here)
@@ -426,7 +470,7 @@ fn extract_all(
         }
         Inner::Rar(archive) => {
             // One decoder session for all pages: opening them one by one would decode the whole
-            // solid stream again for each.
+            // solid stream again for each. It holds one finished page (and one in its queue).
             let ids: Vec<usize> = wanted.iter().map(|w| w.0).collect();
             let page_of: std::collections::HashMap<usize, usize> = wanted.iter().copied().collect();
             let items = archive
@@ -642,7 +686,7 @@ mod tests {
         let out = dir.path().join("out");
         std::fs::create_dir(&out).unwrap();
         archive
-            .extract_pages(&|i| out.join(format!("{i:05}")))
+            .extract_pages(u64::MAX, &|i| out.join(format!("{i:05}")))
             .unwrap();
         for (i, n) in [0u32, 1, 2, 10].into_iter().enumerate() {
             assert_eq!(
@@ -714,7 +758,7 @@ mod tests {
             std::fs::create_dir(&out).unwrap();
             let started = std::time::Instant::now();
             archive
-                .extract_pages(&|i| out.join(format!("{i:05}")))
+                .extract_pages(u64::MAX, &|i| out.join(format!("{i:05}")))
                 .unwrap();
             assert!(
                 started.elapsed() < std::time::Duration::from_secs(30),
@@ -843,9 +887,56 @@ mod tests {
         assert_eq!(read_capped(&mut data, 1000).unwrap().len(), 1000);
         let mut data = std::io::Cursor::new(vec![7u8; 1001]);
         assert!(read_capped(&mut data, 1000).unwrap_err().contains("larger"));
-        let mut sink = Vec::new();
-        let mut data = std::io::Cursor::new(vec![7u8; 1001]);
-        assert!(copy_capped(&mut data, &mut sink, 1000).is_err());
+    }
+
+    #[test]
+    fn a_page_over_32_mib_is_refused_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.cbt");
+        let big = vec![0u8; usize::try_from(MAX_PAGE_BYTES).unwrap() + 1];
+        write_tar(&path, &[("1.png", &page_bytes(1)), ("2.png", &big)]);
+        let err = ComicArchive::open(File::open(&path).unwrap()).unwrap_err();
+        assert!(err.contains("2.png") && err.contains("32 MiB"), "{err}");
+    }
+
+    #[test]
+    fn extraction_stops_at_the_total_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let pages: Vec<(String, Vec<u8>)> = (0..4)
+            .map(|i| (format!("{i}.png"), vec![u8::try_from(i).unwrap(); 1000]))
+            .collect();
+        let entries: Vec<(&str, &[u8])> = pages
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        for (name, write) in [
+            (
+                "a.cbr",
+                (|p: &Path, e: &[(&str, &[u8])]| write_rar(p, e, true))
+                    as fn(&Path, &[(&str, &[u8])]),
+            ),
+            ("a.cb7", write_7z),
+            ("a.cbz", write_zip),
+            ("a.cbt", write_tar),
+        ] {
+            let path = dir.path().join(name);
+            write(&path, &entries);
+            let out = dir.path().join(format!("out-{name}"));
+            std::fs::create_dir(&out).unwrap();
+            let dest = |i: usize| out.join(format!("{i:05}"));
+            assert_eq!(
+                open(&path).extract_pages(2500, &dest),
+                Err(ExtractError::TooLarge),
+                "{name}"
+            );
+            let written: u64 = std::fs::read_dir(&out)
+                .unwrap()
+                .map(|e| e.unwrap().metadata().unwrap().len())
+                .sum();
+            assert!(written <= 2500, "{name}: {written} bytes on disk");
+            open(&path).extract_pages(4000, &dest).unwrap();
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 4, "{name}");
+        }
     }
 
     #[test]

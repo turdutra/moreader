@@ -952,3 +952,51 @@ async fn splitting_an_item_gives_it_a_work_with_the_same_metadata() {
     let r = admin_post(&lib, "/api/v1/items/9999/split", json!({})).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn an_admin_turns_lookups_off_for_a_library() {
+    let lib = rig(Fake::new(two_close())).await;
+    let work = inbox_work(&lib, "Dune").await;
+    let uri = format!("/api/v1/libraries/{}", lib.library_id);
+
+    let listed = admin_get(&lib, "/api/v1/libraries").await;
+    assert_eq!(listed.json[0]["metadata_lookups"], true, "on by default");
+    let r = admin_patch(&lib, &uri, json!({"metadata_lookups": false})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["metadata_lookups"], false);
+    // A patch of something else leaves it.
+    let r = admin_patch(&lib, &uri, json!({"name": "Private"})).await;
+    assert_eq!(r.json["metadata_lookups"], false);
+
+    for r in [
+        admin_post(&lib, &format!("/api/v1/works/{work}/match"), json!({})).await,
+        admin_get(&lib, &format!("/api/v1/works/{work}/candidates?q=x")).await,
+        admin_post(
+            &lib,
+            &format!("/api/v1/works/{work}/apply"),
+            json!({"provider": "fake", "external_id": "A"}),
+        )
+        .await,
+    ] {
+        assert_eq!(
+            (r.status, r.error_code()),
+            (StatusCode::CONFLICT, "lookups_disabled"),
+            "{:?}",
+            r.json
+        );
+    }
+
+    let other = tempfile::tempdir().unwrap();
+    let r = admin_post(
+        &lib,
+        "/api/v1/libraries",
+        json!({"name": "Manga", "root": other.path(), "metadata_lookups": false}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
+    assert_eq!(r.json["metadata_lookups"], false);
+
+    admin_patch(&lib, &uri, json!({"metadata_lookups": true})).await;
+    let r = admin_get(&lib, &format!("/api/v1/works/{work}/candidates?q=x")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}

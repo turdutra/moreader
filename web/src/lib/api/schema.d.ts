@@ -1587,6 +1587,11 @@ export interface components {
 		};
 		CreateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
+			/**
+			 * @description Look its books up at the online metadata providers (default true). With false, their
+			 *     titles, authors and ISBNs are never sent anywhere.
+			 */
+			metadata_lookups?: boolean | null;
 			/** @description 1 to 100 characters. */
 			name: string;
 			/** @description Absolute path of an existing directory, as the server sees it. */
@@ -1880,6 +1885,8 @@ export interface components {
 			 */
 			item_count: number;
 			kind_hint?: components['schemas']['LibraryKind'] | null;
+			/** @description Whether its books are looked up at the online metadata providers. */
+			metadata_lookups: boolean;
 			name: string;
 			/** @description Absolute path of the folder inside the server's container, e.g. `/books`. */
 			root: string;
@@ -2633,6 +2640,8 @@ export interface components {
 		/** @description Fields that are left out stay as they are. */
 		UpdateLibraryRequest: {
 			kind_hint?: components['schemas']['LibraryKind'] | null;
+			/** @description Turn online metadata lookups for this library on or off. */
+			metadata_lookups?: boolean | null;
 			name?: string | null;
 			/**
 			 * @description The mount point moved: the books keep their (relative) paths and are found under the new
@@ -4683,7 +4692,8 @@ export interface operations {
 			query?: {
 				/**
 				 * @description Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,
-				 *     or when the page is not wider, the original image is sent.
+				 *     when the page is not wider, or when it is too large to scale within the server's memory
+				 *     budget (about 24 megapixels), the original image is sent.
 				 */
 				width?: number;
 				/** @description What OPDS-PSE clients call `width`. */
@@ -4743,8 +4753,17 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description The archive cannot be read (`not_a_comic`) */
+			/** @description The archive cannot be read, or the page is over 32 MiB (`not_a_comic`), or a 7z or RAR comic unpacks to more than the page cache may hold (`comic_too_large`) */
 			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Another 7z or RAR comic is being unpacked (`server_busy`): try again after `Retry-After` seconds */
+			503: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -6580,6 +6599,15 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
+			/** @description Online lookups are turned off for this library (`lookups_disabled`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
 			/** @description Matching is not set up (`metadata_unavailable`) */
 			503: {
 				headers: {
@@ -6645,6 +6673,15 @@ export interface operations {
 			};
 			/** @description No such work */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Online lookups are turned off for this library (`lookups_disabled`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -6843,6 +6880,15 @@ export interface operations {
 			};
 			/** @description No such work */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Online lookups are turned off for this library (`lookups_disabled`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

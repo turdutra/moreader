@@ -68,6 +68,43 @@ pub async fn add(db: &Db, library_id: i64, path: &[u8], reason: Reason, now: i64
     Ok(())
 }
 
+/// The process died while reading the file with this content: count it. Returns how many times it
+/// has now. A library that does not exist is ignored (0).
+pub async fn count_crash(db: &Db, library_id: i64, fingerprint: &str) -> Result<i64> {
+    let crashes: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO scan_crashes (library_id, fingerprint, crashes)
+         SELECT ?1, ?2, 1 WHERE EXISTS (SELECT 1 FROM libraries WHERE id = ?1)
+         ON CONFLICT (library_id, fingerprint) DO UPDATE
+         SET crashes = scan_crashes.crashes + 1, updated_at = unixepoch()
+         RETURNING crashes",
+    )
+    .bind(library_id)
+    .bind(fingerprint)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(crashes.unwrap_or(0))
+}
+
+/// Forget the crash counted for one file (it was set aside, or read since).
+pub async fn forget_crash(db: &Db, library_id: i64, fingerprint: &str) -> Result<()> {
+    sqlx::query("DELETE FROM scan_crashes WHERE library_id = ? AND fingerprint = ?")
+        .bind(library_id)
+        .bind(fingerprint)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
+/// A scan of the library got through: whatever stopped the server before was not these files,
+/// or was not them by themselves.
+pub async fn forget_crashes(db: &Db, library_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM scan_crashes WHERE library_id = ?")
+        .bind(library_id)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
 /// Up to `limit` entries, newest first.
 pub async fn list(db: &Db, limit: i64) -> Result<Vec<Quarantined>> {
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(

@@ -63,6 +63,8 @@ pub struct LibraryInfo {
     /// Absolute path of the folder inside the server's container, e.g. `/books`.
     pub root: String,
     pub kind_hint: Option<LibraryKind>,
+    /// Whether its books are looked up at the online metadata providers.
+    pub metadata_lookups: bool,
     /// Items (books in one format) found in it, missing ones included. A library can be deleted
     /// only when this is 0.
     pub item_count: i64,
@@ -77,6 +79,7 @@ impl LibraryInfo {
             name: library.name,
             root: library.root,
             kind_hint: library.kind_hint.map(Into::into),
+            metadata_lookups: library.metadata_lookups,
             item_count,
             created_at: library.created_at,
         }
@@ -100,6 +103,9 @@ pub struct CreateLibraryRequest {
     /// Absolute path of an existing directory, as the server sees it.
     pub root: String,
     pub kind_hint: Option<LibraryKind>,
+    /// Look its books up at the online metadata providers (default true). With false, their
+    /// titles, authors and ISBNs are never sent anywhere.
+    pub metadata_lookups: Option<bool>,
 }
 
 /// Fields that are left out stay as they are.
@@ -111,6 +117,8 @@ pub struct UpdateLibraryRequest {
     pub root: Option<String>,
     /// The hint can be changed but not removed (use `mixed`).
     pub kind_hint: Option<LibraryKind>,
+    /// Turn online metadata lookups for this library on or off.
+    pub metadata_lookups: Option<bool>,
 }
 
 /// The answer to a scan request.
@@ -340,9 +348,15 @@ pub(crate) async fn create(
     let name = validate_name(&req.name)?;
     let root = normalize_root(&req.root, state.config_dir()).await?;
     check_no_overlap(&libraries::list(&state.db).await?, &root, None).await?;
-    let library = libraries::create(&state.db, &name, &root, req.kind_hint.map(Into::into))
-        .await
-        .map_err(root_in_use(&root))?;
+    let library = libraries::create_with(
+        &state.db,
+        &name,
+        &root,
+        req.kind_hint.map(Into::into),
+        req.metadata_lookups.unwrap_or(true),
+    )
+    .await
+    .map_err(root_in_use(&root))?;
     Ok((StatusCode::CREATED, Json(LibraryInfo::new(library, 0))))
 }
 
@@ -379,6 +393,7 @@ pub(crate) async fn update(
         name,
         root: root.clone(),
         kind_hint: req.kind_hint.map(Into::into),
+        metadata_lookups: req.metadata_lookups,
     };
     let library = libraries::update(&state.db, id, &change)
         .await
@@ -387,6 +402,10 @@ pub(crate) async fn update(
             None => e.into(),
         })?
         .ok_or_else(|| ApiError::not_found("No such library."))?;
+    if req.metadata_lookups == Some(true) {
+        // Its works have been waiting.
+        state.trigger_matching();
+    }
     let count = libraries::item_count(&state.db, id).await?;
     Ok(Json(LibraryInfo::new(library, count)))
 }
@@ -778,6 +797,7 @@ mod tests {
             name: format!("L{id}"),
             root: root.into(),
             kind_hint: None,
+            metadata_lookups: true,
             created_at: 0,
         };
         let others = [lib(1, "/books"), lib(2, "/audio")];
@@ -824,6 +844,7 @@ mod tests {
             name: "Old".into(),
             root: link.to_str().unwrap().into(),
             kind_hint: None,
+            metadata_lookups: true,
             created_at: 0,
         };
         assert_eq!(

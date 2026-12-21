@@ -131,6 +131,12 @@ async fn backfill_age_ratings(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
+/// The most connections of the pool. Each has a thread of its own; SQLite lets one write at a
+/// time anyway.
+const MAX_CONNECTIONS: u32 = 5;
+/// The page cache of one connection, in KiB.
+const CACHE_KIB: u32 = 2000;
+
 /// Handle to the database. Cheap to clone (it wraps a connection pool).
 #[derive(Debug, Clone)]
 pub struct Db {
@@ -140,6 +146,10 @@ pub struct Db {
 impl Db {
     /// Open (and create if missing) the database file at `path`, then apply pending migrations.
     /// Uses the WAL journal, enforces foreign keys and waits up to 5 s on a locked database.
+    ///
+    /// At most [`MAX_CONNECTIONS`] connections, each with [`CACHE_KIB`] of page cache: the
+    /// database's share of the memory budget (ADR 0018) stays near 10 MB however big it gets.
+    /// (The file is not memory mapped.)
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(path)
@@ -147,9 +157,11 @@ impl Db {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
+            // Negative: a size in KiB, not a number of pages. SQLite's default, said out loud.
+            .pragma("cache_size", format!("-{CACHE_KIB}"))
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new()
-            .max_connections(5)
+            .max_connections(MAX_CONNECTIONS)
             .connect_with(options)
             .await?;
         Self::migrated(pool).await

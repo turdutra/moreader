@@ -23,13 +23,13 @@ export const listLibraries = (client: Api = api): Promise<LibraryInfo[]> =>
 	call(client.GET('/api/v1/libraries'));
 
 export const createLibrary = (
-	body: { name: string; root: string; kind_hint?: LibraryKind },
+	body: { name: string; root: string; kind_hint?: LibraryKind; metadata_lookups?: boolean },
 	client: Api = api
 ): Promise<LibraryInfo> => call(client.POST('/api/v1/libraries', { body }));
 
 export const updateLibrary = (
 	id: number,
-	body: { name?: string; root?: string; kind_hint?: LibraryKind },
+	body: { name?: string; root?: string; kind_hint?: LibraryKind; metadata_lookups?: boolean },
 	client: Api = api
 ): Promise<LibraryInfo> =>
 	call(client.PATCH('/api/v1/libraries/{id}', { params: { path: { id } }, body }));
@@ -38,8 +38,24 @@ export const deleteLibrary = async (id: number, client: Api = api): Promise<void
 	await call(client.DELETE('/api/v1/libraries/{id}', { params: { path: { id } } }));
 };
 
-export const scanLibrary = async (id: number, client: Api = api): Promise<void> => {
-	await call(client.POST('/api/v1/libraries/{id}/scan', { params: { path: { id } } }));
+/** Ask for a scan. A full one reads every file again, not only the new and changed ones. */
+export const scanLibrary = async (id: number, full = false, client: Api = api): Promise<void> => {
+	await call(
+		client.POST('/api/v1/libraries/{id}/scan', {
+			params: { path: { id }, query: { full: full || undefined } }
+		})
+	);
+};
+
+export type QuarantinedFile = components['schemas']['QuarantinedFile'];
+
+/** The files no scan reads any more (they crashed or hung the scanner), newest first. */
+export const listQuarantined = async (client: Api = api): Promise<QuarantinedFile[]> =>
+	(await call(client.GET('/api/v1/inbox', { params: { query: { limit: 0 } } }))).quarantined;
+
+/** Let the scanner read a set-aside file again; the server asks for a scan of its library. */
+export const retryQuarantined = async (id: number, client: Api = api): Promise<void> => {
+	await call(client.POST('/api/v1/quarantine/{id}/retry', { params: { path: { id } } }));
 };
 
 export type ScanStatus = components['schemas']['ScanStatus'];

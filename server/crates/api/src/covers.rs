@@ -9,16 +9,18 @@
 //! that leads out of the config folder.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use db::covers::{self, Cover};
-use image::{DynamicImage, ImageReader, Limits, RgbaImage, imageops::FilterType};
+use image::{ImageReader, Limits};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::resize;
 use crate::serve::{ResolveError, ServeOptions, open_in_root, serve_file};
 use crate::session::AuthUser;
 use crate::state::AppState;
@@ -51,29 +53,22 @@ fn encode_thumbnail(original: std::fs::File) -> Result<Vec<u8>, String> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(16_000);
     limits.max_image_height = Some(16_000);
-    limits.max_alloc = Some(256 * 1024 * 1024);
+    // A cover too big to decode within the budget is served as it is.
+    limits.max_alloc = Some(resize::BUDGET_BYTES);
     let mut reader = ImageReader::new(std::io::BufReader::new(original))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     reader.limits(limits);
     let decoded = reader.decode().map_err(|e| e.to_string())?;
-    let scaled = if decoded.width() > THUMBNAIL_WIDTH {
-        decoded.resize(THUMBNAIL_WIDTH, u32::MAX, FilterType::Triangle)
+    let (w, h) = (decoded.width(), decoded.height());
+    let (width, height) = if w > THUMBNAIL_WIDTH {
+        (THUMBNAIL_WIDTH, resize::height_for(w, h, THUMBNAIL_WIDTH))
     } else {
-        decoded
+        (w, h)
     };
-    // JPEG has no transparency: put the image on white instead of letting alpha turn black.
-    let rgba = scaled.to_rgba8();
-    let mut flat = RgbaImage::from_pixel(rgba.width(), rgba.height(), [255, 255, 255, 255].into());
-    image::imageops::overlay(&mut flat, &rgba, 0, 0);
-    let rgb = DynamicImage::ImageRgba8(flat).to_rgb8();
-
-    let mut jpeg = Vec::new();
-    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, THUMBNAIL_QUALITY);
-    DynamicImage::ImageRgb8(rgb)
-        .write_with_encoder(encoder)
-        .map_err(|e| e.to_string())?;
-    Ok(jpeg)
+    let scaled = resize::flatten_scaled(&decoded, width, height);
+    drop(decoded);
+    resize::encode(&scaled, THUMBNAIL_QUALITY)
 }
 
 /// The size and modification time of an original: what a thumbnail job read, and what it must
@@ -178,14 +173,23 @@ async fn ensure_thumbnail(state: &AppState, cover: &Cover, original: tokio::fs::
     let dest = covers::thumbnail_path(config_dir, cover.work_id);
     let failed = covers::thumbnail_failed_path(config_dir, cover.work_id);
     let original_path = config_dir.join(&cover.path);
+    let original = original.into_std().await;
+    // A thumbnail that is there does not wait behind the decodes of others.
+    if let (Some(thumb), Ok(modified)) =
+        (mtime(&dest), original.metadata().and_then(|m| m.modified()))
+        && thumb >= modified
+    {
+        return true;
+    }
     // At most a couple of decodes at once: a grid of covers asks for dozens together.
-    let Ok(_permit) = state.thumbnail_gate.acquire().await else {
+    let Ok(permit) = Arc::clone(&state.thumbnail_gate).acquire_owned().await else {
         return false;
     };
-    let original = original.into_std().await;
-    // The freshness check is inside the job, so requests that waited for another one's result
-    // reuse it.
+    // The freshness check is also inside the job, so requests that waited for another one's
+    // result reuse it.
     let job = tokio::task::spawn_blocking(move || {
+        // Held until the decoder is done, even if the client has gone meanwhile.
+        let _held = permit;
         thumbnail_job(original, &original_path, &dest, &failed, || {})
     });
     match job.await {
@@ -285,6 +289,7 @@ pub(crate) async fn serve_cover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::RgbaImage;
 
     fn png_bytes(w: u32, h: u32) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());

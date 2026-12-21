@@ -178,6 +178,10 @@ fn no_matcher() -> ApiError {
 pub(crate) fn matcher_error(e: matcher::Error) -> ApiError {
     match e {
         matcher::Error::NoSuchWork => ApiError::not_found("No such work."),
+        matcher::Error::LookupsDisabled => ApiError::conflict(
+            "lookups_disabled",
+            "Online lookups are turned off for this library.",
+        ),
         matcher::Error::CandidateGone { .. } => ApiError::new(
             StatusCode::NOT_FOUND,
             "candidate_gone",
@@ -318,6 +322,7 @@ pub struct MatchResponse {
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 404, description = "No such work", body = ErrorBody),
+        (status = 409, description = "Online lookups are turned off for this library (`lookups_disabled`)", body = ErrorBody),
         (status = 503, description = "Matching is not set up (`metadata_unavailable`)", body = ErrorBody),
     )
 )]
@@ -345,6 +350,9 @@ pub(crate) async fn match_work(
             (MatchResult::Failed, Some(error))
         }
         MatchOutcome::NoProviders => (MatchResult::NoProviders, None),
+        MatchOutcome::LookupsDisabled => {
+            return Err(matcher_error(matcher::Error::LookupsDisabled));
+        }
         MatchOutcome::WorkGone => return Err(matcher_error(matcher::Error::NoSuchWork)),
         MatchOutcome::Skipped { .. } => (MatchResult::Failed, Some("not run".to_owned())),
     };
@@ -388,6 +396,7 @@ const MAX_SEARCH_CHARS: usize = 200;
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`)", body = ErrorBody),
         (status = 404, description = "No such work", body = ErrorBody),
+        (status = 409, description = "Online lookups are turned off for this library (`lookups_disabled`)", body = ErrorBody),
         (status = 503, description = "Matching is not set up (`metadata_unavailable`)", body = ErrorBody),
     )
 )]
@@ -441,6 +450,7 @@ pub struct ApplyRequest {
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 404, description = "No such work, or the candidate is not known any more (`candidate_gone`: search again)", body = ErrorBody),
+        (status = 409, description = "Online lookups are turned off for this library (`lookups_disabled`)", body = ErrorBody),
         (status = 503, description = "Matching is not set up (`metadata_unavailable`)", body = ErrorBody),
     )
 )]

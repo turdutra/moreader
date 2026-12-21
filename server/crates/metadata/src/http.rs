@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
-use reqwest::{RequestBuilder, StatusCode, header};
+use reqwest::{RequestBuilder, StatusCode, header, redirect};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
@@ -16,6 +16,39 @@ pub const USER_AGENT: &str = concat!("moreader/", env!("CARGO_PKG_VERSION"));
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// The most of an answer that is read. The real ones are tens of KB.
+pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+/// Redirects followed within one origin, where they are followed at all.
+const MAX_SAME_ORIGIN_REDIRECTS: usize = 2;
+
+/// Which redirects an API client follows. None of them by default: an answer could point anywhere,
+/// the local network included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Redirects {
+    None,
+    /// Only to the same scheme, host and port as the request (Open Library answers an ISBN with
+    /// the address of the edition).
+    SameOrigin,
+}
+
+impl Redirects {
+    fn policy(self) -> redirect::Policy {
+        match self {
+            Self::None => redirect::Policy::none(),
+            Self::SameOrigin => redirect::Policy::custom(|attempt| {
+                let previous = attempt.previous();
+                let same = previous
+                    .first()
+                    .is_some_and(|first| first.origin() == attempt.url().origin());
+                if same && previous.len() <= MAX_SAME_ORIGIN_REDIRECTS {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }),
+        }
+    }
+}
 
 pub(crate) struct Http {
     provider: &'static str,
@@ -24,8 +57,9 @@ pub(crate) struct Http {
 }
 
 impl Http {
-    pub(crate) fn new(provider: &'static str, quota: Quota) -> Result<Self> {
+    pub(crate) fn new(provider: &'static str, quota: Quota, redirects: Redirects) -> Result<Self> {
         let client = reqwest::Client::builder()
+            .redirect(redirects.policy())
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
@@ -65,17 +99,39 @@ impl Http {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(Duration::from_secs);
-        let body = response
-            .text()
-            .await
-            .map_err(|e| transport(self.provider, e))?;
+        let (bytes, complete) = self.body(response).await?;
+        let body = String::from_utf8_lossy(&bytes);
         if !status.is_success() {
             return Err(self.status_error(status, retry_after, &body, what));
+        }
+        if !complete {
+            return Err(Error::Parse {
+                provider: self.provider,
+                message: format!("{what}: the answer is over {MAX_BODY_BYTES} bytes"),
+            });
         }
         serde_json::from_str(&body).map_err(|e| Error::Parse {
             provider: self.provider,
             message: format!("{what}: {e}; body starts: {}", snippet(&body)),
         })
+    }
+
+    /// The answer, up to [`MAX_BODY_BYTES`]; `false` if there was more, which is not read.
+    async fn body(&self, mut response: reqwest::Response) -> Result<(Vec<u8>, bool)> {
+        let mut out = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| transport(self.provider, e))?
+        {
+            let room = MAX_BODY_BYTES - out.len();
+            if chunk.len() > room {
+                out.extend_from_slice(&chunk[..room]);
+                return Ok((out, false));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok((out, true))
     }
 
     fn status_error(

@@ -10,7 +10,7 @@ use governor::Quota;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::http::{Http, per_second, str_of, year_of};
+use crate::http::{Http, Redirects, per_second, str_of, year_of};
 use crate::isbn::both_forms;
 use crate::lang::normalize_language;
 use crate::model::{Candidate, Chapter, Query};
@@ -29,7 +29,7 @@ pub struct Audnexus {
 impl Audnexus {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            http: Http::new(NAME, per_second(2))?,
+            http: Http::new(NAME, per_second(2), Redirects::None)?,
             base: BASE.to_string(),
             region: None,
         })

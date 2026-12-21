@@ -9,6 +9,7 @@
 		type LibraryKind
 	} from '../api/admin';
 	import { errorMessage } from '../format';
+	import Quarantine from './Quarantine.svelte';
 	import ScanControl from './ScanControl.svelte';
 
 	const KIND_LABELS: Record<LibraryKind, string> = {
@@ -25,6 +26,7 @@
 	let name = $state('');
 	let root = $state('');
 	let kind = $state<LibraryKind>('mixed');
+	let lookups = $state(true);
 	let creating = $state(false);
 	let createError = $state<string | null>(null);
 
@@ -33,11 +35,14 @@
 	let editName = $state('');
 	let editRoot = $state('');
 	let editKind = $state<LibraryKind>('mixed');
+	let editLookups = $state(true);
 	let editError = $state<string | null>(null);
 	let saving = $state(false);
 
 	let confirming = $state<number | null>(null);
 	let deleting = $state(false);
+	/** Counts finished scans, so the list of set-aside files is read again after each. */
+	let scans = $state(0);
 
 	async function load() {
 		try {
@@ -52,14 +57,25 @@
 
 	onMount(load);
 
+	function scanFinished() {
+		scans += 1;
+		void load();
+	}
+
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
 		creating = true;
 		createError = null;
 		try {
-			await createLibrary({ name: name.trim(), root: root.trim(), kind_hint: kind });
+			await createLibrary({
+				name: name.trim(),
+				root: root.trim(),
+				kind_hint: kind,
+				metadata_lookups: lookups
+			});
 			name = root = '';
 			kind = 'mixed';
+			lookups = true;
 			await load();
 		} catch (e) {
 			createError = errorMessage(e);
@@ -73,6 +89,7 @@
 		editName = library.name;
 		editRoot = library.root;
 		editKind = library.kind_hint ?? 'mixed';
+		editLookups = library.metadata_lookups;
 		editError = null;
 		confirming = null;
 	}
@@ -85,7 +102,8 @@
 			await updateLibrary(library.id, {
 				name: editName.trim(),
 				root: editRoot.trim(),
-				kind_hint: editKind
+				kind_hint: editKind,
+				metadata_lookups: editLookups
 			});
 			editing = null;
 			await load();
@@ -147,6 +165,10 @@
 									</select>
 								</label>
 							</div>
+							<label class="check">
+								<input type="checkbox" bind:checked={editLookups} />
+								Look up book details online (titles and authors are sent to the providers)
+							</label>
 							<div class="row">
 								<button class="btn small" type="submit" disabled={saving}>Save</button>
 								<button class="btn secondary small" type="button" onclick={() => (editing = null)}>
@@ -159,13 +181,18 @@
 						<div class="what">
 							<strong>{library.name}</strong>
 							<span class="kind">{KIND_LABELS[library.kind_hint ?? 'mixed']}</span>
+							{#if !library.metadata_lookups}<span class="kind">No online lookups</span>{/if}
 							<div class="muted small">
 								<code>{library.root}</code> · {library.item_count}
 								{library.item_count === 1 ? 'item' : 'items'}
 							</div>
 						</div>
 						<div class="actions">
-							<ScanControl libraryId={library.id} libraryName={library.name} onfinished={load} />
+							<ScanControl
+								libraryId={library.id}
+								libraryName={library.name}
+								onfinished={scanFinished}
+							/>
 							{#if confirming === library.id}
 								<div class="row" role="group" aria-label="Confirm deleting {library.name}">
 									<span>Delete {library.name}?</span>
@@ -224,10 +251,16 @@
 				</select>
 			</label>
 		</div>
+		<label class="check">
+			<input type="checkbox" bind:checked={lookups} />
+			Look up book details online (titles and authors are sent to the providers)
+		</label>
 		<div><button class="btn" type="submit" disabled={creating}>Add library</button></div>
 		{#if createError}<p class="alert" role="alert">{createError}</p>{/if}
 	</form>
 </section>
+
+<Quarantine refresh={scans} />
 
 <style>
 	h3 {
@@ -293,6 +326,13 @@
 	.add {
 		border-top: 1px solid var(--border);
 		margin-top: 0.75rem;
+	}
+
+	.check {
+		display: flex;
+		gap: 0.5rem;
+		align-items: baseline;
+		font-size: 0.9rem;
 	}
 
 	.fields {

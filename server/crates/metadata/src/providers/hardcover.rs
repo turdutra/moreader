@@ -12,7 +12,7 @@ use governor::Quota;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::http::{Http, per_minute, str_of, year_of};
+use crate::http::{Http, Redirects, per_minute, str_of, year_of};
 use crate::isbn::{both_forms, normalize_isbn};
 use crate::lang::normalize_language;
 use crate::model::{Candidate, Query};
@@ -81,7 +81,7 @@ impl Hardcover {
             format!("Bearer {token}")
         };
         Ok(Self {
-            http: Http::new(NAME, per_minute(60, 10))?,
+            http: Http::new(NAME, per_minute(60, 10), Redirects::None)?,
             endpoint: ENDPOINT.to_string(),
             authorization,
         })

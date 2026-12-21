@@ -10,8 +10,13 @@
 //!   decoding pages 0 to 39. The first request decodes the whole archive once into
 //!   `<config>/cache/pages/<file id>-<fingerprint>/`, each page written under a temporary name and
 //!   renamed, and every later request reads the cached file. Concurrent first requests wait for
-//!   one extraction.
+//!   one extraction. Only one archive at a time is extracted on the whole server (others wait,
+//!   then get 503), and never more bytes than the cache may hold.
 //! - a **folder of images** is just listed and read, file by file.
+//!
+//! Memory (ADR 0018): a page that is on disk is streamed; one that has to be in memory (out of a
+//! zip or tar, or to be scaled) is at most 32 MiB, only a few are held at once, scaling decodes
+//! straight from those bytes within [`crate::resize::BUDGET_BYTES`], and nothing is copied.
 //!
 //! Every file is opened with [`open_in_root`]/[`resolve_dir_in_root`], so a path or symlink that
 //! leaves the library folder is refused. Resized pages (`width=`, JPEG, at most that many pixels
@@ -23,26 +28,29 @@
 //! replaced archive never serves a stale page.
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use db::items::ItemFile;
 use db::{ItemKind, items, libraries};
-use image::{DynamicImage, ImageReader, Limits, RgbaImage, imageops::FilterType};
-use scanner::archive::{ComicArchive, image_mime};
+use scanner::archive::{ComicArchive, ExtractError, image_mime};
 use scanner::comic::list_folder_images;
 use scanner::limits::MAX_PAGE_BYTES;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::io::ReaderStream;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::resize::{self, Scaled};
 use crate::serve::{ResolveError, open_in_root, resolve_dir_in_root};
 use crate::session::AuthUser;
 use crate::state::{AppState, unix_now};
@@ -58,13 +66,25 @@ const EVICT_GRACE: Duration = Duration::from_secs(60);
 const EVICT_EVERY_SECS: i64 = 30;
 /// Default size limit of the page cache: 2 GiB.
 pub const DEFAULT_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Pages held in memory at the same time (read out of an archive, or about to be scaled).
+const PAGE_SLOTS: usize = 4;
+/// How long a request waits for the extraction of another archive before it gets 503.
+const EXTRACT_WAIT: Duration = Duration::from_secs(30);
+/// The `Retry-After` of that 503, in seconds.
+const EXTRACT_RETRY_AFTER: u64 = 10;
 
-/// The bounded cache of extracted and resized pages, and the locks that make a solid archive
-/// extract once.
+/// The bounded cache of extracted and resized pages, and what bounds the memory and work that
+/// pages cost.
 pub(crate) struct PageCache {
     limit: AtomicU64,
+    /// One lock for each cache folder, so a solid archive is extracted once.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     last_evict: AtomicI64,
+    /// Pages held in memory at once.
+    reads: Arc<Semaphore>,
+    /// Solid archives extracted at once, on the whole server: one.
+    extraction: Arc<Semaphore>,
+    extract_wait: Duration,
 }
 
 impl PageCache {
@@ -73,11 +93,18 @@ impl PageCache {
             limit: AtomicU64::new(DEFAULT_CACHE_BYTES),
             locks: Mutex::new(HashMap::new()),
             last_evict: AtomicI64::new(0),
+            reads: Arc::new(Semaphore::new(PAGE_SLOTS)),
+            extraction: Arc::new(Semaphore::new(1)),
+            extract_wait: EXTRACT_WAIT,
         }
     }
 
     pub(crate) fn set_limit(&self, bytes: u64) {
         self.limit.store(bytes, Ordering::Relaxed);
+    }
+
+    fn limit(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
     }
 
     /// Wait for the lock of one cache folder.
@@ -89,6 +116,15 @@ impl PageCache {
             Arc::clone(locks.entry(key.to_owned()).or_default())
         };
         mutex.lock_owned().await
+    }
+
+    /// Wait for room to hold one more page in memory. Move the permit into whatever holds the
+    /// page, also into blocking tasks: a request that is dropped does not stop those.
+    async fn read_slot(&self) -> Result<OwnedSemaphorePermit, ApiError> {
+        Arc::clone(&self.reads)
+            .acquire_owned()
+            .await
+            .map_err(ApiError::internal)
     }
 }
 
@@ -119,12 +155,19 @@ fn touch(dir: &Path) {
     let _ = std::fs::write(dir.join(".used"), b"");
 }
 
-/// Delete the least recently used cache folders until the cache fits its limit (with some room).
-fn evict(root: &Path, limit: u64) {
+/// One folder of the cache: its bytes and when it was last used.
+struct Folder {
+    path: PathBuf,
+    size: u64,
+    used: std::time::SystemTime,
+}
+
+/// The folders of the cache, least recently used first.
+fn folders(root: &Path) -> Vec<Folder> {
     let Ok(entries) = std::fs::read_dir(root) else {
-        return;
+        return Vec::new();
     };
-    let mut dirs: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut dirs = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_dir() {
@@ -143,24 +186,52 @@ fn evict(root: &Path, limit: u64) {
             .and_then(|m| m.modified())
             .or_else(|_| std::fs::metadata(&path).and_then(|m| m.modified()))
             .unwrap_or(std::time::UNIX_EPOCH);
-        dirs.push((path, size, used));
+        dirs.push(Folder { path, size, used });
     }
-    let mut total: u64 = dirs.iter().map(|d| d.1).sum();
+    dirs.sort_by_key(|d| d.used);
+    dirs
+}
+
+/// Delete the least recently used cache folders until the cache fits its limit (with some room).
+fn evict(root: &Path, limit: u64) {
+    let dirs = folders(root);
+    let mut total: u64 = dirs.iter().map(|d| d.size).sum();
     if total <= limit {
         return;
     }
-    dirs.sort_by_key(|d| d.2);
     let target = limit / 10 * 8;
     let now = std::time::SystemTime::now();
-    for (path, size, used) in dirs {
+    for dir in dirs {
         if total <= target {
             break;
         }
-        if now.duration_since(used).is_ok_and(|age| age < EVICT_GRACE) {
+        if now
+            .duration_since(dir.used)
+            .is_ok_and(|age| age < EVICT_GRACE)
+        {
             continue;
         }
-        if std::fs::remove_dir_all(&path).is_ok() {
-            total = total.saturating_sub(size);
+        if std::fs::remove_dir_all(&dir.path).is_ok() {
+            total = total.saturating_sub(dir.size);
+        }
+    }
+}
+
+/// Before an extraction: delete the least recently used folders (also recent ones: the limit
+/// matters more than extracting one of them again) until the others hold at most `max` bytes.
+/// `keep` is the folder about to be filled.
+fn make_room(root: &Path, max: u64, keep: &Path) {
+    let dirs: Vec<Folder> = folders(root)
+        .into_iter()
+        .filter(|d| d.path != keep)
+        .collect();
+    let mut total: u64 = dirs.iter().map(|d| d.size).sum();
+    for dir in dirs {
+        if total <= max {
+            break;
+        }
+        if std::fs::remove_dir_all(&dir.path).is_ok() {
+            total = total.saturating_sub(dir.size);
         }
     }
 }
@@ -179,7 +250,7 @@ fn maybe_evict(state: &AppState) {
         return;
     }
     let root = cache_root(state);
-    let limit = state.page_cache.limit.load(Ordering::Relaxed);
+    let limit = state.page_cache.limit();
     tokio::task::spawn_blocking(move || evict(&root, limit));
 }
 
@@ -206,7 +277,8 @@ pub struct PagesResponse {
 #[into_params(parameter_in = Query)]
 pub struct PageQuery {
     /// Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,
-    /// or when the page is not wider, the original image is sent.
+    /// when the page is not wider, or when it is too large to scale within the server's memory
+    /// budget (about 24 megapixels), the original image is sent.
     width: Option<u32>,
     /// What OPDS-PSE clients call `width`.
     #[serde(rename = "maxWidth")]
@@ -395,7 +467,8 @@ async fn list_pages(state: &AppState, file: &ItemFile) -> Result<PagesResponse, 
         (status = 400, description = "Bad `width` (`invalid_request`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 404, description = "No such item or page (`no_such_page`), not a comic (`not_a_comic`), or the file is not on disk (`file_missing`)", body = ErrorBody),
-        (status = 422, description = "The archive cannot be read (`not_a_comic`)", body = ErrorBody),
+        (status = 422, description = "The archive cannot be read, or the page is over 32 MiB (`not_a_comic`), or a 7z or RAR comic unpacks to more than the page cache may hold (`comic_too_large`)", body = ErrorBody),
+        (status = 503, description = "Another 7z or RAR comic is being unpacked (`server_busy`): try again after `Retry-After` seconds", body = ErrorBody),
     )
 )]
 pub(crate) async fn page(
@@ -452,56 +525,75 @@ pub(crate) async fn serve_page(
     let key = cache_key(file);
     let dir = cache_root(state).join(&key);
     // A resized copy made earlier.
-    if let Some(w) = width {
-        let cached = dir.join(format!("w{w}-{index:05}.jpg"));
-        if let Ok(bytes) = tokio::fs::read(&cached).await {
-            touch_later(dir.clone());
-            return Ok(image_response(bytes, "image/jpeg", &etag));
-        }
+    if let Some(w) = width
+        && let Some((cached, length)) = open_cached(&dir.join(format!("w{w}-{index:05}.jpg"))).await
+    {
+        touch_later(dir.clone());
+        return Ok(file_response(cached, length, "image/jpeg", &etag));
     }
 
-    let (name, original) = original_page(state, file, &key, &dir, index).await?;
-    let mime = image_mime(&name).unwrap_or("application/octet-stream");
+    let original = original_page(state, file, &key, &dir, index).await?;
+    let mime = image_mime(&original.name).unwrap_or("application/octet-stream");
 
-    if let Some(w) = width
-        && mime != "image/gif"
-        && mime != "image/avif"
-    {
-        // At most a couple of decodes at once, like cover thumbnails.
-        let _permit = state
-            .thumbnail_gate
-            .acquire()
-            .await
-            .map_err(ApiError::internal)?;
-        let bytes = original.clone();
-        let resized = tokio::task::spawn_blocking(move || {
-            scanner::util::catch_panic("image decoder", || resize(&bytes, w))
-        })
+    let Some(w) = width.filter(|_| mime != "image/gif" && mime != "image/avif") else {
+        return Ok(match original.data {
+            PageData::Memory(bytes, _permit) => bytes_response(bytes, mime, &etag),
+            PageData::Disk(file, length) => file_response(file, length, mime, &etag),
+        });
+    };
+    // Scaling needs the bytes in memory.
+    let (bytes, slot) = match original.data {
+        PageData::Memory(bytes, permit) => (bytes, permit),
+        PageData::Disk(file, length) => {
+            let permit = state.page_cache.read_slot().await?;
+            (read_page_file(file, length).await?, permit)
+        }
+    };
+    // At most a couple of decodes at once, like cover thumbnails.
+    let gate = Arc::clone(&state.thumbnail_gate)
+        .acquire_owned()
         .await
         .map_err(ApiError::internal)?;
-        match resized {
-            Ok(Some(jpeg)) => {
-                let target = dir.join(format!("w{w}-{index:05}.jpg"));
-                let to_write = jpeg.clone();
-                let dir2 = dir.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if std::fs::create_dir_all(&dir2).is_ok() {
-                        let _ = db::covers::write_atomic(&target, &to_write);
-                        touch(&dir2);
-                    }
-                })
-                .await;
-                maybe_evict(state);
-                return Ok(image_response(jpeg, "image/jpeg", &etag));
-            }
-            // Not wider than asked, or not an image the decoder knows: the original will do.
-            Ok(None) => {}
-            Err(e) => {
-                tracing::debug!(file_id = file.id, page = index, error = %e, "cannot resize a page");
-            }
+    let page = bytes.clone(); // a handle to the same bytes, not a copy
+    let resized = tokio::task::spawn_blocking(move || {
+        // Held until the decoder is done, even if the client has gone meanwhile.
+        let _held = (slot, gate);
+        scanner::util::catch_panic("image decoder", || {
+            resize::scale_down(&page, w, RESIZE_QUALITY)
+        })
+    })
+    .await
+    .map_err(ApiError::internal)?;
+    match resized {
+        Ok(Scaled::Jpeg(jpeg)) => {
+            let jpeg = Bytes::from(jpeg);
+            let target = dir.join(format!("w{w}-{index:05}.jpg"));
+            let to_write = jpeg.clone();
+            let dir2 = dir.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if std::fs::create_dir_all(&dir2).is_ok() {
+                    let _ = db::covers::write_atomic(&target, &to_write);
+                    touch(&dir2);
+                }
+            })
+            .await;
+            maybe_evict(state);
+            return Ok(bytes_response(jpeg, "image/jpeg", &etag));
+        }
+        // Not wider than asked: the original will do.
+        Ok(Scaled::NotWider) => {}
+        Ok(Scaled::TooLarge) => {
+            tracing::debug!(
+                file_id = file.id,
+                page = index,
+                "a page is too large to scale within the memory budget: sending it as it is"
+            );
+        }
+        Err(e) => {
+            tracing::debug!(file_id = file.id, page = index, error = %e, "cannot resize a page");
         }
     }
-    Ok(image_response(original, mime, &etag))
+    Ok(bytes_response(bytes, mime, &etag))
 }
 
 fn touch_later(dir: PathBuf) {
@@ -524,24 +616,73 @@ fn set_cache_headers(headers: &mut HeaderMap, etag: &str) {
     );
 }
 
-fn image_response(bytes: Vec<u8>, mime: &str, etag: &str) -> Response {
-    let mut response = (StatusCode::OK, bytes).into_response();
+fn image_response(body: Body, length: u64, mime: &str, etag: &str) -> Response {
+    let mut response = (StatusCode::OK, body).into_response();
     let headers = response.headers_mut();
     if let Ok(v) = HeaderValue::from_str(mime) {
         headers.insert(header::CONTENT_TYPE, v);
     }
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     set_cache_headers(headers, etag);
     response
 }
 
-/// The original bytes of page `index` and its name.
+fn bytes_response(bytes: Bytes, mime: &str, etag: &str) -> Response {
+    let length = bytes.len() as u64;
+    image_response(Body::from(bytes), length, mime, etag)
+}
+
+/// A page that is a file: streamed, so it costs no memory.
+fn file_response(file: tokio::fs::File, length: u64, mime: &str, etag: &str) -> Response {
+    let stream = ReaderStream::with_capacity(file.take(length), 64 * 1024);
+    image_response(Body::from_stream(stream), length, mime, etag)
+}
+
+/// A file of the cache and its size; `None` if it is not there (or empty: cut short by a crash).
+/// Open, it stays readable even if the cache is cleared meanwhile.
+async fn open_cached(path: &Path) -> Option<(tokio::fs::File, u64)> {
+    let file = tokio::fs::File::open(path).await.ok()?;
+    let length = file.metadata().await.ok()?.len();
+    (length > 0).then_some((file, length))
+}
+
+fn page_too_large() -> ApiError {
+    not_a_comic(&format!(
+        "the page is larger than {} MiB",
+        MAX_PAGE_BYTES >> 20
+    ))
+}
+
+/// Read a page file whole. The caller holds a read slot.
+async fn read_page_file(file: tokio::fs::File, length: u64) -> Result<Bytes, ApiError> {
+    let mut out = Vec::with_capacity(usize::try_from(length).map_err(ApiError::internal)?);
+    file.take(length)
+        .read_to_end(&mut out)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(out.into())
+}
+
+/// The original bytes of a page: already in memory (with the slot that accounts for them), or a
+/// file of at most [`MAX_PAGE_BYTES`].
+enum PageData {
+    Memory(Bytes, OwnedSemaphorePermit),
+    Disk(tokio::fs::File, u64),
+}
+
+struct Original {
+    name: String,
+    data: PageData,
+}
+
+/// Page `index` of the comic in `file`, and its name.
 async fn original_page(
     state: &AppState,
     file: &ItemFile,
     key: &str,
     dir: &Path,
     index: u32,
-) -> Result<(String, Vec<u8>), ApiError> {
+) -> Result<Original, ApiError> {
     let i = index as usize;
     match source_of(state, file).await? {
         Source::Folder { root, relative } => {
@@ -555,30 +696,23 @@ async fn original_page(
                 blocking(move || list_folder_images(&dir_path).map_err(|e| e.to_string())).await?;
             let image = images.get(i).ok_or_else(|| no_such_page(index))?;
             let opened = open_archive(&root, &format!("{relative}/{}", image.name)).await?;
-            let bytes = blocking(move || {
-                let mut out = Vec::new();
-                opened
-                    .take(MAX_PAGE_BYTES + 1)
-                    .read_to_end(&mut out)
-                    .map_err(|e| e.to_string())?;
-                if out.len() as u64 > MAX_PAGE_BYTES {
-                    return Err("the image is too large".into());
-                }
-                Ok(out)
+            let length = opened.metadata().map_err(ApiError::internal)?.len();
+            if length > MAX_PAGE_BYTES {
+                return Err(page_too_large());
+            }
+            Ok(Original {
+                name: image.name.clone(),
+                data: PageData::Disk(tokio::fs::File::from_std(opened), length),
             })
-            .await?;
-            Ok((image.name.clone(), bytes))
         }
         Source::Archive { root, relative } => {
             // Cached pages of an archive that was extracted before.
-            let done = dir.join("done");
-            if tokio::fs::metadata(&done).await.is_ok()
-                && let Some(page) = read_cached(dir, i).await
-            {
+            if let Some(original) = read_cached(dir, i).await {
                 touch_later(dir.to_path_buf());
-                return Ok(page);
+                return Ok(original);
             }
             let opened = open_archive(&root, &relative).await?;
+            let slot = state.page_cache.read_slot().await?;
             let outcome = blocking(move || {
                 let mut archive =
                     ComicArchive::open(opened)?.ok_or("not a zip, tar, 7z or RAR file")?;
@@ -588,17 +722,20 @@ async fn original_page(
                 let name = page.name.clone();
                 if archive.format().random_access() {
                     let bytes = archive.read_page(i)?;
-                    Ok(Outcome::Page(name, bytes))
+                    Ok(Outcome::Page(name, bytes.into(), slot))
                 } else {
                     Ok(Outcome::NeedsExtraction)
                 }
             })
             .await?;
             match outcome {
-                Outcome::Page(name, bytes) => Ok((name, bytes)),
+                Outcome::Page(name, bytes, slot) => Ok(Original {
+                    name,
+                    data: PageData::Memory(bytes, slot),
+                }),
                 Outcome::NoSuchPage => Err(no_such_page(index)),
                 Outcome::NeedsExtraction => {
-                    extract_solid(state, &root, &relative, key, dir).await?;
+                    extract_solid(state, &root, &relative, key, dir, i).await?;
                     read_cached(dir, i).await.ok_or_else(|| no_such_page(index))
                 }
             }
@@ -607,95 +744,140 @@ async fn original_page(
 }
 
 enum Outcome {
-    Page(String, Vec<u8>),
+    Page(String, Bytes, OwnedSemaphorePermit),
     NoSuchPage,
     NeedsExtraction,
 }
 
-/// Page `i` from the extraction in `dir`: the names are in `names`, the pages in `p00000`...
-async fn read_cached(dir: &Path, i: usize) -> Option<(String, Vec<u8>)> {
+/// Page `i` from a complete extraction in `dir` (it has `done`): the names are in `names`, the
+/// pages in `p00000`...
+async fn read_cached(dir: &Path, i: usize) -> Option<Original> {
+    tokio::fs::metadata(dir.join("done")).await.ok()?;
     let names = tokio::fs::read_to_string(dir.join("names")).await.ok()?;
     let name = names.lines().nth(i)?.to_owned();
-    let bytes = tokio::fs::read(dir.join(format!("p{i:05}"))).await.ok()?;
-    Some((name, bytes))
+    let (file, length) = open_cached(&dir.join(format!("p{i:05}"))).await?;
+    Some(Original {
+        name,
+        data: PageData::Disk(file, length),
+    })
 }
 
-/// Decode a solid archive once into the cache folder. The folder is complete when `done` exists.
+/// A solid archive that unpacks to more than the cache may hold.
+fn comic_too_large(limit: u64) -> ApiError {
+    ApiError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "comic_too_large",
+        format!(
+            "Unpacked, this comic is bigger than the page cache may be ({} MB, \
+             MOREADER_PAGE_CACHE_MB). Repack it as CBZ, or raise the limit.",
+            limit >> 20
+        ),
+    )
+}
+
+/// What an extraction did (errors of the archive are the `Err` of [`blocking`]).
+enum Extraction {
+    Done,
+    TooLarge,
+}
+
+/// Decode a solid archive once into the cache folder, so that page `wanted` can be read. The
+/// folder is complete when `done` exists.
+///
+/// One archive at a time on the whole server: a decoder holds up to 256 MiB of dictionary. It
+/// writes no more than the cache may hold, after making room for it.
 async fn extract_solid(
     state: &AppState,
     root: &Path,
     relative: &str,
     key: &str,
     dir: &Path,
+    wanted: usize,
 ) -> Result<(), ApiError> {
-    let _guard = state.page_cache.lock(key).await;
+    let lock = state.page_cache.lock(key).await;
     // Another request may have done it while this one waited.
-    if tokio::fs::metadata(dir.join("done")).await.is_ok() {
+    if read_cached(dir, wanted).await.is_some() {
         return Ok(());
     }
+    let limit = state.page_cache.limit();
+    // Found to be too large before (it lied about its size): do not decode it all again.
+    if let Ok(text) = tokio::fs::read_to_string(dir.join("refused")).await
+        && text
+            .parse::<u64>()
+            .is_ok_and(|refused_at| limit <= refused_at)
+    {
+        return Err(comic_too_large(limit));
+    }
+    let slot = tokio::time::timeout(
+        state.page_cache.extract_wait,
+        Arc::clone(&state.page_cache.extraction).acquire_owned(),
+    )
+    .await
+    .map_err(|_| ApiError::busy(EXTRACT_RETRY_AFTER))?
+    .map_err(ApiError::internal)?;
     let opened = open_archive(root, relative).await?;
     let dir = dir.to_path_buf();
-    blocking(move || {
-        let mut archive = ComicArchive::open(opened)?.ok_or("not a zip, tar, 7z or RAR file")?;
-        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make the page cache: {e}"))?;
-        // A previous extraction that was cut short left some pages: start from clean.
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-        let names: String = archive
-            .pages()
-            .iter()
-            .map(|p| format!("{}\n", p.name.replace(['\n', '\r'], " ")))
-            .collect();
-        archive.extract_pages(&|i| dir.join(format!("p{i:05}")))?;
-        db::covers::write_atomic(&dir.join("names"), names.as_bytes())
-            .map_err(|e| format!("cannot write the page cache: {e}"))?;
-        db::covers::write_atomic(&dir.join("done"), b"")
-            .map_err(|e| format!("cannot write the page cache: {e}"))?;
-        touch(&dir);
-        Ok(())
+    let extraction = blocking(move || {
+        // Held until the decoder is done, even if the client has gone meanwhile.
+        let _held = (lock, slot);
+        extract_into(opened, &dir, limit)
     })
     .await?;
-    maybe_evict(state);
-    Ok(())
-}
-
-/// Scale `bytes` (an image) to `width` pixels and encode it as a JPEG. `None` when the image is
-/// not wider than that (the original is sent) or is not a format the decoder knows.
-fn image_reader(bytes: &[u8]) -> Result<ImageReader<std::io::Cursor<&[u8]>>, String> {
-    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(16_000);
-    limits.max_image_height = Some(32_000);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
-    Ok(reader)
-}
-
-fn resize(bytes: &[u8], width: u32) -> Result<Option<Vec<u8>>, String> {
-    let (w, _) = image_reader(bytes)?
-        .into_dimensions()
-        .map_err(|e| e.to_string())?;
-    if w <= width {
-        return Ok(None);
+    match extraction {
+        Extraction::Done => {
+            maybe_evict(state);
+            Ok(())
+        }
+        Extraction::TooLarge => Err(comic_too_large(limit)),
     }
-    let decoded = image_reader(bytes)?.decode().map_err(|e| e.to_string())?;
-    let scaled = decoded.resize(width, u32::MAX, FilterType::Triangle);
-    // JPEG has no transparency: put the image on white.
-    let rgba = scaled.to_rgba8();
-    let mut flat = RgbaImage::from_pixel(rgba.width(), rgba.height(), [255, 255, 255, 255].into());
-    image::imageops::overlay(&mut flat, &rgba, 0, 0);
-    let rgb = DynamicImage::ImageRgba8(flat).to_rgb8();
-    let mut jpeg = Vec::new();
-    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, RESIZE_QUALITY);
-    DynamicImage::ImageRgb8(rgb)
-        .write_with_encoder(encoder)
-        .map_err(|e| e.to_string())?;
-    Ok(Some(jpeg))
+}
+
+/// The blocking part of [`extract_solid`]. Leaves a complete folder, or no pages.
+fn extract_into(file: std::fs::File, dir: &Path, limit: u64) -> Result<Extraction, String> {
+    let mut archive = ComicArchive::open(file)?.ok_or("not a zip, tar, 7z or RAR file")?;
+    let declared = archive
+        .pages()
+        .iter()
+        .fold(0u64, |sum, p| sum.saturating_add(p.size));
+    if declared > limit {
+        return Ok(Extraction::TooLarge);
+    }
+    if let Some(root) = dir.parent() {
+        make_room(root, limit - declared, dir);
+    }
+    // A previous extraction that was cut short may have left pages: start from clean.
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make the page cache: {e}"))?;
+    let names: String = archive
+        .pages()
+        .iter()
+        .map(|p| format!("{}\n", p.name.replace(['\n', '\r'], " ")))
+        .collect();
+    let written = archive
+        .extract_pages(limit, &|i| dir.join(format!("p{i:05}")))
+        .and_then(|()| {
+            db::covers::write_atomic(&dir.join("names"), names.as_bytes())
+                .and_then(|()| db::covers::write_atomic(&dir.join("done"), b""))
+                .map_err(|e| ExtractError::Failed(format!("cannot write the page cache: {e}")))
+        });
+    match written {
+        Ok(()) => {
+            touch(dir);
+            Ok(Extraction::Done)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(dir);
+            match error {
+                ExtractError::TooLarge => {
+                    if std::fs::create_dir_all(dir).is_ok() {
+                        let _ = std::fs::write(dir.join("refused"), limit.to_string());
+                    }
+                    Ok(Extraction::TooLarge)
+                }
+                ExtractError::Failed(why) => Err(why),
+            }
+        }
+    }
 }
 
 /// The OPDS-PSE entry point: the pages by *file* id (what the catalogue links to).
@@ -731,29 +913,6 @@ pub(crate) async fn serve_file_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn png(w: u32, h: u32) -> Vec<u8> {
-        let mut out = std::io::Cursor::new(Vec::new());
-        RgbaImage::from_pixel(w, h, [10, 20, 30, 255].into())
-            .write_to(&mut out, image::ImageFormat::Png)
-            .unwrap();
-        out.into_inner()
-    }
-
-    #[test]
-    fn pages_are_scaled_down_never_up_and_junk_is_an_error() {
-        let big = png(1200, 800);
-        let jpeg = resize(&big, 300).unwrap().unwrap();
-        let scaled = image::load_from_memory(&jpeg).unwrap();
-        assert_eq!((scaled.width(), scaled.height()), (300, 200));
-        assert_eq!(
-            resize(&big, 1200).unwrap(),
-            None,
-            "not wider than asked: unchanged"
-        );
-        assert_eq!(resize(&big, 4000).unwrap(), None, "never enlarged");
-        assert!(resize(b"not an image", 100).is_err());
-    }
 
     #[test]
     fn widths_are_validated() {
@@ -801,6 +960,57 @@ mod tests {
             left,
             ["fresh", "recent"].into_iter().map(String::from).collect()
         );
+    }
+
+    fn fill(root: &Path, name: &str, bytes: usize, age_secs: u64) -> PathBuf {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p00000"), vec![0u8; bytes]).unwrap();
+        std::fs::write(dir.join(".used"), b"").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(".used"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(age_secs))
+            .unwrap();
+        dir
+    }
+
+    #[test]
+    fn room_is_made_oldest_first_even_among_recent_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let old = fill(root.path(), "old", 400, 10_000);
+        let recent = fill(root.path(), "recent", 400, 5);
+        let fresh = fill(root.path(), "fresh", 400, 1);
+        let target = fill(root.path(), "target", 4000, 20_000);
+        make_room(root.path(), 800, &target);
+        assert!(!old.exists() && recent.exists() && fresh.exists() && target.exists());
+        make_room(root.path(), 100, &target);
+        assert!(!recent.exists() && !fresh.exists() && target.exists());
+    }
+
+    #[tokio::test]
+    async fn a_second_extraction_waits_for_the_first_and_then_gets_503() {
+        let config = tempfile::tempdir().unwrap();
+        let mut state =
+            AppState::new(db::Db::open_in_memory().await.unwrap()).with_config_dir(config.path());
+        Arc::get_mut(&mut state.page_cache).unwrap().extract_wait = Duration::from_millis(50);
+        let busy = Arc::clone(&state.page_cache.extraction)
+            .try_acquire_owned()
+            .unwrap();
+        let dir = cache_root(&state).join("1-abc");
+        let error = extract_solid(&state, config.path(), "x.cbr", "1-abc", &dir, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.code(), "server_busy");
+        assert_eq!(error.into_response().headers()[header::RETRY_AFTER], "10");
+        // Once the other one is done, it goes ahead (here: to a file that is not there).
+        drop(busy);
+        let error = extract_solid(&state, config.path(), "x.cbr", "1-abc", &dir, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "file_missing");
     }
 
     #[test]

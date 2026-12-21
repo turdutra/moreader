@@ -21,6 +21,7 @@ just web-check    # type-check the web client
 just test         # web client and server tests
 just lint         # formatting, lints, svelte-check, openapi.json and generated TS types up to date
 just openapi      # regenerate openapi.json and web/src/lib/api/schema.d.ts after changing the API
+just rss-check    # memory budget of a release build (Linux; after `just fixtures`)
 just audit        # dependency checks as in CI (needs cargo-deny and the network)
 just fixtures     # download the public domain test library (about 10 MB)
 ```
@@ -62,7 +63,7 @@ snapshot too (an older server does not open a newer database).
 **What the container may do:** run as an unprivileged user with no capabilities and no way to gain
 privileges, write to `/config` and a small in-memory `/tmp` and nowhere else, use at most 1 GiB of
 memory and 256 threads. The image holds the server binary on a distroless base: there is no shell to
-`docker exec` into. If the app is killed for running out of memory during a scan, raise `mem_limit`.
+`docker exec` into. If the app is killed for running out of memory, raise `mem_limit`.
 
 **Coming from an earlier compose.yaml:** the port used to be open on every interface. Copy the new
 hardening and `ports` settings. If `/config` was ever written by a container running as root, give it
@@ -85,8 +86,27 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`, `MOREADER_SMTP_FROM` | unset | The mail server for [Send to e-reader](#send-to-e-reader). Off without `MOREADER_SMTP_HOST`. `MOREADER_SMTP_FROM` (the sender, `books@example.org` or `Name <books@example.org>`) is required; user and password go together or not at all; the port defaults to 587. |
 | `MOREADER_SMTP_SECURITY` | `starttls` (`tls` on port 465) | `starttls`, `tls` (from the first byte) or `none` (a relay on your own network only). |
 | `MOREADER_SEND_MAX_MB` | `50` | The biggest file that may be mailed to an e-reader (1 to 1024). |
-| `MOREADER_PAGE_CACHE_MB` | `2048` | Disk the cache of comic pages (`<config>/cache/pages`) may use. |
+| `MOREADER_PAGE_CACHE_MB` | `2048` | Disk the cache of comic pages (`<config>/cache/pages`) may use. Also the biggest 7z or RAR comic, unpacked, that can be read (see [Memory and limits](#memory-and-limits)). |
+| `MOREADER_FULL_RESCAN` | off | Set to `1` to make the startup scan read every file again, not only new and changed ones. See [Scanning](#scanning). |
+| `MOREADER_PDF_MAX_MB` | `64` | The biggest PDF loaded into memory for its title and page count. Of a bigger one only the end is read. |
+| `MOREADER_PARSE_TIMEOUT_SECS` | `60` | A file whose parser takes longer is set aside. |
 | `RUST_LOG` | `info` | Log level |
+
+## Memory and limits
+
+The server is meant to share a NAS with other things. On the test fixtures it uses about 30 MB while
+scanning and 40 MB afterwards; CI fails if the scan passes 80 MB or the server holds more than 100 MB
+after being used (`just rss-check`, [ADR 0018](docs/adr/0018-deployment-defaults.md)).
+
+- **Comic pages:** a page may be at most 32 MiB. `?width=` scales it down if decoding it fits in
+  about 88 MiB (24 megapixels for a JPEG or an RGB PNG); a bigger page is sent as it is.
+- **7z and RAR comics** are unpacked into the page cache, one at a time for the whole server (a
+  second one waits, and gets `503` with `Retry-After` after 30 seconds). One that unpacks to more
+  than `MOREADER_PAGE_CACHE_MB` is refused (`comic_too_large`): repack it as CBZ or raise the limit.
+- **`mem_limit` (1 GiB in compose.yaml)** is well above normal use and leaves room for the worst
+  files: a 7z or RAR may ask for a 256 MiB decoder dictionary.
+- The image sets `MALLOC_ARENA_MAX=2`, without which glibc keeps hundreds of MB after busy moments.
+  Set it too if you run the binary outside the image.
 
 ## Accounts and first start
 
@@ -160,6 +180,13 @@ ratings and progress.
   memory, so it is empty after a restart until the startup scan has run.
 - **One scan at a time.** A library that is already waiting for its scan is not queued twice; a
   request made while it is being scanned makes it scan once more afterwards.
+- **Only new and changed files are read** (by size, modification time and inode). *Full rescan* on a
+  library (`?full=true`), or `MOREADER_FULL_RESCAN=1` at startup, reads every file again.
+- **A file that hangs a parser** (`MOREADER_PARSE_TIMEOUT_SECS`) is set aside at once, and one the
+  server died on **twice** (the same content, with no finished scan of the library in between) is
+  too: one death may be the machine's fault. Scans skip these files; the admin screen lists them
+  with a *Retry* button (`POST /api/v1/quarantine/{id}/retry`,
+  [ADR 0017](docs/adr/0017-parser-isolation.md)).
 - **A file modified in the last minute is skipped** (a copy may still be in progress) and picked
   up by the next scan. Whatever the server stored for files or folders it could not read, or chose
   not to read (a symlinked folder, nesting deeper than 32 levels), is left exactly as it was.
@@ -171,6 +198,11 @@ ratings and progress.
   one-line summary at `info` level; the details of single files are at `debug`.
 
 ### Metadata matching
+
+Lookups can be turned off **per library** (the admin screen, or `metadata_lookups` in
+`/api/v1/libraries`): nothing about a book is then sent anywhere, neither by the background job nor by
+a match by hand (`409 lookups_disabled`). A book with files in another library that allows lookups is
+still looked up.
 
 After a scan the server looks up the books it has not matched yet at the metadata providers (Open
 Library, Google Books, Hardcover, Audnexus: [docs/providers.md](docs/providers.md)), one book at a

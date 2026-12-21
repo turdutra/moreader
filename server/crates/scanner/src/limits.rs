@@ -44,7 +44,9 @@ pub const MAX_ARCHIVE_ENTRIES: usize = 20_000;
 pub const MAX_COMIC_PAGES: usize = 10_000;
 
 /// Largest single page image that is read or extracted, judged by the bytes actually produced.
-pub const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
+/// A page is served from memory, so this bounds what one request holds (ADR 0018, "Memory");
+/// real scans are a few MB, and an archive declaring a bigger page is refused.
+pub const MAX_PAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Largest sum of the declared sizes of all entries of an archive. A 16 GiB comic is not a comic.
 pub const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 16 * 1024 * 1024 * 1024;

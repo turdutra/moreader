@@ -14,7 +14,9 @@ restart. And `lopdf` loads a whole PDF into memory to read its title (512 MiB fo
   thread that misses the deadline is abandoned and the file is set aside.
 - **A marker on disk.** Before a parse, `<config>/scan-guard/current` names the library and file;
   it is removed after. At startup, a marker that is still there names the file the process died
-  on, and it is set aside. A timeout is written down as its own record at once, so it survives if
+  on, and that is counted against its content (fingerprint). The **second** death on the same
+  content sets it aside; a scan of the library that finishes forgets the counts (changed
+  2026-12-21: one death used to be enough). A timeout is written down as its own record at once, so it survives if
   the abandoned parser later takes the process down. No `fsync`: the marker has to survive the
   process, not the machine.
 - On `SIGTERM` or Ctrl+C the marker is removed and no new one is written, so a restart during a
@@ -33,9 +35,10 @@ restart. And `lopdf` loads a whole PDF into memory to read its title (512 MiB fo
 - An abandoned thread cannot be stopped: it holds its memory and CPU until the process restarts.
   A file costs one such thread, once. If it takes the process down while another file is being
   read, that file is blamed too; an admin can retry it.
-- One crash quarantines. A crash that was not the file's fault (host out of memory, `docker kill`,
-  memory pressure from page serving during a scan) sets an innocent file aside, once.
-- One death of the process is still possible per hostile file. A container memory limit
+- A death that was not the file's fault (host out of memory, `docker kill`, memory pressure from
+  page serving during a scan) is only counted. It takes two on the same content, with no finished
+  scan in between, to set an innocent file aside.
+- Two deaths of the process are possible per hostile file. A container memory limit
   (`mem_limit`, deployment hardening) is what keeps that death inside the container.
 - Parsers that run outside a scan (reading comic pages from an archive) are not covered.
 
