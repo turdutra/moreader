@@ -24,7 +24,7 @@ pub enum ReadStatus {
     Want,
     /// In progress (`started_on` may be set, there is no end date).
     Reading,
-    /// Finished on `finished_on` (always set).
+    /// Finished on `finished_on` (set unless the date is unknown).
     Finished,
     /// Dropped; `finished_on` is the day it was dropped, if known.
     Abandoned,
@@ -48,6 +48,28 @@ impl From<ReadStatus> for reads::ReadStatus {
             ReadStatus::Reading => Self::Reading,
             ReadStatus::Finished => Self::Finished,
             ReadStatus::Abandoned => Self::Abandoned,
+        }
+    }
+}
+
+/// How much of a read's date is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DatePrecision {
+    /// The dates are the ones given.
+    Day,
+    /// Only the month: `finished_on` is its first day.
+    Month,
+    /// Finished, no date at all (both dates are null).
+    Unknown,
+}
+
+impl From<reads::DatePrecision> for DatePrecision {
+    fn from(p: reads::DatePrecision) -> Self {
+        match p {
+            reads::DatePrecision::Day => Self::Day,
+            reads::DatePrecision::Month => Self::Month,
+            reads::DatePrecision::Unknown => Self::Unknown,
         }
     }
 }
@@ -129,8 +151,11 @@ pub struct ReadInfo {
     pub status: ReadStatus,
     /// `YYYY-MM-DD`.
     pub started_on: Option<String>,
-    /// `YYYY-MM-DD`. Always set when `status` is `finished`.
+    /// `YYYY-MM-DD`. Set when `status` is `finished`, unless `date_precision` is `unknown`.
     pub finished_on: Option<String>,
+    /// Always sent; absent from older servers (means `day`).
+    #[schema(required = false)]
+    pub date_precision: DatePrecision,
     /// What it was read or listened to with. Null: not said.
     pub format_hint: Option<ReadFormat>,
     /// Unix seconds.
@@ -147,6 +172,7 @@ impl From<reads::Read> for ReadInfo {
             status: r.status.into(),
             started_on: r.started_on,
             finished_on: r.finished_on,
+            date_precision: r.date_precision.into(),
             format_hint: r.format_hint.map(Into::into),
             created_at: r.created_at,
             updated_at: r.updated_at,

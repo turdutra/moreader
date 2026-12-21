@@ -104,6 +104,11 @@
   picker in web Settings and on the Android Languages screen (per-app language), known server error
   codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
   stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
+- 2026-12-21: Journal + Clippings **server API** (ADR 0023 "API", branch `t3/journal-clippings-api`, not
+  merged): migration 0016 (rebuilds `reads` for month/unknown dates; `clippings`, `reading_goals`),
+  clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
+  Markdown export; `openapi.json` and web types regenerated (additions only). Next: web and Android
+  Journal. The web History page still files a read of unknown date under the year it was added.
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone

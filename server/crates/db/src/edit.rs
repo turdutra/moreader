@@ -554,6 +554,14 @@ async fn repoint_work_data(
     now: i64,
 ) -> Result<MoveCounts> {
     repoint_organisation(tx, old, into, now).await?;
+    // The clippings of the items went with them (a trigger of migration 0016); these are the ones
+    // whose file is gone.
+    sqlx::query("UPDATE clippings SET work_id = ?, updated_at = ? WHERE work_id = ?")
+        .bind(into)
+        .bind(now)
+        .bind(old)
+        .execute(&mut **tx)
+        .await?;
     link::repoint_splits_tx(tx, old, into).await?;
     reviews::move_reviews_and_reads_tx(tx, old, into, now).await
 }
