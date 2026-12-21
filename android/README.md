@@ -158,10 +158,11 @@ cd android && ./gradlew --no-daemon assembleRelease
 CI (`.github/workflows/android.yml`) builds the debug and the unsigned release APKs whenever `android/` or
 `openapi.json` changed
 (`moreader-release-apk-unsigned`). On pushes to `main` a separate job, `android-sign`, signs them with `apksigner` and
-uploads `moreader-release-apk-signed`; pull requests are never signed (ADR 0018). It needs the secrets
+uploads `moreader-release-apk-signed`; pull requests are never signed (ADR 0018). A `v*` tag also signs them and
+attaches them to its GitHub release as `moreader-<version>-<abi>.apk` (job `release-apk`). It needs the secrets
 `MOREADER_KEYSTORE_BASE64` (`base64 -w0 ~/moreader-release.jks`), `MOREADER_KEYSTORE_PASSWORD`, `MOREADER_KEY_ALIAS` and
 `MOREADER_KEY_PASSWORD` (defaults to the keystore password). Put them in the `android-signing` environment (Settings →
-Environments) with its deployment branches limited to `main`, not in the repository secrets: then a changed workflow on
+Environments) with its deployment branches limited to `main` and tags `v*`, not in the repository secrets: then a changed workflow on
 another branch cannot read them. `*.jks`, `*.keystore` and `keystore.properties` are git-ignored.
 
 ## Install the debug APK on a phone

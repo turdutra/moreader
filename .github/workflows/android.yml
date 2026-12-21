@@ -1,7 +1,8 @@
 # The Android app. Separate from ci.yml so that it only runs when android/ or the API contract changed.
 # Every action is pinned to a commit (the version is in the comment; Dependabot updates both), the
 # token can only read, and the Android signing key is only in the `android-sign` job, which runs on
-# pushes to main and executes no code from the repository (ADR 0018).
+# pushes to main and release tags and executes no code from the repository (ADR 0018). A v* tag also
+# attaches the signed APKs to its GitHub release (`release-apk`).
 name: android
 
 on:
@@ -13,6 +14,8 @@ on:
       - ".github/workflows/android.yml"
   push:
     branches: [main]
+    # Path filters are not evaluated for tags: every release tag builds, signs and publishes the APKs.
+    tags: ["v*"]
     paths:
       - "android/**"
       - "!android/**/*.md"
@@ -90,7 +93,7 @@ jobs:
   # workflow on another branch cannot read them either. Without the secrets the job does nothing.
   android-sign:
     needs: android
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     environment: android-signing
     permissions: {}
@@ -135,3 +138,34 @@ jobs:
           name: moreader-release-apk-signed
           path: release/
           if-no-files-found: error
+
+  # Attaches the signed APKs to the release of a v* tag (creating the release if it does not exist yet),
+  # as moreader-<version>-<abi>.apk: downloadable from a phone without a GitHub account. No checkout, no
+  # secrets: only the signed artifact and the gh CLI of the runner.
+  release-apk:
+    needs: android-sign
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: moreader-release-apk-signed
+          path: release
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir out
+          while IFS= read -r apk; do
+            abi=$(basename "$apk" | sed -E 's/^app-(.+)-release\.apk$/\1/')
+            cp "$apk" "out/moreader-$version-$abi.apk"
+          done < <(find release -name 'app-*-release.apk')
+          ls out/*.apk >/dev/null
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "moreader $version" --generate-notes
+          gh release upload "$TAG" out/*.apk --clobber
