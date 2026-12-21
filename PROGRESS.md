@@ -101,11 +101,15 @@
 - 2026-12-21: Dependabot PRs #1-#4, #6, #7 merged. CI cut down: Android in its own path-filtered
   `android.yml`, Docker test build only on PRs, doc-only changes skipped, superseded runs
   cancelled.
-- Next: Arthur chooses how CI gets minutes (spending limit, self-hosted runner on the NAS,
-  public repo, or wait); ML Kit vs LibreTranslate on the NAS; confirm nginx (port line
-  `172.16.0.1:6767:8080`) works.
-- Then: Dependabot #9 (ktlint 15, needs a format pass), #10 (Gradle group), #5 (setup-gradle);
-  check every review item against logs/fable-review.md.
+- 2026-12-21: Repo made public as github.com/turdutra/moreader with the history rewritten to the
+  GitHub no-reply address (old repo kept private as turdutra/moreader-archive; backup bundle in
+  logs/). CI green on the public repo. Phone menu button in the web UI; Dependabot updates merged
+  (Kotlin 2.5, Gradle 9.9.4, ktlint 15; setup-gradle replaced by setup-java's Gradle cache). The
+  ten review items re-checked in the code: all done. Browser tests now run in the dev container.
+- Next: Arthur deletes the old ghcr.io package (tied to the archived repo, so the new repo cannot
+  push to it); then tag v0.1.3 (first image from the public repo, public package).
+- Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
+  Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
   gestures); RAR support against real `.cbr` files (`MOREADER_TEST_COMICS`).
 - Final step (Arthur, 2026-12-20): after phase 7 is merged, a Claude Fable 5.2 agent reviews the
@@ -117,7 +121,7 @@
 - Agents share one CARGO_TARGET_DIR (low RAM); the orchestrator verifies merges with its own
   `server/target-orch` to avoid half-rebuilt crates from parallel agents. Stale-build symptom: impossible unresolved
   imports of workspace crates; fix with `touch server/crates/*/src/lib.rs`.
-- GitHub Actions stopped on 2026-12-21: "recent account payments have failed or your spending
-  limit needs to be increased" (private repo minutes used up). Not a code failure.
+- GitHub Actions stopped on 2026-12-21 (private repo minutes used up); solved by making the repo
+  public (free minutes).
 - `just test` can get the linker OOM-killed when RAM is short (~6 GB free); rerun with
   `CARGO_BUILD_JOBS=3`.
