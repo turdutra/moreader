@@ -53,6 +53,9 @@ pub struct UserInfo {
     pub id: i64,
     pub username: String,
     pub role: Role,
+    /// May search the metadata providers and apply a result to a book (ADR 0022): always true
+    /// for admins.
+    pub can_identify: bool,
 }
 
 impl From<&users::User> for UserInfo {
@@ -61,6 +64,7 @@ impl From<&users::User> for UserInfo {
             id: u.id,
             username: u.username.clone(),
             role: u.role.into(),
+            can_identify: u.can_identify || u.role == db::UserRole::Admin,
         }
     }
 }
@@ -458,6 +462,7 @@ pub(crate) async fn logout(
 )]
 pub(crate) async fn me(user: AuthUser) -> Json<UserInfo> {
     Json(UserInfo {
+        can_identify: user.access.may_identify(),
         id: user.id,
         username: user.username,
         role: user.role.into(),
@@ -666,6 +671,7 @@ mod tests {
                 LoginResponse {
                     token: secret.into(),
                     user: UserInfo {
+                        can_identify: false,
                         id: 1,
                         username: "alice".into(),
                         role: Role::User,

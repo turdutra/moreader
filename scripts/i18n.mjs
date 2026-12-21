@@ -290,14 +290,17 @@ export function outputs(catalogs, root = ROOT) {
 	return files;
 }
 
-/** `name -> text` of the `<string>`, `<plurals>` and arrays of a resource file (plural forms joined). */
-export function xmlResources(xml) {
+/**
+ * `name -> text` of the `<string>`, `<plurals>` and arrays of a resource file (plural forms joined).
+ * With `translatableOnly`, those marked `translatable="false"` are left out.
+ */
+export function xmlResources(xml, translatableOnly = false) {
 	const found = new Map();
 	const clean = xml.replace(/<!--[\s\S]*?-->/g, '');
 	const pattern = /<(string|plurals|string-array)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;
 	for (const [, tag, attributes, body = ''] of clean.matchAll(pattern)) {
 		const name = /\bname="([^"]*)"/.exec(attributes)?.[1];
-		if (!name || /\btranslatable="false"/.test(attributes)) continue;
+		if (!name || (translatableOnly && /\btranslatable="false"/.test(attributes))) continue;
 		const items = [...body.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
 		found.set(`${tag} ${name}`, items.length ? items.join(' | ') : body);
 	}
@@ -334,7 +337,7 @@ export function reportStrayResources(root = ROOT) {
 					.filter((file) => file.endsWith('.xml') && file !== 'strings.xml')
 					.flatMap((file) => {
 						const path = join(res, folder, file);
-						return [...xmlResources(readFileSync(path, 'utf8'))].map(
+						return [...xmlResources(readFileSync(path, 'utf8'), true)].map(
 							([key, text]) =>
 								`${relative(root, path)}: ${describeResource({ key, text })} is not in the catalog: ` +
 								`add android.${module}.<name> to i18n/*.json and remove it here`

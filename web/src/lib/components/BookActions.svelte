@@ -259,6 +259,7 @@
 	const gear = $derived(
 		gearSections({
 			admin,
+			identify: work.can_identify,
 			organise,
 			annotations,
 			hidden,
@@ -471,8 +472,8 @@
 	<NotesDialog workId={work.id} {items} onclose={() => (dialog = null)} />
 {:else if dialog === 'details'}
 	<FileDetailsDialog {work} {items} {admin} onclose={() => (dialog = null)} />
-{:else if dialog === 'identify' && admin}
-	<IdentifyDialog {work} onchanged={changed} onclose={() => (dialog = null)} />
+{:else if dialog === 'identify' && work.can_identify}
+	<IdentifyDialog {work} {admin} onchanged={changed} onclose={() => (dialog = null)} />
 {:else if dialog === 'edit' && admin}
 	<EditWorkDialog
 		{work}

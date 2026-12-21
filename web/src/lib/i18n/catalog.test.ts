@@ -123,7 +123,9 @@ describe('strings written by hand (a merge)', () => {
         <item quantity="other">%1$d files</item>
     </plurals>
 </resources>`;
+		// Also one that needs no translation: the generator would drop it all the same.
 		expect(unknownResources(current, generated)).toEqual([
+			{ key: 'string brand', text: 'moreader' },
 			{ key: 'string storage_used', text: '%1$s used' },
 			{ key: 'plurals ok', text: '%1$d file | %1$d files' }
 		]);

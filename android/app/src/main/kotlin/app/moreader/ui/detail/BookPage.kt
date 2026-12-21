@@ -133,11 +133,14 @@ enum class GearEntry {
     Notes,
     FileDetails,
 
+    /** Search the providers and apply a result (ADR 0022). */
+    Identify,
+
     /** The admin tools live in the web client. */
     OpenInBrowser,
 }
 
-/** The one menu of the book: what everyone may do, then what only an admin sees. */
+/** The one menu of the book: what everyone may do ("Identify" with the permission), then what only an admin sees. */
 data class GearSections(
     val mine: List<GearEntry>,
     val admin: List<GearEntry>,
@@ -149,6 +152,7 @@ fun gearSections(
     personal: Boolean,
     hidden: Boolean,
     hasReview: Boolean,
+    identify: Boolean = false,
 ): GearSections {
     val mine =
         buildList {
@@ -159,6 +163,7 @@ fun gearSections(
                 add(GearEntry.Notes)
             }
             add(GearEntry.FileDetails)
+            if (identify) add(GearEntry.Identify)
         }
     return GearSections(mine, if (admin) listOf(GearEntry.OpenInBrowser) else emptyList())
 }

@@ -300,6 +300,9 @@ export const en = {
 	'common.readerTitle': 'Reader',
 	'common.folderTitle': 'Folder',
 	'common.libraryNone': 'No libraries to pick.',
+	'common.identifiedBy': 'Identified by {name} · {date}',
+	'common.deletedUser': 'a deleted user',
+	'common.isbnOptional': 'ISBN (optional)',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of this website, on this browser.',
 	'web.nav.main': 'Main',
@@ -466,6 +469,10 @@ export const en = {
 	'web.access.noLibraries': 'There are no libraries yet.',
 	'web.access.highestAge': 'Highest age rating',
 	'web.access.allowUnrated': 'Allow books without an age rating',
+	'web.access.cannotIdentify': 'cannot identify books',
+	'web.access.permissions': 'Permissions',
+	'web.access.mayIdentify': 'May identify books',
+	'web.access.mayIdentifyHelp': 'Search online and apply a result to a book they can see. It changes the book for everyone.',
 	'web.send.tryLater': 'Try again later.',
 	'web.send.tryIn': 'Try again in {wait}.',
 	'web.send.tooMany': 'You have sent too many books today. {wait}',
@@ -1355,6 +1362,9 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.readerTitle': 'Leitor',
 	'common.folderTitle': 'Pasta',
 	'common.libraryNone': 'Não há bibliotecas para escolher.',
+	'common.identifiedBy': 'Identificado por {name} · {date}',
+	'common.deletedUser': 'um usuário excluído',
+	'common.isbnOptional': 'ISBN (opcional)',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma deste site, neste navegador.',
 	'web.nav.main': 'Principal',
@@ -1521,6 +1531,10 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.access.noLibraries': 'Ainda não há bibliotecas.',
 	'web.access.highestAge': 'Classificação etária máxima',
 	'web.access.allowUnrated': 'Permitir livros sem classificação etária',
+	'web.access.cannotIdentify': 'não pode identificar livros',
+	'web.access.permissions': 'Permissões',
+	'web.access.mayIdentify': 'Pode identificar livros',
+	'web.access.mayIdentifyHelp': 'Buscar na internet e aplicar um resultado a um livro que a pessoa vê. Isso muda o livro para todos.',
 	'web.send.tryLater': 'Tente de novo mais tarde.',
 	'web.send.tryIn': 'Tente de novo em {wait}.',
 	'web.send.tooMany': 'Você já enviou livros demais hoje. {wait}',
@@ -2146,6 +2160,7 @@ export interface MessageArgs {
 	'common.minutesShort': 'minutes';
 	'common.pageOf': 'page' | 'total';
 	'common.pageN': 'page';
+	'common.identifiedBy': 'name' | 'date';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

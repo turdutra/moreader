@@ -106,6 +106,9 @@ class Mappers(
         genresJson = json.encodeToString(stringsSerializer, dto.genres),
         tagsJson = json.encodeToString(stringsSerializer, dto.tags),
         matchState = dto.matchState,
+        canIdentify = dto.canIdentify,
+        identifiedBy = dto.identifiedBy,
+        identifiedAt = dto.identifiedAt,
     )
 
     fun itemEntity(
@@ -185,6 +188,9 @@ class Mappers(
         genres = detail?.let { strings(it.genresJson) }.orEmpty(),
         tags = detail?.let { strings(it.tagsJson) }.orEmpty(),
         needsReview = detail?.matchState == "needs_review",
+        canIdentify = detail?.canIdentify == true,
+        identifiedBy = detail?.identifiedBy,
+        identifiedAt = detail?.identifiedAt,
     )
 
     fun toModel(e: ContinueEntity) =
@@ -213,6 +219,9 @@ class Mappers(
         path: String?,
         size: String,
     ): String? = path?.let { api.resolve(it, mapOf("size" to size)).toString() }
+
+    /** Every address the app shows a cover at: the keys of its cached images. */
+    fun coverUrls(path: String): List<String> = listOfNotNull(coverUrl(path, THUMB), coverUrl(path, FULL))
 
     private fun kindOf(raw: String) = ItemKind.entries.firstOrNull { it.wire == raw } ?: ItemKind.Unknown
 

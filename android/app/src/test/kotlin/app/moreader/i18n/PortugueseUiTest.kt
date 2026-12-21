@@ -37,8 +37,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** The app on a phone set to Brazilian Portuguese: screens, plurals and arguments come out of values-pt-rBR. */
-@Config(qualifiers = "pt-rBR-w411dp-h891dp")
+/**
+ * The app on a phone set to Brazilian Portuguese: screens, plurals and arguments come out of values-pt-rBR.
+ *
+ * SDK 32 gives these Compose tests a Robolectric sandbox of their own: the classes run one after another in one JVM, and
+ * a Compose test followed by one that swaps `Dispatchers.Main` left later Compose tests' dialogs not appearing.
+ */
+@Config(sdk = [32], qualifiers = "pt-rBR-w411dp-h891dp")
 @RunWith(RobolectricTestRunner::class)
 class PortugueseUiTest {
     @Suppress("DEPRECATION")

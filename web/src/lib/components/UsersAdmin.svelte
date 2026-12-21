@@ -10,7 +10,7 @@
 		type UserDetail
 	} from '../api/admin';
 	import { ageRatings, organisationSupported, userAccessOf } from '../api/organise';
-	import { accessSummary } from '../organise/access';
+	import { accessSummary, identifyNote } from '../organise/access';
 	import InvitesAdmin from './InvitesAdmin.svelte';
 	import UserAccess from './UserAccess.svelte';
 	import UserSecurity from './UserSecurity.svelte';
@@ -120,7 +120,7 @@
 						</div>
 						{#if accessOf(user)}
 							<div class="muted small" data-testid="access-summary">
-								{accessSummary(accessOf(user)!, libraries.length)}
+								{accessSummary(accessOf(user)!, libraries.length)}{identifyNote(user.can_identify)}
 							</div>
 						{/if}
 					</div>

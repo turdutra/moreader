@@ -1,4 +1,5 @@
-//! Who is calling: the [`AuthUser`] and [`AdminUser`] extractors, plus the cookie and CSRF rules.
+//! Who is calling: the [`AuthUser`], [`AdminUser`] and [`IdentifyUser`] extractors, plus the
+//! cookie and CSRF rules.
 //!
 //! A request is authenticated by **either**
 //! - `Authorization: Bearer <token>` (the Android app), or
@@ -53,6 +54,19 @@ impl AuthUser {
 pub struct AdminUser(pub AuthUser);
 
 impl std::ops::Deref for AdminUser {
+    type Target = AuthUser;
+    fn deref(&self) -> &AuthUser {
+        &self.0
+    }
+}
+
+/// A signed-in user who may identify books (ADR 0022): an admin, or a user with the permission.
+/// Everyone else gets 404, as for a book that does not exist. It says nothing about *which* book:
+/// the handler still checks that with `access::require_work`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentifyUser(pub AuthUser);
+
+impl std::ops::Deref for IdentifyUser {
     type Target = AuthUser;
     fn deref(&self) -> &AuthUser {
         &self.0
@@ -199,6 +213,23 @@ where
                 "admin_required",
                 "Only an admin can do this.",
             ))
+        }
+    }
+}
+
+impl<S> FromRequestParts<S> for IdentifyUser
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        if user.access.may_identify() {
+            Ok(Self(user))
+        } else {
+            Err(crate::access::no_such_work())
         }
     }
 }

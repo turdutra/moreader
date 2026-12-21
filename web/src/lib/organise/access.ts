@@ -69,6 +69,11 @@ export function accessSummary(access: UserAccess, libraryCount: number): string 
 	return `${libs} · ${age}`;
 }
 
+/** What the user list adds after the access summary for one who may not identify (ADR 0022). */
+export function identifyNote(canIdentify: boolean): string {
+	return canIdentify ? '' : ` · ${t('web.access.cannotIdentify')}`;
+}
+
 /** A warning for a form that would leave the user with nothing, or null. */
 export function accessWarning(form: AccessForm): string | null {
 	if (form.access === 'some' && form.libraryIds.length === 0) return t('web.access.nothingTicked');

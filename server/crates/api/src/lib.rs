@@ -120,7 +120,7 @@ pub use scan::{
 };
 pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
 pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
-pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
+pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER, IdentifyUser};
 pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
 pub use state::{AppState, AuthConfig};
 pub use translate::{TranslateRequest, TranslateResponse, Translator};

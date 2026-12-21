@@ -82,6 +82,11 @@ internal fun BookActions(
     /** Set for admins only: the admin tools are in the web client. */
     onOpenInBrowser: (() -> Unit)?,
     onOpenFolder: (Long) -> Unit,
+    /** Opens "Identify"; null for who may not. */
+    onIdentify: (() -> Unit)?,
+    /** The server cannot be reached: "Identify" is off, and opening the menu tries again. */
+    offline: Boolean,
+    onRetry: () -> Unit,
 ) {
     var dialog by rememberSaveable { mutableStateOf<BookDialog?>(null) }
     // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
@@ -122,7 +127,9 @@ internal fun BookActions(
                 StatusMenu(status, actions.onStatus) { dialog = BookDialog.History }
             }
             GearMenu(
-                gearSections(onOpenInBrowser != null, mine != null, mine?.hidden == true, body.isNotBlank()),
+                gearSections(onOpenInBrowser != null, mine != null, mine?.hidden == true, body.isNotBlank(), onIdentify != null),
+                offline = offline,
+                onOpen = { if (offline && onIdentify != null) onRetry() },
             ) { entry ->
                 when (entry) {
                     GearEntry.Folders -> dialog = BookDialog.Folders
@@ -131,6 +138,7 @@ internal fun BookActions(
                     GearEntry.WriteReview, GearEntry.EditReview -> dialog = BookDialog.EditReview
                     GearEntry.Notes -> dialog = BookDialog.Notes
                     GearEntry.FileDetails -> dialog = BookDialog.Details
+                    GearEntry.Identify -> onIdentify?.invoke()
                     GearEntry.OpenInBrowser -> onOpenInBrowser?.invoke()
                 }
             }
@@ -456,6 +464,7 @@ private fun GearEntry.tag() =
         GearEntry.WriteReview, GearEntry.EditReview -> PersonalTags.REVIEW
         GearEntry.Notes -> PersonalTags.NOTES
         GearEntry.FileDetails -> DetailTags.FILE_DETAILS
+        GearEntry.Identify -> DetailTags.IDENTIFY
         GearEntry.OpenInBrowser -> DetailTags.OPEN_IN_BROWSER
     }
 
@@ -468,23 +477,39 @@ private fun GearEntry.title() =
         GearEntry.EditReview -> R.string.gear_edit_review
         GearEntry.Notes -> R.string.gear_notes
         GearEntry.FileDetails -> R.string.gear_file_details
+        GearEntry.Identify -> R.string.gear_identify
         GearEntry.OpenInBrowser -> R.string.gear_open_in_browser
     }
 
 @Composable
 private fun GearMenu(
     sections: GearSections,
+    offline: Boolean,
+    onOpen: () -> Unit,
     onSelect: (GearEntry) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.testTag(DetailTags.GEAR)) {
+        IconButton(
+            onClick = {
+                open = true
+                onOpen()
+            },
+            modifier = Modifier.testTag(DetailTags.GEAR),
+        ) {
             Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.gear_menu))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val item: @Composable (GearEntry) -> Unit = { entry ->
+                val needsServer = offline && entry == GearEntry.Identify
                 DropdownMenuItem(
-                    text = { Text(stringResource(entry.title())) },
+                    text = {
+                        TwoLines(
+                            stringResource(entry.title()),
+                            if (needsServer) stringResource(R.string.gear_identify_offline) else null,
+                        )
+                    },
+                    enabled = !needsServer,
                     onClick = {
                         open = false
                         onSelect(entry)

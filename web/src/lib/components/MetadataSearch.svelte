@@ -1,5 +1,6 @@
 <script lang="ts">
 	// Search the metadata providers by hand for one work, and apply a result.
+	import { onMount } from 'svelte';
 	import { applyCandidate, searchCandidates, type CandidateInfo } from '../api/metadata';
 	import type { WorkDetail } from '../api/works';
 	import { errorMessage } from '../format';
@@ -24,6 +25,7 @@
 	let q = $state(title);
 	// svelte-ignore state_referenced_locally
 	let by = $state(author);
+	let isbn = $state('');
 	let results = $state<CandidateInfo[] | null>(null);
 	let problems = $state<string[]>([]);
 	let searching = $state(false);
@@ -35,7 +37,7 @@
 		searching = true;
 		error = null;
 		try {
-			const found = await searchCandidates(workId, q, by);
+			const found = await searchCandidates(workId, q, by, isbn);
 			results = found.candidates;
 			problems = found.errors;
 		} catch (e) {
@@ -57,8 +59,9 @@
 		}
 	}
 
-	$effect(() => {
-		if (autoSearch && results === null && !searching) void search();
+	// Once: a search that fails must not run again by itself (searches are rate limited).
+	onMount(() => {
+		if (autoSearch) void search();
 	});
 </script>
 
@@ -71,6 +74,10 @@
 		<label class="field">
 			{t('common.author')}
 			<input bind:value={by} maxlength="200" />
+		</label>
+		<label class="field">
+			{t('common.isbnOptional')}
+			<input bind:value={isbn} maxlength="40" autocomplete="off" />
 		</label>
 		<button class="btn" type="submit" disabled={searching}>
 			{searching ? t('common.searching') : t('common.search')}

@@ -13,7 +13,7 @@
 	import BookActions from '../../../lib/components/BookActions.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
-	import { errorMessage, groupCredits, joinNames } from '../../../lib/format';
+	import { errorMessage, groupCredits, identifiedText, joinNames } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
@@ -137,7 +137,7 @@
 				eager
 				version={work.updated_at}
 			/>
-			{#if isAdmin && work.match_state === 'needs_review'}
+			{#if work.can_identify && work.match_state === 'needs_review'}
 				<span class="review-badge" data-testid="needs-review">{t('common.needsReview')}</span>
 			{/if}
 		</div>
@@ -191,6 +191,12 @@
 						{t('web.work.hiddenBadge')}
 					</span>{/if}
 			</div>
+			{#if work.identified_at}
+				<!-- Only admins are told (ADR 0022). -->
+				<p class="credit muted" data-testid="identified-by">
+					{identifiedText(work.identified_by, work.identified_at)}
+				</p>
+			{/if}
 
 			{#key work.id}
 				<BookActions

@@ -110,6 +110,17 @@ pub async fn set_match(
     score: Option<f64>,
     now: i64,
 ) -> Result<()> {
+    let mut conn = db.pool().acquire().await?;
+    set_match_conn(&mut conn, work_id, state, score, now).await
+}
+
+pub(crate) async fn set_match_conn(
+    conn: &mut sqlx::SqliteConnection,
+    work_id: i64,
+    state: MatchState,
+    score: Option<f64>,
+    now: i64,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO work_match (work_id, state, score, attempts, last_error, next_attempt_at,
                                 updated_at)
@@ -122,7 +133,7 @@ pub async fn set_match(
     .bind(state.as_str())
     .bind(score)
     .bind(now)
-    .execute(db.pool())
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -313,9 +324,17 @@ pub async fn candidate(
 
 /// Forget the stored candidates of a work.
 pub async fn clear_candidates(db: &Db, work_id: i64) -> Result<()> {
+    let mut conn = db.pool().acquire().await?;
+    clear_candidates_conn(&mut conn, work_id).await
+}
+
+pub(crate) async fn clear_candidates_conn(
+    conn: &mut sqlx::SqliteConnection,
+    work_id: i64,
+) -> Result<()> {
     sqlx::query("DELETE FROM match_candidates WHERE work_id = ?")
         .bind(work_id)
-        .execute(db.pool())
+        .execute(conn)
         .await?;
     Ok(())
 }
@@ -344,6 +363,28 @@ pub async fn upsert_source(
     applied: bool,
     now: i64,
 ) -> Result<()> {
+    let mut conn = db.pool().acquire().await?;
+    upsert_source_conn(
+        &mut conn,
+        work_id,
+        provider,
+        external_id,
+        raw_json,
+        applied,
+        now,
+    )
+    .await
+}
+
+pub(crate) async fn upsert_source_conn(
+    conn: &mut sqlx::SqliteConnection,
+    work_id: i64,
+    provider: &str,
+    external_id: &str,
+    raw_json: &str,
+    applied: bool,
+    now: i64,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO metadata_sources (work_id, provider, external_id, raw_json, fetched_at,
                                        applied_at)
@@ -358,7 +399,7 @@ pub async fn upsert_source(
     .bind(raw_json)
     .bind(now)
     .bind(applied)
-    .execute(db.pool())
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -393,4 +434,27 @@ pub async fn needs_review(db: &Db, limit: i64, offset: i64) -> Result<Vec<WorkMa
     .fetch_all(db.pool())
     .await?;
     Ok(rows)
+}
+
+/// Who last applied a candidate to a work, and when (ADR 0022).
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct Identified {
+    /// The username; `None` when that account was deleted since.
+    pub by: Option<String>,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+/// The last identification of a work, or `None` if nobody identified it (or there is no such
+/// work).
+pub async fn identified(db: &Db, work_id: i64) -> Result<Option<Identified>> {
+    let row = sqlx::query_as(
+        "SELECT u.username AS by, w.last_identified_at AS at
+         FROM works w LEFT JOIN users u ON u.id = w.last_identified_by
+         WHERE w.id = ? AND w.last_identified_at IS NOT NULL",
+    )
+    .bind(work_id)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(row)
 }

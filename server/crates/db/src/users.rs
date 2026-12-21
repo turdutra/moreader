@@ -22,6 +22,8 @@ pub struct User {
     /// When an admin last changed what this user may see (unix seconds), if ever. The sync feeds
     /// answer `resync` to a client whose `since` is not after it.
     pub access_changed_at: Option<i64>,
+    /// May identify books (ADR 0022). Admins may whatever this says.
+    pub can_identify: bool,
 }
 
 // Not derived: the password hash must not end up in logs or panic messages.
@@ -37,6 +39,7 @@ impl std::fmt::Debug for User {
             .field("max_age_rating", &self.max_age_rating)
             .field("allow_unrated", &self.allow_unrated)
             .field("access_changed_at", &self.access_changed_at)
+            .field("can_identify", &self.can_identify)
             .finish()
     }
 }
@@ -257,6 +260,8 @@ pub struct UserPatch {
     /// [`crate::access::AGE_SCALE`], any case).
     pub max_age_rating: Option<Option<String>>,
     pub allow_unrated: Option<bool>,
+    /// May search the providers and apply a result (ADR 0022).
+    pub can_identify: Option<bool>,
 }
 
 /// What [`update`] did.
@@ -268,7 +273,7 @@ pub enum UpdateOutcome {
     LastAdmin,
 }
 
-/// Change a user's role and access in one transaction. A value that is not valid (an unknown age
+/// Change a user's role, access and permissions in one transaction. A value that is not valid (an unknown age
 /// rating, a library that does not exist) is [`Error::Invalid`] and nothing changes. Demoting the
 /// last admin is refused ([`UpdateOutcome::LastAdmin`]).
 pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome> {
@@ -367,6 +372,14 @@ pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome
                 .execute(&mut *tx)
                 .await?;
         }
+    }
+    // Not part of what the user may see, so it does not count as an access change.
+    if let Some(can_identify) = patch.can_identify {
+        sqlx::query("UPDATE users SET can_identify = ? WHERE id = ?")
+            .bind(can_identify)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     // What the user may see changed: the sync feeds must tell their clients to drop what they
     // hold (`access_changed_at`, see migration 0009).

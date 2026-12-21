@@ -903,7 +903,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server has stored or found in a recent search.",
+        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server has stored or found in a recent search. Each user can have 300 covers\nthat are not cached fetched in 5 minutes.",
         "operationId": "get_candidate_cover",
         "parameters": [
           {
@@ -953,8 +953,8 @@
               }
             }
           },
-          "403": {
-            "description": "Not an admin (`admin_required`)",
+          "404": {
+            "description": "No such work (or you may not identify books), or an unknown candidate, no cover or it cannot be fetched (`no_cover`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -963,8 +963,8 @@
               }
             }
           },
-          "404": {
-            "description": "Unknown candidate, no cover or it cannot be fetched (`no_cover`)",
+          "429": {
+            "description": "Too many covers fetched (`rate_limited`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6303,7 +6303,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Change a user's role and what they may see: libraries and age rating (ADR 0014). It applies\nfrom the user's next request. The last admin cannot be demoted.",
+        "summary": "Change a user's role, what they may see (libraries and age rating, ADR 0014) and whether they\nmay identify books (ADR 0022). It applies from the user's next request. The last admin cannot be demoted.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -7086,7 +7086,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the stored ones or a recent search; the provider is asked for a fresh copy when it can be.",
+        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the stored ones or a recent search; the provider is asked for a fresh copy when it can be.\nThe library is shared, so this changes the book for everyone; who did it and when is recorded,\ntogether with the change. Each user can apply 20 candidates in 5 minutes.",
         "operationId": "apply_candidate",
         "parameters": [
           {
@@ -7132,7 +7132,7 @@
             }
           },
           "403": {
-            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "description": "CSRF header missing (`csrf`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7142,7 +7142,7 @@
             }
           },
           "404": {
-            "description": "No such work, or the candidate is not known any more (`candidate_gone`: search again)",
+            "description": "No such work (or you may not identify books), or the candidate is not known any more (`candidate_gone`: search again)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7153,6 +7153,16 @@
           },
           "409": {
             "description": "Online lookups are turned off for this library (`lookups_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "You applied too often (`rate_limited`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7187,7 +7197,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Search the providers by hand, for a work. `q` and `author` replace the work's own title and\nauthor (and then its ISBN/ASIN are not used). Nothing is stored: pick a result with\n`POST /api/v1/works/{id}/apply` (soon after, results are only kept in memory).",
+        "summary": "Search the providers by hand, for a work. `q`, `author` and `isbn` replace the work's own\ntitle, author and ISBN/ASIN. Nothing is stored: pick a result with\n`POST /api/v1/works/{id}/apply` (soon after, results are only kept in memory). Each user can\nsearch 30 times in 5 minutes.",
         "operationId": "search_candidates",
         "parameters": [
           {
@@ -7217,6 +7227,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "isbn",
+            "in": "query",
+            "description": "An ISBN-10 or ISBN-13 (hyphens allowed) to look up first; the title and author search\nruns when it finds nothing that fits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7230,7 +7249,7 @@
             }
           },
           "400": {
-            "description": "A search text is too long (`invalid_request`)",
+            "description": "A search text is too long (`invalid_request`) or the ISBN is not one (`invalid_isbn`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7249,18 +7268,8 @@
               }
             }
           },
-          "403": {
-            "description": "Not an admin (`admin_required`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
-            "description": "No such work",
+            "description": "No such work, or you may not identify books",
             "content": {
               "application/json": {
                 "schema": {
@@ -7271,6 +7280,16 @@
           },
           "409": {
             "description": "Online lookups are turned off for this library (`lookups_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "You searched too often (`rate_limited`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7497,7 +7516,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Where a work stands in matching: its state, the stored candidates, where its files are and\nwhich of them the scanner set aside.",
+        "summary": "Where a work stands in matching: its state, the stored candidates, where its files are and,\nfor admins, which of them the scanner set aside. Only the files you may access are listed.",
         "operationId": "get_work_match",
         "parameters": [
           {
@@ -7531,18 +7550,8 @@
               }
             }
           },
-          "403": {
-            "description": "Not an admin (`admin_required`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
-            "description": "No such work",
+            "description": "No such work, or you may not identify books",
             "content": {
               "application/json": {
                 "schema": {
@@ -7684,7 +7693,7 @@
             }
           },
           "403": {
-            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "description": "CSRF header missing (`csrf`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7694,7 +7703,7 @@
             }
           },
           "404": {
-            "description": "No such work",
+            "description": "No such work, or you may not identify books",
             "content": {
               "application/json": {
                 "schema": {
@@ -10555,7 +10564,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The first files (at most 5; audiobooks may have hundreds)."
+            "description": "The first files (at most 5; audiobooks may have hundreds). Only their names for a user\nwho is not an admin."
           },
           "files_count": {
             "type": "integer",
@@ -10573,7 +10582,7 @@
           },
           "path": {
             "type": "string",
-            "description": "The file, or the folder of an audiobook, relative to the library folder."
+            "description": "The file, or the folder of an audiobook, relative to the library folder. Only its name\nfor a user who is not an admin."
           }
         }
       },
@@ -12295,6 +12304,13 @@
             ],
             "description": "Whether works with no age rating (none, or `Unknown` / `Rating Pending`) stay visible\nwhile a limit is set. Works whose rating text cannot be read are never visible under a\nlimit. When this request sets a limit on a user who had none and `allow_unrated` is not\ngiven, it is turned **off**; a value that is given always wins, and changing a limit that\nexists keeps the current value."
           },
+          "can_identify": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the user may identify books (ADR 0022). Takes effect on their next request."
+          },
           "library_access": {
             "oneOf": [
               {
@@ -12346,12 +12362,17 @@
           "created_at",
           "library_access",
           "library_ids",
-          "allow_unrated"
+          "allow_unrated",
+          "can_identify"
         ],
         "properties": {
           "allow_unrated": {
             "type": "boolean",
             "description": "Works with no (or an unknown) age rating stay visible while a limit is set."
+          },
+          "can_identify": {
+            "type": "boolean",
+            "description": "May identify books (ADR 0022): search the metadata providers and apply a result to a\nbook they can see. On by default. Admins may whatever this says."
           },
           "created_at": {
             "type": "integer",
@@ -12395,9 +12416,14 @@
         "required": [
           "id",
           "username",
-          "role"
+          "role",
+          "can_identify"
         ],
         "properties": {
+          "can_identify": {
+            "type": "boolean",
+            "description": "May search the metadata providers and apply a result to a book (ADR 0022): always true\nfor admins."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -12501,6 +12527,7 @@
           "hidden",
           "collections",
           "locked_fields",
+          "can_identify",
           "created_at",
           "updated_at"
         ],
@@ -12523,6 +12550,10 @@
             "items": {
               "$ref": "#/components/schemas/ContributorInfo"
             }
+          },
+          "can_identify": {
+            "type": "boolean",
+            "description": "May you identify this book (ADR 0022): search the providers, apply a candidate, mark it\nas having no match? Use it to offer \"Identify\"."
           },
           "chapter_number": {
             "type": [
@@ -12569,6 +12600,21 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "identified_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When that was (unix seconds). Only admins are told."
+          },
+          "identified_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last applied a candidate to the work. Only admins are told; null for others, when\nnobody did, and when that account was deleted since (`identified_at` is still set then)."
           },
           "isbn": {
             "type": [
@@ -12818,7 +12864,7 @@
       },
       "WorkMatchInfo": {
         "type": "object",
-        "description": "Where one work stands in metadata matching, with what an admin needs to settle it.",
+        "description": "Where one work stands in metadata matching, with what a person needs to settle it.",
         "required": [
           "items",
           "candidates",
@@ -12851,7 +12897,7 @@
             "items": {
               "$ref": "#/components/schemas/QuarantinedFile"
             },
-            "description": "Files of this book that no scan reads until an admin retries them."
+            "description": "Files of this book that no scan reads until an admin retries them. Admins only: empty for\nothers."
           },
           "state": {
             "oneOf": [
@@ -12981,7 +13027,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "Its metadata waits for a person (`match_state` `needs_review`). Only admins are told:\nalways false for other users."
+            "description": "Its metadata waits for a person (`match_state` `needs_review`). Only those who may\nidentify books are told (ADR 0022): always false for other users."
           },
           "series": {
             "oneOf": [

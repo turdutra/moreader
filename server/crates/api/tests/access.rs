@@ -1182,15 +1182,43 @@ const PROBES: &[Probe] = &[
         "/api/v1/quarantine/1/retry",
     ),
     admin("GET", "/api/v1/quarantine", "/api/v1/quarantine"),
-    admin(
+    // --- identify (ADR 0022) ------------------------------------------------------------------
+    // The kid has the permission (the default), so these are about which books. This world has
+    // no providers: 503 says the request got past the access check.
+    direct(
         "GET",
         "/api/v1/works/{id}/match",
         "/api/v1/works/{work}/match",
+        None,
+        &[200],
     ),
-    admin(
+    direct(
         "GET",
         "/api/v1/candidates/cover",
-        "/api/v1/candidates/cover?url=http://example.org/x.png",
+        "/api/v1/candidates/cover?work_id={work}&provider=x&external_id=y",
+        None,
+        &[503],
+    ),
+    direct(
+        "GET",
+        "/api/v1/works/{id}/candidates",
+        "/api/v1/works/{work}/candidates",
+        None,
+        &[503],
+    ),
+    direct(
+        "POST",
+        "/api/v1/works/{id}/apply",
+        "/api/v1/works/{work}/apply",
+        Some(r#"{"provider":"x","external_id":"y"}"#),
+        &[503],
+    ),
+    direct(
+        "POST",
+        "/api/v1/works/{id}/no-match",
+        "/api/v1/works/{work}/no-match",
+        None,
+        &[204],
     ),
     admin("POST", "/api/v1/works/merge", "/api/v1/works/merge"),
     admin(
@@ -1208,21 +1236,6 @@ const PROBES: &[Probe] = &[
         "POST",
         "/api/v1/works/{id}/match",
         "/api/v1/works/{work}/match",
-    ),
-    admin(
-        "GET",
-        "/api/v1/works/{id}/candidates",
-        "/api/v1/works/{work}/candidates",
-    ),
-    admin(
-        "POST",
-        "/api/v1/works/{id}/apply",
-        "/api/v1/works/{work}/apply",
-    ),
-    admin(
-        "POST",
-        "/api/v1/works/{id}/no-match",
-        "/api/v1/works/{work}/no-match",
     ),
     admin(
         "POST",

@@ -64,8 +64,13 @@ data class WorkDetail(
     val ageRating: String? = null,
     val genres: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
-    /** The metadata match waits for a person; only admins are shown this. */
+    /** The metadata match waits for a person; only those who may identify books are shown this. */
     val needsReview: Boolean = false,
+    /** This user may identify the book (ADR 0022). */
+    val canIdentify: Boolean = false,
+    /** Who last identified it and when (unix seconds); the server tells admins only. */
+    val identifiedBy: String? = null,
+    val identifiedAt: Long? = null,
 )
 
 data class ContinueItem(

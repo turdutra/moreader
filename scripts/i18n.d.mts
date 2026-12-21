@@ -22,7 +22,10 @@ export declare function hardcodedKotlin(
 	source: string,
 	path?: string
 ): { line: number; text: string }[];
-export declare function xmlResources(xml: string): Map<string, string>;
+export declare function xmlResources(
+	xml: string,
+	translatableOnly?: boolean
+): Map<string, string>;
 export declare function unknownResources(
 	current: string,
 	generated: string
