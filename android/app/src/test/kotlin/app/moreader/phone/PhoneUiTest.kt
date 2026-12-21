@@ -1,6 +1,5 @@
 package app.moreader.phone
 
-import android.app.Application
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +16,7 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
+import app.moreader.support.PlainTestApplication
 import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
@@ -47,7 +47,7 @@ import org.robolectric.annotation.Config
 
 /** The screens of books from the phone: the Downloads row, after finishing, and signing out. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, qualifiers = "w411dp-h891dp")
+@Config(application = PlainTestApplication::class, qualifiers = "w411dp-h891dp")
 class PhoneUiTest {
     @Suppress("DEPRECATION")
     @get:Rule
