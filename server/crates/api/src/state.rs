@@ -9,7 +9,7 @@ use matcher::Matcher;
 use matcher::job::MatchTrigger;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-use crate::dictionary_jobs::DictionaryJobs;
+use crate::dictionary_jobs::{DictionaryJobs, DiskSpace};
 use crate::error::ApiError;
 use crate::limiter::{LimiterConfig, LoginLimiter};
 use crate::mail::Mail;
@@ -183,6 +183,20 @@ impl AppState {
     #[must_use]
     pub fn with_dictionary_download_limit(mut self, bytes: u64) -> Self {
         self.dictionary_jobs = self.dictionary_jobs.with_max_download(bytes);
+        self
+    }
+
+    /// Ask `probe` for the room of the config folder instead of the filesystem, and again every
+    /// `every` downloaded bytes (tests).
+    #[must_use]
+    pub fn with_dictionary_space_probe(
+        mut self,
+        probe: impl Fn(&Path) -> Option<DiskSpace> + Send + Sync + 'static,
+        every: u64,
+    ) -> Self {
+        self.dictionary_jobs = self
+            .dictionary_jobs
+            .with_space_probe(Arc::new(probe), every);
         self
     }
 

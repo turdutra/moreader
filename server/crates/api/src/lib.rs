@@ -75,7 +75,7 @@ pub use dictionaries::{
     DictionarySetup, LookupResponse, StartDictionaryJob, WordLookup,
 };
 pub use dictionary_jobs::{
-    DEFAULT_DICTIONARY_SOURCE, DictionaryJob, DictionaryJobSource, DictionaryJobState,
+    DEFAULT_DICTIONARY_SOURCE, DictionaryJob, DictionaryJobSource, DictionaryJobState, DiskSpace,
     clean_up_dictionary_leftovers,
 };
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};

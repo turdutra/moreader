@@ -6,6 +6,8 @@
 //! The download is streamed to a file and the builder reads that file line by line, so neither is
 //! ever held in memory.
 
+use std::cell::RefCell;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -56,8 +58,33 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest wait for the answer, and then for each piece of it. There is no total timeout.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 3;
-/// Free space asked for beyond the estimate of what the build needs.
-const SPACE_MARGIN: u64 = 64 << 20;
+/// Always left free in the config folder, which also holds the database: this much, or
+/// [`RESERVE_PERCENT`] of the filesystem if that is more.
+const RESERVE_BYTES: u64 = 1 << 30;
+const RESERVE_PERCENT: u64 = 5;
+/// How often (in downloaded bytes) the free space is looked at again.
+const SPACE_CHECK_BYTES: u64 = 64 << 20;
+/// The most the estimate of a build asks for, however big the input is: the dictionaries are a few
+/// hundred MB, and the space is watched while building.
+const MAX_BUILD_SPACE: u64 = 2 << 30;
+
+/// The room of the filesystem of a folder, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub free: u64,
+    pub total: u64,
+}
+
+/// How a job asks for the room of a folder; `None` if it cannot be known.
+type SpaceProbe = Arc<dyn Fn(&Path) -> Option<DiskSpace> + Send + Sync>;
+
+fn disk_space(dir: &Path) -> Option<DiskSpace> {
+    let fs = rustix::fs::statvfs(dir).ok()?;
+    Some(DiskSpace {
+        free: fs.f_bavail.saturating_mul(fs.f_frsize),
+        total: fs.f_blocks.saturating_mul(fs.f_frsize),
+    })
+}
 
 /// What a job builds from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -212,6 +239,8 @@ struct Current {
 pub(crate) struct DictionaryJobs {
     source: Arc<str>,
     max_download: u64,
+    space: SpaceProbe,
+    space_every: u64,
     current: Arc<Mutex<Option<Current>>>,
 }
 
@@ -220,6 +249,8 @@ impl DictionaryJobs {
         Self {
             source: DEFAULT_DICTIONARY_SOURCE.into(),
             max_download: MAX_DOWNLOAD_BYTES,
+            space: Arc::new(disk_space),
+            space_every: SPACE_CHECK_BYTES,
             current: Arc::new(Mutex::new(None)),
         }
     }
@@ -232,6 +263,21 @@ impl DictionaryJobs {
     pub fn with_max_download(mut self, bytes: u64) -> Self {
         self.max_download = bytes;
         self
+    }
+
+    pub fn with_space_probe(mut self, probe: SpaceProbe, every: u64) -> Self {
+        self.space = probe;
+        self.space_every = every;
+        self
+    }
+
+    /// There must be `needed` bytes free on top of the reserve.
+    fn check_space(&self, dir: &Path, needed: u64) -> Result<(), Stop> {
+        // Unknown (an unusual filesystem): go on, a full disk fails the job with its own message.
+        match (self.space)(dir) {
+            Some(space) => enough(space, needed),
+            None => Ok(()),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Current>> {
@@ -341,8 +387,9 @@ impl DictionaryJobs {
                 target
             }
             Input::ServerFile(file) => {
-                let gzipped = file.path.extension().is_some_and(|e| e == "gz");
-                check_space(&dir, build_space(file.size, gzipped))?;
+                let gzipped = starts_gzipped(&file.path)
+                    .map_err(|e| Stop::io("cannot read the file on the server", &e))?;
+                self.check_space(&dir, build_space(file.size, gzipped))?;
                 file.path
             }
         };
@@ -360,6 +407,7 @@ impl DictionaryJobs {
             input,
             dir,
             built_at: unix_now(),
+            max_input_bytes: dictionary::MAX_INPUT_BYTES,
         };
         self.build(options, cancel).await
     }
@@ -367,8 +415,13 @@ impl DictionaryJobs {
     /// Build on a thread of its own: the builder reads its input with blocking calls.
     async fn build(self, options: BuildOptions, cancel: CancellationToken) -> Result<(), Stop> {
         let runtime = tokio::runtime::Handle::current();
-        let built = tokio::task::spawn_blocking(move || {
+        let (built, full) = tokio::task::spawn_blocking(move || {
+            // Set when the disk runs low: the build is then given up like a cancelled one.
+            let full = RefCell::new(None);
             let mut progress = |s: &BuildStats| {
+                if let Err(stop) = self.check_space(&options.dir, 0) {
+                    full.replace(Some(stop));
+                }
                 self.update(|job| {
                     job.lines = s.lines;
                     job.entries = s.entries;
@@ -377,8 +430,8 @@ impl DictionaryJobs {
                     }
                 });
             };
-            let cancelled = || cancel.is_cancelled();
-            runtime
+            let cancelled = || cancel.is_cancelled() || full.borrow().is_some();
+            let built = runtime
                 .block_on(dictionary::build_cancellable(
                     &options,
                     &mut progress,
@@ -389,10 +442,14 @@ impl DictionaryJobs {
                         job.lines = stats.lines;
                         job.entries = stats.entries;
                     });
-                })
+                });
+            (built, full.into_inner())
         })
         .await
         .map_err(|e| Stop::Failed(format!("the build stopped unexpectedly: {e}")))?;
+        if let (Err(dictionary::Error::Cancelled), Some(full)) = (&built, full) {
+            return Err(full);
+        }
         built.map_err(|e| match e {
             dictionary::Error::Cancelled => Stop::Cancelled,
             e => Stop::Failed(e.to_string()),
@@ -430,22 +487,18 @@ impl DictionaryJobs {
                 status.as_u16()
             )));
         }
-        let gzipped = response
-            .headers()
-            .get(header::CONTENT_ENCODING)
-            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gzip"));
         let total = response.content_length();
         self.update(|job| job.total_bytes = total);
         if let Some(total) = total {
             self.check_size(total)?;
-            check_space(dir, total.saturating_add(build_space(total, gzipped)))?;
         }
-        self.receive(response, target, total, cancel).await
+        self.receive(response, dir, target, total, cancel).await
     }
 
     async fn receive(
         &self,
         mut response: reqwest::Response,
+        dir: &Path,
         target: &Path,
         total: Option<u64>,
         cancel: &CancellationToken,
@@ -460,6 +513,10 @@ impl DictionaryJobs {
             .await
             .map_err(write_failed)?;
         let mut received: u64 = 0;
+        // The first bytes say whether it is compressed, and so how much the build will need.
+        let mut start = Vec::with_capacity(2);
+        let mut estimated = false;
+        let mut next_check = 0;
         loop {
             let chunk = cancel
                 .run_until_cancelled(response.chunk())
@@ -467,8 +524,22 @@ impl DictionaryJobs {
                 .ok_or(Stop::Cancelled)?
                 .map_err(|e| failed_request(&e))?;
             let Some(chunk) = chunk else { break };
+            if start.len() < 2 {
+                start.extend(chunk.iter().take(2 - start.len()));
+            }
+            if !estimated && start.len() == 2 {
+                estimated = true;
+                if let Some(total) = total {
+                    let build = build_space(total, dictionary::is_gzip(&start));
+                    self.check_space(dir, total.saturating_sub(received).saturating_add(build))?;
+                }
+            }
             received += chunk.len() as u64;
             self.check_size(received)?;
+            if received >= next_check {
+                next_check = received.saturating_add(self.space_every);
+                self.check_space(dir, chunk.len() as u64)?;
+            }
             file.write_all(&chunk).await.map_err(write_failed)?;
             self.update(|job| job.downloaded_bytes = received);
         }
@@ -528,34 +599,39 @@ fn failed_request(e: &reqwest::Error) -> Stop {
     Stop::Failed(format!("{what}: {cause}"))
 }
 
+/// Does the file start like a gzip one? (The builder decides the same way.)
+fn starts_gzipped(path: &Path) -> std::io::Result<bool> {
+    let mut start = [0; 2];
+    let mut file = std::fs::File::open(path)?;
+    match file.read_exact(&mut start) {
+        Ok(()) => Ok(dictionary::is_gzip(&start)),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// About how much space a build needs: the dictionary is at most a tenth of the uncompressed input
 /// (English: 3.4 GB to 200 MB), and building needs two and a half times its size. A gzipped input
 /// is six (English) to ten (Italian) times smaller than the uncompressed one; 9 errs on the safe
-/// side.
+/// side. Never more than [`MAX_BUILD_SPACE`].
 fn build_space(input: u64, gzipped: bool) -> u64 {
     let uncompressed = if gzipped {
         input.saturating_mul(9)
     } else {
         input
     };
-    uncompressed / 4
+    (uncompressed / 4).min(MAX_BUILD_SPACE)
 }
 
-fn check_space(dir: &Path, needed: u64) -> Result<(), Stop> {
-    // Unknown (an unusual filesystem): go on, a full disk fails the job with its own message.
-    let Ok(fs) = rustix::fs::statvfs(dir) else {
-        return Ok(());
-    };
-    enough(fs.f_bavail.saturating_mul(fs.f_frsize), needed)
-}
-
-fn enough(available: u64, needed: u64) -> Result<(), Stop> {
-    let needed = needed.saturating_add(SPACE_MARGIN);
-    if available < needed {
+fn enough(space: DiskSpace, needed: u64) -> Result<(), Stop> {
+    let reserve = RESERVE_BYTES.max(space.total / 100 * RESERVE_PERCENT);
+    if space.free < needed.saturating_add(reserve) {
         return Err(Stop::Failed(format!(
-            "not enough free space in the config folder: about {} is needed, {} is free",
+            "not enough free space in the config folder: {} is free, about {} is needed and {} \
+             must stay free for the server",
+            size(space.free),
             size(needed),
-            size(available)
+            size(reserve)
         )));
     }
     Ok(())
@@ -575,19 +651,30 @@ mod tests {
 
     #[test]
     fn free_space() {
-        assert!(enough(10_000_000_000, 4_000_000_000).is_ok());
-        let Err(Stop::Failed(message)) = enough(1_000_000_000, 4_000_000_000) else {
+        let disk = |free, total| DiskSpace { free, total };
+        // 1 GiB stays free on a small disk, 5% on a big one.
+        assert!(enough(disk(5_100_000_000, 10_000_000_000), 4_000_000_000).is_ok());
+        assert!(enough(disk(5_000_000_000, 10_000_000_000), 4_000_000_000).is_err());
+        assert!(enough(disk(54_000_000_000, 1_000_000_000_000), 4_000_000_000).is_ok());
+        assert!(enough(disk(53_000_000_000, 1_000_000_000_000), 4_000_000_000).is_err());
+        let Err(Stop::Failed(message)) = enough(disk(1_000_000_000, 8_000_000_000), 4_000_000_000)
+        else {
             panic!("1 GB is not enough for 4 GB");
         };
-        assert!(
-            message.contains("4.1 GB") && message.contains("1.0 GB"),
-            "{message}"
-        );
+        for part in [
+            "1.0 GB is free",
+            "4.0 GB is needed",
+            "1.1 GB must stay free",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
         // The English file, compressed: about a gigabyte on top of the download.
         assert_eq!(build_space(450_000_000, true), 1_012_500_000);
         assert_eq!(build_space(400, false), 100);
-        assert!(check_space(Path::new("/nonexistent"), u64::MAX).is_ok());
-        assert!(check_space(Path::new("."), u64::MAX / 2).is_err());
+        assert_eq!(build_space(u64::MAX, true), MAX_BUILD_SPACE);
+        assert!(disk_space(Path::new("/nonexistent")).is_none());
+        let here = disk_space(Path::new(".")).unwrap();
+        assert!(here.free <= here.total && here.total > 0);
     }
 
     #[test]

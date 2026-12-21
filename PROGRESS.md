@@ -85,6 +85,8 @@
   rebuilds and removes them; a one-at-a-time background job downloads kaikki.org's file
   (compressed) or takes `dictionaries/import/<lang>.jsonl[.gz]`, with progress and cancel. CLI
   unchanged. Not yet done on the NAS itself (read-only container, 1 GB limit).
+- 2026-12-21: Review of that (PR #5): caps on decompressed input, line and list sizes; free space
+  reserve watched while downloading and building; one build per language (`flock`).
 
 ## Next
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the

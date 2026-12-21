@@ -61,6 +61,7 @@ pub fn parse(
         input: input.with_context(|| format!("--input is missing\n{USAGE}"))?,
         dir: PathBuf::from(dir.unwrap_or_else(|| "/config".into())).join(dictionary::DIR),
         built_at,
+        max_input_bytes: dictionary::MAX_INPUT_BYTES,
     })
 }
 

@@ -285,9 +285,9 @@ newer data) or removed. One installation runs at a time; a restart of the server
 again).
 
 The download is compressed (English about 530 MB, Italian about 75 MB) and building takes some
-minutes (English: about four on a busy machine, with 150 MB of memory). It needs free space in the config folder for
-the download and about twice as much again; the server checks this first and says so if it is not
-enough.
+minutes (English: about four on a busy machine, with 150 MB of memory). It needs free space in the
+config folder for the download and about twice as much again, and it always leaves 1 GiB (or 5% of
+the disk, if more) free for the server; it says so when there is not enough.
 
 **Without internet:** copy the kaikki.org file yourself to
 `<config>/dictionaries/import/<lang>.jsonl` (or `.jsonl.gz`), readable by the server's user (`568`).
@@ -296,7 +296,7 @@ server never deletes that file.
 
 ### From the command line
 
-The same build, by hand. (Do not run it for a language while the web page is building that one.)
+The same build, by hand. (A second build of a language that is being built is refused.)
 
 - **On a workstation with the repository:** `just build-dict lang=en targets=pt`, then copy
   `dev-config/dictionaries/en.sqlite` into the `dictionaries` folder of the config dataset (readable

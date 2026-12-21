@@ -7,7 +7,8 @@
 use std::path::PathBuf;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use dictionary::{Dictionary, Query, QueryError};
@@ -301,12 +302,19 @@ pub struct StartDictionaryJob {
 
 const MAX_JOB_TARGETS: usize = 16;
 
-/// These routes do not say that they exist to anyone else.
-fn require_admin(user: &AuthUser) -> Result<(), ApiError> {
-    if user.is_admin() {
-        Ok(())
-    } else {
-        Err(ApiError::not_found("Not found."))
+/// A signed-in admin; anyone else gets 404: these routes do not say that they exist. An extractor,
+/// so that it is checked before a request body is read.
+pub(crate) struct HiddenAdmin;
+
+impl FromRequestParts<AppState> for HiddenAdmin {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        if AuthUser::from_request_parts(parts, state).await?.is_admin() {
+            Ok(Self)
+        } else {
+            Err(ApiError::not_found("Not found."))
+        }
     }
 }
 
@@ -329,9 +337,8 @@ fn job_running() -> ApiError {
 )]
 pub(crate) async fn setup(
     State(state): State<AppState>,
-    user: AuthUser,
+    _admin: HiddenAdmin,
 ) -> Result<Json<DictionarySetup>, ApiError> {
-    require_admin(&user)?;
     let config = state.config_dir();
     let mut codes: Vec<String> = dictionary_jobs::LANGUAGES
         .iter()
@@ -383,10 +390,9 @@ pub(crate) async fn setup(
 )]
 pub(crate) async fn start_job(
     State(state): State<AppState>,
-    user: AuthUser,
+    _admin: HiddenAdmin,
     ApiJson(request): ApiJson<StartDictionaryJob>,
 ) -> Result<(StatusCode, Json<DictionaryJob>), ApiError> {
-    require_admin(&user)?;
     let invalid = |message: &str| ApiError::bad_request("invalid_request", message.to_owned());
     let lang = request.lang;
     if !dictionary::valid_lang(&lang) {
@@ -445,9 +451,8 @@ pub(crate) async fn start_job(
 )]
 pub(crate) async fn cancel_job(
     State(state): State<AppState>,
-    user: AuthUser,
+    _admin: HiddenAdmin,
 ) -> Result<(StatusCode, Json<DictionaryJob>), ApiError> {
-    require_admin(&user)?;
     let job = state
         .dictionary_jobs()
         .cancel()
@@ -470,10 +475,9 @@ pub(crate) async fn cancel_job(
 )]
 pub(crate) async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    _admin: HiddenAdmin,
     ApiPath(lang): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin(&user)?;
     if state.dictionary_jobs().running_lang().as_deref() == Some(lang.as_str()) {
         return Err(job_running());
     }

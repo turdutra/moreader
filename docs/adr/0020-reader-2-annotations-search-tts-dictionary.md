@@ -182,9 +182,22 @@ CLI are unchanged.
   to move to the dump of all languages (about 3 GB compressed for any one language).
 - **Without internet:** `<config>/dictionaries/import/<lang>.jsonl[.gz]` can be built from the page.
 - **Cost:** the file is streamed to disk and read line by line, so memory stays flat (measured below).
-  Free space is checked before (download + a quarter of the uncompressed size). The builder runs on a
-  blocking thread and can be cancelled between lines; its last steps (linking forms, compacting)
-  cannot be interrupted, and a cancel then takes effect before the new file replaces the old one.
+  The builder runs on a blocking thread and can be cancelled at any read; its last steps (linking
+  forms, compacting) cannot be interrupted, and a cancel then takes effect before the new file
+  replaces the old one.
+- **Disk:** `/config` also holds the database, so a job always leaves 1 GiB free, or 5% of the
+  filesystem if that is more. It asks before (download + a quarter of the uncompressed size, at most
+  2 GiB for the build), every 64 MiB of the download and as the build reports, and stops with a
+  message when the room is gone.
+- **A bad file cannot take the server down** (the build now runs inside it): at most 64 GiB are read,
+  decompressed; a line over 8 MiB is skipped (the longest of the English file is 2.1 MB, "water");
+  of each list in a record only so many elements are parsed (senses 1,000, translations and forms
+  20,000, ...; the most in the English file: 157, 4,047, 114). The worst line built to fit under
+  these caps takes 218 MB to build. Not covered: the step that links
+  inflected forms to their entries is one SQL statement, and a file made so that very many forms
+  point at very many entries of one spelling would make it large and slow.
+- **One build per language**, also across processes: `.<lang>.lock` in the dictionaries folder
+  (`flock`), so the CLI and the web cannot delete each other's temporary files.
 
 Measured with the release server installing English with Portuguese from kaikki.org (2026-12-21,
 a loaded dev machine): 534 MB downloaded, 229 s in all, peak resident memory 151 MB (39 MB idle),

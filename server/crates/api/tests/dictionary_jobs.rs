@@ -5,14 +5,19 @@ mod common;
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use api::{AppState, clean_up_dictionary_leftovers};
-use axum::http::StatusCode;
+use api::{AppState, DiskSpace, clean_up_dictionary_leftovers};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use common::{App, Req, Res, test_config};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use tower::ServiceExt;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -32,13 +37,43 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     out.finish().unwrap()
 }
 
-/// An app whose dictionaries come from `source`, and an admin's token.
+const AMPLE: DiskSpace = DiskSpace {
+    free: 1 << 40,
+    total: 1 << 41,
+};
+
+/// A disk with room for the first `calls` questions, and almost none afterwards.
+fn filling_up(calls: usize) -> impl Fn(&std::path::Path) -> Option<DiskSpace> + Send + Sync {
+    let asked = Arc::new(AtomicUsize::new(0));
+    move |_| {
+        Some(if asked.fetch_add(1, Ordering::SeqCst) < calls {
+            AMPLE
+        } else {
+            DiskSpace {
+                free: 500 << 20,
+                ..AMPLE
+            }
+        })
+    }
+}
+
+/// An app whose dictionaries come from `source`, and an admin's token. The tests do not depend on
+/// how full this machine's disk is.
 async fn app(source: &str, max_download: Option<u64>) -> (App, String) {
+    app_with(source, max_download, filling_up(usize::MAX)).await
+}
+
+async fn app_with(
+    source: &str,
+    max_download: Option<u64>,
+    space: impl Fn(&std::path::Path) -> Option<DiskSpace> + Send + Sync + 'static,
+) -> (App, String) {
     let db = db::Db::open_in_memory().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut state = AppState::with_config(db, test_config())
         .with_config_dir(dir.path())
-        .with_dictionary_source(&format!("{source}/dictionary/"));
+        .with_dictionary_source(&format!("{source}/dictionary/"))
+        .with_dictionary_space_probe(space, 1 << 20);
     if let Some(bytes) = max_download {
         state = state.with_dictionary_download_limit(bytes);
     }
@@ -99,7 +134,9 @@ fn files(app: &App) -> Vec<String> {
             continue;
         };
         for entry in listing.map(Result::unwrap) {
-            if entry.path().is_file() {
+            // The lock files of the builds stay.
+            let lock = entry.file_name().to_string_lossy().ends_with(".lock");
+            if entry.path().is_file() && !lock {
                 out.push(entry.file_name().into_string().unwrap());
             }
         }
@@ -290,20 +327,26 @@ async fn a_file_on_the_server_needs_no_network() {
     assert_eq!(files(&app), ["en.sqlite"]);
 }
 
-/// Answers one request with `head` and `body`, then hangs up.
-fn broken_server(head: &'static str, body: &'static str) -> String {
+/// Answers one request with `head` and `body`, then hangs up; or, with `stall`, goes silent.
+fn raw_server(head: &'static str, body: Vec<u8>, stall: bool) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut request = [0; 4096];
         assert!(stream.read(&mut request).unwrap() > 0);
-        stream
-            .write_all(format!("{head}\r\n\r\n{body}").as_bytes())
-            .unwrap();
+        // The client may hang up first.
+        let _ = stream.write_all(format!("{head}\r\n\r\n").as_bytes());
+        let _ = stream.write_all(&body);
+        if stall {
+            std::thread::sleep(Duration::from_secs(60));
+        }
     });
     format!("http://{address}")
 }
+
+/// No `Content-Length`: the body ends when the connection does.
+const UNSIZED: &str = "HTTP/1.1 200 OK\r\nConnection: close";
 
 #[tokio::test]
 async fn a_download_that_goes_wrong_says_why() {
@@ -340,7 +383,11 @@ async fn a_download_that_goes_wrong_says_why() {
     assert!(other.received_requests().await.unwrap().is_empty());
 
     // The connection closes early; nobody there at all.
-    let short = broken_server("HTTP/1.1 200 OK\r\nContent-Length: 1000", "{}");
+    let short = raw_server(
+        "HTTP/1.1 200 OK\r\nContent-Length: 1000",
+        b"{}".to_vec(),
+        false,
+    );
     for source in [short.as_str(), "http://127.0.0.1:9"] {
         let (app, admin) = app(source, None).await;
         start(&app, &admin, "en", "download").await;
@@ -406,6 +453,16 @@ async fn bad_requests_and_who_may() {
     for request in requests() {
         assert_eq!(app.send(request).await.status, StatusCode::UNAUTHORIZED);
     }
+    // The role is checked before the body is read, so a bad one tells nothing either.
+    for body in ["{", "{\"lang\": 1}", ""] {
+        let request = Req::post("/api/v1/dictionary-jobs").bearer(&user);
+        let r = app.send(request.raw_body("application/json", body)).await;
+        assert_eq!(
+            (r.status, r.error_code()),
+            (StatusCode::NOT_FOUND, "not_found"),
+            "{body}"
+        );
+    }
     // A cookie without the CSRF header.
     let r = app
         .send(Req::delete("/api/v1/dictionaries/en").cookie(&admin))
@@ -434,4 +491,169 @@ fn leftovers_are_cleaned_up_and_nothing_else() {
     }
     // Nothing there at all is fine.
     clean_up_dictionary_leftovers(&dir.path().join("none")).unwrap();
+}
+
+/// An installed English dictionary, built from a file on the server.
+async fn install_from_file(app: &App, admin: &str) -> Vec<u8> {
+    let import = app.config.path().join("dictionaries/import");
+    std::fs::create_dir_all(&import).unwrap();
+    std::fs::write(import.join("en.jsonl"), fixture()).unwrap();
+    start(app, admin, "en", "server_file").await;
+    assert_eq!(finished(app, admin).await["state"], "done");
+    installed_bytes(app)
+}
+
+fn installed_bytes(app: &App) -> Vec<u8> {
+    std::fs::read(app.config.path().join("dictionaries/en.sqlite")).unwrap()
+}
+
+#[tokio::test]
+async fn cancel_in_the_middle_of_a_download() {
+    let source = raw_server(
+        "HTTP/1.1 200 OK\r\nContent-Length: 10000000",
+        vec![b'x'; 200_000],
+        true,
+    );
+    let (app, admin) = app(&source, None).await;
+    let old = install_from_file(&app, &admin).await;
+
+    start(&app, &admin, "en", "download").await;
+    let part = app
+        .config
+        .path()
+        .join("dictionaries/.download/en.jsonl.part");
+    for attempt in 0.. {
+        let on_disk = std::fs::metadata(&part).map_or(0, |m| m.len());
+        if on_disk > 0 {
+            break;
+        }
+        assert!(attempt < 500, "nothing was written");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let r = app
+        .send(Req::delete("/api/v1/dictionary-jobs").bearer(&admin))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let done = finished(&app, &admin).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert!(done["downloaded_bytes"].as_u64().unwrap() > 0, "{done}");
+    assert!(!part.exists());
+    assert_eq!(installed_bytes(&app), old);
+}
+
+#[tokio::test]
+async fn a_download_of_unknown_size_is_capped() {
+    let source = raw_server(UNSIZED, vec![b'x'; 3 << 20], false);
+    let (app, admin) = app(&source, Some(1 << 20)).await;
+    start(&app, &admin, "en", "download").await;
+    let failed = finished(&app, &admin).await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(failed["total_bytes"], Value::Null);
+    assert!(
+        failed["error"].as_str().unwrap().contains("bigger than"),
+        "{failed}"
+    );
+    assert!(failed["downloaded_bytes"].as_u64().unwrap() <= 1 << 20);
+    assert!(files(&app).is_empty());
+}
+
+fn says_full(job: &Value) {
+    assert_eq!(job["state"], "failed", "{job}");
+    let error = job["error"].as_str().unwrap();
+    assert!(error.contains("not enough free space"), "{job}");
+    assert!(error.contains("must stay free"), "{job}");
+}
+
+#[tokio::test]
+async fn the_free_space_is_watched_while_downloading_and_building() {
+    // No room to begin with: a download says it before writing, a file on the server too.
+    let server = serves(file(fixture())).await;
+    let (app, admin) = app_with(&server.uri(), None, filling_up(0)).await;
+    start(&app, &admin, "en", "download").await;
+    let failed = finished(&app, &admin).await;
+    says_full(&failed);
+    assert_eq!(failed["downloaded_bytes"], 0);
+    assert!(files(&app).is_empty());
+
+    // Filling up during a download of unknown size (asked again every MiB).
+    let source = raw_server(UNSIZED, vec![b'x'; 3 << 20], false);
+    let (app, admin) = app_with(&source, None, filling_up(1)).await;
+    start(&app, &admin, "en", "download").await;
+    let failed = finished(&app, &admin).await;
+    says_full(&failed);
+    assert!(failed["downloaded_bytes"].as_u64().unwrap() > 0);
+    assert!(files(&app).is_empty());
+
+    // Filling up during the build: the estimate passes, the build's own report does not.
+    // Two builds ask twice each before the third one finds the disk full at its report.
+    let (app, admin) = app_with("http://127.0.0.1:9", None, filling_up(3)).await;
+    let old = install_from_file(&app, &admin).await;
+    start(&app, &admin, "en", "server_file").await;
+    says_full(&finished(&app, &admin).await);
+    assert_eq!(installed_bytes(&app), old);
+    assert_eq!(files(&app), ["en.sqlite"]);
+}
+
+#[tokio::test]
+async fn a_redirect_within_the_server_is_followed() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(EN))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/moved/en.jsonl"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/moved/en.jsonl"))
+        .respond_with(file(fixture()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (app, admin) = app(&server.uri(), None).await;
+    start(&app, &admin, "en", "download").await;
+    let done = finished(&app, &admin).await;
+    assert_eq!(done["state"], "done", "{done}");
+}
+
+#[tokio::test]
+async fn a_dictionary_being_read_is_replaced_or_removed() {
+    let (app, admin) = app("http://127.0.0.1:9", None).await;
+    let old = install_from_file(&app, &admin).await;
+    // The answer is begun, its body not yet read.
+    let open = async || {
+        let request = Request::get("/api/v1/dictionaries/en/file")
+            .header("authorization", format!("Bearer {admin}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        response
+    };
+    let etag = |r: &axum::response::Response| r.headers()["etag"].to_str().unwrap().to_owned();
+
+    let reading = open().await;
+    let first = etag(&reading);
+    // Rebuilt without translations: another file.
+    let r = app
+        .send(
+            Req::post("/api/v1/dictionary-jobs")
+                .bearer(&admin)
+                .json(json!({"lang": "en", "source": "server_file"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(finished(&app, &admin).await["state"], "done");
+    let new = installed_bytes(&app);
+    assert_ne!(new, old);
+    let body = reading.into_body().collect().await.unwrap().to_bytes();
+    assert!(body == old, "the old file, complete");
+
+    let reading = open().await;
+    assert_ne!(etag(&reading), first);
+    let r = app
+        .send(Req::delete("/api/v1/dictionaries/en").bearer(&admin))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let body = reading.into_body().collect().await.unwrap().to_bytes();
+    assert!(body == new, "complete although removed");
 }

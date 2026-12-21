@@ -4,8 +4,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use dictionary::{
-    BuildOptions, BuildStats, Dictionary, Entry, Error, Lookup, Query, build, build_cancellable,
-    installed, remove_leftovers,
+    BuildOptions, BuildStats, Dictionary, Entry, Error, Lookup, MAX_LINE_BYTES, Query, build,
+    build_cancellable, installed, remove_leftovers,
 };
 
 fn fixture() -> PathBuf {
@@ -19,6 +19,7 @@ fn options(dir: &Path, input: PathBuf) -> BuildOptions {
         input,
         dir: dir.to_owned(),
         built_at: 1_750_000_000,
+        max_input_bytes: dictionary::MAX_INPUT_BYTES,
     }
 }
 
@@ -31,6 +32,11 @@ async fn look(dictionary: &mut Dictionary, q: &str, target: Option<&str>) -> Loo
         .lookup(&Query::parse(q).unwrap(), target)
         .await
         .unwrap()
+}
+
+fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort();
+    names
 }
 
 fn words(entries: &[Entry]) -> Vec<(&str, &str)> {
@@ -59,7 +65,7 @@ async fn builds_and_reports_what_is_in_it() {
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(names, ["en.sqlite"]);
+    assert_eq!(sorted(names), [".en.lock", "en.sqlite"]);
 
     let all = installed(dir.path()).await.unwrap();
     assert_eq!(all.len(), 1);
@@ -263,7 +269,8 @@ async fn a_failed_build_leaves_the_old_dictionary() {
     let leftovers: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name())
-        .filter(|n| n.to_string_lossy().starts_with('.'))
+        // The lock file of the builds stays.
+        .filter(|n| n.to_string_lossy().starts_with('.') && n != ".en.lock")
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
@@ -294,33 +301,27 @@ async fn a_cancelled_build_leaves_the_old_dictionary() {
     let dir = tempfile::tempdir().unwrap();
     built(dir.path()).await;
     let old = std::fs::read(dir.path().join("en.sqlite")).unwrap();
-    // Enough lines to be asked in the middle of them.
-    let mut big = std::fs::read(fixture()).unwrap();
-    let line = br#"{"word":"x","lang_code":"fr","pos":"noun"}
-"#;
-    for _ in 0..3_000 {
-        big.extend_from_slice(line);
-    }
-    let input = dir.path().join("big.jsonl");
-    std::fs::write(&input, big).unwrap();
-    let asked = std::cell::Cell::new(0);
-    // At the first question (during the file) and at the second-to-last (after it).
-    for stop_at in [1, 4] {
-        asked.set(0);
-        let cancelled = || {
-            asked.set(asked.get() + 1);
-            asked.get() >= stop_at
+    // Cancelled before the first byte, and after the last line (before the steps that cannot be
+    // interrupted). In the middle of a line: `a_line_without_end_...`.
+    for after_the_file in [false, true] {
+        let stop = std::cell::Cell::new(!after_the_file);
+        let mut finished = false;
+        let mut progress = |s: &BuildStats| {
+            finished |= s.finishing;
+            stop.set(stop.get() || s.finishing);
         };
+        let cancelled = || stop.get();
         let result =
-            build_cancellable(&options(dir.path(), input.clone()), &mut |_| {}, &cancelled).await;
+            build_cancellable(&options(dir.path(), fixture()), &mut progress, &cancelled).await;
         assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        assert_eq!(finished, after_the_file);
         assert_eq!(std::fs::read(dir.path().join("en.sqlite")).unwrap(), old);
         let mut names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["big.jsonl", "en.sqlite"]);
+        assert_eq!(names, [".en.lock", "en.sqlite"]);
     }
 }
 
@@ -345,4 +346,93 @@ fn leftovers_of_killed_builds_are_removed() {
         assert!(dir.path().join(name).exists(), "{name}");
     }
     remove_leftovers(&dir.path().join("missing")).unwrap();
+}
+
+/// A gzip file of `mib` MiB without a single line break, after `first`.
+fn endless_line(path: &Path, first: &[u8], mib: usize) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut out = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+    out.write_all(first).unwrap();
+    let chunk = vec![b'a'; 1 << 20];
+    for _ in 0..mib {
+        out.write_all(&chunk).unwrap();
+    }
+    out.finish().unwrap();
+}
+
+#[tokio::test]
+async fn a_line_without_end_can_be_cancelled_and_has_a_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    built(dir.path()).await;
+    let old = std::fs::read(dir.path().join("en.sqlite")).unwrap();
+    let input = dir.path().join("bomb.jsonl.gz");
+    endless_line(&input, b"", 24);
+
+    // Cancelled while the one line is being skipped: asked on every read, not between lines.
+    let asked = std::cell::Cell::new(0);
+    let cancelled = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 20
+    };
+    let result =
+        build_cancellable(&options(dir.path(), input.clone()), &mut |_| {}, &cancelled).await;
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(asked.get() < 40, "stopped at once: {}", asked.get());
+
+    // More than the limit, compressed or not.
+    let mut limited = options(dir.path(), input);
+    limited.max_input_bytes = 16 << 20;
+    let error = build(&limited, &mut |_| {}).await.unwrap_err();
+    assert!(
+        error.to_string().contains("more than 16777216 bytes"),
+        "{error}"
+    );
+    let mut plain = options(dir.path(), fixture());
+    plain.max_input_bytes = 100;
+    let error = build(&plain, &mut |_| {}).await.unwrap_err();
+    assert!(error.to_string().contains("more than 100 bytes"), "{error}");
+
+    assert_eq!(std::fs::read(dir.path().join("en.sqlite")).unwrap(), old);
+    assert!(!dir.path().join(".en.sqlite.build").exists());
+}
+
+#[tokio::test]
+async fn a_line_that_is_too_long_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("long.jsonl.gz");
+    let mut first = br#"{"word":"x","lang_code":"en","pos":"noun","junk":""#.to_vec();
+    first.resize(MAX_LINE_BYTES as usize, b'a');
+    let mut data = first;
+    data.extend_from_slice(b"\"}\n");
+    data.extend_from_slice(&std::fs::read(fixture()).unwrap());
+    let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    out.write_all(&data).unwrap();
+    std::fs::write(&input, out.finish().unwrap()).unwrap();
+    let stats = build(&options(dir.path(), input), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(stats.bad_lines, 2, "the long one and the broken one");
+    assert!(stats.entries >= 30, "{stats:?}");
+}
+
+#[tokio::test]
+async fn one_build_per_language_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    // As another process would hold it, with its temporary file.
+    let lock = std::fs::File::create(dir.path().join(".en.lock")).unwrap();
+    lock.lock().unwrap();
+    let work = dir.path().join(".en.sqlite.build");
+    std::fs::write(&work, "theirs").unwrap();
+    let error = build(&options(dir.path(), fixture()), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("another build"), "{error}");
+    remove_leftovers(dir.path()).unwrap();
+    assert_eq!(std::fs::read(&work).unwrap(), b"theirs");
+
+    drop(lock);
+    remove_leftovers(dir.path()).unwrap();
+    assert!(!work.exists());
+    built(dir.path()).await;
+    built(dir.path()).await;
 }
