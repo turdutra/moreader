@@ -198,10 +198,17 @@ class PhoneBooks(
         private val limit: Long,
         private var used: Long,
     ) {
-        /** @throws Refused when [bytes] more do not fit. */
-        fun check(bytes: Long) {
+        /**
+         * @param bytes what is about to be taken on top of what was [take]n
+         * @param unwritten how much of it is not on disk yet
+         * @throws Refused when it does not fit
+         */
+        fun check(
+            bytes: Long,
+            unwritten: Long = bytes,
+        ) {
             if (limit > 0 && used + bytes > limit) throw Refused(ImportProblem.OverLimit)
-            if (bytes + MIN_FREE_BYTES > usableSpace(filesDir)) throw Refused(ImportProblem.NoSpace)
+            if (unwritten + MIN_FREE_BYTES > usableSpace(filesDir)) throw Refused(ImportProblem.NoSpace)
         }
 
         fun take(bytes: Long) {
@@ -328,7 +335,7 @@ class PhoneBooks(
                         if (n < 0) break
                         done += n
                         if (done - checked >= CHECK_EVERY) {
-                            budget.check(done - checked)
+                            budget.check(done, done - checked)
                             checked = done
                         }
                         out.write(buffer, 0, n)
@@ -336,7 +343,7 @@ class PhoneBooks(
                     }
                 }
             }
-            budget.check(done - checked)
+            budget.check(done, done - checked)
             budget.take(done)
             return done
         }
@@ -383,7 +390,7 @@ class PhoneBooks(
                     var written = 0L
                     val comic =
                         ComicArchives.extract(first.file, book) { bytes ->
-                            budget.check(written + bytes)
+                            budget.check(written + bytes, bytes)
                             written += bytes
                         }
                     pages = comic.pages

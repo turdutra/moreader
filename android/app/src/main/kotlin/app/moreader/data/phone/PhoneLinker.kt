@@ -80,6 +80,8 @@ class PhoneLinker(
 ) {
     private val lock = Mutex()
 
+    private class Opened : Exception()
+
     /** Looks up the books still waiting for it. Stops at the first sign that the server is not there. */
     suspend fun checkPending() {
         for (row in books.all().filter { it.checkServer }) {
@@ -99,6 +101,8 @@ class PhoneLinker(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: Opened) {
+                LinkResult.Busy
             } catch (e: ApiException) {
                 if (e.isUnauthorized) onUnauthorized()
                 if (e.status >= 500 || e.isUnauthorized) LinkResult.Offline else LinkResult.Failed
@@ -208,6 +212,8 @@ class PhoneLinker(
                 pages = pages,
                 savedAt = System.currentTimeMillis(),
             )
+        // Opened while the server was being asked: not moved under the reader, asked again later.
+        if (isOpen(phoneId)) throw Opened()
         return downloads.adopt(manifest, sources, item.workTitle, work?.subtitle, item.coverUrl, cover)
     }
 
