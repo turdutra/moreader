@@ -240,8 +240,11 @@ class SignedInRootTest {
         rule.onNodeWithText("The Phone & the Book").assertIsDisplayed()
 
         rule.onNodeWithTag("work-${-added.id}").performClick()
+        // The page reads its book from Room: it has a moment of loading before the Read button is there.
+        rule.await { rule.onAllNodesWithTag(PhoneBookTags.PRIMARY).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(PhoneBookTags.SCREEN).assertIsDisplayed()
         rule.onNodeWithTag(PhoneBookTags.PRIMARY).assertIsDisplayed()
+        rule.onNodeWithText("The Phone & the Book").assertIsDisplayed()
     }
 
     @Test
