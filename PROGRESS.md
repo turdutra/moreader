@@ -191,6 +191,12 @@
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
+- 2026-12-21 20:35 UTC: v0.1.6 prepared (pt-BR #11, identify #9, in-app updater #10, Journal server #13,
+  faster Android CI #14: three parallel jobs). Open: #15 first-login setup and #16 Journal web (both in
+  review fixes). Building: Journal Android, phone books core, server follow-ups (library id reuse, gone
+  books rejoin by title, per-series and per-folder counts). Rule for all clients: visiting a clipping
+  never moves the saved position; drafts of reviews and notes are never lost. New agents:
+  claude-sonnet-5-6, medium effort.
 - v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
   together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
   Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
