@@ -57,7 +57,7 @@ data class WorkPersonal(
     val downloadPrompt: DownloadPrompt? = null,
 )
 
-class WorkPersonalActions(
+data class WorkPersonalActions(
     val onHide: () -> Unit,
     val onUnhide: () -> Unit,
     val onStatus: (ReadStatus) -> Unit,

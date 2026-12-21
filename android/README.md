@@ -47,6 +47,22 @@ What works now:
   and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
 
+## Background downloads
+
+The rules (details in the amendment of ADR 0015):
+
+- **Wi-Fi only** means Wi-Fi, Ethernet or an unmetered network, **also through a VPN** (Tailscale). Jobs ask WorkManager
+  only for a connected network; `data/net/NetworkPolicy` decides when the job runs and while it runs. Do not go back to
+  `NetworkType.UNMETERED`: behind a VPN it may never be satisfied.
+- A download that waits for Wi-Fi starts when it appears (network callback while the app runs, else within about 15
+  minutes through `DownloadWaitWorker`, longer in Doze).
+- What the user taps is expedited; the rest of a batch is not.
+- A foreground service (and so the progress notification) is started only when Android allows it; a download never
+  depends on it. A job stopped by the system continues later from the partial file.
+- Without the notification permission downloads work, but their progress is not visible outside the app. The Downloads
+  tab has a "Background downloads" section for that and for battery optimisation. Some manufacturers also kill
+  background apps: see dontkillmyapp.com.
+
 ## Build
 
 You need JDK 21 and the Android SDK with platform **37.1** and build-tools **36.1.0** (`ANDROID_HOME` set,
@@ -209,7 +225,7 @@ app/src/main/kotlin/app/moreader/
   data/sync/             the offline-first layer (ADR 0015): outbox payloads and handlers, ProgressStore, ShelfRepository
                          (reads, reviews), HiddenRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
   data/download/         DownloadManager (plan, queue, run, verify, access), FileFetcher (resumable), manifest, settings
-  work/                  WorkManager: DownloadWorker (progress notification), SyncWorker, schedulers
+  work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3)
   comic/                 PageSource over the API or over a downloaded comic's files, per-series reader settings
   AccountServices.kt     everything of one login that works offline (built by AppContainer.account())
@@ -349,9 +365,14 @@ readers with the server stopped (`OfflineReadersTest`); the repositories behind 
 bookmarks (`PersonalRepositoriesTest`); the migrations 1 to 4 from the exported schemas (`MigrationTest`); the new screens
 and the comic bookmarks (`OfflineUiTest`, `ComicReaderTest`); and `ApiContractTest` over every operation the app calls.
 
-**Not tested without a device (phase 7):** WorkManager's real scheduling (constraints, Wi-Fi only, backoff, the periodic
-job surviving a reboot), the download foreground service and its notification on Android 12 to 14 (the
-`dataSync` type, the background start limits), the notification permission, a full phone, ExoPlayer playing real
+`DownloadWorkerTest` runs the real worker over a scripted server (waiting for Wi-Fi, a lost network, a stopped job and
+its `Range` resume, a refused foreground service); `NetworkPolicyTest` the "Wi-Fi only" rule on Wi-Fi, mobile data,
+Ethernet and both through a VPN.
+
+**Not tested without a device (phase 7):** WorkManager's real scheduling (constraints, expedited jobs, backoff, the
+periodic jobs surviving a reboot), what a real Tailscale VPN reports about the network under it, the download foreground
+service and its notification on Android 12 to 15 (the `dataSync` type, the background start limits, the 6-hour
+timeout), the system's notification dialog, manufacturer task killers, a full phone, ExoPlayer playing real
 downloaded files and Coil decoding real downloaded pages (the tests check the URIs and files they are given), real
 TalkBack use of the new screens, and the release build **running** (R8 is built and linted, not exercised: a
 missing keep rule shows as a crash in Readium, Media3 or a serializer on first use).

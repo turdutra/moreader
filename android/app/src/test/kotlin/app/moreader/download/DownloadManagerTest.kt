@@ -136,7 +136,7 @@ class DownloadManagerTest {
         return plan.items.map { it.itemId }
     }
 
-    @Test fun `an audiobook is planned with its size, queued with the Wi-Fi rule, downloaded and then plays from disk`() =
+    @Test fun `an audiobook is planned with its size, queued as urgent, downloaded and then plays from disk`() =
         runBlocking {
             val plan = a.downloads.plan(listOf(5))
             assertEquals(listOf(20L), plan.items.map { it.itemId })
@@ -144,7 +144,7 @@ class DownloadManagerTest {
 
             assertEquals(EnqueueResult.Queued(1), a.downloads.enqueue(plan))
             assertEquals(listOf(Triple(1L, 7L, 20L)), a.scheduler.scheduled)
-            assertEquals("Wi-Fi only is the default", listOf(true), a.scheduler.wifi)
+            assertEquals(listOf(true), a.scheduler.expedited)
             assertEquals(
                 DownloadState.QUEUED,
                 a.db

@@ -84,7 +84,7 @@ fun DownloadControl(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (row.state == DownloadState.QUEUED) {
                         Text(
-                            stringResource(if (row.error != null) R.string.download_waiting_network else R.string.download_queued),
+                            queuedText(row),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -103,6 +103,17 @@ fun DownloadControl(
         }
     }
 }
+
+/** Why a queued download has not started. */
+@Composable
+fun queuedText(row: DownloadEntity): String =
+    stringResource(
+        when (row.error) {
+            null -> R.string.download_queued
+            DownloadState.WAITING_FOR_WIFI -> R.string.download_waiting_wifi
+            else -> R.string.download_waiting_network
+        },
+    )
 
 @Composable
 fun downloadProgressText(row: DownloadEntity): String =

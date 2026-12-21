@@ -20,9 +20,11 @@ import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.FileFetcher
+import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
+import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
@@ -53,6 +55,9 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -138,6 +143,9 @@ class AppContainer(
         OutboxHandlers(api, db.personal(), outbox, session.serverId, session.user.id, unauthorizedHandler(session)).all()
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
+
+    /** Whether "Wi-Fi only" allows a download on the current network (also through a VPN). */
+    val networkPolicy by lazy { NetworkPolicy(AndroidNetworks(context)) }
 
     val downloadSettings: DownloadSettingsStore by lazy {
         DownloadSettingsStore(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("downloads") })
@@ -283,13 +291,26 @@ class AppContainer(
                     outboxRunner.kick(ignoreBackoff = true)
                     runCatching { SyncScheduler.periodic(context) }
                     appScope.launch { syncNow() }
+                    appScope.launch { runCatching { currentAccount()?.downloads?.repair() } }
                 } else {
                     if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
-                    withContext(Dispatchers.Main) { if (playbackCreated) playback.close() }
+                    if (playbackCreated) withContext(Dispatchers.Main) { playback.close() }
                 }
             }
         }
         watchNetwork()
+        watchWifi()
+    }
+
+    /** Downloads waiting for Wi-Fi start as soon as it is there, while the process lives (else the periodic job). */
+    private fun watchWifi() {
+        appScope.launch {
+            combine(networkPolicy.changes(), sessions.state) { _, state ->
+                state is SessionState.SignedIn && networkPolicy.allows(wifiOnly = true)
+            }.distinctUntilChanged()
+                .filter { it }
+                .collect { runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) } }
+        }
     }
 
     /** When a network becomes available, the outbox is tried at once, whatever its backoff says. */

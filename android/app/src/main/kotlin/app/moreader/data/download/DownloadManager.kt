@@ -6,10 +6,15 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
+import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.repo.toBookFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -19,6 +24,9 @@ object DownloadState {
     const val RUNNING = "running"
     const val COMPLETE = "complete"
     const val FAILED = "failed"
+
+    /** In a queued row's `error`: it waits because "Wi-Fi only" does not allow the network. */
+    const val WAITING_FOR_WIFI = "waiting-for-wifi"
 }
 
 /** Starts and stops the background jobs (WorkManager in the app, a fake in tests). */
@@ -27,8 +35,16 @@ interface DownloadScheduler {
         serverId: Long,
         userId: Long,
         itemId: Long,
-        wifiOnly: Boolean,
+        /** The user just asked for this one: start at once. */
+        expedited: Boolean = false,
     )
+
+    /** Whether a job that will run is there for the item (after an update or a failure there may be none). */
+    suspend fun isScheduled(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): Boolean = true
 
     fun cancel(
         serverId: Long,
@@ -206,7 +222,7 @@ class DownloadManager(
         val free = usableSpace(filesDir.also { it.mkdirs() })
         if (needed + pending + MIN_FREE_BYTES > free) return EnqueueResult.NoSpace(needed + pending, free)
         val now = clock()
-        for (item in plan.items) {
+        for ((index, item) in plan.items.withIndex()) {
             dao.upsert(
                 DownloadEntity(
                     serverId,
@@ -226,7 +242,8 @@ class DownloadManager(
                     completedAt = 0,
                 ),
             )
-            scheduler.schedule(serverId, userId, item.itemId, current.wifiOnly)
+            // The first of a tap starts at once; the rest of a series or folder are ordinary background work.
+            scheduler.schedule(serverId, userId, item.itemId, expedited = index == 0)
         }
         return EnqueueResult.Queued(plan.items.size)
     }
@@ -235,17 +252,45 @@ class DownloadManager(
     suspend fun retry(itemId: Long) {
         val row = dao.get(serverId, userId, itemId) ?: return
         dao.upsert(row.copy(state = DownloadState.QUEUED, error = null))
-        scheduler.schedule(serverId, userId, itemId, settings().wifiOnly)
+        scheduler.schedule(serverId, userId, itemId, expedited = true)
     }
 
-    /** The user changed the Wi-Fi rule: what still waits gets the new constraint. */
+    private suspend fun unfinished() =
+        dao.all(serverId, userId).filter { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING }
+
+    /** The user changed the Wi-Fi rule: what is queued or running starts over under the new one. */
     suspend fun rescheduleWaiting() {
-        val wifiOnly = settings().wifiOnly
-        for (row in dao.all(serverId, userId)) {
-            if (row.state == DownloadState.QUEUED || row.state == DownloadState.RUNNING) {
-                scheduler.schedule(serverId, userId, row.itemId, wifiOnly)
-            }
+        for (row in unfinished()) {
+            dao.upsert(row.copy(state = DownloadState.QUEUED, error = null))
+            scheduler.schedule(serverId, userId, row.itemId)
         }
+    }
+
+    /** At sign-in: a queued download without a job that will run it gets one. */
+    suspend fun repair() {
+        for (row in unfinished()) {
+            if (!scheduler.isScheduled(serverId, userId, row.itemId)) scheduler.schedule(serverId, userId, row.itemId)
+        }
+    }
+
+    suspend fun markWaitingForWifi(itemId: Long) {
+        val row = dao.get(serverId, userId, itemId) ?: return
+        dao.upsert(row.copy(state = DownloadState.QUEUED, error = DownloadState.WAITING_FOR_WIFI))
+    }
+
+    /**
+     * Starts the downloads that wait for Wi-Fi, if [network] allows now. Returns how many still wait.
+     */
+    suspend fun resumeWaiting(network: NetworkPolicy): Int {
+        val waiting = dao.all(serverId, userId).filter {
+            it.state == DownloadState.QUEUED && it.error == DownloadState.WAITING_FOR_WIFI
+        }
+        if (waiting.isEmpty() || !network.allows(settings().wifiOnly)) return waiting.size
+        for (row in waiting) {
+            dao.upsert(row.copy(error = null))
+            scheduler.schedule(serverId, userId, row.itemId)
+        }
+        return 0
     }
 
     suspend fun delete(itemId: Long) {
@@ -281,16 +326,7 @@ class DownloadManager(
             dao.upsert(row.copy(state = DownloadState.COMPLETE, bytes = bytes, totalBytes = bytes, error = null, completedAt = now))
             RunResult.Complete
         } catch (e: CancellationException) {
-            // Stopped (constraints lost, the user deleted it): what is on disk stays for the next try.
-            withContext(kotlinx.coroutines.NonCancellable) {
-                dao.get(serverId, userId, itemId)?.let {
-                    if (it.state ==
-                        DownloadState.RUNNING
-                    ) {
-                        dao.upsert(it.copy(state = DownloadState.QUEUED))
-                    }
-                }
-            }
+            requeueStopped(itemId)
             throw e
         } catch (e: ApiException) {
             when {
@@ -313,7 +349,21 @@ class DownloadManager(
                 }
             }
         } catch (e: IOException) {
+            // Cancelling closes the connection, and the read can fail before the cancellation is seen.
+            if (!currentCoroutineContext().isActive) {
+                requeueStopped(itemId)
+                currentCoroutineContext().ensureActive()
+            }
             fail(row, e.message ?: "Network error", retry = true)
+        }
+    }
+
+    /** Stopped (by the system, the network rule or the user): what is on disk stays for the next try. */
+    private suspend fun requeueStopped(itemId: Long) {
+        withContext(NonCancellable) {
+            dao.get(serverId, userId, itemId)?.let {
+                if (it.state == DownloadState.RUNNING) dao.upsert(it.copy(state = DownloadState.QUEUED))
+            }
         }
     }
 
@@ -546,7 +596,7 @@ class DownloadManager(
             val row = dao.get(serverId, userId, id) ?: continue
             withContext(Dispatchers.IO) { dirOf(id).deleteRecursively() }
             dao.upsert(row.copy(state = DownloadState.QUEUED, bytes = 0, error = null))
-            scheduler.schedule(serverId, userId, id, settings().wifiOnly)
+            scheduler.schedule(serverId, userId, id)
         }
         return stale
     }

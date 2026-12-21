@@ -10,7 +10,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Downloads for offline use run as WorkManager jobs with a progress notification (a dataSync foreground service). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- Android 13+: asked once, when the first audiobook starts. Playback works without it, the notification does not. -->
+    <!-- Android 13+: asked when the first audiobook starts and before the first download. Both work without it, their
+         notifications do not. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
