@@ -1,6 +1,5 @@
 package app.moreader.ui
 
-import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +19,7 @@ import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.PhoneIds
+import app.moreader.support.PlainTestApplication
 import app.moreader.support.string
 import app.moreader.ui.library.AddBooksButton
 import app.moreader.ui.library.LibraryContent
@@ -57,7 +57,7 @@ private fun summary(
 )
 
 /** The books from this phone in the Library (ADR 0024): the chip, the mix, the badge, "+". */
-@Config(application = Application::class, qualifiers = "w411dp-h891dp")
+@Config(application = PlainTestApplication::class, qualifiers = "w411dp-h891dp")
 @RunWith(RobolectricTestRunner::class)
 class LibraryPhoneUiTest {
     @Suppress("DEPRECATION")
