@@ -19,7 +19,7 @@ use domain::link::{BookKey, accents, fold, lookup_keys};
 use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
 
 use crate::works::{NewWork, Work, string_array_json};
-use crate::{ContributorRole, Db, Result, covers, edit};
+use crate::{ContributorRole, Db, ItemKind, Result, covers, edit};
 
 /// The name of the one-off pass in `pending_tasks` (migration 0015).
 const TASK: &str = "link_works";
@@ -127,20 +127,42 @@ async fn authors_of(db: &Db, ids: &str) -> Result<HashMap<i64, Vec<String>>> {
     Ok(map)
 }
 
-/// The libraries holding items of each of the works.
-async fn libraries_of(db: &Db, ids: &str) -> Result<HashMap<i64, Vec<i64>>> {
-    let rows: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT DISTINCT work_id, library_id FROM items
-         WHERE work_id IN (SELECT value FROM json_each(?))",
-    )
-    .bind(ids)
-    .fetch_all(db.pool())
-    .await?;
-    let mut map: HashMap<i64, Vec<i64>> = HashMap::new();
-    for (work, library) in rows {
-        map.entry(work).or_default().push(library);
+/// Where each of the works has items, and of which kinds.
+#[derive(Default)]
+struct Holdings {
+    libraries: HashMap<i64, Vec<i64>>,
+    kinds: HashMap<i64, Vec<ItemKind>>,
+}
+
+impl Holdings {
+    async fn load(db: &Db, ids: &str) -> Result<Self> {
+        let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+            "SELECT DISTINCT work_id, library_id, kind FROM items
+             WHERE work_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(ids)
+        .fetch_all(db.pool())
+        .await?;
+        let mut holdings = Self::default();
+        for (work, library, kind) in rows {
+            let libraries = holdings.libraries.entry(work).or_default();
+            if !libraries.contains(&library) {
+                libraries.push(library);
+            }
+            if let Ok(kind) = kind.parse() {
+                holdings.kinds.entry(work).or_default().push(kind);
+            }
+        }
+        Ok(holdings)
     }
-    Ok(map)
+
+    fn libraries(&self, work: i64) -> &[i64] {
+        self.libraries.get(&work).map_or(&[], Vec::as_slice)
+    }
+
+    fn kinds(&self, work: i64) -> impl Iterator<Item = ItemKind> {
+        self.kinds.get(&work).into_iter().flatten().copied()
+    }
 }
 
 /// The work with this ISBN or ASIN, like [`crate::works::find_by_identifiers`], leaving out the
@@ -166,12 +188,14 @@ pub async fn find_by_identifiers(
     Ok(id)
 }
 
-/// The work a new (not comic) item of `library_id`, described by `new`, is another format of:
+/// The work a new (not comic) item of `library_id` and `kind`, described by `new`, is another
+/// format of:
 /// the only one that matches by title and author. `None` when there is none, or more than one.
 /// `fingerprints` are those of the item's files.
 pub async fn find_same_book(
     db: &Db,
     library_id: i64,
+    kind: ItemKind,
     new: &NewWork,
     fingerprints: &[String],
 ) -> Result<Option<i64>> {
@@ -184,7 +208,8 @@ pub async fn find_same_book(
             .map(|a| a.name.as_str()),
     )
     .numbered(new.series_index, new.volume_number, new.chapter_number)
-    .identified(new.isbn.as_deref(), new.asin.as_deref());
+    .identified(new.isbn.as_deref(), new.asin.as_deref())
+    .in_formats([kind]);
     if !wanted.is_linkable() {
         return Ok(None);
     }
@@ -206,14 +231,14 @@ pub async fn find_same_book(
     }
     let ids = json_ids(rows.iter().map(|r| r.id));
     let authors = authors_of(db, &ids).await?;
-    let libraries = libraries_of(db, &ids).await?;
+    let holdings = Holdings::load(db, &ids).await?;
     let audiences = Audiences::load(db).await?;
     let mut found = None;
     for row in &rows {
-        let key = row.key(authors.get(&row.id).map_or(&[][..], Vec::as_slice));
-        let visible_alike = libraries
-            .get(&row.id)
-            .is_some_and(|l| audiences.all_same(l, &[library_id]));
+        let key = row
+            .key(authors.get(&row.id).map_or(&[][..], Vec::as_slice))
+            .in_formats(holdings.kinds(row.id));
+        let visible_alike = audiences.all_same(holdings.libraries(row.id), &[library_id]);
         if wanted.same_book(&key) && visible_alike && found.replace(row.id).is_some() {
             return Ok(None); // two candidates: a person decides
         }
@@ -253,11 +278,10 @@ pub async fn absorb(
     donor: &Donor<'_>,
     now: i64,
 ) -> Result<()> {
-    let libraries = libraries_of(db, &json_ids([into])).await?;
-    let alike = Audiences::load(db).await?.all_same(
-        libraries.get(&into).map_or(&[][..], Vec::as_slice),
-        &[library_id],
-    );
+    let holdings = Holdings::load(db, &json_ids([into])).await?;
+    let alike = Audiences::load(db)
+        .await?
+        .all_same(holdings.libraries(into), &[library_id]);
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     absorb_tx(&mut tx, into, donor, alike, now).await?;
     tx.commit().await?;
@@ -587,17 +611,16 @@ async fn groups(db: &Db) -> Result<(Vec<Vec<i64>>, BTreeSet<(i64, i64)>)> {
     let candidates: BTreeSet<i64> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
     let ids = json_ids(candidates.iter().copied());
     let authors = authors_of(db, &ids).await?;
-    let libraries = libraries_of(db, &ids).await?;
+    let holdings = Holdings::load(db, &ids).await?;
     let audiences = Audiences::load(db).await?;
     // Folded once per work, however many it is compared with.
     let books: HashMap<i64, BookKey> = candidates
         .iter()
         .map(|&id| {
             let authors = authors.get(&id).map_or(&[][..], Vec::as_slice);
-            (id, by_id[&id].key(authors))
+            (id, by_id[&id].key(authors).in_formats(holdings.kinds(id)))
         })
         .collect();
-    let libraries_of = |id: i64| libraries.get(&id).map_or(&[][..], Vec::as_slice);
 
     // The matching pairs, and the connected groups they form.
     fn root(parent: &BTreeMap<i64, i64>, mut id: i64) -> i64 {
@@ -610,7 +633,9 @@ async fn groups(db: &Db) -> Result<(Vec<Vec<i64>>, BTreeSet<(i64, i64)>)> {
     let mut parent: BTreeMap<i64, i64> = BTreeMap::new();
     let mut linked = BTreeSet::new();
     for (a, b) in pairs {
-        if books[&a].same_book(&books[&b]) && audiences.all_same(libraries_of(a), libraries_of(b)) {
+        if books[&a].same_book(&books[&b])
+            && audiences.all_same(holdings.libraries(a), holdings.libraries(b))
+        {
             matching.insert((a, b));
             linked.extend([a, b]);
             let (ra, rb) = (root(&parent, a), root(&parent, b));

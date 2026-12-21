@@ -709,7 +709,9 @@ async fn create_item(
     };
     // Comics have their own series and volumes: they are never linked by title.
     if existing.is_none() && item.kind != MediaKind::Comic {
-        existing = db::link::find_same_book(db, library.id, &described.work, &fingerprints).await?;
+        existing =
+            db::link::find_same_book(db, library.id, item.kind, &described.work, &fingerprints)
+                .await?;
     }
     let (work_id, created) = match existing {
         Some(found) => {

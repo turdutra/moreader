@@ -145,6 +145,39 @@ async fn an_epub_and_a_mobi_that_differ_in_accents_are_one_work() {
     assert_eq!(env.dump().await, before);
 }
 
+/// The case seen on a real library: the two formats differ in their accents and each has an
+/// ISBN of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn formats_with_their_own_isbns_are_one_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let isbn = r#"<dc:identifier opf:scheme="ISBN">9780306406157</dc:identifier>"#;
+    epub(&root.join("aquiles.epub"), SONG_PLAIN, MILLER, isbn);
+    age(&root.join("aquiles.epub"));
+    write_mobi(
+        &root.join("aquiles.mobi"),
+        &MobiSpec {
+            title: SONG,
+            authors: &[MILLER],
+            isbn: Some("9780131103627"),
+            ..MobiSpec::default()
+        },
+    );
+    age(&root.join("aquiles.mobi"));
+    let env = Env::new(root).await;
+    let summary = env.rescan(1_000).await;
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+    assert_eq!(
+        (summary.new_works, summary.attached_items),
+        (1, 1),
+        "{summary}"
+    );
+    assert_eq!(
+        formats(&env).await,
+        [(SONG.to_owned(), "epub+mobi".to_owned())]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fixture_book_in_two_formats_and_an_audiobook_join_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -260,7 +293,8 @@ async fn an_omnibus_or_a_named_volume_is_not_the_plain_title() {
     let volume_one = r##"<meta property="belongs-to-collection" id="c">Saga</meta><meta refines="#c" property="group-position">1</meta>"##;
     epub(&root.join("v1.epub"), "Saga", "Ann Author", volume_one);
     age(&root.join("v1.epub"));
-    mobi(&root.join("omnibus.mobi"), "Saga", "Ann Author", false);
+    epub(&root.join("omnibus.epub"), "Saga", "Ann Author", "");
+    age(&root.join("omnibus.epub"));
     let env = Env::new(root).await;
     let summary = env.rescan(1_000).await;
     assert!(summary.errors.is_empty(), "{:?}", summary.errors);

@@ -472,6 +472,7 @@ async fn an_edited_title_is_found_by_its_new_text() {
     let found = link::find_same_book(
         &shelf.db,
         shelf.library,
+        ItemKind::Mobi,
         &by("Alquimista", "Ann Author"),
         &[],
     )
@@ -689,5 +690,63 @@ async fn across_audiences_an_identifier_brings_only_itself_and_the_age_rating() 
         got.authors
             .iter()
             .any(|a| a.role == ContributorRole::Narrator)
+    );
+}
+
+/// Each format of a book has its own ISBN or ASIN, and may lack a tag another has: only two
+/// editions of one format are told apart by them.
+#[tokio::test]
+async fn identifiers_and_missing_numbers_count_within_a_format_only() {
+    let shelf = Shelf::new().await;
+    let edition = |title: &str, isbn: Option<&str>, index: Option<f64>| NewWork {
+        isbn: isbn.map(str::to_owned),
+        series_index: index,
+        ..by(title, "Ann Author")
+    };
+    let (one, two) = (Some("9780306406157"), Some("9780131103627"));
+    // Across formats: linked.
+    for (title, a, b, kinds) in [
+        ("Isbn Across", one, two, [ItemKind::Epub, ItemKind::Mobi]),
+        ("Audio Across", one, two, [ItemKind::Epub, ItemKind::Audio]),
+    ] {
+        shelf.book(edition(title, a, None), kinds[0]).await;
+        shelf.book(edition(title, b, None), kinds[1]).await;
+    }
+    shelf
+        .book(edition("Index Across", None, Some(1.0)), ItemKind::Epub)
+        .await;
+    shelf
+        .book(edition("Index Across", None, None), ItemKind::Mobi)
+        .await;
+    // Within one format: apart.
+    shelf
+        .book(edition("Isbn Within", one, None), ItemKind::Epub)
+        .await;
+    shelf
+        .book(edition("Isbn Within", two, None), ItemKind::Epub)
+        .await;
+    shelf
+        .book(edition("Index Within", None, Some(1.0)), ItemKind::Epub)
+        .await;
+    shelf
+        .book(edition("Index Within", None, None), ItemKind::Epub)
+        .await;
+
+    assert_eq!(shelf.run().await.merged, 3);
+    let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM works ORDER BY title")
+        .fetch_all(shelf.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        titles,
+        [
+            "Audio Across",
+            "Index Across",
+            "Index Within",
+            "Index Within",
+            "Isbn Across",
+            "Isbn Within",
+            "Isbn Within",
+        ]
     );
 }

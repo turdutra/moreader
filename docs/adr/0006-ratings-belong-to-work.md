@@ -38,12 +38,16 @@ linked formats. Ratings belong to the book, so the formats have to be one work.
   match, so no language has to be guessed. Authors: the same folding after `Last, First` is turned
   round; `Unknown`/`Various` are nobody.
 - **Not linked:** `Title: Subtitle` against `Title`; two different subtitle fields, or one that only
-  one side has and that names a volume or part; a series index, volume or chapter that differs or
-  only one side has; ISBNs (or ASINs) on both sides with none shared; two candidates; libraries that
-  are not visible to the same users (a book's title, cover and description belong to the work, so
-  linking must not show them to anyone new). Any other subtitle field only one side has is ignored.
-  Editions with different ISBNs are common (an EPUB and a print-derived MOBI may each have one):
-  those are for a person to merge.
+  one side has and that names a volume or part; a series index, volume or chapter that differs; two
+  candidates; libraries that are not visible to the same users (a book's title, cover and
+  description belong to the work, so linking must not show them to anyone new). Any other subtitle
+  field only one side has is ignored.
+- **Format family** (defined in `domain::link`): every item kind is one (EPUB, PDF, MOBI with AZW3,
+  FB2, audiobook; comics never link). Only between works that have a family in common (two EPUBs,
+  two audiobooks) do these also keep them apart: a series index, volume or chapter only one side
+  has, and ISBNs (or ASINs) on both sides with none shared. There they tell two editions or books
+  apart. Across families they are ignored: each format normally has its own ISBN, and one file may
+  lack a tag the other has. A work keeps one ISBN and one ASIN, the first it got.
 - **Language is not compared.** An English and a Portuguese edition with the same title and author
   link. Intended: ratings belong to the work.
 - **Taken from the joining format:** what the work lacks (description, series, narrators, ...), a

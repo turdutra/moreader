@@ -1187,8 +1187,8 @@ export interface paths {
 		/**
 		 * Merge the works that are one book in two formats: same title (accents, case, punctuation and a
 		 *     leading article aside) and an author in common, visible to the same users. Comics, different
-		 *     volumes, subtitles and ISBNs, what was split by hand and what a user rated or reviewed
-		 *     differently are left alone. Reads and folders move as in a merge by hand. Safe to repeat.
+		 *     volumes and subtitles, two editions of one format with different ISBNs, what was split by hand
+		 *     and what a user rated or reviewed differently are left alone. Reads and folders move as in a merge by hand. Safe to repeat.
 		 *     Not while a scan runs.
 		 */
 		post: operations['link_duplicate_works'];

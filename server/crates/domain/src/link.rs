@@ -15,17 +15,21 @@
 //!   two different subtitle fields never match.
 //! - **Authors**: at least one author in common, `Miller, Madeline` being `Madeline Miller`.
 //!   Placeholders (`Unknown`, `Various`) are nobody.
-//! - **Volumes**: the series index, volume and chapter number must be the same on both sides,
-//!   also in being there: an omnibus without a number is not volume 1.
-//! - **Identifiers**: when both have an ISBN (or both an ASIN) and they share none, they are
-//!   two books (or two editions a person has to put together).
+//! - **Format family**: each [`MediaKind`] is one (EPUB, PDF, MOBI with AZW3, FB2, audiobook);
+//!   comics are never linked. Two works are of a common family when both have an item of one
+//!   kind, and only then do the two rules below that look for a second edition apply: across
+//!   formats, each file has its own identifiers and may lack a tag the other has.
+//! - **Volumes**: two different series indexes, volumes or chapter numbers never match. A number
+//!   only one side has keeps works of a common family apart (an omnibus is not volume 1).
+//! - **Identifiers**: works of a common family that both have an ISBN (or both an ASIN) and share
+//!   none are two books (or two editions a person has to put together).
 
 use std::collections::BTreeSet;
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::normalise_person;
+use crate::{MediaKind, normalise_person};
 
 /// Leading articles (English, Portuguese, Spanish, French), already folded.
 const ARTICLES: &[&str] = &[
@@ -168,6 +172,7 @@ pub struct BookKey {
     chapter: Option<f64>,
     isbn: Option<String>,
     asin: Option<String>,
+    formats: Vec<MediaKind>,
 }
 
 impl BookKey {
@@ -190,7 +195,15 @@ impl BookKey {
             chapter: None,
             isbn: None,
             asin: None,
+            formats: Vec::new(),
         }
+    }
+
+    /// The kinds of the work's items (their format families).
+    #[must_use]
+    pub fn in_formats(mut self, formats: impl IntoIterator<Item = MediaKind>) -> Self {
+        self.formats = formats.into_iter().collect();
+        self
     }
 
     /// The identifiers of this edition.
@@ -226,9 +239,10 @@ impl BookKey {
 
     /// Whether the two are the same book (see the module docs).
     pub fn same_book(&self, other: &Self) -> bool {
+        let common_family = self.formats.iter().any(|f| other.formats.contains(f));
         let numbers_agree = |a: Option<f64>, b: Option<f64>| match (a, b) {
             (Some(a), Some(b)) => (a - b).abs() < 1e-9,
-            (a, b) => a.is_none() && b.is_none(),
+            (a, b) => !common_family || (a.is_none() && b.is_none()),
         };
         self.is_linkable()
             && other.is_linkable()
@@ -236,7 +250,7 @@ impl BookKey {
             && numbers_agree(self.series_index, other.series_index)
             && numbers_agree(self.volume, other.volume)
             && numbers_agree(self.chapter, other.chapter)
-            && !self.identifiers_conflict(other)
+            && !(common_family && self.identifiers_conflict(other))
             && self.titles_match(other)
     }
 
@@ -360,13 +374,22 @@ mod tests {
     fn volumes_of_a_series_are_never_the_same_book() {
         assert!(!same("Book 1", "Book 2"));
         assert!(!same("Saga, Vol. 1", "Saga, Vol. 2"));
-        let volume = |index| book("Saga", "Ann Author").numbered(index, None, None);
+        let volume = |index| {
+            book("Saga", "Ann Author")
+                .numbered(index, None, None)
+                .in_formats([MediaKind::Epub])
+        };
         assert!(!volume(Some(1.0)).same_book(&volume(Some(2.0))));
         assert!(volume(Some(1.0)).same_book(&volume(Some(1.0))));
         assert!(volume(None).same_book(&volume(None)));
         // An omnibus, or a copy that does not say, is not volume 1.
         assert!(!volume(Some(1.0)).same_book(&volume(None)));
         assert!(!volume(None).same_book(&volume(Some(1.0))));
+        // Across formats a missing number is only a missing tag; different ones still differ.
+        let mobi = |index| volume(index).in_formats([MediaKind::Mobi]);
+        assert!(volume(Some(1.0)).same_book(&mobi(None)));
+        assert!(mobi(None).same_book(&volume(Some(1.0))));
+        assert!(!volume(Some(1.0)).same_book(&mobi(Some(2.0))));
         let comic = |v| book("Saga", "Ann Author").numbered(None, v, None);
         assert!(!comic(Some(1.0)).same_book(&comic(Some(2.0))));
     }
@@ -395,7 +418,11 @@ mod tests {
 
     #[test]
     fn two_editions_with_different_identifiers_are_left_to_a_person() {
-        let poems = |isbn, asin| book("Selected Poems", "Ann Author").identified(isbn, asin);
+        let poems = |isbn, asin| {
+            book("Selected Poems", "Ann Author")
+                .identified(isbn, asin)
+                .in_formats([MediaKind::Epub])
+        };
         let one = poems(Some("9780306406157"), None);
         assert!(!one.same_book(&poems(Some("9780131103627"), None)));
         assert!(one.same_book(&poems(Some("9780306406157"), None)));
@@ -415,6 +442,30 @@ mod tests {
         let both = poems(Some("9780306406157"), Some("B07ABCDEF1"));
         assert!(both.same_book(&poems(Some("9780131103627"), Some("B07ABCDEF1"))));
         assert!(!both.same_book(&poems(Some("9780131103627"), Some("B000000000"))));
+    }
+
+    #[test]
+    fn every_format_has_its_own_identifiers() {
+        let edition = |formats: &[MediaKind], isbn| {
+            book("Circe", "Madeline Miller")
+                .identified(Some(isbn), None)
+                .in_formats(formats.iter().copied())
+        };
+        let epub = edition(&[MediaKind::Epub], "9780306406157");
+        for other in [
+            MediaKind::Mobi,
+            MediaKind::Pdf,
+            MediaKind::Fb2,
+            MediaKind::Audio,
+        ] {
+            assert!(
+                epub.same_book(&edition(&[other], "9780131103627")),
+                "{other}"
+            );
+        }
+        // A work that already has an EPUB among its formats shares that family.
+        let both = edition(&[MediaKind::Audio, MediaKind::Epub], "9780131103627");
+        assert!(!epub.same_book(&both) && !both.same_book(&epub));
     }
 
     #[test]

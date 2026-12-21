@@ -234,9 +234,9 @@ it has the same ISBN or ASIN, or else the same title and an author in common. Ac
 punctuation and a missing leading article do not count (`A canção de Aquiles` is
 `A Cancao de Aquiles`). It does **not** join when:
 
-- the titles differ in a subtitle (`Title: Subtitle` and `Title`), a volume or a series number
-  (also when only one of the two has it);
-- both have an ISBN (or ASIN) and they differ;
+- the titles differ in a subtitle (`Title: Subtitle` and `Title`), a volume or a series number;
+- both are of one format (two EPUBs, say) and their ISBNs (or ASINs) differ, or only one has a
+  series number;
 - two books could take it, or the two libraries are not visible to the same users;
 - it is a comic (comics have their own series and volumes);
 - you split it off that book before.
