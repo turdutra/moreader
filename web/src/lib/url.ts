@@ -25,6 +25,8 @@ export interface LibraryFilter {
 	sort?: string | null;
 	/** Show the works I hid, marked (`?hidden=1`). */
 	hidden?: boolean;
+	/** Admins: only the books whose metadata needs review (`?review=1`). */
+	review?: boolean;
 }
 
 const KINDS: readonly string[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
@@ -56,7 +58,8 @@ export function parseLibraryFilter(search: { get(name: string): string | null })
 		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null,
 		filter: filterText(search.get('filter')),
 		sort: sort !== null && SORT_PATTERN.test(sort) ? sort : null,
-		hidden: search.get('hidden') === '1'
+		hidden: search.get('hidden') === '1',
+		review: search.get('review') === '1' || undefined
 	};
 }
 
@@ -68,7 +71,8 @@ export function libraryHref(filter: LibraryFilter): string {
 		library: filter.library,
 		filter: filter.filter ?? undefined,
 		sort: filter.sort ?? undefined,
-		hidden: filter.hidden ? '1' : undefined
+		hidden: filter.hidden ? '1' : undefined,
+		review: filter.review ? '1' : undefined
 	})}`;
 }
 
@@ -91,13 +95,13 @@ export interface SessionView {
 }
 
 const PUBLIC_PATHS = ['/login', '/setup'];
-const ADMIN_PATHS = ['/admin', '/inbox'];
+const ADMIN_PATHS = ['/admin'];
 
 /**
  * Where the current page must send the visitor, or `null` if they may stay.
  * - no users yet: only /setup;
  * - not signed in: only /login (with `?next=` to come back);
- * - signed in: not /login or /setup; /admin and /inbox only for admins.
+ * - signed in: not /login or /setup; /admin only for admins.
  * `returnTo` is the full path and query of the page, used for `?next=`; `next` is the `?next=` of
  * the page itself, where a signed-in user on /login goes.
  */

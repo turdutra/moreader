@@ -1,54 +1,29 @@
 <script lang="ts">
+	// One book: what it is, one row of buttons, and its description. Everything else is behind
+	// those buttons (BookActions).
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { ApiError } from '../../../lib/api/client';
-	import { getProgress, type ProgressInfo } from '../../../lib/api/progress';
-	import {
-		fileContentUrl,
-		getWork,
-		listItemFiles,
-		type FileInfo,
-		type ItemInfo,
-		type WorkDetail
-	} from '../../../lib/api/works';
-	import { splitItem } from '../../../lib/api/metadata';
+	import { getProgress } from '../../../lib/api/progress';
+	import { getWork, listItemFiles, type ItemInfo, type WorkDetail } from '../../../lib/api/works';
+	import { organisationOf, sendToEreaderEnabled, type FolderRef } from '../../../lib/api/organise';
+	import { reader2Supported } from '../../../lib/api/reader2';
 	import type { ComicWorkDetail } from '../../../lib/api/comics';
+	import type { LoadedItem } from '../../../lib/bookPage';
+	import BookActions from '../../../lib/components/BookActions.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
-	import ReadingDirection from '../../../lib/components/ReadingDirection.svelte';
-	import { kindLabel } from '../../../lib/reader/route';
-	import { formatNumber } from '../../../lib/series';
 	import Cover from '../../../lib/components/Cover.svelte';
-	import ReviewPanel from '../../../lib/components/ReviewPanel.svelte';
-	import SendToEreader from '../../../lib/components/SendToEreader.svelte';
-	import WorkAdmin from '../../../lib/components/WorkAdmin.svelte';
-	import WorkOrganise from '../../../lib/components/WorkOrganise.svelte';
-	import { canSend, sendToEreaderEnabled } from '../../../lib/api/organise';
+	import { errorMessage, groupCredits, joinNames } from '../../../lib/format';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
+	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
 	import { session } from '../../../lib/session.svelte';
-	import {
-		basename,
-		errorMessage,
-		formatBytes,
-		formatClock,
-		formatDuration,
-		groupCredits,
-		joinNames
-	} from '../../../lib/format';
-	import { openAudio, player, togglePlay } from '../../../lib/player/player.svelte';
-
-	interface LoadedItem {
-		item: ItemInfo;
-		files: FileInfo[];
-		error: string | null;
-		/** My position in this item, if I started it. */
-		progress: ProgressInfo | null;
-	}
 
 	let work = $state<WorkDetail | null>(null);
 	let items = $state<LoadedItem[]>([]);
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
+	let mine = $state<{ hidden: boolean; folders: FolderRef[] }>({ hidden: false, folders: [] });
 
 	async function loadFiles(item: ItemInfo): Promise<LoadedItem> {
 		const progress = await getProgress(item.id).catch(() => null);
@@ -65,6 +40,13 @@
 		return { detail, loaded: await Promise.all(detail.items.map(loadFiles)) };
 	}
 
+	function adopt(detail: WorkDetail, loaded: LoadedItem[]) {
+		work = detail;
+		items = loaded;
+		const organised = organisationOf(detail);
+		mine = { hidden: organised.hidden, folders: organised.collections };
+	}
+
 	$effect(() => {
 		const id = Number(page.params.id);
 		let current = true;
@@ -73,7 +55,6 @@
 		error = null;
 		notFound = false;
 		loading = true;
-		splitNote = null;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -82,9 +63,7 @@
 		(async () => {
 			try {
 				const { detail, loaded } = await fetchAll(id);
-				if (!current) return;
-				work = detail;
-				items = loaded;
+				if (current) adopt(detail, loaded);
 			} catch (e) {
 				if (!current) return;
 				if (e instanceof ApiError && e.status === 404) notFound = true;
@@ -98,19 +77,12 @@
 		};
 	});
 
-	/** Same threshold as the server's Continue row (db::progress::FINISHED_PERCENT). */
-	const FINISHED = 99;
-	function inProgress(progress: ProgressInfo | null): boolean {
-		return progress !== null && progress.percent > 0 && progress.percent < FINISHED;
-	}
-
 	/** The work changed (an edit, a match, a merge): load it again without the spinner. */
 	async function reload() {
 		const id = Number(page.params.id);
 		try {
 			const { detail, loaded } = await fetchAll(id);
-			work = detail;
-			items = loaded;
+			adopt(detail, loaded);
 			error = null;
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404) notFound = true;
@@ -120,24 +92,6 @@
 
 	const isAdmin = $derived(session.user?.role === 'admin');
 	const organise = $derived(organisationOn());
-	const sendEnabled = $derived(organise && sendToEreaderEnabled(session.info));
-	let splitting = $state<number | null>(null);
-	let splitBusy = $state(false);
-	let splitNote = $state<{ text: string; workId?: number } | null>(null);
-
-	async function split(itemId: number) {
-		splitBusy = true;
-		try {
-			const done = await splitItem(itemId);
-			splitting = null;
-			splitNote = { text: 'Moved to its own book:', workId: done.work_id };
-			await reload();
-		} catch (e) {
-			splitNote = { text: errorMessage(e) };
-		} finally {
-			splitBusy = false;
-		}
-	}
 
 	// The fields ADR 0012 adds (volume, chapter, direction, genres, tags, age rating).
 	const comic = $derived(work as ComicWorkDetail | null);
@@ -145,6 +99,13 @@
 	const groups = $derived(work ? groupCredits(work.authors) : null);
 	const byline = $derived(
 		groups ? joinNames(groups.authors.length > 0 ? groups.authors : work!.authors) : ''
+	);
+	const facts = $derived(
+		[
+			work?.language ?? '',
+			work?.published_year ? String(work.published_year) : '',
+			isComic ? readingDirectionLabel(comic?.reading_direction ?? 'ltr') : ''
+		].filter((f) => f !== '')
 	);
 </script>
 
@@ -175,189 +136,82 @@
 				eager
 				version={work.updated_at}
 			/>
+			{#if isAdmin && work.match_state === 'needs_review'}
+				<span class="review-badge" data-testid="needs-review">Needs review</span>
+			{/if}
 		</div>
 
 		<div class="info">
 			<h1>{work.title}</h1>
 			{#if work.subtitle}<p class="subtitle">{work.subtitle}</p>{/if}
 
-			<dl class="meta">
-				{#if groups.authors.length > 0}
-					<dt>{groups.authors.length === 1 ? 'Author' : 'Authors'}</dt>
-					<dd>{joinNames(groups.authors)}</dd>
-				{/if}
-				{#if groups.narrators.length > 0}
-					<dt>Narrated by</dt>
-					<dd>{joinNames(groups.narrators)}</dd>
-				{/if}
-				{#if groups.translators.length > 0}
-					<dt>Translated by</dt>
-					<dd>{joinNames(groups.translators)}</dd>
-				{/if}
-				{#if work.series}
-					<dt>Series</dt>
-					<dd>
+			{#if groups.authors.length > 0}<p class="credit">{joinNames(groups.authors)}</p>{/if}
+			{#if groups.narrators.length > 0}
+				<p class="credit muted">Narrated by {joinNames(groups.narrators)}</p>
+			{/if}
+			{#if groups.translators.length > 0}
+				<p class="credit muted">Translated by {joinNames(groups.translators)}</p>
+			{/if}
+			{#if work.series || comic?.volume_number != null || comic?.chapter_number != null}
+				<p class="credit">
+					{#if work.series}
 						<a href={resolve('/series/[id]', { id: String(work.series.id) })}>{work.series.name}</a>
 						{#if work.series.index !== null && work.series.index !== undefined}
 							#{work.series.index}
 						{/if}
-					</dd>
-				{/if}
-				{#if comic?.volume_number !== null && comic?.volume_number !== undefined}
-					<dt>Volume</dt>
-					<dd>{formatNumber(comic.volume_number)}</dd>
-				{/if}
-				{#if comic?.chapter_number !== null && comic?.chapter_number !== undefined}
-					<dt>Chapter</dt>
-					<dd>{formatNumber(comic.chapter_number)}</dd>
-				{/if}
-				{#if isComic}
-					<dt>Reading direction</dt>
-					<dd>
-						<ReadingDirection
-							workId={work.id}
-							value={comic?.reading_direction}
-							canEdit={isAdmin}
-							onchanged={reload}
-						/>
-					</dd>
-				{/if}
-				{#if work.language}
-					<dt>Language</dt>
-					<dd>{work.language}</dd>
-				{/if}
-				{#if work.published_year}
-					<dt>Published</dt>
-					<dd>{work.published_year}</dd>
-				{/if}
-				{#if work.isbn}
-					<dt>ISBN</dt>
-					<dd>{work.isbn}</dd>
-				{/if}
-				{#if work.asin}
-					<dt>ASIN</dt>
-					<dd>{work.asin}</dd>
-				{/if}
-			</dl>
+					{/if}
+					{#if comic?.volume_number != null}
+						<span class="muted">Volume {formatNumber(comic.volume_number)}</span>
+					{/if}
+					{#if comic?.chapter_number != null}
+						<span class="muted">Chapter {formatNumber(comic.chapter_number)}</span>
+					{/if}
+				</p>
+			{/if}
 
-			<Chips items={comic?.age_rating ? [comic.age_rating] : []} label="Age rating" tone="accent" />
-			<Chips items={comic?.genres ?? []} label="Genres" />
-			<Chips items={comic?.tags ?? []} label="Tags" />
+			<div class="chips">
+				<Chips
+					items={comic?.age_rating ? [comic.age_rating] : []}
+					label="Age rating"
+					tone="accent"
+				/>
+				<Chips items={comic?.genres ?? []} label="Genres" />
+				<Chips items={comic?.tags ?? []} label="Tags" />
+				<Chips items={facts} label="Language and year" />
+				{#if mine.hidden}<span class="hidden-badge" data-testid="hidden-badge">Hidden</span>{/if}
+			</div>
+
+			{#key work.id}
+				<BookActions
+					{work}
+					{items}
+					admin={isAdmin}
+					{organise}
+					annotations={reader2Supported(session.info)}
+					send={organise && sendToEreaderEnabled(session.info)}
+					onchanged={reload}
+					onorganised={(state) => (mine = state)}
+				/>
+			{/key}
+
+			{#if mine.folders.length > 0}
+				<p class="folders">
+					<span class="muted">In my folders:</span>
+					{#each mine.folders as f, i (f.id)}
+						<a href={resolve('/folders/[id]', { id: String(f.id) })}>{f.name}</a>{i <
+						mine.folders.length - 1
+							? ', '
+							: ''}
+					{/each}
+				</p>
+			{/if}
 
 			{#if work.description}
 				<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
 				<p class="description">{work.description}</p>
 			{/if}
-
-			{#if organise}<WorkOrganise {work} />{/if}
 		</div>
 	</article>
-
-	{#if isAdmin}
-		<WorkAdmin {work} onchanged={reload} />
-	{/if}
-
-	<h2>Formats</h2>
-	{#if splitNote}
-		<p class="alert ok" role="status">
-			{splitNote.text}
-			{#if splitNote.workId}
-				<a href={resolve('/works/[id]', { id: String(splitNote.workId) })}>open it</a>
-			{/if}
-		</p>
-	{/if}
-	{#each items as { item, files, error: filesError, progress } (item.id)}
-		<section class="card item" aria-label={kindLabel(item.kind)}>
-			<div class="item-head">
-				<h3>{kindLabel(item.kind)}</h3>
-				{#if item.kind === 'audio' && item.duration_s}
-					<span class="muted">{formatDuration(item.duration_s)} h</span>
-				{:else if item.pages}
-					<span class="muted">{item.pages} pages</span>
-				{/if}
-				{#if item.files_count > 1}<span class="muted">{item.files_count} files</span>{/if}
-				{#if item.missing}<span class="flag">missing</span>{/if}
-				{#if isAdmin && work.items.length > 1}
-					<span class="spacer"></span>
-					{#if splitting === item.id}
-						<span class="muted small">Move this format to a new book?</span>
-						<button class="btn small" disabled={splitBusy} onclick={() => split(item.id)}>
-							Split
-						</button>
-						<button class="btn secondary small" onclick={() => (splitting = null)}>Cancel</button>
-					{:else}
-						<button class="btn secondary small" onclick={() => (splitting = item.id)}>
-							Split into its own book
-						</button>
-					{/if}
-				{/if}
-			</div>
-
-			{#if filesError}
-				<p class="alert" role="alert">{filesError}</p>
-			{/if}
-
-			{#if !item.missing}
-				<div class="actions">
-					{#if item.kind === 'audio'}
-						{#if player.itemId === item.id && player.status === 'ready'}
-							<button class="btn" onclick={() => togglePlay()}>
-								{player.playing ? 'Pause' : 'Resume'}
-							</button>
-						{:else}
-							<button class="btn" onclick={() => openAudio(item.id, { autoplay: true })}>
-								{#if inProgress(progress)}
-									Continue at {Math.round(progress?.percent ?? 0)}%{#if progress?.position_s}
-										({formatClock(progress.position_s)}){/if}
-								{:else}
-									Listen
-								{/if}
-							</button>
-						{/if}
-					{:else}
-						<a class="btn" href={resolve('/read/[itemId]', { itemId: String(item.id) })}>
-							{#if inProgress(progress)}
-								Continue at {Math.round(progress?.percent ?? 0)}%
-							{:else}
-								Read
-							{/if}
-						</a>
-					{/if}
-					{#if progress && progress.percent >= FINISHED}
-						<span class="muted">Finished</span>
-					{/if}
-					{#if sendEnabled && canSend(item.kind)}
-						<SendToEreader {files} />
-					{/if}
-				</div>
-			{/if}
-
-			<ul class="files">
-				{#each files as file (file.id)}
-					<li>
-						<span class="fname">{basename(file.path)}</span>
-						<span class="muted size">{formatBytes(file.size)}</span>
-						{#if file.missing}
-							<span class="flag">missing</span>
-						{:else}
-							<!-- eslint-disable svelte/no-navigation-without-resolve -- a file of the API, not a page -->
-							<a
-								class="btn secondary small"
-								href={fileContentUrl(file.id, true)}
-								data-sveltekit-reload
-								download
-							>
-								Download<span class="visually-hidden"> {basename(file.path)}</span>
-							</a>
-							<!-- eslint-enable svelte/no-navigation-without-resolve -->
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		</section>
-	{/each}
-
-	<ReviewPanel workId={work.id} title={work.title} />
 {/if}
 
 <style>
@@ -379,106 +233,73 @@
 		}
 	}
 
+	.cover {
+		position: relative;
+	}
+
+	.review-badge {
+		position: absolute;
+		top: var(--space-2);
+		left: var(--space-2);
+		padding: 0.1rem 0.6rem;
+		border: 1px solid var(--warning);
+		border-radius: var(--radius-pill);
+		background: var(--surface-raised);
+		color: var(--warning);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-bold);
+	}
+
+	.info {
+		min-width: 0;
+	}
+
 	h1 {
 		margin-bottom: 0.25rem;
 		overflow-wrap: anywhere;
 	}
 
-	h3 {
-		margin: 0;
-		font-size: 1rem;
-	}
-
 	.subtitle {
-		margin: 0 0 1rem;
+		margin: 0 0 0.5rem;
 		font-size: 1.1rem;
 		color: var(--muted);
 	}
 
-	.meta {
-		display: grid;
-		grid-template-columns: max-content 1fr;
-		gap: 0.25rem 1rem;
-		margin: 0 0 1rem;
-	}
-
-	dt {
-		color: var(--muted);
-	}
-
-	dd {
+	.credit {
 		margin: 0;
 		overflow-wrap: anywhere;
+	}
+
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		align-items: center;
+		margin-top: var(--space-2);
+	}
+
+	.chips :global(ul) {
+		margin: 0;
+	}
+
+	.hidden-badge {
+		padding: 0 0.5rem;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-pill);
+		color: var(--muted);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-bold);
+		text-transform: uppercase;
+	}
+
+	.folders {
+		margin: 0 0 var(--space-3);
+		font-size: var(--text-sm);
 	}
 
 	.description {
 		white-space: pre-line;
 		max-width: 65ch;
 		overflow-wrap: anywhere;
-	}
-
-	.item {
-		display: grid;
-		gap: 0.75rem;
-	}
-
-	.item-head {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem 0.75rem;
-		align-items: baseline;
-	}
-
-	.spacer {
-		flex: 1;
-	}
-
-	.small {
-		font-size: 0.85rem;
-	}
-
-	.flag {
-		color: var(--danger);
-		border: 1px solid var(--danger);
-		border-radius: 999px;
-		padding: 0 0.5rem;
-		font-size: 0.75rem;
-		font-weight: 600;
-		text-transform: uppercase;
-	}
-
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem 0.75rem;
-		align-items: center;
-	}
-
-	.files {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-
-	.files li {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem 0.75rem;
-		align-items: center;
-		padding: 0.4rem 0;
-	}
-
-	.files li + li {
-		border-top: 1px solid var(--border);
-	}
-
-	.fname {
-		flex: 1 1 12rem;
-		overflow-wrap: anywhere;
-	}
-
-	.size {
-		font-variant-numeric: tabular-nums;
-		font-size: 0.9rem;
 	}
 </style>

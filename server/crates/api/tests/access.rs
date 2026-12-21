@@ -314,7 +314,6 @@ impl World {
                 &reviews::NewReview {
                     rating_half_stars: Some(8),
                     body: format!("review of {label}"),
-                    private: false,
                 },
                 300,
             )
@@ -399,6 +398,12 @@ impl World {
             .unwrap();
             if label != "allowed" {
                 hidden::hide(db, &unrestricted, &[work], 700).await.unwrap();
+            }
+            if label == "forbidden_lib" {
+                // Unticked before the admin took the library away: it must not show up again.
+                db::hidden_libraries::set(db, &unrestricted, &[library])
+                    .await
+                    .unwrap();
             }
 
             let mut vars = Vars::new();
@@ -777,6 +782,25 @@ const PROBES: &[Probe] = &[
             absent: &["\"matches\":2", "\"matches\":3"],
         },
     },
+    // --- my own view: the libraries I unticked -----------------------------------------------
+    listing(
+        "GET",
+        "/api/v1/me/libraries",
+        "/api/v1/me/libraries",
+        &["\"hidden_library_ids\":[]"],
+        &["\"hidden_library_ids\":[{library_two}]"],
+    ),
+    Probe {
+        method: "PUT",
+        route: "/api/v1/me/libraries",
+        path: "/api/v1/me/libraries",
+        body: Some("{\"hidden_library_ids\": [{library_one}]}"),
+        auth: Auth::Bearer,
+        kind: Kind::Listing {
+            present: &["\"hidden_library_ids\":[{library_one}]"],
+            absent: &["{library_two}]"],
+        },
+    },
     // --- progress, reading data ------------------------------------------------------------
     direct(
         "GET",
@@ -841,13 +865,6 @@ const PROBES: &[Probe] = &[
         "/api/v1/works/{work}/review",
         None,
         &[204],
-    ),
-    direct(
-        "GET",
-        "/api/v1/works/{id}/reviews",
-        "/api/v1/works/{work}/reviews",
-        None,
-        &[200],
     ),
     direct(
         "GET",
@@ -1143,7 +1160,12 @@ const PROBES: &[Probe] = &[
         "/api/v1/quarantine/{id}/retry",
         "/api/v1/quarantine/1/retry",
     ),
-    admin("GET", "/api/v1/inbox", "/api/v1/inbox"),
+    admin("GET", "/api/v1/quarantine", "/api/v1/quarantine"),
+    admin(
+        "GET",
+        "/api/v1/works/{id}/match",
+        "/api/v1/works/{work}/match",
+    ),
     admin(
         "GET",
         "/api/v1/candidates/cover",

@@ -4,7 +4,6 @@ import { api, call, type Api } from './client';
 import type { components } from './schema';
 
 export type ReviewInfo = components['schemas']['ReviewInfo'];
-export type PublicReviewInfo = components['schemas']['PublicReviewInfo'];
 export type ReadInfo = components['schemas']['ReadInfo'];
 export type ReadStatus = components['schemas']['ReadStatus'];
 export type ReadFormat = components['schemas']['ReadFormat'];
@@ -26,7 +25,7 @@ export async function getMyReview(workId: number, client: Api = api): Promise<Re
 /** Write (replace) your review. */
 export function putMyReview(
 	workId: number,
-	body: { rating_half_stars: number | null; body: string; private: boolean },
+	body: { rating_half_stars: number | null; body: string },
 	client: Api = api
 ): Promise<ReviewInfo> {
 	return call(client.PUT('/api/v1/works/{id}/review', { params: { path: { id: workId } }, body }));
@@ -34,11 +33,6 @@ export function putMyReview(
 
 export async function deleteMyReview(workId: number, client: Api = api): Promise<void> {
 	await call(client.DELETE('/api/v1/works/{id}/review', { params: { path: { id: workId } } }));
-}
-
-/** The other users' public reviews of a work. */
-export function listPublicReviews(workId: number, client: Api = api): Promise<PublicReviewInfo[]> {
-	return call(client.GET('/api/v1/works/{id}/reviews', { params: { path: { id: workId } } }));
 }
 
 export function listMyReadsOfWork(workId: number, client: Api = api): Promise<ReadInfo[]> {

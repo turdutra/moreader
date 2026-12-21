@@ -68,8 +68,8 @@ export const scanLibrary = async (id: number, full = false, client: Api = api): 
 export type QuarantinedFile = components['schemas']['QuarantinedFile'];
 
 /** The files no scan reads any more (they crashed or hung the scanner), newest first. */
-export const listQuarantined = async (client: Api = api): Promise<QuarantinedFile[]> =>
-	(await call(client.GET('/api/v1/inbox', { params: { query: { limit: 0 } } }))).quarantined;
+export const listQuarantined = (client: Api = api): Promise<QuarantinedFile[]> =>
+	call(client.GET('/api/v1/quarantine'));
 
 /** Let the scanner read a set-aside file again; the server asks for a scan of its library. */
 export const retryQuarantined = async (id: number, client: Api = api): Promise<void> => {

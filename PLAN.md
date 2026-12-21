@@ -140,7 +140,8 @@ are only a hint. A book is identified by what is inside the file.**
       strip `[retail]`, `(z-lib.org)`, underscores and similar noise.
    6. Folder names (`Author/Title/`, `Author/Series/03 - Title/`), lowest weight.
    Then ask the metadata providers. High score: matched automatically. Low score: the **Inbox**.
-3. **The Inbox** (web screen): new books with low confidence, possible duplicates, and loose audio
+3. **The Inbox** (2026-12-21: the page is gone; its job moved to each book's ⚙ menu → Identify…, a
+   "Needs review" badge on covers and a "Needs review" library filter, ADR 0014 note) (web screen): new books with low confidence, possible duplicates, and loose audio
    files. For each: accept the best candidate, pick another, search by hand, or merge/split.
    Your choices are stored in the DB (never written into the files, the library is read-only),
    and later scans respect them.

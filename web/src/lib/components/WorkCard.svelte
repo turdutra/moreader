@@ -95,6 +95,9 @@
 				by={credit}
 				hasCover={work.cover_url !== null && work.cover_url !== undefined}
 			/>
+			{#if work.needs_review}
+				<span class="review-badge" data-testid="needs-review">Needs review</span>
+			{/if}
 			{#if work.my_read_status === 'finished'}
 				<span class="finished" data-testid="finished" title="Finished">
 					<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -182,6 +185,20 @@
 </div>
 
 <style>
+	.review-badge {
+		position: absolute;
+		bottom: var(--space-1);
+		left: var(--space-1);
+		z-index: 1;
+		padding: 0 0.5rem;
+		border: 1px solid var(--warning);
+		border-radius: var(--radius-pill);
+		background: var(--surface-raised);
+		color: var(--warning);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-bold);
+	}
+
 	.card-item {
 		position: relative;
 	}

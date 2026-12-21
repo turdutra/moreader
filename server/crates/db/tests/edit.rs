@@ -312,7 +312,6 @@ async fn merging_moves_reviews_and_reads_and_keeps_progress() {
     let review = |rating: i64, body: &str| NewReview {
         rating_half_stars: Some(rating),
         body: body.into(),
-        private: false,
     };
     // alice: reviews on `into` (old) and `a` (newer): the newer one wins. bob: only on `b`.
     reviews::upsert(&db, alice, into, &review(2, "old"), 100)
@@ -503,7 +502,6 @@ async fn splitting_leaves_reviews_and_reads_on_the_original_work_and_progress_fo
         &NewReview {
             rating_half_stars: Some(8),
             body: "good".into(),
-            private: false,
         },
         10,
     )

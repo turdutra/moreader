@@ -17,3 +17,10 @@ share them. Progress and annotations point to the item, because positions differ
   read wins, finished/abandoned reads are all kept.
 - Splitting an item off leaves reviews and reads on the original work: they cannot be assigned to
   one of the two books, and copying them would double-count stats. Progress follows the item.
+
+## Amendment (2026-12-21): reviews are private
+Arthur's decision: a review is read by its author only, admins included in "nobody else". The route
+that listed other users' reviews (`GET /api/v1/works/{id}/reviews`) is removed, and the web client
+has no "private" switch any more. `private` stays in the API shapes so that the Android app keeps
+working: it is always `true` in answers and ignored in requests. The database column stays too
+(written as 1, never read); dropping it is not worth a table rebuild.

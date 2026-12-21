@@ -1,0 +1,300 @@
+// The state behind the buttons of the book page: which format "Read" opens and how it is
+// labelled, the entries of the Download, Status and gear menus, what a click on a star means, and
+// what saving a review sends. Pure and tested; the components only draw it.
+import type { ReviewInfo, ReadInfo, ReadStatus, CreateReadRequest } from './api/reviews';
+import type { ProgressInfo } from './api/progress';
+import type { FileInfo, ItemInfo } from './api/works';
+import { basename, formatBytes, formatClock } from './format';
+import { STATUS_LABELS } from './history';
+import { kindLabel, readerFor } from './reader/route';
+
+export interface LoadedItem {
+	item: ItemInfo;
+	files: FileInfo[];
+	error: string | null;
+	/** My position in this item, if I started it. */
+	progress: ProgressInfo | null;
+}
+
+// --- menus ----------------------------------------------------------------------------------------
+
+export interface MenuItem {
+	id: string;
+	label: string;
+	/** Said after the label, quieter: a progress, a size. */
+	detail?: string;
+	/** A link instead of a button. */
+	href?: string;
+	/** The link is a file of the API to save. */
+	download?: boolean;
+	/** A choice that is made (`menuitemradio`); left out for a plain action. */
+	checked?: boolean;
+	disabled?: boolean;
+}
+
+export interface MenuSection {
+	id: string;
+	/** Said above the section (and as its accessible name). */
+	label?: string;
+	items: MenuItem[];
+}
+
+// --- Read / Listen --------------------------------------------------------------------------------
+
+/** Same threshold as the server's Continue row (db::progress::FINISHED_PERCENT). */
+export const FINISHED_PERCENT = 99;
+
+export function inProgress(progress: ProgressInfo | null): boolean {
+	return progress !== null && progress.percent > 0 && progress.percent < FINISHED_PERCENT;
+}
+
+export interface Format {
+	item: ItemInfo;
+	progress: ProgressInfo | null;
+	/** "EPUB", "Audiobook"; numbered when a book has two of a kind. */
+	label: string;
+	audio: boolean;
+}
+
+/** The order in which a format is offered when none was used yet. */
+const PREFERENCE = ['epub', 'pdf', 'comic', 'mobi', 'fb2', 'audio'];
+
+const rank = (kind: string): number => {
+	const at = PREFERENCE.indexOf(kind);
+	return at < 0 ? PREFERENCE.length : at;
+};
+
+/** Every format of the book, in the order of preference. */
+export function formatsOf(items: LoadedItem[]): Format[] {
+	const sorted = [...items].sort(
+		(a, b) => rank(a.item.kind) - rank(b.item.kind) || a.item.id - b.item.id
+	);
+	const count = new Map<string, number>();
+	for (const { item } of sorted) count.set(item.kind, (count.get(item.kind) ?? 0) + 1);
+	const seen = new Map<string, number>();
+	return sorted.map(({ item, progress }) => {
+		const n = (seen.get(item.kind) ?? 0) + 1;
+		seen.set(item.kind, n);
+		const name = kindLabel(item.kind);
+		return {
+			item,
+			progress,
+			label: (count.get(item.kind) ?? 0) > 1 ? `${name} ${n}` : name,
+			audio: readerFor(item.kind) === 'audio'
+		};
+	});
+}
+
+/**
+ * The format the main button opens: the one used last, else the first in order of preference.
+ * A format whose files are gone is never chosen.
+ */
+export function primaryFormat(formats: Format[]): Format | null {
+	const usable = formats.filter((f) => !f.item.missing);
+	let last: Format | null = null;
+	for (const f of usable) {
+		if (f.progress && (!last?.progress || f.progress.updated_at > last.progress.updated_at))
+			last = f;
+	}
+	return last ?? usable[0] ?? null;
+}
+
+/** "Read", "Listen", "Continue at 42%", "Continue at 1:02:05"; Pause / Resume while loaded. */
+export function primaryLabel(
+	format: Format,
+	player: { itemId: number | null; ready: boolean; playing: boolean }
+): string {
+	const { progress, audio, item } = format;
+	if (audio && player.ready && player.itemId === item.id)
+		return player.playing ? 'Pause' : 'Resume';
+	if (progress && inProgress(progress)) {
+		if (audio && progress.position_s) return `Continue at ${formatClock(progress.position_s)}`;
+		return `Continue at ${Math.round(progress.percent)}%`;
+	}
+	return audio ? 'Listen' : 'Read';
+}
+
+/** How far a format is, for the list of formats. */
+export function progressText(format: Format): string {
+	const { item, progress, audio } = format;
+	if (item.missing) return 'missing';
+	if (!progress || progress.percent <= 0) return 'not started';
+	if (progress.percent >= FINISHED_PERCENT) return 'finished';
+	const percent = `${Math.round(progress.percent)}%`;
+	return audio && progress.position_s
+		? `${formatClock(progress.position_s)} · ${percent}`
+		: percent;
+}
+
+/** The entries behind the ▾ of the Read button. `readHref` is the reader's address of an item. */
+export function formatSections(
+	formats: Format[],
+	readHref: (itemId: number) => string
+): MenuSection[] {
+	return [
+		{
+			id: 'formats',
+			items: formats.map((f) => ({
+				id: `format:${f.item.id}`,
+				label: f.label,
+				detail: progressText(f),
+				disabled: f.item.missing,
+				href: f.audio || f.item.missing ? undefined : readHref(f.item.id)
+			}))
+		}
+	];
+}
+
+// --- Download -------------------------------------------------------------------------------------
+
+/**
+ * One entry per file that can be downloaded, with its size, then "Send to e-reader…" when the
+ * server can send and a file is of a kind an e-reader takes.
+ */
+export function downloadSections(
+	items: LoadedItem[],
+	options: { fileHref: (fileId: number) => string; send: boolean }
+): MenuSection[] {
+	const files = items.flatMap((i) => i.files.filter((f) => !f.missing));
+	const sections: MenuSection[] = [
+		{
+			id: 'files',
+			items: files.map((f) => ({
+				id: `file:${f.id}`,
+				label: basename(f.path),
+				detail: formatBytes(f.size),
+				href: options.fileHref(f.id),
+				download: true
+			}))
+		}
+	];
+	if (options.send)
+		sections.push({ id: 'send', items: [{ id: 'send', label: 'Send to e-reader…' }] });
+	return sections.filter((s) => s.items.length > 0);
+}
+
+// --- Status ---------------------------------------------------------------------------------------
+
+const STATUSES: readonly ReadStatus[] = ['want', 'reading', 'finished', 'abandoned'];
+
+/** The status of the latest read (the server lists reads newest first). */
+export function currentStatus(reads: ReadInfo[]): ReadStatus | null {
+	return reads[0]?.status ?? null;
+}
+
+export function statusLabel(status: ReadStatus | null): string {
+	return status ? STATUS_LABELS[status] : 'Status';
+}
+
+export function statusSections(status: ReadStatus | null): MenuSection[] {
+	return [
+		{
+			id: 'status',
+			items: STATUSES.map((s) => ({
+				id: `status:${s}`,
+				label: STATUS_LABELS[s],
+				checked: status === s
+			}))
+		},
+		{ id: 'history', items: [{ id: 'history', label: 'Reading history…' }] }
+	];
+}
+
+export type StatusChange =
+	| { kind: 'create'; body: CreateReadRequest }
+	| { kind: 'update'; id: number; body: CreateReadRequest }
+	| null;
+
+/**
+ * What choosing a status does. An open read (want or reading) is moved on; otherwise a new read
+ * is started. Finishing and abandoning set today's date. `null`: nothing to change.
+ */
+export function statusChange(status: ReadStatus, reads: ReadInfo[], today: string): StatusChange {
+	const open = reads.find((r) => r.status === 'want' || r.status === 'reading') ?? null;
+	if (open?.status === status) return null;
+	const latest = reads[0];
+	// Choosing "Finished" twice on one day must not count the book twice.
+	if (!open && latest?.status === status && latest.finished_on === today) return null;
+	let body: CreateReadRequest;
+	if (status === 'want') body = { status };
+	else if (status === 'reading') body = { status, started_on: today };
+	else body = { status, finished_on: today };
+	return open ? { kind: 'update', id: open.id, body } : { kind: 'create', body };
+}
+
+// --- the gear -------------------------------------------------------------------------------------
+
+export interface GearState {
+	admin: boolean;
+	/** The server has folders and hiding (ADR 0014). */
+	organise: boolean;
+	/** The server has highlights and notes (ADR 0020). */
+	annotations: boolean;
+	hidden: boolean;
+	hasReview: boolean;
+	/** How many formats the book has. */
+	formats: number;
+	/** Files of this book the scanner set aside (admins). */
+	quarantined: { id: number; path: string }[];
+}
+
+/**
+ * The one menu of the book: what everyone may do, then what an admin may do. The second section
+ * is only there for admins (the server checks every admin route itself).
+ */
+export function gearSections(state: GearState): MenuSection[] {
+	const mine: MenuItem[] = [];
+	if (state.organise) {
+		mine.push({ id: 'folders', label: 'Folders…' });
+		mine.push({ id: 'hide', label: state.hidden ? 'Unhide' : 'Hide from my library' });
+	}
+	mine.push({ id: 'review', label: state.hasReview ? 'Edit review…' : 'Write a review…' });
+	if (state.annotations) mine.push({ id: 'notes', label: 'Notes and highlights…' });
+	mine.push({ id: 'details', label: 'File details…' });
+	const sections: MenuSection[] = [{ id: 'mine', items: mine }];
+	if (state.admin) {
+		const admin: MenuItem[] = [
+			{ id: 'identify', label: 'Identify…' },
+			{ id: 'edit', label: 'Edit details…' }
+		];
+		if (state.formats > 1) admin.push({ id: 'split', label: 'Split format…' });
+		admin.push({ id: 'merge', label: 'Merge into…' }, { id: 'rematch', label: 'Match again' });
+		for (const q of state.quarantined) {
+			admin.push({ id: `retry:${q.id}`, label: 'Retry set-aside file', detail: basename(q.path) });
+		}
+		sections.push({ id: 'admin', label: 'Admin', items: admin });
+	}
+	return sections;
+}
+
+// --- rating and review ----------------------------------------------------------------------------
+
+/** A click (or Enter) on `picked` half stars when the rating is `current` (0: none). */
+export function starPick(current: number, picked: number): 'set' | 'confirm-clear' | 'none' {
+	if (picked === 0) return current === 0 ? 'none' : 'confirm-clear';
+	return picked === current ? 'confirm-clear' : 'set';
+}
+
+export type ReviewWrite =
+	| { kind: 'put'; body: { rating_half_stars: number | null; body: string } }
+	| { kind: 'delete' }
+	| null;
+
+/**
+ * What to send so that the review becomes this rating and this text. A review needs one of the
+ * two: with neither it is deleted (or there is nothing to do).
+ */
+export function reviewWrite(
+	review: ReviewInfo | null,
+	rating: number | null,
+	body: string
+): ReviewWrite {
+	const text = body.trim();
+	if (rating === null && text === '') return review ? { kind: 'delete' } : null;
+	return { kind: 'put', body: { rating_half_stars: rating, body: text } };
+}
+
+/** Is a review long enough to be folded away? */
+export function isLongReview(body: string): boolean {
+	return body.length > 220 || body.split('\n').length > 3;
+}

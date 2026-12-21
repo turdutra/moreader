@@ -30,6 +30,7 @@
 //! | `has_progress` | `true` / `false` | *you* have a position in some item of it |
 //! | `in_collection` | a folder id (yours or a shared one; not a smart folder) | it is in that folder |
 //! | `text` | words | every word is in the title, subtitle or a credited name |
+//! | `match_state` | `unmatched auto_matched needs_review confirmed no_match` or a list | where it is in metadata matching (**admins only**: refused for others, and matches nothing for them) |
 //!
 //! [`Filter::parse`] checks everything (unknown fields, wrong types, limits) and reports the
 //! first problem with its place in the document (`all[2].kind: ...`). The result is a typed
@@ -43,6 +44,7 @@ use serde_json::{Map, Value};
 use sqlx::{QueryBuilder, Sqlite};
 
 use crate::access::{self, Access};
+use crate::matching::MatchState;
 use crate::{ItemKind, dates};
 
 /// The longest filter text accepted, in bytes.
@@ -154,6 +156,8 @@ pub enum Cond {
     HasProgress(bool),
     InCollection(i64),
     Text(String),
+    /// Where the work is in metadata matching. Admins only (see [`check_references`]).
+    MatchState(Vec<MatchState>),
 }
 
 /// A checked filter.
@@ -181,6 +185,7 @@ const FIELDS: &[&str] = &[
     "has_progress",
     "in_collection",
     "text",
+    "match_state",
 ];
 
 const KINDS: &str = "epub, pdf, audio, comic, mobi, fb2";
@@ -229,6 +234,13 @@ impl Filter {
             }
         });
         out
+    }
+
+    /// Does the filter ask about metadata matching (admins only)?
+    pub fn uses_match_state(&self) -> bool {
+        let mut found = false;
+        self.walk(&mut |c| found |= matches!(c, Cond::MatchState(_)));
+        found
     }
 
     fn walk(&self, f: &mut impl FnMut(&Cond)) {
@@ -546,6 +558,18 @@ fn parse_cond(field: &str, v: &Value, path: &str) -> Result<Cond, FilterError> {
         },
         "in_collection" => Cond::InCollection(id_of(v, path)?),
         "text" => Cond::Text(text_of(v, path)?),
+        "match_state" => Cond::MatchState(many(v, path, |v, p| {
+            let s = text_of(v, p)?.to_lowercase();
+            s.parse::<MatchState>().or_else(|_| {
+                err(
+                    p,
+                    format!(
+                        "{s:?} is not a match state. Use unmatched, auto_matched, needs_review, \
+                         confirmed or no_match."
+                    ),
+                )
+            })
+        })?),
         other => {
             return err(
                 path,
@@ -743,6 +767,22 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             crate::works::push_text_terms(qb, text);
             qb.push(")");
         }
+        // Matching state is the admin's business: for anyone else the condition matches nothing
+        // (a shared smart folder of an admin, say).
+        Cond::MatchState(_) if !viewer.admin => {
+            qb.push("0");
+        }
+        Cond::MatchState(states) => {
+            // A work never looked at has no row, which is `unmatched`.
+            qb.push(
+                "COALESCE((SELECT fm.state FROM work_match fm WHERE fm.work_id = w.id), \
+                 'unmatched') IN (SELECT value FROM json_each(",
+            )
+            .push_bind(json_list(
+                &states.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            ))
+            .push("))");
+        }
     }
 }
 
@@ -753,6 +793,12 @@ pub async fn check_references(
     viewer: &Access,
     filter: &Filter,
 ) -> Result<(), FilterError> {
+    if filter.uses_match_state() && !viewer.admin {
+        return err(
+            "match_state",
+            "Only an administrator can filter by match state.",
+        );
+    }
     for id in filter.collection_ids() {
         let row: Option<(String, i64, String)> = sqlx::query_as(
             "SELECT kind, user_id, visibility FROM collections WHERE id = ? AND deleted_at IS NULL",

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApi } from './client';
-import { getInboxCount, mergeWorks, searchCandidates, uploadCover } from './metadata';
+import { getWorkMatch, mergeWorks, searchCandidates, uploadCover } from './metadata';
 
 function jsonFetch(body: unknown, status = 200) {
 	return vi.fn<typeof fetch>(
@@ -17,13 +17,11 @@ function sent(fetchFn: ReturnType<typeof jsonFetch>): Request {
 }
 
 describe('metadata API', () => {
-	it('asks only for the total when counting the inbox', async () => {
-		const fetchFn = jsonFetch({ total: 7, limit: 0, offset: 0, items: [] });
-		const count = await getInboxCount(createApi({ fetch: fetchFn, baseUrl: 'http://test' }));
-		expect(count).toBe(7);
-		const url = new URL(sent(fetchFn).url);
-		expect(url.pathname).toBe('/api/v1/inbox');
-		expect(url.searchParams.get('limit')).toBe('0');
+	it('asks where one work stands in matching', async () => {
+		const fetchFn = jsonFetch({ state: null, items: [], candidates: [], quarantined: [] });
+		await getWorkMatch(7, createApi({ fetch: fetchFn, baseUrl: 'http://test' }));
+		expect(sent(fetchFn).method).toBe('GET');
+		expect(new URL(sent(fetchFn).url).pathname).toBe('/api/v1/works/7/match');
 	});
 
 	it('leaves empty search fields out so the work’s own are used', async () => {

@@ -10,7 +10,7 @@
 		type ProgressInfo
 	} from '../../../lib/api/progress';
 	import { fileContentUrl, getWork, listItemFiles, type FileInfo } from '../../../lib/api/works';
-	import { reader2Supported } from '../../../lib/api/reader2';
+	import { listAnnotations, reader2Supported } from '../../../lib/api/reader2';
 	import { session } from '../../../lib/session.svelte';
 	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
 	import ComicReader from '../../../lib/components/ComicReader.svelte';
@@ -35,6 +35,8 @@
 
 	$effect(() => {
 		const id = Number(page.params.itemId);
+		// `?annotation=<id>`: open at that highlight or bookmark instead of the saved position.
+		const wanted = page.url.searchParams.get('annotation');
 		let current = true;
 		item = null;
 		file = null;
@@ -52,11 +54,16 @@
 		}
 		(async () => {
 			try {
-				const [detail, files, progress] = await Promise.all([
+				const [detail, files, saved, marks] = await Promise.all([
 					getItem(id),
 					listItemFiles(id),
-					getProgress(id).catch(() => null)
+					getProgress(id).catch(() => null),
+					wanted ? listAnnotations(id).catch(() => []) : Promise.resolve([])
 				]);
+				const mark = marks.find((a) => a.id === wanted);
+				const progress = mark
+					? ({ ...saved, item_id: id, locator: mark.locator } as ProgressInfo)
+					: saved;
 				if (!current) return;
 				let loadedWork: ComicWorkDetail | null = null;
 				let loadedSeries: SeriesDetail | null = null;

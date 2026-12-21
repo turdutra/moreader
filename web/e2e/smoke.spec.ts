@@ -352,40 +352,51 @@ test('the mini player plays the MP3 audiobook', async () => {
 		.toBeGreaterThan(0);
 });
 
+/** Open one of the menus of the book page's button row. */
+async function openMenu(on: Page, name: string) {
+	await on.getByTestId('book-actions').getByRole('button', { name, exact: true }).click();
+	return on.getByRole('menu', { name });
+}
+
 test('rate, review and finish a book', async () => {
 	await page.goto(`/works/${ids.aliceWork}`);
-	await expect(page.getByRole('heading', { name: 'Your rating and reading' })).toBeVisible();
 	const stars = page.getByRole('slider', { name: /^Your rating of / });
+	await expect(stars).toHaveAttribute('aria-disabled', 'false');
 	await expect(stars).toHaveAttribute('aria-valuenow', '0');
+	const mine = async () => (await page.request.get(`/api/v1/works/${ids.aliceWork}/review`)).json();
+	// The arrows only choose; nothing is saved before Enter.
 	await stars.focus();
-	// Each change is saved before the next one is accepted (the slider is disabled meanwhile).
-	for (let i = 1; i <= 9; i += 1) {
-		await page.keyboard.press('ArrowRight');
-		await expect(stars).toHaveAttribute('aria-valuenow', String(i));
-		await expect(stars).toHaveAttribute('aria-disabled', 'false');
-	}
+	for (let i = 1; i <= 9; i += 1) await page.keyboard.press('ArrowRight');
 	await expect(stars).toHaveAttribute('aria-valuenow', '9');
-	await expect
-		.poll(
-			async () =>
-				(await (await page.request.get(`/api/v1/works/${ids.aliceWork}/review`)).json())
-					?.rating_half_stars
-		)
-		.toBe(9);
+	expect(await mine()).toBeNull();
+	await page.keyboard.press('Enter');
 
-	await page.getByLabel(/^Your review of /).fill('A fine book about a rabbit hole.');
-	await page.getByRole('button', { name: 'Save review' }).click();
-	await expect(page.getByText('Saved.')).toBeVisible();
-	const review = await (await page.request.get(`/api/v1/works/${ids.aliceWork}/review`)).json();
-	expect(review).toMatchObject({
+	const dialog = page.getByRole('dialog', { name: 'Write a review? (optional)' });
+	await expect(dialog).toBeVisible();
+	await expect.poll(async () => (await mine())?.rating_half_stars).toBe(9);
+	await dialog.getByRole('textbox').fill('A fine book about a rabbit hole.');
+	await dialog.getByRole('button', { name: 'Save' }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await mine()).toMatchObject({
 		rating_half_stars: 9,
 		body: 'A fine book about a rabbit hole.',
-		private: false
+		private: true
 	});
+	await expect(page.getByRole('region', { name: 'Your review' })).toContainText('rabbit hole');
 
-	await page.getByRole('button', { name: 'Mark as finished' }).click();
-	const reads = page.getByRole('list', { name: 'Your reads of this book' });
-	await expect(reads.getByText('Finished')).toBeVisible();
+	// Choosing the rating you have asks before clearing it.
+	await expect(stars).toHaveAttribute('aria-disabled', 'false');
+	await stars.press('Enter');
+	const confirm = page.getByRole('group', { name: 'Confirm clearing the rating' });
+	await confirm.getByRole('button', { name: 'Keep it' }).click();
+	await expect(confirm).toHaveCount(0);
+	expect((await mine()).rating_half_stars).toBe(9);
+
+	const status = await openMenu(page, 'Status');
+	await status.getByRole('menuitemradio', { name: 'Finished' }).click();
+	await expect(
+		page.getByTestId('book-actions').getByRole('button', { name: 'Finished', exact: true })
+	).toBeVisible();
 	const list = await (await page.request.get(`/api/v1/works/${ids.aliceWork}/reads`)).json();
 	expect(list).toHaveLength(1);
 	expect(list[0].status).toBe('finished');
@@ -409,18 +420,33 @@ test('history and stats show the finished book', async () => {
 	await expect(page.getByRole('heading', { name: 'Nothing to count yet' })).toHaveCount(0);
 });
 
-test('the inbox opens for an admin', async () => {
-	await page.goto('/inbox');
-	await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
-	// Matching is off in this server and there is no network: nothing to review, and no error.
-	await expect(page.getByText('Loading…')).toBeHidden();
-	await expect(page.getByRole('alert')).toHaveCount(0);
-	await expect(page.getByText(/Nothing to review|\d+ books? to review/)).toBeVisible();
+test('there is no Inbox; the admin finds books that need review in the library', async () => {
+	await page.goto('/');
+	await expect(page.getByRole('link', { name: 'Admin', exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: /Inbox/ })).toHaveCount(0);
+	// Nothing needs review on this server (matching is off), so the switch is not offered.
+	await expect(page.getByLabel(/^Needs review/)).toHaveCount(0);
 });
 
 test('settings: create and revoke an app password, and use it on /opds', async ({ playwright }) => {
 	await page.goto('/settings');
 	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+	// The libraries I want to see: untick the empty second one and tick it again.
+	const second = page.getByRole('checkbox', { name: /^Second/ });
+	await second.uncheck();
+	await expect
+		.poll(
+			async () =>
+				(await (await page.request.get('/api/v1/me/libraries')).json()).hidden_library_ids.length
+		)
+		.toBe(1);
+	await second.check();
+	await expect
+		.poll(
+			async () =>
+				(await (await page.request.get('/api/v1/me/libraries')).json()).hidden_library_ids.length
+		)
+		.toBe(0);
 	await expect(page.getByRole('heading', { name: 'My devices' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Apps and devices' })).toBeVisible();
 
@@ -873,6 +899,27 @@ test('admin: a second user limited to one library and to "Teen" sees only what i
 		await expect(row.getByTestId('access-summary')).not.toContainText('no unrated');
 		await kidPage.reload();
 		await expect(kidPage.getByTestId('work-card')).toHaveCount(bookCount);
+
+		// The book page of an ordinary user: the same buttons, and a gear without an admin section.
+		await kidPage.goto(`/works/${ids.aliceWork}`);
+		await expect(kidPage.getByRole('link', { name: /^(Read|Continue at)/ })).toBeVisible();
+		const downloads = await openMenu(kidPage, 'Download');
+		await expect(downloads.getByRole('menuitem').first()).toContainText(/[KM]B/);
+		await kidPage.keyboard.press('Escape');
+		const statuses = await openMenu(kidPage, 'Status');
+		await expect(statuses.getByRole('menuitemradio')).toHaveCount(4);
+		await kidPage.keyboard.press('Escape');
+		const gear = await openMenu(kidPage, 'Book menu');
+		await expect(gear.getByRole('menuitem')).toHaveText([
+			'Folders…',
+			'Hide from my library',
+			'Write a review…',
+			'Notes and highlights…',
+			'File details…'
+		]);
+		await expect(gear.getByText('Admin')).toHaveCount(0);
+		await kidPage.keyboard.press('Escape');
+		await kidPage.goto('/');
 		await expect(kidPage.getByText(comic!.title)).toHaveCount(0);
 		// One library only: no library filter, and the libraries they may use are one.
 		await expect(kidPage.getByLabel('Library', { exact: true })).toHaveCount(0);
@@ -909,8 +956,9 @@ test('without SMTP the send-to-e-reader button is not offered', async () => {
 	expect(info.features.send_to_ereader).toBe(false);
 	await page.goto(`/works/${ids.aliceWork}`);
 	await expect(page.getByRole('link', { name: /^(Read|Continue at)/ })).toBeVisible();
-	await expect(page.getByTestId('send-to-ereader')).toHaveCount(0);
-	await expect(page.getByRole('button', { name: /e-reader/i })).toHaveCount(0);
+	const downloads = await openMenu(page, 'Download');
+	await expect(downloads.getByRole('menuitem').first()).toBeVisible();
+	await expect(downloads.getByRole('menuitem', { name: /e-reader/i })).toHaveCount(0);
 	// And the route itself is off.
 	const files = await (await page.request.get(`/api/v1/items/${ids.aliceItem}/files`)).json();
 	const sent = await page.request.post(`/api/v1/files/${files[0].id}/send`, {
@@ -919,6 +967,186 @@ test('without SMTP the send-to-e-reader button is not offered', async () => {
 	});
 	expect(sent.status()).toBe(404);
 	expect((await sent.json()).error).toBe('send_disabled');
+});
+
+test('the book page: every action is reachable from its buttons and its gear', async () => {
+	test.setTimeout(150_000);
+	// Nothing leaves the machine: the providers' answers are made up here.
+	await page.route('**/api/v1/works/*/candidates*', (route) =>
+		route.fulfill({
+			json: {
+				errors: [],
+				candidates: [
+					{
+						provider: 'openlibrary',
+						external_id: 'OL1W',
+						score: 0.6,
+						title: 'A made-up candidate',
+						authors: ['Somebody'],
+						narrators: [],
+						cover_url: null
+					}
+				]
+			}
+		})
+	);
+	await page.route('**/api/v1/works/*/match', (route) =>
+		route.request().method() === 'POST'
+			? route.fulfill({ json: { result: 'no_providers', message: null, work: {} } })
+			: route.fallback()
+	);
+
+	const title = await titleOf(page.request, ids.aliceWork);
+	await page.goto(`/works/${ids.aliceWork}`);
+	const actions = page.getByTestId('book-actions');
+	const gear = async (entry: string) => {
+		const menu = await openMenu(page, 'Book menu');
+		await menu.getByRole('menuitem', { name: entry }).click();
+	};
+	const close = async (name: string | RegExp) => {
+		const dialog = page.getByRole('dialog', { name });
+		await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+	};
+
+	// --- Download: every file, with its size ---
+	const downloads = await openMenu(page, 'Download');
+	await expect(downloads.getByRole('menuitem').first()).toContainText(/[KM]B/);
+	await expect(downloads.getByRole('menuitem').first()).toHaveAttribute(
+		'href',
+		/\/api\/v1\/files\/\d+\/content\?download=1/
+	);
+	// Picking one saves the file and stays on the page.
+	const saved = page.waitForEvent('download');
+	await downloads.getByRole('menuitem').first().click();
+	expect((await saved).suggestedFilename()).toMatch(/\.epub$/);
+	await expect(page).toHaveURL(new RegExp(`/works/${ids.aliceWork}$`));
+
+	// --- the gear of an admin ---
+	const menu = await openMenu(page, 'Book menu');
+	await expect(menu.getByRole('menuitem')).toHaveText([
+		'Folders…',
+		'Hide from my library',
+		'Edit review…',
+		'Notes and highlights…',
+		'File details…',
+		'Identify…',
+		'Edit details…',
+		'Merge into…',
+		'Match again'
+	]);
+	await page.keyboard.press('Escape');
+
+	await gear('Folders…');
+	const folders = page.getByRole('dialog', { name: `Folders of “${title}”` });
+	await expect(folders.getByRole('checkbox', { name: 'Fiction' })).toBeChecked();
+	await folders.getByRole('checkbox', { name: 'Archive' }).check();
+	await expect(folders.getByRole('status')).toHaveText('Added to Archive.');
+	await folders.getByRole('checkbox', { name: 'Archive' }).uncheck();
+	await expect(folders.getByRole('status')).toHaveText('Removed from Archive.');
+	await close(`Folders of “${title}”`);
+
+	await gear('Hide from my library');
+	await expect(page.getByTestId('hidden-badge')).toBeVisible();
+	await gear('Unhide');
+	await expect(page.getByTestId('hidden-badge')).toHaveCount(0);
+
+	await gear('Edit review…');
+	const review = page.getByRole('dialog', { name: 'Your review' });
+	await expect(review.getByRole('textbox')).toHaveValue('A fine book about a rabbit hole.');
+	await review.getByRole('button', { name: 'Cancel' }).click();
+
+	// A bookmark (where the reader left off), then its list, export and "open".
+	const at = (await progressOf(page, ids.aliceItem))!.locator;
+	const made = await page.request.post(`/api/v1/items/${ids.aliceItem}/annotations`, {
+		headers: CSRF,
+		data: { kind: 'bookmark', locator: at }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+	await gear('Notes and highlights…');
+	const notes = page.getByRole('dialog', { name: 'Notes and highlights' });
+	const link = notes.getByRole('link', { name: 'Export Markdown' });
+	await expect(link).toBeVisible();
+	expect((await page.request.get((await link.getAttribute('href'))!)).status()).toBe(200);
+	await close('Notes and highlights');
+
+	await gear('File details…');
+	await expect(page.getByRole('dialog', { name: 'File details' })).toContainText('.epub');
+	await close('File details');
+
+	// --- reading history ---
+	const status = await openMenu(page, 'Finished');
+	await status.getByRole('menuitem', { name: 'Reading history…' }).click();
+	const history = page.getByRole('dialog', { name: 'Reading history' });
+	await history.getByRole('button', { name: 'Add a past read…' }).click();
+	await history.locator('input[type=date]').last().fill('2020-02-02');
+	await history.getByRole('button', { name: 'Add read' }).click();
+	const reads = history.getByRole('list', { name: 'Your reads of this book' });
+	await expect(reads.getByRole('listitem')).toHaveCount(2);
+	await reads
+		.getByRole('listitem')
+		.last()
+		.getByRole('button', { name: /^Delete/ })
+		.click();
+	await expect(reads.getByRole('listitem')).toHaveCount(1);
+	await close('Reading history');
+
+	// --- what the Inbox did, for this book ---
+	await gear('Identify…');
+	const identify = page.getByRole('dialog', { name: `Identify “${title}”` });
+	await expect(identify.getByTestId('candidate')).toContainText('A made-up candidate');
+	await identify.getByRole('button', { name: 'Try again' }).click();
+	await expect(identify.getByRole('status')).toContainText('No metadata provider');
+	await identify.getByRole('button', { name: 'No match' }).click();
+	await expect(identify).toHaveCount(0);
+	const detail = async () => (await page.request.get(`/api/v1/works/${ids.aliceWork}`)).json();
+	await expect.poll(async () => (await detail()).match_state).toBe('no_match');
+
+	await gear('Match again');
+	await expect(page.getByRole('status').filter({ hasText: 'No metadata provider' })).toBeVisible();
+
+	await gear('Edit details…');
+	const edit = page.getByRole('dialog', { name: 'Edit details' });
+	await expect(edit.getByLabel(/^Title/)).toHaveValue(title);
+	await expect(edit.getByLabel(/^Cover image/)).toBeVisible();
+	await edit.getByRole('button', { name: 'Cancel' }).click();
+
+	// --- merge the PDF into this book, pick it from the Read menu, split it off again ---
+	await gear('Merge into…');
+	const merge = page.getByRole('dialog', { name: 'Merge into…' });
+	await merge.getByLabel('Search the library').fill('Tiny');
+	await merge.getByRole('button', { name: 'Search' }).click();
+	await merge.getByRole('radio', { name: /Tiny Test PDF/ }).check();
+	await expect(merge.getByRole('button', { name: /^Merge this book into/ })).toBeVisible();
+	await merge.getByRole('button', { name: /into this book$/ }).click();
+	await expect(merge).toHaveCount(0);
+	const formats = await openMenu(page, 'Choose a format');
+	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/]);
+	// A format of the list opens its reader.
+	await formats.getByRole('menuitem', { name: /^PDF/ }).click();
+	await expect(page).toHaveURL(new RegExp(`/read/${ids.pdfItem}$`));
+	await expect(page.getByTestId('pdf-reader')).toBeVisible();
+	await expect(page.getByText('Opening the PDF…')).toBeHidden({ timeout: 30_000 });
+	await page.goto(`/works/${ids.aliceWork}`);
+	await gear('Split format…');
+	const split = page.getByRole('dialog', { name: 'Split a format into its own book' });
+	await split.getByRole('radio', { name: /PDF/ }).check();
+	await split.getByRole('button', { name: 'Split into its own book' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Moved to its own book' })).toBeVisible();
+	await expect(actions.getByRole('button', { name: 'Choose a format' })).toHaveCount(0);
+
+	// --- the highlight opens the reader at its place ---
+	await gear('Notes and highlights…');
+	await page
+		.getByRole('dialog', { name: 'Notes and highlights' })
+		.getByTestId('annotations-panel')
+		.locator('.head button')
+		.first()
+		.click();
+	await expect(page).toHaveURL(new RegExp(`/read/${ids.aliceItem}\\?annotation=`));
+	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('admin, then log out', async () => {

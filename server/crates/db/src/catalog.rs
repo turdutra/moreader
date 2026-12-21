@@ -132,7 +132,7 @@ pub async fn authors(db: &Db, access: &Access, limit: i64, offset: i64) -> Resul
          GROUP BY a.id",
         item = access.item_cond("i"),
         work = access.work_cond("w"),
-        shown = access.not_hidden_cond("w"),
+        shown = access.shown_cond("w"),
     );
     let mut tx = db.pool().begin().await?;
     let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -162,7 +162,7 @@ pub async fn series(db: &Db, access: &Access, limit: i64, offset: i64) -> Result
          GROUP BY s.id",
         item = access.item_cond("i"),
         work = access.work_cond("w"),
-        shown = access.not_hidden_cond("w"),
+        shown = access.shown_cond("w"),
     );
     let mut tx = db.pool().begin().await?;
     let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(

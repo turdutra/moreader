@@ -29,6 +29,7 @@ pub mod edit;
 pub mod ereaders;
 pub mod filter;
 pub mod hidden;
+pub mod hidden_libraries;
 pub mod items;
 pub mod kosync;
 pub mod libraries;

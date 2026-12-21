@@ -111,8 +111,8 @@ needs.
   candidates) with what the others said. It is deferred only when there is nothing to go on: no
   search was answered and no ISBN/ASIN lookup found anything. (An "unknown ISBN/ASIN" alone
   counts as an answer only when no search could be made.) A deferred work waits with a back-off
-  (5 min, doubling, at most 24 h, or the rate limit's wait if longer) and after 6 failures goes
-  to the Inbox.
+  (5 min, doubling, at most 24 h, or the rate limit's wait if longer) and after 6 failures needs
+  review (a badge on the cover and the library's "Needs review" filter; the Inbox page is gone).
 - **Cooldown:** a provider that answers `RateLimited` is not asked again, for any work (manual
   searches too), until its `Retry-After` has passed (at most 24 h) or, without one, for 15 min,
   doubling each time it still refuses, up to 6 h. Any answer resets it. A work that could not be
@@ -121,7 +121,7 @@ needs.
 - The raw record is stored whole (`Candidate` JSON, including `raw`) in
   `metadata_sources.raw_json`, with `applied_at` set when it was applied.
 - Covers are downloaded by the server only (HTTP(S), 5 s connect / 30 s total timeout, 8 MB cap,
-  checked to be a JPEG, PNG, WebP or GIF and not a tiny placeholder). The Inbox shows candidate
+  checked to be a JPEG, PNG, WebP or GIF and not a tiny placeholder). "Identify" shows candidate
   covers through `GET /api/v1/candidates/cover`, so the browser never contacts a provider.
 - **A cover URL comes from a provider's answer, so it is untrusted** (SSRF guard,
   `matcher::ssrf`): the download refuses every address that is not a normal public one (loopback,

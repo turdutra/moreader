@@ -30,7 +30,7 @@ fn counts(access: &Access, include_hidden: bool, w: &str) -> String {
     if include_hidden {
         access.work_cond(w)
     } else {
-        format!("{} AND {}", access.work_cond(w), access.not_hidden_cond(w))
+        format!("{} AND {}", access.work_cond(w), access.shown_cond(w))
     }
 }
 

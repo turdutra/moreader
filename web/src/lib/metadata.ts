@@ -1,4 +1,4 @@
-// Pure helpers for the Inbox and the work editor: no network, no DOM.
+// Pure helpers for metadata matching and the work editor: no network, no DOM.
 import type { WorkEdit } from './api/metadata';
 import type { WorkDetail } from './api/works';
 import { groupCredits } from './format';
@@ -189,10 +189,18 @@ export function matchResultText(result: string, message?: string | null): string
 		case 'applied':
 			return `Matched${message ? `: ${message}` : ''}.`;
 		case 'needs_review':
-			return 'No clear match: it is in the Inbox with the best candidates.';
+			return 'No clear match: it needs review. See Identify for the best candidates.';
 		case 'no_providers':
 			return 'No metadata provider is enabled on this server.';
 		default:
 			return `Could not reach the providers${message ? `: ${message}` : ''}. Try again later.`;
 	}
 }
+
+export const MATCH_STATE_LABELS: Record<string, string> = {
+	unmatched: 'Not matched yet',
+	auto_matched: 'Matched automatically',
+	needs_review: 'Needs review',
+	confirmed: 'Matched by you',
+	no_match: 'Marked as having no match'
+};

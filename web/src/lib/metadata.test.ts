@@ -188,7 +188,7 @@ describe('locks and results', () => {
 
 	it('says what a re-match did', () => {
 		expect(matchResultText('applied', 'fake D1')).toBe('Matched: fake D1.');
-		expect(matchResultText('needs_review')).toContain('Inbox');
+		expect(matchResultText('needs_review')).toContain('needs review');
 		expect(matchResultText('no_providers')).toContain('No metadata provider');
 		expect(matchResultText('failed', 'timeout')).toContain('timeout');
 	});

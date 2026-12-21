@@ -3,6 +3,7 @@
 	import AppPasswords from '../../lib/components/AppPasswords.svelte';
 	import EreadersSettings from '../../lib/components/EreadersSettings.svelte';
 	import HiddenBooks from '../../lib/components/HiddenBooks.svelte';
+	import LibrariesSettings from '../../lib/components/LibrariesSettings.svelte';
 	import { sendToEreaderEnabled } from '../../lib/api/organise';
 	import { organisationOn } from '../../lib/organise/folders.svelte';
 	import ThemePicker from '../../lib/components/ThemePicker.svelte';
@@ -221,6 +222,8 @@
 		{/if}
 	{/if}
 </section>
+
+<LibrariesSettings />
 
 {#if organise}<HiddenBooks />{/if}
 

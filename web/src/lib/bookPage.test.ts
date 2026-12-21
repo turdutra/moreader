@@ -1,0 +1,333 @@
+// The state behind the book page's buttons and menus (bookPage.ts), and how the menu and the
+// review dialog draw it (rendered on the server side).
+import { render } from 'svelte/server';
+import { describe, expect, it } from 'vitest';
+import type { ProgressInfo } from './api/progress';
+import type { ReadInfo, ReviewInfo } from './api/reviews';
+import type { FileInfo, ItemInfo } from './api/works';
+import {
+	currentStatus,
+	downloadSections,
+	formatSections,
+	formatsOf,
+	gearSections,
+	isLongReview,
+	primaryFormat,
+	primaryLabel,
+	progressText,
+	reviewWrite,
+	starPick,
+	statusChange,
+	statusLabel,
+	statusSections,
+	type GearState,
+	type LoadedItem
+} from './bookPage';
+import Menu from './components/Menu.svelte';
+import ReviewDialog from './components/ReviewDialog.svelte';
+import { withNeedsReview } from './organise/filter';
+
+const progress = (percent: number, updated_at = 1, position_s?: number): ProgressInfo =>
+	({ percent, updated_at, position_s }) as ProgressInfo;
+
+const loaded = (
+	id: number,
+	kind: string,
+	extra: { progress?: ProgressInfo; missing?: boolean; files?: FileInfo[] } = {}
+): LoadedItem => ({
+	item: { id, kind, missing: extra.missing ?? false } as ItemInfo,
+	files: extra.files ?? [],
+	error: null,
+	progress: extra.progress ?? null
+});
+
+const file = (id: number, path: string, size: number, missing = false): FileInfo =>
+	({ id, path, size, missing }) as FileInfo;
+
+const idle = { itemId: null, ready: false, playing: false };
+
+const primaryOf = (items: LoadedItem[], player = idle) => {
+	const primary = primaryFormat(formatsOf(items))!;
+	return { id: primary.item.id, label: primaryLabel(primary, player) };
+};
+
+describe('the Read button', () => {
+	it('opens the only format', () => {
+		expect(primaryOf([loaded(1, 'pdf')])).toEqual({ id: 1, label: 'Read' });
+		expect(primaryOf([loaded(1, 'audio')])).toEqual({ id: 1, label: 'Listen' });
+	});
+
+	it('opens the format used last, not the preferred one', () => {
+		const items = [
+			loaded(1, 'epub', { progress: progress(10, 100) }),
+			loaded(2, 'audio', { progress: progress(30, 200, 3725) })
+		];
+		expect(primaryOf(items)).toEqual({ id: 2, label: 'Continue at 1:02:05' });
+		items[0].progress = progress(42.4, 300);
+		expect(primaryOf(items)).toEqual({ id: 1, label: 'Continue at 42%' });
+	});
+
+	it('without any progress prefers the EPUB', () => {
+		const items = [loaded(1, 'audio'), loaded(2, 'pdf'), loaded(3, 'epub')];
+		expect(primaryOf(items)).toEqual({ id: 3, label: 'Read' });
+		expect(formatsOf(items).map((f) => f.label)).toEqual(['EPUB', 'PDF', 'Audiobook']);
+	});
+
+	it('says Read again for a finished book and never picks a missing file', () => {
+		expect(primaryOf([loaded(1, 'epub', { progress: progress(99.5) })]).label).toBe('Read');
+		const items = [
+			loaded(1, 'epub', { missing: true, progress: progress(50, 9) }),
+			loaded(2, 'pdf')
+		];
+		expect(primaryOf(items)).toEqual({ id: 2, label: 'Read' });
+		expect(primaryFormat(formatsOf([items[0]]))).toBeNull();
+	});
+
+	it('pauses and resumes the audiobook that is loaded', () => {
+		const items = [loaded(5, 'audio', { progress: progress(20, 1, 60) })];
+		expect(primaryOf(items, { itemId: 5, ready: true, playing: true }).label).toBe('Pause');
+		expect(primaryOf(items, { itemId: 5, ready: true, playing: false }).label).toBe('Resume');
+		expect(primaryOf(items, { itemId: 6, ready: true, playing: true }).label).toBe(
+			'Continue at 1:00'
+		);
+	});
+
+	it('lists every format with its progress; only readable ones are links', () => {
+		const items = [
+			loaded(1, 'epub', { progress: progress(42) }),
+			loaded(2, 'epub', { missing: true }),
+			loaded(3, 'audio', { progress: progress(13, 1, 3725) })
+		];
+		const [section] = formatSections(formatsOf(items), (id) => `/read/${id}`);
+		expect(section.items.map((i) => [i.label, i.detail, i.href])).toEqual([
+			['EPUB 1', '42%', '/read/1'],
+			['EPUB 2', 'missing', undefined],
+			['Audiobook', '1:02:05 · 13%', undefined]
+		]);
+		expect(progressText(formatsOf([loaded(9, 'pdf')])[0])).toBe('not started');
+		expect(progressText(formatsOf([loaded(9, 'pdf', { progress: progress(100) })])[0])).toBe(
+			'finished'
+		);
+	});
+});
+
+describe('the Download menu', () => {
+	const items = [
+		loaded(1, 'epub', { files: [file(10, 'a/Book.epub', 2048)] }),
+		loaded(2, 'audio', { files: [file(11, 'a/01.mp3', 5), file(12, 'a/02.mp3', 5, true)] })
+	];
+
+	it('has one entry per file on disk, with its size', () => {
+		const sections = downloadSections(items, { fileHref: (id) => `/f/${id}`, send: false });
+		expect(sections).toHaveLength(1);
+		expect(sections[0].items.map((i) => [i.label, i.detail, i.href])).toEqual([
+			['Book.epub', '2.0 KB', '/f/10'],
+			['01.mp3', '5 B', '/f/11']
+		]);
+	});
+
+	it('ends with "Send to e-reader…" only when the server can send', () => {
+		const sections = downloadSections(items, { fileHref: String, send: true });
+		expect(sections.at(-1)?.items.map((i) => i.label)).toEqual(['Send to e-reader…']);
+		expect(downloadSections([], { fileHref: String, send: false })).toEqual([]);
+	});
+});
+
+const read = (id: number, status: ReadInfo['status'], finished_on?: string): ReadInfo =>
+	({ id, status, finished_on }) as ReadInfo;
+
+describe('the Status menu', () => {
+	const today = '2026-12-21';
+
+	it('shows the latest status and checks it', () => {
+		expect(currentStatus([])).toBeNull();
+		expect(statusLabel(null)).toBe('Status');
+		expect(statusLabel(currentStatus([read(1, 'reading')]))).toBe('Reading');
+		const [choices, history] = statusSections('finished');
+		expect(choices.items.map((i) => [i.label, i.checked])).toEqual([
+			['Want to read', false],
+			['Reading', false],
+			['Finished', true],
+			['Abandoned', false]
+		]);
+		expect(history.items.map((i) => i.label)).toEqual(['Reading history…']);
+	});
+
+	it('moves an open read on, finishing with today’s date', () => {
+		expect(statusChange('finished', [read(3, 'reading')], today)).toEqual({
+			kind: 'update',
+			id: 3,
+			body: { status: 'finished', finished_on: today }
+		});
+		expect(statusChange('reading', [read(3, 'want')], today)).toEqual({
+			kind: 'update',
+			id: 3,
+			body: { status: 'reading', started_on: today }
+		});
+		expect(statusChange('reading', [read(3, 'reading')], today)).toBeNull();
+	});
+
+	it('starts a new read when none is open', () => {
+		expect(statusChange('want', [], today)).toEqual({ kind: 'create', body: { status: 'want' } });
+		expect(statusChange('abandoned', [], today)).toEqual({
+			kind: 'create',
+			body: { status: 'abandoned', finished_on: today }
+		});
+		// A re-read on another day counts; the same day twice does not.
+		expect(statusChange('finished', [read(1, 'finished', '2025-01-01')], today)?.kind).toBe(
+			'create'
+		);
+		expect(statusChange('finished', [read(1, 'finished', today)], today)).toBeNull();
+	});
+});
+
+const gear = (over: Partial<GearState> = {}) =>
+	gearSections({
+		admin: false,
+		organise: true,
+		annotations: true,
+		hidden: false,
+		hasReview: false,
+		formats: 1,
+		quarantined: [],
+		...over
+	});
+
+describe('the gear menu', () => {
+	const labels = (sections: ReturnType<typeof gear>) =>
+		sections.flatMap((s) => s.items.map((i) => i.label));
+
+	it('has only the personal section for a user, whatever else is true', () => {
+		const sections = gear({ formats: 3, quarantined: [{ id: 1, path: 'x.pdf' }] });
+		expect(sections.map((s) => s.id)).toEqual(['mine']);
+		expect(labels(sections)).toEqual([
+			'Folders…',
+			'Hide from my library',
+			'Write a review…',
+			'Notes and highlights…',
+			'File details…'
+		]);
+	});
+
+	it('adds the admin section below it for an admin', () => {
+		const sections = gear({ admin: true, hidden: true, hasReview: true });
+		expect(sections.map((s) => [s.id, s.label])).toEqual([
+			['mine', undefined],
+			['admin', 'Admin']
+		]);
+		expect(labels(sections)).toEqual([
+			'Folders…',
+			'Unhide',
+			'Edit review…',
+			'Notes and highlights…',
+			'File details…',
+			'Identify…',
+			'Edit details…',
+			'Merge into…',
+			'Match again'
+		]);
+	});
+
+	it('offers splitting with two formats and a retry for each set-aside file', () => {
+		const sections = gear({
+			admin: true,
+			formats: 2,
+			quarantined: [{ id: 7, path: 'Author/bad.pdf' }]
+		});
+		expect(labels(sections)).toContain('Split format…');
+		expect(sections[1].items.at(-1)).toEqual({
+			id: 'retry:7',
+			label: 'Retry set-aside file',
+			detail: 'bad.pdf'
+		});
+	});
+
+	it('leaves out what an older server does not have', () => {
+		expect(labels(gear({ organise: false, annotations: false }))).toEqual([
+			'Write a review…',
+			'File details…'
+		]);
+	});
+
+	it('is drawn without the admin section for a user', () => {
+		const html = (admin: boolean) =>
+			render(Menu, { props: { label: 'Book menu', sections: gear({ admin }), initialOpen: true } })
+				.body;
+		expect(html(true)).toContain('Identify…');
+		expect(html(true)).toContain('role="separator"');
+		expect(html(false)).toContain('File details…');
+		expect(html(false)).not.toContain('Identify');
+		expect(html(false)).not.toContain('Admin');
+		expect(html(false)).not.toContain('role="separator"');
+	});
+
+	it('is a closed menu button until it is opened', () => {
+		const html = render(Menu, { props: { label: 'Download', sections: gear() } }).body;
+		expect(html).toContain('aria-haspopup="menu"');
+		expect(html).toContain('aria-expanded="false"');
+		expect(html).not.toContain('role="menu"');
+	});
+});
+
+describe('stars and the review dialog', () => {
+	const review = (rating_half_stars: number | null, body: string) =>
+		({ rating_half_stars, body }) as ReviewInfo;
+
+	it('sets a new rating, and asks before clearing the current one', () => {
+		expect(starPick(0, 7)).toBe('set');
+		expect(starPick(6, 7)).toBe('set');
+		expect(starPick(7, 7)).toBe('confirm-clear');
+		expect(starPick(7, 0)).toBe('confirm-clear');
+		expect(starPick(0, 0)).toBe('none');
+	});
+
+	it('writes a rating and a text together, and deletes a review with neither', () => {
+		// Rating first, keeping the text; then the dialog saves the text, keeping the rating.
+		expect(reviewWrite(null, 9, '')).toEqual({
+			kind: 'put',
+			body: { rating_half_stars: 9, body: '' }
+		});
+		expect(reviewWrite(review(9, ''), 9, '  Good. ')).toEqual({
+			kind: 'put',
+			body: { rating_half_stars: 9, body: 'Good.' }
+		});
+		// Clearing the rating keeps the text.
+		expect(reviewWrite(review(9, 'Good.'), null, 'Good.')).toEqual({
+			kind: 'put',
+			body: { rating_half_stars: null, body: 'Good.' }
+		});
+		expect(reviewWrite(review(9, ''), null, '')).toEqual({ kind: 'delete' });
+		expect(reviewWrite(null, null, ' ')).toBeNull();
+	});
+
+	it('offers "Skip" after rating, and "Delete review" when editing a text', () => {
+		const props = { onsave: () => {}, onclose: () => {}, ondelete: () => {} };
+		const prompt = render(ReviewDialog, { props: { ...props, mode: 'prompt', body: '' } }).body;
+		expect(prompt).toContain('Write a review? (optional)');
+		expect(prompt).toContain('Skip');
+		expect(prompt).not.toContain('Delete review');
+		const edit = render(ReviewDialog, {
+			props: { ...props, mode: 'edit', body: '<b>mine</b>' }
+		}).body;
+		expect(edit).toContain('Cancel');
+		expect(edit).toContain('Delete review');
+		expect(edit).toContain('&lt;b>mine&lt;/b>');
+	});
+
+	it('folds long reviews only', () => {
+		expect(isLongReview('Short and sweet.')).toBe(false);
+		expect(isLongReview('a\nb\nc\nd')).toBe(true);
+		expect(isLongReview('x'.repeat(300))).toBe(true);
+	});
+});
+
+describe('the "needs review" filter', () => {
+	it('is added around the custom filter', () => {
+		expect(withNeedsReview(null, false)).toBeUndefined();
+		expect(withNeedsReview('{"kind":"epub"}', false)).toBe('{"kind":"epub"}');
+		expect(JSON.parse(withNeedsReview(null, true)!)).toEqual({ match_state: 'needs_review' });
+		expect(JSON.parse(withNeedsReview('{"any":[{"tag":"a"}]}', true)!)).toEqual({
+			all: [{ match_state: 'needs_review' }, { any: [{ tag: 'a' }] }]
+		});
+	});
+});

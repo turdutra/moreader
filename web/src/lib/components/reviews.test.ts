@@ -23,23 +23,24 @@ describe('Stars', () => {
 
 describe('StarRating', () => {
 	it('is a keyboard slider with the rating as its value', () => {
-		const html = render(StarRating, { props: { value: 5, onchange: () => {} } }).body;
+		const html = render(StarRating, { props: { value: 5, onpick: () => {} } }).body;
 		expect(html).toContain('role="slider"');
 		expect(html).toContain('tabindex="0"');
 		expect(html).toContain('aria-valuenow="5"');
 		expect(html).toContain('aria-valuetext="2.5 out of 5 stars"');
-		expect(html).toContain('>Clear<');
+		expect(html).toContain('Enter saves');
+		// Clearing is a second click on the rating (confirmed in the page), not a button.
+		expect(html).not.toContain('<button');
 	});
 
-	it('has no clear button and says so when there is no rating', () => {
-		const html = render(StarRating, { props: { value: 0, onchange: () => {} } }).body;
+	it('says so when there is no rating', () => {
+		const html = render(StarRating, { props: { value: 0, onpick: () => {} } }).body;
 		expect(html).toContain('aria-valuetext="Not rated"');
-		expect(html).not.toContain('>Clear<');
 	});
 
 	it('leaves the tab order when disabled', () => {
 		const html = render(StarRating, {
-			props: { value: 3, onchange: () => {}, disabled: true }
+			props: { value: 3, onpick: () => {}, disabled: true }
 		}).body;
 		expect(html).toContain('tabindex="-1"');
 	});

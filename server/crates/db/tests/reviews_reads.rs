@@ -33,11 +33,10 @@ async fn work(db: &Db, title: &str) -> i64 {
     .unwrap()
 }
 
-fn review(rating: Option<i64>, body: &str, private: bool) -> NewReview {
+fn review(rating: Option<i64>, body: &str) -> NewReview {
     NewReview {
         rating_half_stars: rating,
         body: body.into(),
-        private,
     }
 }
 
@@ -109,26 +108,19 @@ async fn a_review_is_created_replaced_and_deleted() {
     let w = work(&db, "W").await;
     assert_eq!(reviews::get(&db, alice, w).await.unwrap(), None);
 
-    let r = reviews::upsert(
-        &db,
-        alice,
-        w,
-        &review(Some(7), "  Good\r\nbook \n", false),
-        T0,
-    )
-    .await
-    .unwrap();
+    let r = reviews::upsert(&db, alice, w, &review(Some(7), "  Good\r\nbook \n"), T0)
+        .await
+        .unwrap();
     assert_eq!(
-        (r.rating_half_stars, r.body.as_str(), r.private),
-        (Some(7), "Good\nbook", false)
+        (r.rating_half_stars, r.body.as_str()),
+        (Some(7), "Good\nbook")
     );
     assert_eq!((r.created_at, r.updated_at, r.deleted_at), (T0, T0, None));
 
-    let r = reviews::upsert(&db, alice, w, &review(None, "Only words", true), T0 + 10)
+    let r = reviews::upsert(&db, alice, w, &review(None, "Only words"), T0 + 10)
         .await
         .unwrap();
     assert_eq!(r.rating_half_stars, None);
-    assert!(r.private);
     assert_eq!(
         (r.created_at, r.updated_at),
         (T0, T0 + 10),
@@ -144,7 +136,7 @@ async fn a_review_is_created_replaced_and_deleted() {
     );
 
     // Writing again after a delete starts a new review.
-    let r = reviews::upsert(&db, alice, w, &review(Some(2), "", false), T0 + 30)
+    let r = reviews::upsert(&db, alice, w, &review(Some(2), ""), T0 + 30)
         .await
         .unwrap();
     assert_eq!(
@@ -159,24 +151,24 @@ async fn reviews_are_validated() {
     let w = work(&db, "W").await;
     for rating in [0, 11, -1] {
         assert!(
-            is_invalid(reviews::upsert(&db, alice, w, &review(Some(rating), "x", false), T0).await),
+            is_invalid(reviews::upsert(&db, alice, w, &review(Some(rating), "x"), T0).await),
             "{rating}"
         );
     }
     for rating in [1, 10] {
-        reviews::upsert(&db, alice, w, &review(Some(rating), "", false), T0)
+        reviews::upsert(&db, alice, w, &review(Some(rating), ""), T0)
             .await
             .unwrap();
     }
     assert!(is_invalid(
-        reviews::upsert(&db, alice, w, &review(None, " \n ", false), T0).await
+        reviews::upsert(&db, alice, w, &review(None, " \n "), T0).await
     ));
     let long = "é".repeat(reviews::MAX_BODY_CHARS);
-    reviews::upsert(&db, alice, w, &review(None, &long, false), T0)
+    reviews::upsert(&db, alice, w, &review(None, &long), T0)
         .await
         .unwrap();
     assert!(is_invalid(
-        reviews::upsert(&db, alice, w, &review(None, &format!("{long}x"), false), T0).await
+        reviews::upsert(&db, alice, w, &review(None, &format!("{long}x")), T0).await
     ));
     // The database refuses a rating out of range by itself, too.
     let raw = sqlx::query("UPDATE reviews SET rating_half_stars = 11")
@@ -191,63 +183,12 @@ async fn reviews_are_validated() {
 }
 
 #[tokio::test]
-async fn others_see_only_public_live_reviews_and_never_their_own() {
-    let (db, alice, bob) = setup().await;
-    let carol = users::create(&db, "carol", "h", UserRole::User)
-        .await
-        .unwrap()
-        .id;
-    let w = work(&db, "W").await;
-    let other = work(&db, "Other").await;
-    reviews::upsert(&db, alice, w, &review(Some(8), "alice public", false), T0)
-        .await
-        .unwrap();
-    reviews::upsert(&db, bob, w, &review(Some(2), "bob private", true), T0 + 1)
-        .await
-        .unwrap();
-    reviews::upsert(&db, carol, w, &review(Some(4), "", false), T0 + 2)
-        .await
-        .unwrap();
-    reviews::upsert(&db, carol, other, &review(None, "elsewhere", false), T0 + 3)
-        .await
-        .unwrap();
-
-    let seen_by_bob = reviews::list_public(&db, w, bob).await.unwrap();
-    let names: Vec<_> = seen_by_bob.iter().map(|r| r.username.as_str()).collect();
-    assert_eq!(
-        names,
-        ["carol", "alice"],
-        "newest first; bob's private one is hidden"
-    );
-    let seen_by_alice = reviews::list_public(&db, w, alice).await.unwrap();
-    assert_eq!(
-        seen_by_alice.len(),
-        1,
-        "alice's own review is not in the others' list"
-    );
-    assert_eq!(seen_by_alice[0].username, "carol");
-
-    // Deleting, or going private, hides a review.
-    reviews::delete(&db, carol, w, T0 + 5).await.unwrap();
-    reviews::upsert(
-        &db,
-        alice,
-        w,
-        &review(Some(8), "alice public", true),
-        T0 + 6,
-    )
-    .await
-    .unwrap();
-    assert!(reviews::list_public(&db, w, bob).await.unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn reviews_and_reads_go_when_the_work_or_the_user_goes() {
     let (db, alice, bob) = setup().await;
     let w = work(&db, "W").await;
     let keep = work(&db, "Keep").await;
     for (u, ww) in [(alice, w), (bob, w), (alice, keep)] {
-        reviews::upsert(&db, u, ww, &review(Some(6), "x", false), T0)
+        reviews::upsert(&db, u, ww, &review(Some(6), "x"), T0)
             .await
             .unwrap();
         reads::insert(&db, u, ww, &finished("2024-01-01"), T0)
@@ -719,13 +660,13 @@ async fn marks_give_the_rating_and_the_latest_read_status() {
         work(&db, "B").await,
         work(&db, "C").await,
     );
-    reviews::upsert(&db, alice, a, &review(Some(9), "", false), T0)
+    reviews::upsert(&db, alice, a, &review(Some(9), ""), T0)
         .await
         .unwrap();
-    reviews::upsert(&db, alice, b, &review(None, "words only", false), T0)
+    reviews::upsert(&db, alice, b, &review(None, "words only"), T0)
         .await
         .unwrap();
-    reviews::upsert(&db, bob, c, &review(Some(3), "", false), T0)
+    reviews::upsert(&db, bob, c, &review(Some(3), ""), T0)
         .await
         .unwrap();
     reads::insert(&db, alice, a, &finished("2020-05-05"), T0)
@@ -768,13 +709,13 @@ async fn marks_give_the_rating_and_the_latest_read_status() {
 async fn the_changes_feed_has_everything_since_a_time_with_tombstones() {
     let (db, alice, bob) = setup().await;
     let (a, b) = (work(&db, "A").await, work(&db, "B").await);
-    reviews::upsert(&db, alice, a, &review(Some(5), "old", false), 100)
+    reviews::upsert(&db, alice, a, &review(Some(5), "old"), 100)
         .await
         .unwrap();
-    reviews::upsert(&db, alice, b, &review(Some(6), "new", false), 200)
+    reviews::upsert(&db, alice, b, &review(Some(6), "new"), 200)
         .await
         .unwrap();
-    reviews::upsert(&db, bob, b, &review(Some(1), "bob", false), 250)
+    reviews::upsert(&db, bob, b, &review(Some(1), "bob"), 250)
         .await
         .unwrap();
     let r1 = reads::insert(&db, alice, a, &finished("2024-01-01"), 150)
@@ -821,7 +762,7 @@ async fn the_changes_feed_has_everything_since_a_time_with_tombstones() {
     assert_eq!(rd.len(), 1);
     assert_eq!((rd[0].id, rd[0].deleted_at), (r1.id, Some(410)));
     // A deleted review written again comes back live.
-    reviews::upsert(&db, alice, a, &review(Some(2), "", false), 500)
+    reviews::upsert(&db, alice, a, &review(Some(2), ""), 500)
         .await
         .unwrap();
     let rs = reviews_since(500).await.unwrap();
@@ -844,27 +785,27 @@ async fn moving_reviews_and_reads_to_another_work_resolves_conflicts() {
     let (from, to) = (work(&db, "From").await, work(&db, "To").await);
 
     // alice: reviews on both, the one on `from` is newer -> it wins.
-    reviews::upsert(&db, alice, from, &review(Some(9), "new", false), 200)
+    reviews::upsert(&db, alice, from, &review(Some(9), "new"), 200)
         .await
         .unwrap();
-    reviews::upsert(&db, alice, to, &review(Some(3), "old", false), 100)
+    reviews::upsert(&db, alice, to, &review(Some(3), "old"), 100)
         .await
         .unwrap();
     // bob: both, `to` is newer -> it stays.
-    reviews::upsert(&db, bob, from, &review(Some(1), "old", false), 100)
+    reviews::upsert(&db, bob, from, &review(Some(1), "old"), 100)
         .await
         .unwrap();
-    reviews::upsert(&db, bob, to, &review(Some(8), "new", true), 200)
+    reviews::upsert(&db, bob, to, &review(Some(8), "new"), 200)
         .await
         .unwrap();
     // carol: only on `from` -> moves. dave: live on `from`, deleted on `to` -> live wins.
-    reviews::upsert(&db, carol, from, &review(None, "carol", false), 150)
+    reviews::upsert(&db, carol, from, &review(None, "carol"), 150)
         .await
         .unwrap();
-    reviews::upsert(&db, dave, from, &review(Some(4), "dave", false), 50)
+    reviews::upsert(&db, dave, from, &review(Some(4), "dave"), 50)
         .await
         .unwrap();
-    reviews::upsert(&db, dave, to, &review(Some(5), "x", false), 300)
+    reviews::upsert(&db, dave, to, &review(Some(5), "x"), 300)
         .await
         .unwrap();
     reviews::delete(&db, dave, to, 310).await.unwrap();
@@ -944,7 +885,7 @@ async fn moving_reviews_and_reads_to_another_work_resolves_conflicts() {
 async fn moving_onto_itself_or_to_a_missing_work() {
     let (db, alice, _) = setup().await;
     let w = work(&db, "W").await;
-    reviews::upsert(&db, alice, w, &review(Some(5), "x", false), 1)
+    reviews::upsert(&db, alice, w, &review(Some(5), "x"), 1)
         .await
         .unwrap();
     let counts = reviews::move_reviews_and_reads(&db, w, w, 2).await.unwrap();

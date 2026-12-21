@@ -317,6 +317,26 @@ export function modelFromParam(text: string | null | undefined): FilterModel | n
 	return parseFilterText(text).model;
 }
 
+// --- "Needs review" (admins) ---
+
+const NEEDS_REVIEW = { match_state: 'needs_review' } as const;
+
+/**
+ * The `filter` to send for the library page: the custom filter, and with `review` only the books
+ * whose metadata needs a person.
+ */
+export function withNeedsReview(filter: string | null, review: boolean): string | undefined {
+	if (!review) return filter ?? undefined;
+	if (!filter) return JSON.stringify(NEEDS_REVIEW);
+	let custom: unknown;
+	try {
+		custom = JSON.parse(filter);
+	} catch {
+		return filter; // the server says what is wrong with it
+	}
+	return JSON.stringify({ all: [NEEDS_REVIEW, custom] });
+}
+
 // --- checks before a request ---
 
 export interface Issue {

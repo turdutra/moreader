@@ -508,6 +508,8 @@ pub struct WorkSummary {
     pub missing: bool,
     /// The viewer hid it (only listed when they ask for hidden works too).
     pub hidden: bool,
+    /// It waits for a person to pick its metadata. Always false for a viewer who is not an admin.
+    pub needs_review: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -526,6 +528,7 @@ struct SummaryRow {
     has_cover: bool,
     missing: bool,
     hidden: bool,
+    needs_review: bool,
 }
 
 /// `%text%` for a `LIKE ... ESCAPE '\'`, with the wildcards in `text` made literal.
@@ -582,7 +585,7 @@ fn push_filters(
     if filter.hidden_only {
         qb.push(" AND NOT ").push(access.not_hidden_cond("w"));
     } else if !filter.include_hidden {
-        qb.push(" AND ").push(access.not_hidden_cond("w"));
+        qb.push(" AND ").push(access.shown_cond("w"));
     }
     if let Some(author_id) = extra.author_id {
         qb.push(
@@ -734,10 +737,13 @@ pub(crate) async fn search_ext(
                     (SELECT DISTINCT kind FROM items i WHERE work_id = w.id AND {item_cond}
                      ORDER BY kind)) AS kinds,
                 EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
-                        AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden
+                        AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden,
+                ({admin} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
+                        AND wm.state = 'needs_review')) AS needs_review
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
         item_cond = access.item_cond("i"),
         user_id = access.user_id,
+        admin = i64::from(access.admin),
     ));
     push_filters(&mut page, access, filter, extra);
     push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
@@ -790,6 +796,7 @@ pub(crate) async fn search_ext(
             has_cover: row.has_cover,
             missing: row.missing,
             hidden: row.hidden,
+            needs_review: row.needs_review,
             work: row.work,
         })
         .collect();

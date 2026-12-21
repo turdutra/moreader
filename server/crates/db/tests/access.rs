@@ -339,7 +339,6 @@ async fn progress_reads_reviews_stats_and_changes_follow_access() {
             &reviews::NewReview {
                 rating_half_stars: Some(rating),
                 body: String::new(),
-                private: false,
             },
             300,
         )
