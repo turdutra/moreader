@@ -83,9 +83,14 @@
 
 
 ## Next
-- In progress: Android phase 7 (downloads, offline outbox + sync with resync, folders/hiding in
-  the app, release builds with R8 and ABI splits, signing from env/secrets).
-- Then: the Fable 5.2 review (security + memory, proposals only), then deploy on TrueNAS.
+- 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the
+  app, R8 release 11.4/9.7 MB per ABI). Fable 5.2 review done: logs/fable-review.md (top 10).
+- In progress (Arthur: "do all ten plus the background downloading ideas"):
+  A scanner memory/incremental/PDF/hostile files (#1-#4); C Docker + CI supply chain (#5, #7);
+  E Android background downloads (VPN-safe Wi-Fi rule, expedited, Android 15 timeout, prompts).
+  Queued when RAM allows: B comic pages + metadata limits + memory settings/RSS test (#6, #9, #10);
+  D accounts: setup code, admin password reset, sign out everywhere, session purge (#8).
+- Then: deploy on TrueNAS.
 - Deploy needs from Arthur: dataset paths for `compose.yaml`; ghcr.io access (registry login with
   a `read:packages` token, or a public package); optionally SMTP settings for send to e-reader.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
