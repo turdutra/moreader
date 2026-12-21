@@ -65,9 +65,10 @@ class MlKitTranslator(
         val code = code(language) ?: return false
         // Whether the network is all right is the caller's decision (the app's Wi-Fi rule also knows VPNs, which
         // ML Kit's own "require Wi-Fi" does not).
-        return attempt {
-            RemoteModelManager.getInstance().download(model(code), DownloadConditions.Builder().build()).await()
-        }
+        // Failures are thrown, not swallowed: the Languages screen shows ML Kit's reason (a blocked host, Play
+        // services missing or updating), which a bare "it failed" cannot tell the user.
+        RemoteModelManager.getInstance().download(model(code), DownloadConditions.Builder().build()).await()
+        return true
     }
 
     override suspend fun delete(language: String) {

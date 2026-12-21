@@ -337,6 +337,7 @@
     <string name="languages_update">Update</string>
     <string name="languages_delete">Delete</string>
     <string name="languages_failed">The download failed. Try again.</string>
+    <string name="languages_failed_reason">The download failed (%1$s). Try again.</string>
     <string name="languages_waiting_wifi">Not downloaded: “Wi-Fi only” is on (Downloads tab).</string>
     <string name="lookup_no_book_language">The book does not say its language, so there is no dictionary for it.</string>
     <string name="lookup_no_dictionary">No %1$s dictionary on this phone. Download it on the Languages screen (account menu).</string>
