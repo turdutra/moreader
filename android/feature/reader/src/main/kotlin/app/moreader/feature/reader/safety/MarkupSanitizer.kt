@@ -29,7 +29,7 @@ object MarkupSanitizer {
     val FORBIDDEN_ATTRIBUTES = listOf("formaction", "srcdoc")
 
     /** What a chapter that cannot be cleaned is replaced with. */
-    const val PLACEHOLDER_NOTE = "This section could not be displayed safely."
+    const val PLACEHOLDER_NOTE = "This section could not be displayed safely." // i18n-ignore: callers with resources pass theirs
 
     enum class Kind {
         /** `text/html`: parsed and written as HTML. */
@@ -149,11 +149,12 @@ object MarkupSanitizer {
         kind: Kind,
         csp: String? = null,
         blockRemote: Boolean = false,
+        note: String = PLACEHOLDER_NOTE,
     ): String =
         try {
-            clean(Jsoup.parse(source, "", parserFor(kind)), kind, csp, blockRemote)
+            clean(Jsoup.parse(source, "", parserFor(kind)), kind, csp, blockRemote, note)
         } catch (_: RuntimeException) {
-            placeholder(kind)
+            placeholder(kind, note)
         }
 
     /**
@@ -165,14 +166,15 @@ object MarkupSanitizer {
         kind: Kind,
         csp: String? = null,
         blockRemote: Boolean = false,
+        note: String = PLACEHOLDER_NOTE,
     ): ByteArray =
         try {
             val doc = Jsoup.parse(ByteArrayInputStream(bytes), null, "", parserFor(kind))
-            clean(doc, kind, csp, blockRemote).toByteArray(Charsets.UTF_8)
+            clean(doc, kind, csp, blockRemote, note).toByteArray(Charsets.UTF_8)
         } catch (_: RuntimeException) {
-            placeholder(kind).toByteArray(Charsets.UTF_8)
+            placeholder(kind, note).toByteArray(Charsets.UTF_8)
         } catch (_: java.io.IOException) {
-            placeholder(kind).toByteArray(Charsets.UTF_8)
+            placeholder(kind, note).toByteArray(Charsets.UTF_8)
         }
 
     private fun parserFor(kind: Kind): Parser = if (kind == Kind.Xml) Parser.xmlParser() else Parser.htmlParser()
@@ -182,8 +184,9 @@ object MarkupSanitizer {
         kind: Kind,
         csp: String?,
         blockRemote: Boolean,
+        note: String,
     ): String {
-        val root = doc.children().firstOrNull() ?: return placeholder(kind)
+        val root = doc.children().firstOrNull() ?: return placeholder(kind, note)
         stripActiveContent(doc)
         val output = doc.outputSettings().prettyPrint(false).charset(Charsets.UTF_8)
         // The syntax first: the style elements are rewritten as text or as data according to it.
@@ -218,15 +221,21 @@ object MarkupSanitizer {
         head.prependElement(metaName).attr("http-equiv", "Content-Security-Policy").attr("content", csp)
     }
 
-    fun placeholder(kind: Kind): String =
-        when (kind) {
+    /** What replaces a page that cannot be cleaned; [note] is the sentence shown, in the app's language. */
+    fun placeholder(
+        kind: Kind,
+        note: String = PLACEHOLDER_NOTE,
+    ): String {
+        val text = note.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return when (kind) {
             Kind.Html -> {
-                "<!DOCTYPE html><html><head><title>Unsafe section</title></head><body><p>$PLACEHOLDER_NOTE</p></body></html>"
+                "<!DOCTYPE html><html><head><title>Unsafe section</title></head><body><p>$text</p></body></html>"
             }
 
             Kind.Xml -> {
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\">" +
-                    "<head><title>Unsafe section</title></head><body><p>$PLACEHOLDER_NOTE</p></body></html>"
+                    "<head><title>Unsafe section</title></head><body><p>$text</p></body></html>"
             }
         }
+    }
 }

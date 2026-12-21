@@ -5,6 +5,7 @@
 	import { audioBookmarkLocator, audioPositionOf } from '../annotations/list';
 	import { AnnotationStore } from '../annotations/store.svelte';
 	import { formatClock } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { session } from '../session.svelte';
 	import {
 		FORWARD_S,
@@ -110,12 +111,17 @@
 	}
 </script>
 
-<section class="player" aria-label="Audio player" bind:this={bar} data-testid="mini-player">
+<section
+	class="player"
+	aria-label={t('web.player.label')}
+	bind:this={bar}
+	data-testid="mini-player"
+>
 	{#if expanded}
 		<div class="panel">
 			<div class="row">
 				<label class="field">
-					<span>Speed</span>
+					<span>{t('common.speed')}</span>
 					<select value={player.rate} onchange={onSpeed}>
 						{#each SPEEDS as speed (speed)}
 							<option value={speed}>{speed}×</option>
@@ -123,31 +129,31 @@
 					</select>
 				</label>
 				<div class="field">
-					<span>Sleep timer{player.sleep ? ` · ${sleepText}` : ''}</span>
+					<span>{t('common.sleepTimer')}{player.sleep ? ` · ${sleepText}` : ''}</span>
 					<div class="sleep">
 						{#each SLEEP_MINUTES as minutes (minutes)}
 							<button class="chip" onclick={() => setSleep({ kind: 'minutes', minutes })}>
-								{minutes} min
+								{t('common.minutesShort', { minutes })}
 							</button>
 						{/each}
 						<button class="chip" onclick={() => setSleep({ kind: 'chapter' })}>
-							End of chapter
+							{t('common.endOfChapter')}
 						</button>
 						{#if player.sleep}
-							<button class="chip off" onclick={sleepOff}>Off</button>
+							<button class="chip off" onclick={sleepOff}>{t('common.off')}</button>
 						{/if}
 					</div>
 				</div>
 			</div>
 
 			{#if store && player.workId !== null}
-				<section aria-label="Bookmarks">
+				<section aria-label={t('common.bookmarks')}>
 					<AnnotationsPanel
 						list={bookmarks}
 						loading={store.loading}
 						error={store.error}
 						exportHref={annotationsExportUrl(player.workId)}
-						empty="No bookmarks yet."
+						empty={t('web.player.noBookmarks')}
 						onjump={jumpTo}
 						onupdate={(a, patch) => void store?.update(a.id, patch)}
 						ondelete={(a) => void store?.remove(a.id)}
@@ -156,7 +162,7 @@
 			{/if}
 
 			{#if player.chapters.length > 0}
-				<ol class="chapters" aria-label="Chapters">
+				<ol class="chapters" aria-label={t('common.chapters')}>
 					{#each player.chapters as c, i (i)}
 						<li>
 							<button
@@ -176,18 +182,18 @@
 	{/if}
 
 	{#if draft}
-		<form class="draft" onsubmit={saveBookmark} aria-label="New bookmark">
-			<span>Bookmark at {formatClock(draft.position)}</span>
+		<form class="draft" onsubmit={saveBookmark} aria-label={t('web.player.newBookmark')}>
+			<span>{t('web.player.bookmarkAt', { time: formatClock(draft.position) })}</span>
 			<input
-				aria-label="Note for the bookmark (optional)"
-				placeholder="Note (optional)"
+				aria-label={t('web.player.noteLabel')}
+				placeholder={t('web.player.notePlaceholder')}
 				maxlength="2000"
 				bind:value={draftNote}
 				onkeydown={(e) => e.key === 'Escape' && (draft = null)}
 			/>
-			<button class="btn small" type="submit" disabled={saving}>Save</button>
+			<button class="btn small" type="submit" disabled={saving}>{t('common.save')}</button>
 			<button class="btn small secondary" type="button" onclick={() => (draft = null)}>
-				Cancel
+				{t('common.cancel')}
 			</button>
 			{#if store?.error}<span class="error" role="alert">{store.error}</span>{/if}
 		</form>
@@ -208,10 +214,10 @@
 		<div class="meta">
 			{#if player.workId !== null}
 				<a class="title" href={resolve('/works/[id]', { id: String(player.workId) })}>
-					{player.title || 'Loading…'}
+					{player.title || t('common.loading')}
 				</a>
 			{:else}
-				<span class="title">Loading…</span>
+				<span class="title">{t('common.loading')}</span>
 			{/if}
 			<span class="sub muted">
 				{#if player.status === 'error'}
@@ -225,13 +231,19 @@
 		</div>
 
 		<div class="controls">
-			<button class="icon" aria-label="Previous chapter" onclick={previousChapter}>⏮</button>
-			<button class="icon" aria-label={`Back ${REWIND_S} seconds`} onclick={rewind}>
+			<button class="icon" aria-label={t('web.player.previousChapter')} onclick={previousChapter}>
+				⏮
+			</button>
+			<button
+				class="icon"
+				aria-label={t('web.player.back', { seconds: REWIND_S })}
+				onclick={rewind}
+			>
 				−{REWIND_S}
 			</button>
 			<button
 				class="icon play"
-				aria-label={player.playing ? 'Pause' : 'Play'}
+				aria-label={player.playing ? t('common.pause') : t('common.play')}
 				disabled={player.status === 'loading'}
 				onclick={() =>
 					player.status === 'error' && player.itemId !== null
@@ -240,17 +252,21 @@
 			>
 				{player.status === 'loading' || player.buffering ? '…' : player.playing ? '⏸' : '▶'}
 			</button>
-			<button class="icon" aria-label={`Forward ${FORWARD_S} seconds`} onclick={forward}>
+			<button
+				class="icon"
+				aria-label={t('web.player.forward', { seconds: FORWARD_S })}
+				onclick={forward}
+			>
 				+{FORWARD_S}
 			</button>
-			<button class="icon" aria-label="Next chapter" onclick={nextChapter}>⏭</button>
+			<button class="icon" aria-label={t('web.player.nextChapter')} onclick={nextChapter}>⏭</button>
 		</div>
 
 		<div class="seek">
 			<span class="time">{formatClock(shown)}</span>
 			<input
 				type="range"
-				aria-label="Position"
+				aria-label={t('web.player.position')}
 				min="0"
 				max={Math.max(1, Math.floor(player.total))}
 				step="1"
@@ -259,15 +275,15 @@
 				oninput={(e) => (dragging = Number((e.currentTarget as HTMLInputElement).value))}
 				onchange={commitSeek}
 			/>
-			<span class="time" title="Time left at this speed">−{formatClock(remaining)}</span>
+			<span class="time" title={t('web.player.timeLeft')}>−{formatClock(remaining)}</span>
 		</div>
 
 		<div class="side">
 			{#if store}
 				<button
 					class="icon"
-					aria-label="Bookmark this moment"
-					title="Bookmark this moment"
+					aria-label={t('web.player.bookmarkMoment')}
+					title={t('web.player.bookmarkMoment')}
 					disabled={player.status !== 'ready'}
 					onclick={startBookmark}
 				>
@@ -279,12 +295,14 @@
 			<button
 				class="icon"
 				aria-expanded={expanded}
-				aria-label={expanded ? 'Hide chapters and settings' : 'Show chapters and settings'}
+				aria-label={expanded ? t('web.player.hideSettings') : t('web.player.showSettings')}
 				onclick={() => (expanded = !expanded)}
 			>
 				{expanded ? '▾' : '▴'}
 			</button>
-			<button class="icon" aria-label="Close player" onclick={() => closePlayer()}>✕</button>
+			<button class="icon" aria-label={t('web.player.close')} onclick={() => closePlayer()}>
+				✕
+			</button>
 		</div>
 	</div>
 </section>

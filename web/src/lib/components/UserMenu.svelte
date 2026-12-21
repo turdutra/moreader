@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { UserInfo } from '../api/auth';
+	import { t } from '../i18n/index.svelte';
 	import { signOut } from '../session.svelte';
 
 	let { user }: { user: UserInfo } = $props();
@@ -44,10 +45,12 @@
 	{#if open}
 		<ul role="menu">
 			<li role="none">
-				<a role="menuitem" href={resolve('/settings')} onclick={() => close()}>Settings</a>
+				<a role="menuitem" href={resolve('/settings')} onclick={() => close()}>
+					{t('common.settings')}
+				</a>
 			</li>
 			<li role="none">
-				<button role="menuitem" onclick={logOut}>Log out</button>
+				<button role="menuitem" onclick={logOut}>{t('web.nav.logOut')}</button>
 			</li>
 		</ul>
 	{/if}

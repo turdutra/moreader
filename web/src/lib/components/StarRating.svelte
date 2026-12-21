@@ -2,6 +2,7 @@
 	// Five hollow stars to rate with, half stars included. A click picks a rating at once. On the
 	// keyboard the arrows only move the choice, and Enter or Space takes it: an arrow press must
 	// not save (and open the review dialog) each time.
+	import { t } from '../i18n/index.svelte';
 	import { ratingAfterKey, ratingFromPointer, starsText } from '../rating';
 	import Stars from './Stars.svelte';
 
@@ -15,7 +16,7 @@
 		label?: string;
 	}
 
-	let { value, onpick, disabled = false, label = 'Your rating' }: Props = $props();
+	let { value, onpick, disabled = false, label }: Props = $props();
 
 	let hover = $state<number | null>(null);
 	/** The choice made with the arrows, not yet taken. */
@@ -70,13 +71,13 @@
 		class={['slider', disabled && 'disabled']}
 		role="slider"
 		tabindex={disabled ? -1 : 0}
-		aria-label={label}
+		aria-label={label ?? t('common.yourRatingPlain')}
 		aria-valuemin="0"
 		aria-valuemax="10"
 		aria-valuenow={pending ?? value}
 		aria-valuetext={(pending ?? value) === 0
-			? 'Not rated'
-			: `${starsText(pending ?? value)} out of 5 stars`}
+			? t('common.notRated')
+			: t('common.starsOfFive', { stars: starsText(pending ?? value) })}
 		aria-describedby={hint}
 		aria-disabled={disabled}
 		{onkeydown}
@@ -89,9 +90,9 @@
 	>
 		<Stars halfStars={shown} size="1.6rem" decorative />
 	</div>
-	<span id={hint} class="visually-hidden">Arrow keys choose, Enter saves.</span>
+	<span id={hint} class="visually-hidden">{t('common.starKeys')}</span>
 	{#if pending !== null}
-		<span class="hint muted" aria-hidden="true">{starsText(pending)} / 5 — Enter saves</span>
+		<span class="hint muted" aria-hidden="true">{starsText(pending)} {t('web.stars.keys')}</span>
 	{/if}
 </div>
 

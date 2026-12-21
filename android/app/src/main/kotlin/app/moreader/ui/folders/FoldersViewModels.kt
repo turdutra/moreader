@@ -25,7 +25,7 @@ data class FolderRow(
 data class FoldersState(
     val rows: List<FolderRow> = emptyList(),
     /** A refusal to word for the user ("a folder cannot move into itself"). */
-    val message: String? = null,
+    val message: FolderException? = null,
 )
 
 /** The folders as a tree: parents first, siblings in their order, a folder whose parent is gone shown at the top. */
@@ -64,7 +64,7 @@ fun movableTargets(
 class FoldersViewModel(
     private val repository: FolderRepository,
 ) : ViewModel() {
-    private val message = MutableStateFlow<String?>(null)
+    private val message = MutableStateFlow<FolderException?>(null)
 
     val state: StateFlow<FoldersState> =
         combine(repository.observeFolders(), message) { folders, message -> FoldersState(treeOf(folders), message) }
@@ -78,7 +78,7 @@ class FoldersViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FolderException) {
-                message.value = e.message
+                message.value = e
             }
         }
     }

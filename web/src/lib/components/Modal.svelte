@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A dialog the page opens by rendering it (`{#if open}<Modal ...>`): the browser's own modal
 	// <dialog>, so focus stays inside, Esc closes it and the page behind cannot be used.
+	import { t } from '../i18n/index.svelte';
 	import { onMount, type Snippet } from 'svelte';
 
 	interface Props {
@@ -40,7 +41,9 @@
 	<div class="box">
 		<div class="head">
 			<h2 id={titleId}>{title}</h2>
-			<button class="btn secondary small" type="button" onclick={() => onclose()}> Close </button>
+			<button class="btn secondary small" type="button" onclick={() => onclose()}>
+				{t('common.close')}
+			</button>
 		</div>
 		{@render children()}
 	</div>

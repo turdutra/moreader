@@ -30,7 +30,7 @@
 //! | `has_progress` | `true` / `false` | *you* have a position in some item of it |
 //! | `in_collection` | a folder id (yours or a shared one; not a smart folder) | it is in that folder |
 //! | `text` | words | every word is in the title, subtitle or a credited name |
-//! | `match_state` | `unmatched auto_matched needs_review confirmed no_match` or a list | where it is in metadata matching (**admins only**: refused for others, and matches nothing for them) |
+//! | `match_state` | `unmatched auto_matched needs_review confirmed no_match` or a list | where it is in metadata matching (**only for who may identify books**, ADR 0022: refused for others, and matches nothing for them) |
 //!
 //! [`Filter::parse`] checks everything (unknown fields, wrong types, limits) and reports the
 //! first problem with its place in the document (`all[2].kind: ...`). The result is a typed
@@ -236,7 +236,7 @@ impl Filter {
         out
     }
 
-    /// Does the filter ask about metadata matching (admins only)?
+    /// Does the filter ask about metadata matching (only for who may identify books)?
     pub fn uses_match_state(&self) -> bool {
         let mut found = false;
         self.walk(&mut |c| found |= matches!(c, Cond::MatchState(_)));
@@ -767,9 +767,9 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             crate::works::push_text_terms(qb, text);
             qb.push(")");
         }
-        // Matching state is the admin's business: for anyone else the condition matches nothing
-        // (a shared smart folder of an admin, say).
-        Cond::MatchState(_) if !viewer.admin => {
+        // Matching state is for those who can do something about it (ADR 0022): for anyone else
+        // the condition matches nothing (a shared smart folder of an admin, say).
+        Cond::MatchState(_) if !viewer.may_identify() => {
             qb.push("0");
         }
         Cond::MatchState(states) => {
@@ -793,10 +793,10 @@ pub async fn check_references(
     viewer: &Access,
     filter: &Filter,
 ) -> Result<(), FilterError> {
-    if filter.uses_match_state() && !viewer.admin {
+    if filter.uses_match_state() && !viewer.may_identify() {
         return err(
             "match_state",
-            "Only an administrator can filter by match state.",
+            "Filtering by match state needs the permission to identify books.",
         );
     }
     for id in filter.collection_ids() {

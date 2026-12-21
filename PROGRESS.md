@@ -91,6 +91,19 @@
   migration 0013, admin create/list/revoke (404 for others), public check/redeem with a per-address
   limit, web (Admin → Users, `/invite/[code]`), Android ("I have an invite link" and the
   `moreader://invite` deep link), tests on all three.
+- 2026-12-21: Identify for everyone (ADR 0022): per-user "may identify books" (on by default,
+  Admin → Users → Access), identify and the needs-review flow for visible works (404 otherwise),
+  who/when recorded and shown to admins, 30 candidate searches per user in 5 minutes, ISBN field
+  (server + web), "Identify…" in the Android book menu (disabled offline). Editing, merge, split
+  and "Match again" stay admin-only. Migration 0014 (0013 is the invite links', 0015 title
+  linking), Room 8. Not run
+  on a real device or against live providers.
+
+- 2026-12-21: English and Brazilian Portuguese everywhere (branch `t3/add-web-android-i18n`, not
+  merged): one catalog in `i18n/` for web and Android (`just i18n`, `i18n/README.md`), language
+  picker in web Settings and on the Android Languages screen (per-app language), known server error
+  codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
+  stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
@@ -158,14 +171,22 @@
   3121256, only verification left), in-app updates (t3/android-in-app-updates 12bcad7), pt-BR
   (t3/add-web-android-i18n). Running: review fixes of dictionaries (PR #5) and title linking (PR #4).
   Resume two at a time. v0.1.4 released; v0.1.5-rc.1 (ML Kit R8 keep rules) building on GitHub.
+- 2026-12-21 evening: v0.1.5 released (dictionaries admin, title linking, bulk downloads + storage,
+  Download split button, EPUB fixes, ML Kit R8 keep rules). Merged: #9 identify. Open: #11 pt-BR (last
+  catch-up), #10 in-app updater (review fixes). Started: Journal + Clippings server API (agent).
+  Agents now build light locally and push PRs; GitHub CI runs the suites
+  (/home/coder/projects/.toolchains/AGENT-WORKFLOW.md).
 - Next after pt-BR + identify merge: Journal / Diário and the three-tab layout (ADR 0023): Library
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
-- Then: books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
+- v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
+  together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
+  Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
+- (merged into v0.1.7) books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
-- (started) full Brazilian Portuguese translation of web + Android with tests that
-  every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
+- After merging the other branches in flight: run `just i18n-check`, which names their strings that
+  are not in the catalog; add them to both JSON files, then `just i18n` (i18n/README.md).
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
   Stored per account on the server (not per device): a new device or a web login uses the saved
   language at once and offers the saved dictionaries pre-ticked; the setup shows only on the

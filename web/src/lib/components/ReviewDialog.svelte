@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Write or change the text of my review. After a new rating it is only an offer ("Skip");
 	// reviews are private.
+	import { t } from '../i18n/index.svelte';
 	import { untrack } from 'svelte';
 	import Modal from './Modal.svelte';
 
@@ -24,7 +25,7 @@
 	const had = $derived(body !== '');
 </script>
 
-<Modal title={mode === 'prompt' ? 'Write a review? (optional)' : 'Your review'} {onclose}>
+<Modal title={mode === 'prompt' ? t('common.writeOptional') : t('common.yourReview')} {onclose}>
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -32,24 +33,24 @@
 		}}
 	>
 		<label class="field">
-			<span class="visually-hidden">Your review</span>
+			<span class="visually-hidden">{t('common.yourReview')}</span>
 			<textarea
 				rows="7"
 				maxlength={MAX_BODY}
-				placeholder="What did you think? Only you can read it."
+				placeholder={t('common.reviewPlaceholder')}
 				bind:value={draft}
 				disabled={busy}></textarea>
 			<span class="count">{draft.length} / {MAX_BODY}</span>
 		</label>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		<div class="row">
-			<button class="btn" type="submit" disabled={busy}>Save</button>
+			<button class="btn" type="submit" disabled={busy}>{t('common.save')}</button>
 			<button class="btn secondary" type="button" onclick={onclose}>
-				{mode === 'prompt' ? 'Skip' : 'Cancel'}
+				{mode === 'prompt' ? t('common.skip') : t('common.cancel')}
 			</button>
 			{#if mode === 'edit' && had && ondelete}
 				<button class="btn secondary delete" type="button" disabled={busy} onclick={ondelete}>
-					Delete review
+					{t('common.deleteReview')}
 				</button>
 			{/if}
 		</div>

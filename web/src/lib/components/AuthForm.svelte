@@ -4,6 +4,7 @@
 	import { onDestroy, type Snippet } from 'svelte';
 	import type { Credentials } from '../api/auth';
 	import { ApiError } from '../api/client';
+	import { t } from '../i18n/index.svelte';
 
 	interface Props {
 		title: string;
@@ -61,7 +62,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (confirmPassword && password !== again) {
-			message = 'The two passwords are not the same.';
+			message = t('common.passwordMismatch');
 			return;
 		}
 		busy = true;
@@ -84,7 +85,7 @@
 	{#if intro}<p class="muted intro">{intro}</p>{/if}
 	{#if setupCode}
 		<label class="field">
-			Setup code
+			{t('web.auth.setupCode')}
 			<input
 				name="setup_code"
 				autocomplete="off"
@@ -95,17 +96,18 @@
 				bind:value={code}
 			/>
 			<span class="hint">
-				The server wrote it to its log when it started (<code>docker logs moreader</code>) and to
-				the file <code>setup-code.txt</code> in its config folder.
+				{t('web.auth.codeHint1')}<code>docker logs moreader</code>{t('web.auth.codeHint2')}
+				<code>setup-code.txt</code>
+				{t('web.auth.codeHint3')}
 			</span>
 		</label>
 	{/if}
 	<label class="field">
-		Username
+		{t('common.username')}
 		<input name="username" autocomplete="username" required bind:value={username} />
 	</label>
 	<label class="field">
-		Password
+		{t('common.password')}
 		<input
 			name="password"
 			type="password"
@@ -114,11 +116,11 @@
 			required
 			bind:value={password}
 		/>
-		{#if newPassword}<span class="hint">At least 8 characters.</span>{/if}
+		{#if newPassword}<span class="hint">{t('common.passwordHint')}</span>{/if}
 	</label>
 	{#if confirmPassword}
 		<label class="field">
-			Confirm password
+			{t('web.auth.confirm')}
 			<input
 				name="password_again"
 				type="password"
@@ -129,7 +131,7 @@
 		</label>
 	{/if}
 	<button class="btn" type="submit" disabled={busy || wait > 0}>
-		{wait > 0 ? `${submitLabel} (${wait}s)` : submitLabel}
+		{wait > 0 ? t('web.auth.wait', { label: submitLabel, seconds: wait }) : submitLabel}
 	</button>
 	{#if message}
 		<p class="alert" role="alert">{message}</p>

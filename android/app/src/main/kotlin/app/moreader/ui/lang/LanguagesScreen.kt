@@ -45,6 +45,7 @@ import app.moreader.ui.common.message
 object LanguagesTags {
     const val SCREEN = "languages"
     const val TARGET = "languages-target"
+    const val APP_LANGUAGE = "languages-app-language"
 
     fun dictionary(language: String) = "languages-dictionary-$language"
 
@@ -85,6 +86,8 @@ fun LanguagesScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            item { AppLanguageRow() }
+            item { HorizontalDivider() }
             item { TargetRow(state, actions.onTarget) }
             item { Heading(stringResource(R.string.languages_dictionaries)) }
             if (state.loading) {

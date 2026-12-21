@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { listContinue, type ContinueEntry } from '../api/progress';
 	import { formatClock, joinNames } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { openAudio, player } from '../player/player.svelte';
 	import Cover from './Cover.svelte';
 
@@ -21,12 +22,16 @@
 		};
 	});
 
-	const KIND = { epub: 'Reading', pdf: 'Reading', audio: 'Listening' } as const;
+	const KIND = {
+		epub: 'web.continue.reading',
+		pdf: 'web.continue.reading',
+		audio: 'web.continue.listening'
+	} as const;
 </script>
 
 {#if entries.length > 0}
 	<section class="continue" aria-labelledby="continue-heading" data-testid="continue-row">
-		<h2 id="continue-heading">Continue</h2>
+		<h2 id="continue-heading">{t('common.continue')}</h2>
 		<ul>
 			{#each entries as entry (entry.item_id)}
 				<li>
@@ -39,13 +44,13 @@
 						/>
 						<span class="title">{entry.title}</span>
 						<span class="muted by">
-							{KIND[entry.kind] ?? 'Reading'} · {Math.round(entry.percent)}%
+							{t(KIND[entry.kind] ?? 'web.continue.reading')} · {Math.round(entry.percent)}%
 							{#if entry.kind === 'audio' && entry.position_s}· {formatClock(entry.position_s)}{/if}
 						</span>
 						<span
 							class="meter"
 							role="progressbar"
-							aria-label="Progress"
+							aria-label={t('web.continue.progress')}
 							aria-valuemin="0"
 							aria-valuemax="100"
 							aria-valuenow={Math.round(entry.percent)}
@@ -56,7 +61,7 @@
 					{#if entry.kind === 'audio'}
 						<button
 							class="card-link"
-							aria-label={`Continue listening to ${entry.title}`}
+							aria-label={t('web.continue.listenTo', { title: entry.title })}
 							aria-pressed={player.itemId === entry.item_id && player.playing}
 							onclick={() => openAudio(entry.item_id, { autoplay: true })}
 						>
@@ -66,7 +71,7 @@
 						<a
 							class="card-link"
 							href={resolve('/read/[itemId]', { itemId: String(entry.item_id) })}
-							aria-label={`Continue reading ${entry.title}`}
+							aria-label={t('web.continue.read', { title: entry.title })}
 						>
 							{@render body()}
 						</a>

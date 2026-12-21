@@ -37,6 +37,7 @@
 	} from '../bookPage';
 	import { todayLocal } from '../dates';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { matchResultText } from '../metadata';
 	import { openAudio, player, togglePlay } from '../player/player.svelte';
 	import { readError } from '../reads';
@@ -139,7 +140,7 @@
 					ready: player.status === 'ready',
 					playing: player.playing
 				})
-			: 'Missing'
+			: t('common.missingCapital')
 	);
 
 	function listen(itemId: number) {
@@ -258,6 +259,7 @@
 	const gear = $derived(
 		gearSections({
 			admin,
+			identify: work.can_identify,
 			organise,
 			annotations,
 			hidden,
@@ -281,9 +283,7 @@
 				hidden = !hidden;
 				organisedNow();
 				note = {
-					text: hidden
-						? 'Hidden from your library. Show hidden books in the library filters to find it again.'
-						: 'Back in your library.'
+					text: hidden ? t('web.book.hiddenNow') : t('web.book.backNow')
 				};
 			});
 		} else if (id === 'review') {
@@ -300,7 +300,7 @@
 			void run(async () => {
 				await retryQuarantined(file.id);
 				note = {
-					text: `“${file.path}” will be read again: a scan of ${file.library} was requested.`
+					text: t('web.quarantine.retried', { path: file.path, library: file.library })
 				};
 				await loadQuarantined();
 			});
@@ -335,7 +335,7 @@
 			{/if}
 			{#if formats.length > 1}
 				<Menu
-					label="Choose a format"
+					label={t('common.chooseFormat')}
 					sections={formatSections(formats, readHref)}
 					onselect={chooseFormat}
 					buttonClass="btn caret"
@@ -349,7 +349,7 @@
 	{/if}
 
 	<Menu
-		label="Download"
+		label={t('common.download')}
 		sections={downloads}
 		disabled={downloads.length === 0}
 		onselect={(id) => {
@@ -361,7 +361,7 @@
 		value={rating}
 		onpick={pick}
 		disabled={busy || reads === null}
-		label={`Your rating of ${work.title}`}
+		label={t('common.yourRating', { title: work.title })}
 	/>
 
 	<Menu
@@ -371,7 +371,12 @@
 		disabled={busy}
 	/>
 
-	<Menu label="Book menu" sections={gear} onselect={chooseGear} buttonClass="btn secondary gear">
+	<Menu
+		label={t('common.bookMenu')}
+		sections={gear}
+		onselect={chooseGear}
+		buttonClass="btn secondary gear"
+	>
 		{#snippet icon()}
 			<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
 				<path
@@ -384,13 +389,13 @@
 </div>
 
 {#if clearing}
-	<div class="row confirm" role="group" aria-label="Confirm clearing the rating">
-		<span>Clear your rating of {starsText(rating)} out of 5?</span>
+	<div class="row confirm" role="group" aria-label={t('web.book.clearGroup')}>
+		<span>{t('web.book.clearQuestion', { stars: starsText(rating) })}</span>
 		<button class="btn small" type="button" disabled={busy} onclick={clearRating}>
-			Clear rating
+			{t('common.clearRating')}
 		</button>
 		<button class="btn secondary small" type="button" onclick={() => (clearing = false)}>
-			Keep it
+			{t('common.keepRating')}
 		</button>
 	</div>
 {/if}
@@ -400,22 +405,22 @@
 	<p class="alert ok" role="status">
 		{note.text}
 		{#if note.workId}
-			<a href={resolve('/works/[id]', { id: String(note.workId) })}>open it</a>
+			<a href={resolve('/works/[id]', { id: String(note.workId) })}>{t('web.book.openIt')}</a>
 		{/if}
 	</p>
 {/if}
 
 {#if review && review.body !== ''}
-	<section class="review" aria-label="Your review">
+	<section class="review" aria-label={t('common.yourReview')}>
 		<button
 			class={['text', !expanded && isLongReview(review.body) && 'folded']}
 			type="button"
-			title="Edit your review"
+			title={t('web.book.editTitle')}
 			onclick={editReview}
 		>
 			<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
 			<span class="plain">{review.body}</span>
-			<span class="visually-hidden">(edit your review)</span>
+			<span class="visually-hidden">{t('web.book.editHidden')}</span>
 		</button>
 		{#if isLongReview(review.body)}
 			<button
@@ -424,7 +429,7 @@
 				aria-expanded={expanded}
 				onclick={() => (expanded = !expanded)}
 			>
-				{expanded ? 'Show less' : 'Show all'}
+				{expanded ? t('common.showLess') : t('common.showAll')}
 			</button>
 		{/if}
 	</section>
@@ -467,8 +472,8 @@
 	<NotesDialog workId={work.id} {items} onclose={() => (dialog = null)} />
 {:else if dialog === 'details'}
 	<FileDetailsDialog {work} {items} {admin} onclose={() => (dialog = null)} />
-{:else if dialog === 'identify' && admin}
-	<IdentifyDialog {work} onchanged={changed} onclose={() => (dialog = null)} />
+{:else if dialog === 'identify' && work.can_identify}
+	<IdentifyDialog {work} {admin} onchanged={changed} onclose={() => (dialog = null)} />
 {:else if dialog === 'edit' && admin}
 	<EditWorkDialog
 		{work}
@@ -481,7 +486,7 @@
 		{items}
 		onsplit={async (workId) => {
 			await changed();
-			note = { text: 'Moved to its own book:', workId };
+			note = { text: t('web.book.movedOwn'), workId };
 		}}
 		onclose={() => (dialog = null)}
 	/>

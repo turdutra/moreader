@@ -11,6 +11,8 @@ on:
       - "android/**"
       - "!android/**/*.md"
       - "openapi.json"
+      - "i18n/**"
+      - "scripts/i18n.mjs"
       - ".github/workflows/android.yml"
   push:
     branches: [main]
@@ -20,6 +22,8 @@ on:
       - "android/**"
       - "!android/**/*.md"
       - "openapi.json"
+      - "i18n/**"
+      - "scripts/i18n.mjs"
       - ".github/workflows/android.yml"
 
 concurrency:
@@ -63,6 +67,8 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
+      # The strings.xml files are generated from i18n/*.json; no hard-coded text in the app (i18n/README.md).
+      - run: node ../scripts/i18n.mjs --check
       # No signing secrets here: this job runs the build scripts and plugins of every dependency, and
       # pull request code. The release APKs come out unsigned; `android-sign` signs them.
       # On a release tag the APKs get the tag's version (versionName and versionCode); else the one in server/Cargo.toml.

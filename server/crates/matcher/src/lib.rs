@@ -106,6 +106,9 @@ pub enum Error {
     Db(#[from] db::Error),
     #[error("cannot set up the HTTP client: {0}")]
     Http(#[from] reqwest::Error),
+    /// The task that writes an applied candidate died (it panicked, or the server is stopping).
+    #[error("the metadata could not be written: {0}")]
+    Task(#[from] tokio::task::JoinError),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -159,6 +162,13 @@ pub enum MatchOutcome {
     /// The work was deleted (merged into another) while the providers were asked; nothing was
     /// written for it.
     WorkGone,
+}
+
+/// The person who chose a candidate (ADR 0022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identifier {
+    pub user_id: i64,
+    pub username: String,
 }
 
 /// What [`Matcher::apply`] did.
@@ -515,6 +525,7 @@ impl Matcher {
                     &candidate,
                     f64::from(score),
                     MatchState::AutoMatched,
+                    None,
                     now,
                 )
                 .await
@@ -614,12 +625,24 @@ impl Matcher {
         title: Option<&str>,
         author: Option<&str>,
     ) -> Result<SearchResult> {
+        self.search_with_isbn(work_id, title, author, None).await
+    }
+
+    /// Like [`Self::search`], with an ISBN a person typed (an ISBN-13): it is looked up first,
+    /// and the title and author search runs when that finds nothing good enough.
+    pub async fn search_with_isbn(
+        &self,
+        work_id: i64,
+        title: Option<&str>,
+        author: Option<&str>,
+        isbn: Option<&str>,
+    ) -> Result<SearchResult> {
         let work = db::works::get(&self.db, work_id)
             .await?
             .ok_or(Error::NoSuchWork)?;
         self.require_lookups(work_id).await?;
         let mut query = self.query_for(&work).await?;
-        let typed = title.is_some() || author.is_some();
+        let typed = title.is_some() || author.is_some() || isbn.is_some();
         if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
             query.title = t.to_owned();
         }
@@ -631,7 +654,12 @@ impl Matcher {
             query.isbn = None;
             query.asin = None;
         }
-        let g = self.gather(&query, !typed, job::unix_now()).await;
+        if let Some(isbn) = isbn {
+            query.isbn = Some(isbn.to_owned());
+        }
+        // The work's own identifiers are looked up when nothing was typed; a typed ISBN always is.
+        let lookup_ids = !typed || isbn.is_some();
+        let g = self.gather(&query, lookup_ids, job::unix_now()).await;
         let candidates: Vec<ScoredCandidate> = g
             .ranked
             .iter()
@@ -658,6 +686,20 @@ impl Matcher {
         external_id: &str,
         now: i64,
     ) -> Result<ApplyReport> {
+        self.apply_for(work_id, provider, external_id, None, now)
+            .await
+    }
+
+    /// [`Self::apply`] with who chose: it is recorded on the work and logged, together with the
+    /// change itself.
+    pub async fn apply_for(
+        &self,
+        work_id: i64,
+        provider: &str,
+        external_id: &str,
+        by: Option<Identifier>,
+        now: i64,
+    ) -> Result<ApplyReport> {
         let work = db::works::get(&self.db, work_id)
             .await?
             .ok_or(Error::NoSuchWork)?;
@@ -672,7 +714,7 @@ impl Matcher {
         // A person chose it: the state is "confirmed", the score says how well it fits.
         let query = self.query_for(&work).await?;
         let score = f64::from(metadata::score(&query, &candidate));
-        self.apply_candidate(&work, &candidate, score, MatchState::Confirmed, now)
+        self.apply_candidate(&work, &candidate, score, MatchState::Confirmed, by, now)
             .await
     }
 
@@ -731,22 +773,49 @@ impl Matcher {
         provider: &str,
         external_id: &str,
     ) -> Option<Downloaded> {
+        self.candidate_cover_admitted(work_id, provider, external_id, || {
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// [`Self::candidate_cover`] with a say before the picture is fetched from the provider:
+    /// `admit` is asked only then (not for a cached one, nor when there is nothing to fetch),
+    /// and its refusal is the answer.
+    pub async fn candidate_cover_admitted<E>(
+        &self,
+        work_id: i64,
+        provider: &str,
+        external_id: &str,
+        admit: impl FnOnce() -> std::result::Result<(), E>,
+    ) -> std::result::Result<Option<Downloaded>, E> {
         // The cover's address is at the provider: asking for it says which book this is.
-        self.require_lookups(work_id).await.ok()?;
+        if self.require_lookups(work_id).await.is_err() {
+            return Ok(None);
+        }
         if let Some(hit) = self
             .covers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(provider, external_id)
         {
-            return Some(hit);
+            return Ok(Some(hit));
         }
-        let candidate =
+        let Some(candidate) =
             match db::matching::candidate(&self.db, work_id, provider, external_id).await {
                 Ok(Some(s)) => serde_json::from_str::<Candidate>(&s.candidate_json).ok(),
                 _ => None,
             }
-            .or_else(|| self.seen_candidate(provider, external_id).ok())?;
+            .or_else(|| self.seen_candidate(provider, external_id).ok())
+        else {
+            return Ok(None);
+        };
+        if candidate.cover_urls.is_empty() {
+            return Ok(None);
+        }
+        admit()?;
         for url in candidate.cover_urls.iter().take(2) {
             match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes).await {
                 Ok(image) => {
@@ -754,25 +823,26 @@ impl Matcher {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .put((provider.to_owned(), external_id.to_owned()), image.clone());
-                    return Some(image);
+                    return Ok(Some(image));
                 }
                 Err(e) => tracing::debug!(provider, error = %e, "cannot fetch a candidate cover"),
             }
         }
-        None
+        Ok(None)
     }
 
-    /// Apply `candidate` to the work: the patch of unlocked fields, the cover, the provider's
-    /// record and the new match state (the stored candidates are no longer needed).
+    /// Apply `candidate` to the work: the patch of unlocked fields, the provider's record, the new
+    /// match state (the stored candidates are no longer needed) and who chose it, all at once;
+    /// then the cover.
     async fn apply_candidate(
         &self,
         work: &WorkWithAuthors,
         candidate: &Candidate,
         score: f64,
         state: MatchState,
+        by: Option<Identifier>,
         now: i64,
     ) -> Result<ApplyReport> {
-        let work_id = work.work.id;
         let locked = work.work.locked();
         let series_name = match work.work.series_id {
             Some(id) => db::works::series_name(&self.db, id).await?,
@@ -781,8 +851,64 @@ impl Matcher {
         // `work` is a snapshot from before the provider calls, which took seconds: a person may
         // have locked fields since (or merged the work away). The lock list is read again under
         // the write lock, and that one wins.
-        let patch = plan::patch_for(work, series_name.as_deref(), &locked, candidate);
-        let changed = match db::edit::apply_unlocked(&self.db, work_id, &patch, now).await? {
+        let write = Write {
+            db: self.db.clone(),
+            config_dir: self.config_dir.clone(),
+            http: self.http.clone(),
+            guard: self.guard,
+            max_cover_bytes: self.config.max_cover_bytes,
+            work_id: work.work.id,
+            patch: plan::patch_for(work, series_name.as_deref(), &locked, candidate),
+            applied: db::edit::AppliedCandidate {
+                provider: candidate.provider.clone(),
+                external_id: candidate.external_id.clone(),
+                raw_json: candidate_json(candidate),
+                state,
+                score,
+                identified_by: by.as_ref().map(|b| b.user_id),
+            },
+            cover_urls: if plan::cover_allowed(&locked) {
+                candidate.cover_urls.iter().take(3).cloned().collect()
+            } else {
+                Vec::new()
+            },
+            by,
+            now,
+        };
+        // In a task of its own: a caller that goes away (a dropped connection) cannot stop it
+        // between the change and its log line, or before the cover.
+        tokio::spawn(write.run()).await?
+    }
+}
+
+/// Everything [`Matcher::apply_candidate`] writes, owned so that it can run in its own task.
+struct Write {
+    db: Db,
+    config_dir: PathBuf,
+    http: reqwest::Client,
+    guard: CoverGuard,
+    max_cover_bytes: usize,
+    work_id: i64,
+    patch: db::edit::WorkPatch,
+    applied: db::edit::AppliedCandidate,
+    /// Empty when the cover is locked.
+    cover_urls: Vec<String>,
+    by: Option<Identifier>,
+    now: i64,
+}
+
+impl Write {
+    async fn run(self) -> Result<ApplyReport> {
+        let work_id = self.work_id;
+        let changed = match db::edit::apply_candidate(
+            &self.db,
+            work_id,
+            &self.patch,
+            &self.applied,
+            self.now,
+        )
+        .await?
+        {
             db::edit::PatchOutcome::Written(fields) => fields, // what was not locked meanwhile
             db::edit::PatchOutcome::WorkGone => {
                 tracing::info!(
@@ -792,59 +918,46 @@ impl Matcher {
                 return Err(Error::NoSuchWork);
             }
         };
+        if let Some(by) = &self.by {
+            tracing::info!(
+                work_id,
+                user_id = by.user_id,
+                username = %by.username,
+                provider = %self.applied.provider,
+                "a book was identified"
+            );
+        }
 
         let mut cover_updated = false;
-        if plan::cover_allowed(&locked) {
-            for url in candidate.cover_urls.iter().take(3) {
-                let image =
-                    match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes)
-                        .await
-                    {
-                        Ok(image) => image,
-                        Err(e) => {
-                            tracing::debug!(work_id, error = %e, "cover not downloaded");
-                            continue;
-                        }
-                    };
-                // The cover lock is checked again under the write lock, after the download.
-                match db::covers::store_cover_unless_locked(
-                    &self.db,
-                    &self.config_dir,
-                    work_id,
-                    &image.bytes,
-                    image.mime,
-                    &candidate.provider,
-                )
-                .await
-                {
-                    Ok(Some(_)) => {
-                        cover_updated = true;
-                        break;
+        for url in &self.cover_urls {
+            let image =
+                match cover::download(&self.http, self.guard, url, self.max_cover_bytes).await {
+                    Ok(image) => image,
+                    Err(e) => {
+                        tracing::debug!(work_id, error = %e, "cover not downloaded");
+                        continue;
                     }
-                    // Locked (or merged away) while the image was downloading.
-                    Ok(None) => break,
-                    Err(e) => tracing::warn!(work_id, error = %e, "cover not stored"),
+                };
+            // The cover lock is checked again under the write lock, after the download.
+            match db::covers::store_cover_unless_locked(
+                &self.db,
+                &self.config_dir,
+                work_id,
+                &image.bytes,
+                image.mime,
+                &self.applied.provider,
+            )
+            .await
+            {
+                Ok(Some(_)) => {
+                    cover_updated = true;
+                    break;
                 }
+                // Locked (or merged away) while the image was downloading.
+                Ok(None) => break,
+                Err(e) => tracing::warn!(work_id, error = %e, "cover not stored"),
             }
         }
-
-        // The cover download can take a while too: do not write match state for a work that was
-        // merged away meanwhile.
-        if !db::works::exists(&self.db, work_id).await? {
-            return Err(Error::NoSuchWork);
-        }
-        db::matching::upsert_source(
-            &self.db,
-            work_id,
-            &candidate.provider,
-            &candidate.external_id,
-            &candidate_json(candidate),
-            true,
-            now,
-        )
-        .await?;
-        db::matching::clear_candidates(&self.db, work_id).await?;
-        db::matching::set_match(&self.db, work_id, state, Some(score), now).await?;
         Ok(ApplyReport {
             changed,
             cover_updated,

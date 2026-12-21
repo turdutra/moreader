@@ -21,6 +21,7 @@ just web-check    # type-check the web client
 just test         # web client and server tests
 just lint         # formatting, lints, svelte-check, openapi.json and generated TS types up to date
 just openapi      # regenerate openapi.json and web/src/lib/api/schema.d.ts after changing the API
+just i18n         # regenerate the web messages and the Android strings.xml after changing i18n/*.json
 just rss-check    # memory budget of a release build (Linux; after `just fixtures`)
 just audit        # dependency checks as in CI (needs cargo-deny and the network)
 just fixtures     # download the public domain test library (about 10 MB)
@@ -31,6 +32,13 @@ The server embeds `web/build` when it is compiled (`server/crates/webui`). Witho
 still compiles and serves a page that says to run `just web-build`; run it, then rebuild the
 server (`just dev` does that). Release builds (Docker, CI) set `MOREADER_REQUIRE_WEB=1`, which makes
 a missing `web/build` a build error instead of embedding the placeholder.
+
+## Languages
+
+The web client and the Android app are in English and Brazilian Portuguese. The web client follows
+the browser's language (or the choice in Settings); the app follows the phone's (or the choice on its
+Languages screen). The server's own messages are English; the clients word the errors they know.
+The messages live in [`i18n/`](i18n/README.md), one file per language, and every change ships both.
 
 ## Run on TrueNAS
 
@@ -272,9 +280,15 @@ say. Titles and authors of your books are sent to those services (no other data,
   runs across the providers and every candidate gets a score (0 to 1).
 - A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`
   (default 0.85) and it is clearly ahead (0.05) of the best *different* book. Otherwise the best
-  candidates are stored and the book **needs review**: admins see a badge on its cover and a
-  "Needs review" filter in the library. In the book's gear menu, **Identify…** shows the stored
-  candidates side by side: accept one, search by hand, try again, or say "no match".
+  candidates are stored and the book **needs review**: admins, and users who may identify books, see
+  a badge on its cover and a "Needs review" filter in the library. In the book's gear menu,
+  **Identify…** shows the stored candidates side by side: accept one, search by title, author or
+  ISBN, or say "no match" (an admin can also run the automatic match again).
+- **Who may identify:** every user, for the books they can see, unless an admin turns it off in
+  Admin → Users → Access ([ADR 0022](docs/adr/0022-identify-for-everyone.md)). The library is shared,
+  so an identification changes the book for everyone; admins see who did it and when. Each user can
+  search 30 times and apply 20 results in 5 minutes. Also in the Android app. Editing fields stays
+  with the admin.
 - Applying a candidate fills empty fields and overwrites the others (title, subtitle, description,
   series and position, language, year, ISBN/ASIN, authors, narrators) and downloads the cover (at
   most 8 MB, JPEG, PNG, WebP or GIF). The provider's record is kept in the database
@@ -524,6 +538,7 @@ Covers live in `<config>/covers/`.
 |------|------|
 | `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/db` (SQLite, migrations, queries), `crates/dictionary` (builds and reads the offline dictionaries), `crates/metadata` (providers, scoring), `crates/matcher` (matching service and background job), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
 | `web/` | Web client: TypeScript + SvelteKit, static build (ADR 0001). `src/lib/api/schema.d.ts` is generated |
+| `i18n/` | The messages of both clients (`en.json`, `pt-BR.json`); `scripts/i18n.mjs` generates from them |
 | `openapi.json` | The API contract, generated from the server code |
 | `fixtures/` | Downloader for the test library, and a tiny hand-written dictionary input |
 | `docs/adr/` | Decision records |

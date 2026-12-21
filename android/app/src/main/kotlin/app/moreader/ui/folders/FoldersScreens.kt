@@ -117,7 +117,12 @@ fun FoldersScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             state.message?.let {
-                Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(it.textRes, *it.args.toTypedArray()),
+                    Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             if (state.rows.isEmpty()) {
                 MessageState(stringResource(R.string.folders_empty), stringResource(R.string.folders_empty_body))

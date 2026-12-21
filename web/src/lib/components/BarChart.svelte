@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { bands, labelEvery, maxTotal, niceTicks, stack, type ChartSeries } from '../charts';
+	import { t } from '../i18n/index.svelte';
 
 	interface Props {
 		/** One label per column, shown on the x axis (`Jan`) and in the tooltip and table. */
@@ -9,8 +10,8 @@
 		series: ChartSeries[];
 		/** What the chart shows; it is the accessible name. */
 		title: string;
-		/** What one unit is, for the text alternatives: `book`, `rating`. */
-		unit?: string;
+		/** What one unit is, for the text alternatives. */
+		unit?: 'book' | 'rating';
 		height?: number;
 	}
 
@@ -36,20 +37,19 @@
 		return plotH - (tick / top) * plotH;
 	}
 
-	function plural(n: number): string {
-		return n === 1 ? unit : `${unit}s`;
-	}
+	const counted = (n: number): string =>
+		unit === 'rating' ? t('web.chart.ratings', { count: n }) : t('common.books', { count: n });
 
 	/** `Jan: 2 ebook, 1 audiobook` */
 	function describe(i: number): string {
 		const parts = series
 			.map((s, k) => ({ s, n: columns[i]?.[k] ?? 0 }))
 			.filter((p) => p.n > 0)
-			.map((p) => (series.length > 1 ? `${p.n} ${p.s.label}` : `${p.n} ${plural(p.n)}`));
-		return `${names[i]}: ${parts.length > 0 ? parts.join(', ') : 'none'}`;
+			.map((p) => (series.length > 1 ? `${p.n} ${p.s.label}` : counted(p.n)));
+		return `${names[i]}: ${parts.length > 0 ? parts.join(', ') : t('web.chart.none')}`;
 	}
 
-	const summary = $derived(`${title}. ${total} ${plural(total)} in all.`);
+	const summary = $derived(t('web.chart.summary', { title, total: counted(total) }));
 	const tipLeft = $derived(
 		active === null
 			? 0
@@ -117,7 +117,7 @@
 	</div>
 
 	<details class="alt">
-		<summary>Show as a table</summary>
+		<summary>{t('web.chart.asTable')}</summary>
 		<div class="scroll">
 			<table>
 				<caption class="visually-hidden">{title}</caption>

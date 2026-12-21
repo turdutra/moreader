@@ -1,6 +1,7 @@
 // The PDF engine: the only module that imports pdfjs-dist. It shows one page at a time on a canvas.
 // The worker is bundled by Vite and served from our own origin; the data files (CJK character maps,
 // standard fonts, image decoders) are copied to /pdfjs/ by scripts/copy-pdfjs.mjs. No CDN (ADR 0009).
+import { t } from '../i18n/index.svelte';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
@@ -45,14 +46,14 @@ export interface PdfEngine {
 /** A sentence for the person using the reader. */
 function describe(error: unknown): Error {
 	const name = (error as { name?: string } | null)?.name;
-	if (name === 'PasswordException') return new Error('This PDF is password protected.');
-	if (name === 'InvalidPDFException') return new Error('This file is not a valid PDF.');
-	if (name === 'MissingPDFException') return new Error('This book is not on disk right now.');
+	if (name === 'PasswordException') return new Error(t('web.reader.pdfPassword'));
+	if (name === 'InvalidPDFException') return new Error(t('web.reader.pdfInvalid'));
+	if (name === 'MissingPDFException') return new Error(t('web.reader.notOnDisk'));
 	if (name === 'ResponseException' || name === 'UnexpectedResponseException') {
-		return new Error('The server refused to send this PDF.');
+		return new Error(t('web.reader.pdfRefused'));
 	}
 	return new Error(
-		error instanceof Error && error.message ? error.message : 'Cannot open this PDF.'
+		error instanceof Error && error.message ? error.message : t('web.reader.pdfFailed')
 	);
 }
 

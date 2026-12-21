@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +24,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkItem
+import app.moreader.data.repo.LoadError
 import app.moreader.data.sync.Mark
 import app.moreader.data.sync.MyRead
 import app.moreader.data.sync.MyReview
@@ -144,21 +146,72 @@ class BookPageUiTest {
         assertEquals(listOf("browser"), log)
     }
 
-    @Test fun `the needs-review badge is for admins`() {
-        var admin by mutableStateOf(false)
+    @Test fun `the needs-review badge is for who may identify`() {
+        var may by mutableStateOf(false)
         rule.setContent {
             MoreaderTheme {
                 WorkDetailScreen(
-                    WorkDetailState(book.copy(needsReview = true), false),
+                    WorkDetailState(book.copy(needsReview = true, canIdentify = may), false),
                     {},
                     onBack = {},
-                    onOpenInBrowser = if (admin) ({}) else null,
                 )
             }
         }
         rule.onNodeWithTag(DetailTags.NEEDS_REVIEW).assertDoesNotExist()
-        admin = true
+        may = true
         rule.onNodeWithTag(DetailTags.NEEDS_REVIEW).assertIsDisplayed()
+    }
+
+    @Test fun `the gear offers identify only with the permission`() {
+        var may by mutableStateOf(false)
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(book.copy(canIdentify = may), false, personal = WorkPersonal()),
+                    {},
+                    onBack = {},
+                    personalActions = actions,
+                    onIdentify = { log += "identify" },
+                )
+            }
+        }
+        gear()
+        rule.onNodeWithTag(DetailTags.FILE_DETAILS).assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.IDENTIFY).assertDoesNotExist()
+        may = true
+        rule.onNodeWithTag(DetailTags.IDENTIFY).assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.ADMIN_SECTION).assertDoesNotExist()
+        rule.onNodeWithTag(DetailTags.IDENTIFY).performClick()
+        assertEquals(listOf("identify"), log)
+    }
+
+    @Test fun `offline, identify is off with its reason, and the menu tries the server again`() {
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(book.copy(canIdentify = true), false, error = LoadError.Offline),
+                    onRetry = { log += "retry" },
+                    onBack = {},
+                    onIdentify = { log += "identify" },
+                )
+            }
+        }
+        gear()
+        rule.onNodeWithTag(DetailTags.IDENTIFY).assertIsNotEnabled()
+        rule.onNodeWithText(string(R.string.gear_identify_offline), useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(listOf("retry"), log)
+    }
+
+    @Test fun `who identified a book is shown when the server says it`() {
+        var work by mutableStateOf(book)
+        rule.setContent { MoreaderTheme { WorkDetailScreen(WorkDetailState(work, false), {}, onBack = {}) } }
+        rule.onNodeWithTag(DetailTags.IDENTIFIED_BY).assertDoesNotExist()
+        work = book.copy(identifiedBy = "ana", identifiedAt = 1_800_000_000)
+        rule.onNodeWithTag(DetailTags.IDENTIFIED_BY).assertTextContains("ana", substring = true)
+        work = book.copy(identifiedAt = 1_800_000_000)
+        rule
+            .onNodeWithTag(DetailTags.IDENTIFIED_BY)
+            .assertTextContains(string(R.string.detail_identified_deleted_user), substring = true)
     }
 
     @Test fun `a tap on a star rates and offers a review, Skip saves no text`() {

@@ -1,5 +1,7 @@
 package app.moreader.data.sync
 
+import androidx.annotation.StringRes
+import app.moreader.R
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.CollectionEntity
@@ -42,6 +44,8 @@ data class Folder(
 /** What went wrong with a folder change the app can refuse on its own. */
 class FolderException(
     message: String,
+    @param:StringRes val textRes: Int,
+    val args: List<Any> = emptyList(),
 ) : IllegalArgumentException(message)
 
 /**
@@ -100,8 +104,16 @@ class FolderRepository(
         val clean = cleanName(name)
         if (parentId != null) {
             val parent = personal.collection(serverId, parentId)
-            if (parent == null || parent.deleted || parent.kind == "smart") throw FolderException("That folder cannot hold folders.")
-            if (depthOf(parent) >= MAX_DEPTH) throw FolderException("Folders nest at most $MAX_DEPTH levels deep.")
+            if (parent == null || parent.deleted ||
+                parent.kind == "smart"
+            ) {
+                throw FolderException("That folder cannot hold folders.", R.string.folder_refused_cannot_hold)
+            }
+            if (depthOf(parent) >=
+                MAX_DEPTH
+            ) {
+                throw FolderException("Folders nest at most $MAX_DEPTH levels deep.", R.string.folder_refused_depth, listOf(MAX_DEPTH))
+            }
         }
         val now = clock()
         // Two folders made at the same moment must not get the same temporary id: one at a time.
@@ -173,9 +185,17 @@ class FolderRepository(
         val row = live(id)
         if (parentId != null) {
             val parent = live(parentId)
-            if (parent.kind == "smart") throw FolderException("A smart folder cannot hold folders.")
-            if (parentId == id || isInside(parentId, id)) throw FolderException("A folder cannot move into itself.")
-            if (depthOf(parent) + height(id) > MAX_DEPTH) throw FolderException("Folders nest at most $MAX_DEPTH levels deep.")
+            if (parent.kind == "smart") throw FolderException("A smart folder cannot hold folders.", R.string.folder_refused_smart_parent)
+            if (parentId == id ||
+                isInside(parentId, id)
+            ) {
+                throw FolderException("A folder cannot move into itself.", R.string.folder_refused_into_itself)
+            }
+            if (depthOf(parent) + height(id) >
+                MAX_DEPTH
+            ) {
+                throw FolderException("Folders nest at most $MAX_DEPTH levels deep.", R.string.folder_refused_depth, listOf(MAX_DEPTH))
+            }
         }
         personal.upsertCollection(row.copy(parentId = parentId, updatedAt = clock()))
         writer.queue(OutboxKinds.COLLECTION_MOVE, CollectionMoveOp.serializer(), CollectionMoveOp(id, parentId))
@@ -204,7 +224,7 @@ class FolderRepository(
         workIds: List<Long>,
     ) {
         val row = live(id)
-        if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.")
+        if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.", R.string.folder_refused_smart_works)
         val now = clock()
         val existing = personal.collectionWorks(serverId, id)
         var next = (existing.maxOfOrNull { it.position } ?: -1L) + 1
@@ -234,7 +254,7 @@ class FolderRepository(
         orderedWorkIds: List<Long>,
     ) {
         val row = live(id)
-        if (!row.ordered) throw FolderException("Only a reading list has an order.")
+        if (!row.ordered) throw FolderException("Only a reading list has an order.", R.string.folder_refused_no_order)
         val now = clock()
         val members = personal.collectionWorks(serverId, id)
         val rank = orderedWorkIds.withIndex().associate { it.value to it.index }
@@ -285,7 +305,8 @@ class FolderRepository(
     // ---- the tree ----
 
     private suspend fun live(id: Long): CollectionEntity =
-        personal.collection(serverId, id)?.takeIf { !it.deleted } ?: throw FolderException("That folder is gone.")
+        personal.collection(serverId, id)?.takeIf { !it.deleted }
+            ?: throw FolderException("That folder is gone.", R.string.folder_refused_gone)
 
     private suspend fun depthOf(folder: CollectionEntity): Int {
         var depth = 1
@@ -322,7 +343,11 @@ class FolderRepository(
 
     private fun cleanName(name: String): String {
         val clean = name.trim()
-        if (clean.isEmpty() || clean.length > 200) throw FolderException("A folder name is 1 to 200 characters.")
+        if (clean.isEmpty() ||
+            clean.length > 200
+        ) {
+            throw FolderException("A folder name is 1 to 200 characters.", R.string.folder_refused_name)
+        }
         return clean
     }
 

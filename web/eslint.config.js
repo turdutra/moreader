@@ -13,6 +13,7 @@ export default ts.config(
 			'playwright-report/',
 			'src/lib/api/schema.d.ts',
 			'src/lib/api/schema.d.ts',
+			'src/lib/i18n/messages.ts',
 			'src/vendor/',
 			'static/pdfjs/'
 		]

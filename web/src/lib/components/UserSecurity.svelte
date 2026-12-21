@@ -3,6 +3,7 @@
 	// confirmation: nothing happens before its button is pressed.
 	import { resetUserPassword, signOutUser, type SignedOut } from '../api/admin';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { temporaryPassword } from '../temporaryPassword';
 
 	interface Props {
@@ -23,7 +24,15 @@
 	let temporary = $state<string | null>(null);
 	let copied = $state(false);
 
-	const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+	const ended = (result: SignedOut) => {
+		const sessions = t('web.security.sessions', { count: result.sessions });
+		return result.app_passwords > 0
+			? t('web.security.endedRevoked', {
+					sessions,
+					apps: t('web.security.apps', { count: result.app_passwords })
+				})
+			: t('web.security.ended', { sessions });
+	};
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -62,26 +71,27 @@
 	<div class="panel" role="status">
 		<p>
 			{action === 'reset'
-				? `The password of ${user.username} was changed.`
-				: `${user.username} was signed out.`}
-			Ended {count(done.sessions, 'session')}{done.app_passwords > 0
-				? ` and revoked ${count(done.app_passwords, 'app password')}`
-				: ''}.
+				? t('web.security.changed', { name: user.username })
+				: t('web.security.signedOut', { name: user.username })}
+			{ended(done)}
 		</p>
 		{#if temporary}
 			<p>
-				<strong>Temporary password</strong> (shown only once):
+				<strong>{t('web.security.temporary')}</strong>
+				{t('web.security.onlyOnce')}
 				<code class="secret">{temporary}</code>
 			</p>
-			<p class="muted small">Ask them to change it in Settings after signing in.</p>
+			<p class="muted small">{t('web.security.changeAfter')}</p>
 		{/if}
 		<div class="row">
 			{#if temporary}
 				<button class="btn secondary small" type="button" onclick={() => copy(temporary!)}>
-					{copied ? 'Copied' : 'Copy password'}
+					{copied ? t('web.security.copiedShort') : t('web.security.copyPassword')}
 				</button>
 			{/if}
-			<button class="btn secondary small" type="button" onclick={() => onclose()}>Done</button>
+			<button class="btn secondary small" type="button" onclick={() => onclose()}>
+				{t('common.done')}
+			</button>
 		</div>
 	</div>
 {:else}
@@ -89,22 +99,22 @@
 		class="panel"
 		onsubmit={submit}
 		aria-label={action === 'reset'
-			? `Reset the password of ${user.username}`
-			: `Sign out all devices of ${user.username}`}
+			? t('web.security.resetForm', { name: user.username })
+			: t('web.security.signOutForm', { name: user.username })}
 	>
 		<p>
 			{action === 'reset'
-				? `Set a new password for ${user.username} and sign them out on every device?`
-				: `Sign ${user.username} out on every device?`}
+				? t('web.security.resetQuestion', { name: user.username })
+				: t('web.security.signOutQuestion', { name: user.username })}
 		</p>
 		{#if action === 'reset'}
 			<label class="check">
 				<input type="checkbox" bind:checked={generate} />
-				Generate a temporary password
+				{t('web.security.generate')}
 			</label>
 			{#if !generate}
 				<label class="field">
-					New password
+					{t('common.newPassword')}
 					<input
 						type="password"
 						autocomplete="new-password"
@@ -117,13 +127,15 @@
 		{/if}
 		<label class="check">
 			<input type="checkbox" bind:checked={revokeApps} />
-			Also revoke their app passwords (OPDS, KOReader)
+			{t('web.security.alsoRevoke')}
 		</label>
 		<div class="row">
 			<button class="btn danger small" type="submit" disabled={busy}>
-				{action === 'reset' ? 'Reset password' : 'Sign out'}
+				{action === 'reset' ? t('web.security.resetButton') : t('common.signOut')}
 			</button>
-			<button class="btn secondary small" type="button" onclick={() => onclose()}>Cancel</button>
+			<button class="btn secondary small" type="button" onclick={() => onclose()}>
+				{t('common.cancel')}
+			</button>
 		</div>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	</form>

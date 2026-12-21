@@ -1,6 +1,8 @@
 // The sleep timer: pause after 15/30/60 minutes, or at the end of the chapter. Pure state and
 // checks; the player calls `sleepDue` on every time update.
 
+import { t } from '../i18n/index.svelte';
+
 export type SleepSpec = { kind: 'minutes'; minutes: number } | { kind: 'chapter' };
 
 export type SleepTimer =
@@ -44,8 +46,8 @@ export function sleepRemainingMs(timer: SleepTimer | null, nowMs: number): numbe
 
 /** `12:05` / `0:45` left on a minutes timer, for the button. */
 export function sleepLabel(timer: SleepTimer | null, nowMs: number): string {
-	if (!timer) return 'Sleep timer';
-	if (timer.kind === 'chapter') return 'End of chapter';
+	if (!timer) return t('common.sleepTimer');
+	if (timer.kind === 'chapter') return t('common.endOfChapter');
 	const total = Math.ceil((sleepRemainingMs(timer, nowMs) ?? 0) / 1000);
 	const m = Math.floor(total / 60);
 	const s = total % 60;

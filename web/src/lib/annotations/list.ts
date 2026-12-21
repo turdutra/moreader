@@ -1,4 +1,5 @@
 // The list of a book's annotations: order, labels, limits and the locators of new ones. Pure.
+import { t } from '../i18n/index.svelte';
 import type { Annotation, HighlightColor } from '../api/reader2';
 import { HIGHLIGHT_COLORS } from '../api/reader2';
 import { formatClock } from '../format';
@@ -67,13 +68,15 @@ export function placeLabel(a: Annotation): string {
 	const audio = audioPositionOf(a);
 	if (audio !== null) return formatClock(audio);
 	const page = field(a.locator, 'page');
-	if (field(a.locator, 'type') === 'comic' && typeof page === 'number') return `Page ${page}`;
+	if (field(a.locator, 'type') === 'comic' && typeof page === 'number')
+		return t('common.page', { page });
 	const locator = parseLocator(a.locator);
 	const l = locator?.locations;
-	if (locator?.type === PDF_TYPE && l?.position !== undefined) return `Page ${l.position}`;
+	if (locator?.type === PDF_TYPE && l?.position !== undefined)
+		return t('common.page', { page: l.position });
 	const percent =
 		l?.totalProgression !== undefined ? `${Math.round(l.totalProgression * 100)}%` : '';
-	return [locator?.title, percent].filter(Boolean).join(' · ') || 'Unknown place';
+	return [locator?.title, percent].filter(Boolean).join(' · ') || t('common.unknownPlace');
 }
 
 export interface Quote {

@@ -31,6 +31,9 @@ pub struct UserDetail {
     pub max_age_rating: Option<String>,
     /// Works with no (or an unknown) age rating stay visible while a limit is set.
     pub allow_unrated: bool,
+    /// May identify books (ADR 0022): search the metadata providers and apply a result to a
+    /// book they can see. On by default. Admins may whatever this says.
+    pub can_identify: bool,
 }
 
 /// Which libraries a user may use.
@@ -56,6 +59,7 @@ impl UserDetail {
             library_ids,
             max_age_rating: u.max_age_rating,
             allow_unrated: u.allow_unrated,
+            can_identify: u.can_identify,
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct UpdateUserRequest {
     /// given, it is turned **off**; a value that is given always wins, and changing a limit that
     /// exists keeps the current value.
     pub allow_unrated: Option<bool>,
+    /// Whether the user may identify books (ADR 0022). Takes effect on their next request.
+    pub can_identify: Option<bool>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -242,8 +248,8 @@ pub(crate) async fn delete(
     }
 }
 
-/// Change a user's role and what they may see: libraries and age rating (ADR 0014). It applies
-/// from the user's next request. The last admin cannot be demoted.
+/// Change a user's role, what they may see (libraries and age rating, ADR 0014) and whether they
+/// may identify books (ADR 0022). It applies from the user's next request. The last admin cannot be demoted.
 #[utoipa::path(
     patch, path = "/api/v1/users/{id}", operation_id = "update_user", tag = "users",
     security(("bearer" = []), ("cookie" = [])),
@@ -276,6 +282,7 @@ pub(crate) async fn update(
         library_ids: req.library_ids,
         max_age_rating: req.max_age_rating,
         allow_unrated: req.allow_unrated,
+        can_identify: req.can_identify,
     };
     match users::update(&state.db, id, &patch).await? {
         UpdateOutcome::Updated(user) => {

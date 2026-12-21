@@ -1,6 +1,8 @@
 // Search inside the open book: the result list, what foliate-js finds turned into it, and the
 // text matching used for PDF pages. Pure.
 
+import { t } from '../i18n/index.svelte';
+
 /** The list stops growing here: a search for "e" must not fill the memory. */
 export const MAX_RESULTS = 500;
 
@@ -79,7 +81,7 @@ export function findMatches(text: string, query: string, page: number): SearchHi
 		const end = at[i + needle.length - 1] + 1;
 		const flat = (s: string) => s.replace(/\s+/g, ' ');
 		hits.push({
-			place: `Page ${page}`,
+			place: t('common.page', { page }),
 			before: flat(text.slice(Math.max(0, start - CONTEXT), start)),
 			match: flat(text.slice(start, end)),
 			after: flat(text.slice(end, end + CONTEXT)),

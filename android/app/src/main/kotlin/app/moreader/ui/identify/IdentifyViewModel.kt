@@ -1,0 +1,130 @@
+package app.moreader.ui.identify
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.moreader.data.model.Candidate
+import app.moreader.data.model.ContributorRole
+import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.toLoadError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class IdentifyState(
+    /** What can be picked; null before there is anything to show. */
+    val candidates: List<Candidate>? = null,
+    /** [candidates] come from a search made here, not from the server's own automatic match. */
+    val searched: Boolean = false,
+    /** One line for each provider that failed. */
+    val problems: List<String> = emptyList(),
+    /** Loading or searching. */
+    val busy: Boolean = true,
+    /** A choice is on its way to the server. */
+    val saving: Boolean = false,
+    val error: LoadError? = null,
+    /** The candidate waiting for "Use it". */
+    val confirm: Candidate? = null,
+    /** "None of these" waiting for its confirmation. */
+    val confirmNoMatch: Boolean = false,
+    /** The book was changed: leave the screen. */
+    val done: Boolean = false,
+)
+
+/**
+ * "Identify" for one book (ADR 0022). The suggestions of the server's automatic match are shown first; without any it
+ * searches at once with the book's title and author. Online only: nothing is queued for later.
+ */
+class IdentifyViewModel(
+    private val repository: LibraryRepository,
+    private val workId: Long,
+    /** Drops the cached images at these addresses: the cover changed, its address did not. */
+    private val forgetImages: (List<String>) -> Unit,
+) : ViewModel() {
+    // The text fields: Compose state, so that typing never lags behind a flow.
+    var title by mutableStateOf("")
+    var author by mutableStateOf("")
+    var isbn by mutableStateOf("")
+
+    private val _state = MutableStateFlow(IdentifyState())
+    val state: StateFlow<IdentifyState> = _state
+
+    init {
+        viewModelScope.launch {
+            repository.observeWork(workId).first()?.summary?.let { work ->
+                title = work.title
+                author = work.credited(ContributorRole.Author).joinToString(", ") { it.name }
+            }
+            val stored =
+                try {
+                    repository.storedCandidates(workId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(busy = false, error = e.toLoadError()) }
+                    return@launch
+                }
+            if (stored.isEmpty()) {
+                runSearch()
+            } else {
+                _state.update { it.copy(candidates = stored, busy = false) }
+            }
+        }
+    }
+
+    fun search() {
+        if (_state.value.busy || _state.value.saving) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch { runSearch() }
+    }
+
+    private suspend fun runSearch() {
+        try {
+            val found = repository.searchCandidates(workId, title, author, isbn)
+            _state.update {
+                it.copy(candidates = found.candidates, searched = true, problems = found.problems, busy = false, error = null)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(busy = false, error = e.toLoadError()) }
+        }
+    }
+
+    fun choose(candidate: Candidate) = _state.update { it.copy(confirm = candidate) }
+
+    fun askNoMatch() = _state.update { it.copy(confirmNoMatch = true) }
+
+    fun dismiss() = _state.update { it.copy(confirm = null, confirmNoMatch = false) }
+
+    fun apply() {
+        val candidate = _state.value.confirm ?: return
+        save { forgetImages(repository.applyCandidate(workId, candidate)) }
+    }
+
+    fun noMatch() {
+        if (!_state.value.confirmNoMatch) return
+        save { repository.markNoMatch(workId) }
+    }
+
+    private fun save(block: suspend () -> Unit) {
+        if (_state.value.saving) return
+        _state.update { it.copy(confirm = null, confirmNoMatch = false, saving = true, error = null) }
+        viewModelScope.launch {
+            try {
+                block()
+                _state.update { it.copy(saving = false, done = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(saving = false, error = e.toLoadError()) }
+            }
+        }
+    }
+}

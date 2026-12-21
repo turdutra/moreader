@@ -3,25 +3,27 @@
 // into rows, checks the obvious mistakes before a request is made, and puts the filter into the
 // library page URL. Pure and tested; the real check is `POST /api/v1/filters/validate`.
 import type { ItemKind } from '../api/works';
+import { t, type MessageKey } from '../i18n/index.svelte';
 
 export type Match = 'all' | 'any';
 
-export const KINDS: readonly { value: ItemKind; label: string }[] = [
-	{ value: 'epub', label: 'EPUB' },
-	{ value: 'pdf', label: 'PDF' },
-	{ value: 'audio', label: 'Audiobook' },
-	{ value: 'comic', label: 'Comic or manga' },
-	{ value: 'mobi', label: 'MOBI / AZW3' },
-	{ value: 'fb2', label: 'FB2' }
+/** `label` is a message key, shown with `kindName`. */
+export const KINDS: readonly { value: ItemKind; label: MessageKey | null; name?: string }[] = [
+	{ value: 'epub', label: null, name: 'EPUB' },
+	{ value: 'pdf', label: null, name: 'PDF' },
+	{ value: 'audio', label: 'common.audiobook' },
+	{ value: 'comic', label: 'common.comicOrManga' },
+	{ value: 'mobi', label: null, name: 'MOBI / AZW3' },
+	{ value: 'fb2', label: null, name: 'FB2' }
 ];
 
 export type ReadStatusValue = 'unread' | 'want' | 'reading' | 'finished' | 'abandoned';
-export const READ_STATUSES: readonly { value: ReadStatusValue; label: string }[] = [
-	{ value: 'unread', label: 'Unread' },
-	{ value: 'want', label: 'Want to read' },
-	{ value: 'reading', label: 'Reading' },
-	{ value: 'finished', label: 'Finished' },
-	{ value: 'abandoned', label: 'Abandoned' }
+export const READ_STATUSES: readonly { value: ReadStatusValue; label: MessageKey }[] = [
+	{ value: 'unread', label: 'common.unread' },
+	{ value: 'want', label: 'common.wantToRead' },
+	{ value: 'reading', label: 'common.reading' },
+	{ value: 'finished', label: 'common.finished' },
+	{ value: 'abandoned', label: 'common.abandoned' }
 ];
 
 export type TextField = 'author' | 'narrator' | 'series' | 'genre' | 'tag' | 'language' | 'text';
@@ -50,27 +52,35 @@ export interface FilterModel {
 }
 
 /** The fields in the order the "add a condition" menu lists them. */
-export const FIELDS: readonly { field: FieldName; label: string }[] = [
-	{ field: 'text', label: 'Title, subtitle or name contains' },
-	{ field: 'kind', label: 'Format' },
-	{ field: 'library_id', label: 'Library' },
-	{ field: 'author', label: 'Author' },
-	{ field: 'narrator', label: 'Narrator' },
-	{ field: 'series', label: 'Series' },
-	{ field: 'genre', label: 'Genre' },
-	{ field: 'tag', label: 'Tag' },
-	{ field: 'language', label: 'Language' },
-	{ field: 'age_rating', label: 'Age rating' },
-	{ field: 'read_status', label: 'My reading status' },
-	{ field: 'rating', label: 'My rating' },
-	{ field: 'finished_on', label: 'I finished it' },
-	{ field: 'added_at', label: 'Added to the library' },
-	{ field: 'has_progress', label: 'I have started it' },
-	{ field: 'in_collection', label: 'In folder' }
+export const FIELDS: readonly { field: FieldName; label: MessageKey }[] = [
+	{ field: 'text', label: 'web.filter.fieldText' },
+	{ field: 'kind', label: 'common.format' },
+	{ field: 'library_id', label: 'common.library' },
+	{ field: 'author', label: 'common.author' },
+	{ field: 'narrator', label: 'common.narrator' },
+	{ field: 'series', label: 'web.filter.fieldSeries' },
+	{ field: 'genre', label: 'web.filter.fieldGenre' },
+	{ field: 'tag', label: 'web.filter.fieldTag' },
+	{ field: 'language', label: 'common.language' },
+	{ field: 'age_rating', label: 'web.filter.fieldAgeRating' },
+	{ field: 'read_status', label: 'web.filter.fieldReadStatus' },
+	{ field: 'rating', label: 'web.filter.fieldRating' },
+	{ field: 'finished_on', label: 'web.filter.fieldFinishedOn' },
+	{ field: 'added_at', label: 'web.filter.fieldAddedAt' },
+	{ field: 'has_progress', label: 'web.filter.fieldHasProgress' },
+	{ field: 'in_collection', label: 'web.filter.fieldInFolder' }
 ];
 
 export function fieldLabel(field: FieldName): string {
-	return FIELDS.find((f) => f.field === field)?.label ?? field;
+	const found = FIELDS.find((f) => f.field === field);
+	return found ? t(found.label) : field;
+}
+
+/** The name of a format in the current language. */
+export function kindName(kind: string): string {
+	const found = KINDS.find((k) => k.value === kind);
+	if (!found) return kind;
+	return found.label ? t(found.label) : (found.name ?? kind);
 }
 
 export const TEXT_FIELDS: readonly FieldName[] = [
@@ -197,9 +207,9 @@ function date(value: unknown): string | undefined {
 
 /** One condition object back into a row, or why the builder cannot show it. */
 function parseCondition(raw: unknown): CondResult {
-	if (!isRecord(raw)) return { c: null, reason: 'A condition is not an object.' };
+	if (!isRecord(raw)) return { c: null, reason: t('web.filter.conditionNotObject') };
 	const keys = Object.keys(raw);
-	if (keys.length !== 1) return { c: null, reason: 'A condition has more than one field.' };
+	if (keys.length !== 1) return { c: null, reason: t('web.filter.conditionManyFields') };
 	const field = keys[0];
 	const value = raw[field];
 	const bad = (why: string): CondResult => ({ c: null, reason: `${field}: ${why}` });
@@ -207,19 +217,19 @@ function parseCondition(raw: unknown): CondResult {
 		case 'kind': {
 			const values = asList(value);
 			if (!values.every((v) => typeof v === 'string' && KIND_VALUES.includes(v)))
-				return bad('unknown format.');
+				return bad(t('web.filter.unknownFormat'));
 			return { c: { field, values: values as ItemKind[] }, reason: '' };
 		}
 		case 'library_id': {
 			const values = asList(value);
 			if (!values.every((v) => typeof v === 'number' && Number.isInteger(v)))
-				return bad('not a library id.');
+				return bad(t('web.filter.notLibraryId'));
 			return { c: { field, values: values as number[] }, reason: '' };
 		}
 		case 'read_status': {
 			const values = asList(value);
 			if (!values.every((v) => typeof v === 'string' && STATUS_VALUES.includes(v)))
-				return bad('unknown status.');
+				return bad(t('web.filter.unknownStatus'));
 			return { c: { field, values: values as ReadStatusValue[] }, reason: '' };
 		}
 		case 'author':
@@ -229,38 +239,39 @@ function parseCondition(raw: unknown): CondResult {
 		case 'tag':
 		case 'language':
 		case 'text':
-			if (typeof value !== 'string') return bad('the builder only shows names, not ids.');
+			if (typeof value !== 'string') return bad(t('web.filter.namesOnly'));
 			return { c: { field, value }, reason: '' };
 		case 'age_rating':
 			if (value === 'unrated') return { c: { field, mode: 'unrated', value: '' }, reason: '' };
 			if (typeof value === 'string') return { c: { field, mode: 'exact', value }, reason: '' };
 			if (isRecord(value) && typeof value.max === 'string' && Object.keys(value).length === 1)
 				return { c: { field, mode: 'max', value: value.max }, reason: '' };
-			return bad('not a rating.');
+			return bad(t('web.filter.notRating'));
 		case 'rating': {
 			if (value === 'none') return { c: { field, mode: 'none', min: null, max: null }, reason: '' };
-			if (!isRecord(value)) return bad('not a range.');
+			if (!isRecord(value)) return bad(t('web.filter.notRange'));
 			const min = bound(value.min);
 			const max = bound(value.max);
-			if (min === undefined || max === undefined) return bad('not a number.');
+			if (min === undefined || max === undefined) return bad(t('web.filter.notNumber'));
 			return { c: { field, mode: 'range', min, max }, reason: '' };
 		}
 		case 'finished_on':
 		case 'added_at': {
-			if (!isRecord(value)) return bad('not a date range.');
+			if (!isRecord(value)) return bad(t('web.filter.notDateRange'));
 			const from = date(value.from);
 			const to = date(value.to);
-			if (from === undefined || to === undefined) return bad('not a date.');
+			if (from === undefined || to === undefined) return bad(t('web.filter.notDate'));
 			return { c: { field, from, to }, reason: '' };
 		}
 		case 'has_progress':
-			if (typeof value !== 'boolean') return bad('not true or false.');
+			if (typeof value !== 'boolean') return bad(t('web.filter.notBoolean'));
 			return { c: { field, value }, reason: '' };
 		case 'in_collection':
-			if (typeof value !== 'number' || !Number.isInteger(value)) return bad('not a folder id.');
+			if (typeof value !== 'number' || !Number.isInteger(value))
+				return bad(t('web.filter.notFolderId'));
 			return { c: { field, id: value }, reason: '' };
 		default:
-			return { c: null, reason: `Unknown field "${field}".` };
+			return { c: null, reason: t('web.filter.unknownField', { field }) };
 	}
 }
 
@@ -270,9 +281,9 @@ function parseCondition(raw: unknown): CondResult {
  */
 export function parseFilter(json: unknown): ParseResult {
 	const no = (reason: string): ParseResult => ({ model: null, reason });
-	if (!isRecord(json)) return no('The filter is not an object.');
+	if (!isRecord(json)) return no(t('web.filter.notObject'));
 	const keys = Object.keys(json);
-	if (keys.length !== 1) return no('The filter must have one key.');
+	if (keys.length !== 1) return no(t('web.filter.oneKey'));
 	const key = keys[0];
 	if (key !== 'all' && key !== 'any') {
 		// A bare condition at the top: the same as an `all` of one.
@@ -282,11 +293,10 @@ export function parseFilter(json: unknown): ParseResult {
 			: no(single.reason);
 	}
 	const list = json[key];
-	if (!Array.isArray(list)) return no(`"${key}" must be a list.`);
+	if (!Array.isArray(list)) return no(t('web.filter.notList', { key }));
 	const conditions: Condition[] = [];
 	for (const raw of list) {
-		if (isRecord(raw) && ('all' in raw || 'any' in raw))
-			return no('Groups inside groups are not shown by the builder.');
+		if (isRecord(raw) && ('all' in raw || 'any' in raw)) return no(t('web.filter.nestedGroups'));
 		const parsed = parseCondition(raw);
 		if (!parsed.c) return no(parsed.reason);
 		conditions.push(parsed.c);
@@ -299,7 +309,7 @@ export function parseFilterText(text: string): ParseResult {
 	try {
 		return parseFilter(JSON.parse(text));
 	} catch {
-		return { model: null, reason: 'That is not valid JSON.' };
+		return { model: null, reason: t('web.filter.invalidJson') };
 	}
 }
 
@@ -356,39 +366,38 @@ function validDate(text: string): boolean {
 function conditionIssue(c: Condition): string | null {
 	switch (c.field) {
 		case 'kind':
-			return c.values.length === 0 ? 'Pick at least one format.' : null;
+			return c.values.length === 0 ? t('web.filter.pickFormat') : null;
 		case 'library_id':
-			return c.values.length === 0 ? 'Pick at least one library.' : null;
+			return c.values.length === 0 ? t('web.filter.pickLibrary') : null;
 		case 'read_status':
-			return c.values.length === 0 ? 'Pick at least one status.' : null;
+			return c.values.length === 0 ? t('web.filter.pickStatus') : null;
 		case 'age_rating':
-			return c.mode !== 'unrated' && c.value === '' ? 'Pick an age rating.' : null;
+			return c.mode !== 'unrated' && c.value === '' ? t('web.filter.pickAgeRating') : null;
 		case 'rating': {
 			if (c.mode === 'none') return null;
-			if (c.min === null && c.max === null) return 'Pick a lowest or a highest rating.';
+			if (c.min === null && c.max === null) return t('web.filter.pickRating');
 			for (const v of [c.min, c.max])
 				if (v !== null && (!Number.isInteger(v) || v < 1 || v > 10))
-					return 'A rating is 0.5 to 5 stars.';
-			if (c.min !== null && c.max !== null && c.min > c.max)
-				return 'The lowest rating is above the highest.';
+					return t('web.filter.ratingRange');
+			if (c.min !== null && c.max !== null && c.min > c.max) return t('web.filter.ratingOrder');
 			return null;
 		}
 		case 'finished_on':
 		case 'added_at': {
-			if (c.from === '' && c.to === '') return 'Pick a start or an end date.';
+			if (c.from === '' && c.to === '') return t('web.filter.pickDate');
 			if ((c.from !== '' && !validDate(c.from)) || (c.to !== '' && !validDate(c.to)))
-				return 'Dates look like 2026-01-31.';
-			if (c.from !== '' && c.to !== '' && c.from > c.to) return 'The start date is after the end.';
+				return t('web.filter.dateFormat');
+			if (c.from !== '' && c.to !== '' && c.from > c.to) return t('web.filter.dateOrder');
 			return null;
 		}
 		case 'has_progress':
 			return null;
 		case 'in_collection':
-			return c.id === null ? 'Pick a folder.' : null;
+			return c.id === null ? t('web.filter.pickFolder') : null;
 		default: {
 			const text = c.value.trim();
-			if (text === '') return 'Type something to look for.';
-			if ([...text].length > MAX_TEXT) return `At most ${MAX_TEXT} characters.`;
+			if (text === '') return t('web.filter.typeSomething');
+			if ([...text].length > MAX_TEXT) return t('web.filter.maxCharacters', { max: MAX_TEXT });
 			return null;
 		}
 	}
@@ -398,7 +407,7 @@ function conditionIssue(c: Condition): string | null {
 export function validateModel(model: FilterModel): Issue[] {
 	const issues: Issue[] = [];
 	if (model.conditions.length > MAX_CONDITIONS)
-		issues.push({ index: null, message: `At most ${MAX_CONDITIONS} conditions.` });
+		issues.push({ index: null, message: t('web.filter.maxConditions', { max: MAX_CONDITIONS }) });
 	model.conditions.forEach((c, index) => {
 		const message = conditionIssue(c);
 		if (message !== null) issues.push({ index, message });
@@ -433,29 +442,36 @@ export function describeCondition(
 	const label = fieldLabel(c.field);
 	switch (c.field) {
 		case 'kind':
-			return `${label}: ${list(c.values.map((v) => KINDS.find((k) => k.value === v)?.label ?? v))}`;
+			return `${label}: ${list(c.values.map(kindName))}`;
 		case 'library_id':
 			return `${label}: ${list(c.values.map((id) => lookup.library?.(id) ?? `#${id}`))}`;
 		case 'read_status':
 			return `${label}: ${list(
-				c.values.map((v) => READ_STATUSES.find((s) => s.value === v)?.label ?? v)
+				c.values.map((v) => {
+					const status = READ_STATUSES.find((s) => s.value === v);
+					return status ? t(status.label) : v;
+				})
 			)}`;
 		case 'age_rating':
-			if (c.mode === 'unrated') return `${label}: unrated`;
-			return `${label}: ${c.mode === 'max' ? 'up to ' : ''}${c.value}`;
+			if (c.mode === 'unrated') return t('web.filter.unratedValue', { label });
+			return c.mode === 'max'
+				? t('web.filter.upTo', { label, value: c.value })
+				: `${label}: ${c.value}`;
 		case 'rating':
-			if (c.mode === 'none') return `${label}: none`;
+			if (c.mode === 'none') return t('web.filter.ratingNone', { label });
 			if (c.min !== null && c.max !== null)
-				return `${label}: ${stars(c.min)}–${stars(c.max)} stars`;
+				return t('web.filter.starsBetween', { label, min: stars(c.min), max: stars(c.max) });
 			return c.min !== null
-				? `${label}: ${stars(c.min)} stars or more`
-				: `${label}: ${stars(c.max)} stars or less`;
+				? t('web.filter.starsOrMore', { label, value: stars(c.min) })
+				: t('web.filter.starsOrLess', { label, value: stars(c.max) });
 		case 'finished_on':
 		case 'added_at':
-			if (c.from && c.to) return `${label}: ${c.from} to ${c.to}`;
-			return c.from ? `${label}: from ${c.from}` : `${label}: until ${c.to}`;
+			if (c.from && c.to) return t('web.filter.range', { label, from: c.from, to: c.to });
+			return c.from
+				? t('web.filter.from', { label, from: c.from })
+				: t('web.filter.until', { label, to: c.to });
 		case 'has_progress':
-			return c.value ? label : `${label}: no`;
+			return c.value ? label : t('web.filter.valueNo', { label });
 		case 'in_collection':
 			return `${label}: ${c.id === null ? '?' : (lookup.folder?.(c.id) ?? `#${c.id}`)}`;
 		default:

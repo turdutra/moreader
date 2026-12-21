@@ -1,6 +1,7 @@
 // The state behind the buttons of the book page: which format "Read" opens and how it is
 // labelled, the entries of the Download, Status and gear menus, what a click on a star means, and
 // what saving a review sends. Pure and tested; the components only draw it.
+import { t } from './i18n/index.svelte';
 import type { ReviewInfo, ReadInfo, ReadStatus, CreateReadRequest } from './api/reviews';
 import type { ProgressInfo } from './api/progress';
 import type { FileInfo, ItemInfo } from './api/works';
@@ -106,20 +107,21 @@ export function primaryLabel(
 ): string {
 	const { progress, audio, item } = format;
 	if (audio && player.ready && player.itemId === item.id)
-		return player.playing ? 'Pause' : 'Resume';
+		return player.playing ? t('common.pause') : t('common.resume');
 	if (progress && inProgress(progress)) {
-		if (audio && progress.position_s) return `Continue at ${formatClock(progress.position_s)}`;
-		return `Continue at ${Math.round(progress.percent)}%`;
+		if (audio && progress.position_s)
+			return t('common.continueAt', { where: formatClock(progress.position_s) });
+		return t('common.continueAt', { where: `${Math.round(progress.percent)}%` });
 	}
-	return audio ? 'Listen' : 'Read';
+	return audio ? t('common.listen') : t('common.read');
 }
 
 /** How far a format is, for the list of formats. */
 export function progressText(format: Format): string {
 	const { item, progress, audio } = format;
-	if (item.missing) return 'missing';
-	if (!progress || progress.percent <= 0) return 'not started';
-	if (progress.percent >= FINISHED_PERCENT) return 'finished';
+	if (item.missing) return t('common.missing');
+	if (!progress || progress.percent <= 0) return t('web.book.notStarted');
+	if (progress.percent >= FINISHED_PERCENT) return t('web.book.finished');
 	const percent = `${Math.round(progress.percent)}%`;
 	return audio && progress.position_s
 		? `${formatClock(progress.position_s)} · ${percent}`
@@ -169,7 +171,7 @@ export function downloadSections(
 		}
 	];
 	if (options.send)
-		sections.push({ id: 'send', items: [{ id: 'send', label: 'Send to e-reader…' }] });
+		sections.push({ id: 'send', items: [{ id: 'send', label: t('common.sendToEreader') }] });
 	return sections.filter((s) => s.items.length > 0);
 }
 
@@ -183,7 +185,7 @@ export function currentStatus(reads: ReadInfo[]): ReadStatus | null {
 }
 
 export function statusLabel(status: ReadStatus | null): string {
-	return status ? STATUS_LABELS[status] : 'Status';
+	return status ? t(STATUS_LABELS[status]) : t('common.status');
 }
 
 export function statusSections(status: ReadStatus | null): MenuSection[] {
@@ -192,11 +194,11 @@ export function statusSections(status: ReadStatus | null): MenuSection[] {
 			id: 'status',
 			items: STATUSES.map((s) => ({
 				id: `status:${s}`,
-				label: STATUS_LABELS[s],
+				label: t(STATUS_LABELS[s]),
 				checked: status === s
 			}))
 		},
-		{ id: 'history', items: [{ id: 'history', label: 'Reading history…' }] }
+		{ id: 'history', items: [{ id: 'history', label: t('common.readingHistory') }] }
 	];
 }
 
@@ -226,6 +228,8 @@ export function statusChange(status: ReadStatus, reads: ReadInfo[], today: strin
 
 export interface GearState {
 	admin: boolean;
+	/** The viewer may identify this book (ADR 0022): admins, and users with the permission. */
+	identify: boolean;
 	/** The server has folders and hiding (ADR 0014). */
 	organise: boolean;
 	/** The server has highlights and notes (ADR 0020). */
@@ -239,30 +243,39 @@ export interface GearState {
 }
 
 /**
- * The one menu of the book: what everyone may do, then what an admin may do. The second section
- * is only there for admins (the server checks every admin route itself).
+ * The one menu of the book: what everyone may do, then what an admin may do. "Identify" is in the
+ * first for whoever has the permission; the second section is only there for admins. (The server
+ * checks every route itself.)
  */
 export function gearSections(state: GearState): MenuSection[] {
 	const mine: MenuItem[] = [];
 	if (state.organise) {
-		mine.push({ id: 'folders', label: 'Folders…' });
-		mine.push({ id: 'hide', label: state.hidden ? 'Unhide' : 'Hide from my library' });
+		mine.push({ id: 'folders', label: t('common.foldersMenu') });
+		mine.push({ id: 'hide', label: state.hidden ? t('common.unhide') : t('common.hide') });
 	}
-	mine.push({ id: 'review', label: state.hasReview ? 'Edit review…' : 'Write a review…' });
-	if (state.annotations) mine.push({ id: 'notes', label: 'Notes and highlights…' });
-	mine.push({ id: 'details', label: 'File details…' });
+	mine.push({
+		id: 'review',
+		label: state.hasReview ? t('common.editReview') : t('common.writeReview')
+	});
+	if (state.annotations) mine.push({ id: 'notes', label: t('common.notesAndHighlights') });
+	mine.push({ id: 'details', label: t('common.fileDetails') });
+	if (state.identify) mine.push({ id: 'identify', label: t('common.identify') });
 	const sections: MenuSection[] = [{ id: 'mine', items: mine }];
 	if (state.admin) {
-		const admin: MenuItem[] = [
-			{ id: 'identify', label: 'Identify…' },
-			{ id: 'edit', label: 'Edit details…' }
-		];
-		if (state.formats > 1) admin.push({ id: 'split', label: 'Split format…' });
-		admin.push({ id: 'merge', label: 'Merge into…' }, { id: 'rematch', label: 'Match again' });
+		const admin: MenuItem[] = [{ id: 'edit', label: t('common.editDetails') }];
+		if (state.formats > 1) admin.push({ id: 'split', label: t('web.book.splitFormat') });
+		admin.push(
+			{ id: 'merge', label: t('web.book.mergeInto') },
+			{ id: 'rematch', label: t('common.matchAgain') }
+		);
 		for (const q of state.quarantined) {
-			admin.push({ id: `retry:${q.id}`, label: 'Retry set-aside file', detail: basename(q.path) });
+			admin.push({
+				id: `retry:${q.id}`,
+				label: t('web.book.retrySetAside'),
+				detail: basename(q.path)
+			});
 		}
-		sections.push({ id: 'admin', label: 'Admin', items: admin });
+		sections.push({ id: 'admin', label: t('common.admin'), items: admin });
 	}
 	return sections;
 }

@@ -5,6 +5,7 @@
 	import type { OrganisedWork } from '../api/organise';
 	import type { ComicWorkSummary } from '../api/comics';
 	import { groupCredits, joinNames } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { hideLabel } from '../organise/hidden';
 	import { seriesCardLabel } from '../series';
 	import Cover from './Cover.svelte';
@@ -96,14 +97,14 @@
 				hasCover={work.cover_url !== null && work.cover_url !== undefined}
 			/>
 			{#if work.needs_review}
-				<span class="review-badge" data-testid="needs-review">Needs review</span>
+				<span class="review-badge" data-testid="needs-review">{t('common.needsReview')}</span>
 			{/if}
 			{#if work.my_read_status === 'finished'}
-				<span class="finished" data-testid="finished" title="Finished">
+				<span class="finished" data-testid="finished" title={t('common.finished')}>
 					<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
 						<path d="M3.5 8.5l3 3 6-7" />
 					</svg>
-					<span class="visually-hidden">Finished</span>
+					<span class="visually-hidden">{t('common.finished')}</span>
 				</span>
 			{/if}
 		</span>
@@ -119,7 +120,9 @@
 	</a>
 
 	<div class="overlay">
-		{#if hidden}<span class="hidden-badge" data-testid="hidden-badge">Hidden</span>{/if}
+		{#if hidden}<span class="hidden-badge" data-testid="hidden-badge">
+				{t('web.work.hiddenBadge')}
+			</span>{/if}
 
 		{#if selectable}
 			<label class="pick">
@@ -128,7 +131,7 @@
 					checked={selected}
 					onchange={(e) => onselect?.(work, e.currentTarget.checked)}
 				/>
-				<span class="visually-hidden">Select {work.title}</span>
+				<span class="visually-hidden">{t('web.work.select', { title: work.title })}</span>
 			</label>
 		{/if}
 
@@ -140,7 +143,7 @@
 					type="button"
 					aria-haspopup="menu"
 					aria-expanded={open}
-					aria-label="Actions for {work.title}"
+					aria-label={t('web.work.actionsFor', { title: work.title })}
 					onclick={toggleMenu}
 				>
 					<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -153,18 +156,18 @@
 					<ul
 						role="menu"
 						bind:this={list}
-						aria-label="Actions for {work.title}"
+						aria-label={t('web.work.actionsFor', { title: work.title })}
 						onkeydown={onMenuKey}
 					>
 						<li role="none">
 							<button role="menuitem" type="button" onclick={() => choose(onadd)}>
-								Add to folder…
+								{t('common.addToFolder')}
 							</button>
 						</li>
 						{#if onremove}
 							<li role="none">
 								<button role="menuitem" type="button" onclick={() => choose(onremove)}>
-									Remove from this folder
+									{t('web.work.removeFromFolder')}
 								</button>
 							</li>
 						{/if}

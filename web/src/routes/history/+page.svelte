@@ -7,6 +7,7 @@
 	import { describeDates } from '../../lib/dates';
 	import { errorMessage, groupCredits, joinNames } from '../../lib/format';
 	import { STATUS_LABELS, groupByYear, yearChoices } from '../../lib/history';
+	import { t } from '../../lib/i18n/index.svelte';
 	import { buildQuery } from '../../lib/url';
 
 	const PAGE_SIZE = 100;
@@ -92,14 +93,14 @@
 </script>
 
 <svelte:head>
-	<title>History · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('web.nav.history') })}</title>
 </svelte:head>
 
-<h1>Reading history</h1>
+<h1>{t('web.history.heading')}</h1>
 
 <form class="toolbar" onsubmit={(e) => e.preventDefault()}>
 	<label class="field">
-		Year
+		{t('web.stats.year')}
 		<select
 			value={year ?? ''}
 			onchange={(e) => {
@@ -107,12 +108,12 @@
 				navigate({ year: v === '' ? null : Number(v), status });
 			}}
 		>
-			<option value="">All years</option>
+			<option value="">{t('web.history.allYears')}</option>
 			{#each years as y (y)}<option value={y}>{y}</option>{/each}
 		</select>
 	</label>
 	<label class="field">
-		Status
+		{t('common.status')}
 		<select
 			value={status ?? ''}
 			onchange={(e) => {
@@ -120,29 +121,29 @@
 				navigate({ year, status: v === '' ? null : (v as ReadStatus) });
 			}}
 		>
-			<option value="">All</option>
-			{#each STATUSES as s (s)}<option value={s}>{STATUS_LABELS[s]}</option>{/each}
+			<option value="">{t('common.all')}</option>
+			{#each STATUSES as s (s)}<option value={s}>{t(STATUS_LABELS[s])}</option>{/each}
 		</select>
 	</label>
 	{#if !loading && !error}
-		<span class="count muted" role="status">{total} {total === 1 ? 'read' : 'reads'}</span>
+		<span class="count muted" role="status">{t('common.reads', { count: total })}</span>
 	{/if}
 </form>
 
 {#if error}
 	<p class="alert" role="alert">{error}</p>
 {:else if loading}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if entries.length === 0}
 	<div class="card empty">
-		<h2>Nothing here yet</h2>
-		<p class="muted">Mark a book as reading or finished on its page and it shows up here.</p>
-		<a class="btn" href={resolve('/')}>Go to the library</a>
+		<h2>{t('web.history.nothing')}</h2>
+		<p class="muted">{t('web.history.nothingBody')}</p>
+		<a class="btn" href={resolve('/')}>{t('common.goToLibrary')}</a>
 	</div>
 {:else}
 	{#each groups as group (group.year)}
 		<section aria-labelledby="y{group.year}">
-			<h2 id="y{group.year}">{group.year || 'Undated'}</h2>
+			<h2 id="y{group.year}">{group.year || t('web.history.undated')}</h2>
 			<ul class="list">
 				{#each group.entries as entry (entry.read.id)}
 					<li>
@@ -159,13 +160,19 @@
 								{#if byline(entry)}<span class="muted">{byline(entry)}</span>{/if}
 								<span class="meta">
 									<span class="status status-{entry.read.status}">
-										{STATUS_LABELS[entry.read.status]}
+										{t(STATUS_LABELS[entry.read.status])}
 									</span>
 									<span class="dates">
 										{describeDates(entry.read.started_on, entry.read.finished_on)}
 									</span>
 									{#if entry.read.format_hint}
-										<span class="muted">{entry.read.format_hint}</span>
+										<span class="muted">
+											{entry.read.format_hint === 'audiobook'
+												? t('common.audiobook')
+												: entry.read.format_hint === 'ebook'
+													? t('common.ebook')
+													: entry.read.format_hint}
+										</span>
 									{/if}
 								</span>
 							</span>
@@ -178,7 +185,7 @@
 	{#if entries.length < total}
 		<p>
 			<button class="btn secondary" type="button" disabled={loadingMore} onclick={loadMore}>
-				{loadingMore ? 'Loading…' : 'Load more'}
+				{loadingMore ? t('common.loading') : t('common.loadMore')}
 			</button>
 		</p>
 	{/if}

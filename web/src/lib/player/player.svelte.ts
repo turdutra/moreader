@@ -4,6 +4,7 @@
 //
 // Position, sleep timer and listening time are plain logic in timeline.ts / sleepTimer.ts /
 // listening.ts (tested). This file glues them to the element, the API and the browser.
+import { t } from '../i18n/index.svelte';
 import {
 	addListening,
 	addListeningKeepalive,
@@ -157,7 +158,7 @@ export async function openAudio(
 		]);
 		if (token !== openToken) return;
 		const playable = sortTracks(files.filter((f) => !f.missing));
-		if (playable.length === 0) throw new Error('No audio file is on disk right now.');
+		if (playable.length === 0) throw new Error(t('web.player.noFile'));
 
 		tracks = playable.map((f) => ({
 			fileId: f.id,
@@ -441,7 +442,7 @@ function wire(a: HTMLAudioElement): void {
 		if (!a.getAttribute('src')) return;
 		player.playing = false;
 		player.buffering = false;
-		player.error = 'This track cannot be played.';
+		player.error = t('web.player.cannotPlay');
 	});
 }
 
@@ -573,7 +574,7 @@ function setupMediaSession(): void {
 	ms.metadata = new MediaMetadata({
 		title: player.title,
 		artist: player.authors,
-		album: 'Audiobook',
+		album: t('common.audiobook'),
 		artwork
 	});
 	const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {

@@ -4,6 +4,7 @@
 	import type { WorkDetail } from '../api/works';
 	import type { LoadedItem } from '../bookPage';
 	import { basename, formatBytes, formatClock, formatDuration } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { kindLabel } from '../reader/route';
 	import Modal from './Modal.svelte';
 
@@ -18,14 +19,14 @@
 
 	const facts = $derived(
 		[
-			['Published', work.published_year],
+			[t('common.published'), work.published_year],
 			['ISBN', work.isbn],
 			['ASIN', work.asin]
 		].filter(([, value]) => value !== null && value !== undefined && value !== '')
 	);
 </script>
 
-<Modal title="File details" wide {onclose}>
+<Modal title={t('common.fileDetailsTitle')} wide {onclose}>
 	{#if facts.length > 0}
 		<dl>
 			{#each facts as [name, value] (name)}
@@ -38,16 +39,15 @@
 		<section aria-label={kindLabel(item.kind)}>
 			<h3>
 				{kindLabel(item.kind)}
-				{#if item.missing}<span class="flag">missing</span>{/if}
+				{#if item.missing}<span class="flag">{t('common.missing')}</span>{/if}
 			</h3>
 			<p class="muted">
 				{#if item.kind === 'audio' && item.duration_s}
-					{formatDuration(item.duration_s)} h ·
+					{t('web.files.hours', { time: formatDuration(item.duration_s) })}
 				{:else if item.pages}
-					{item.pages} pages ·
+					{t('common.pages', { count: item.pages })} ·
 				{/if}
-				{item.files_count}
-				{item.files_count === 1 ? 'file' : 'files'}
+				{t('common.files', { count: item.files_count })}
 			</p>
 			{#if error}<p class="alert" role="alert">{error}</p>{/if}
 			<ul>
@@ -56,7 +56,7 @@
 						<span class="fname">{admin ? file.path : basename(file.path)}</span>
 						<span class="muted num">{formatBytes(file.size)}</span>
 						{#if file.duration_s}<span class="muted num">{formatClock(file.duration_s)}</span>{/if}
-						{#if file.missing}<span class="flag">missing</span>{/if}
+						{#if file.missing}<span class="flag">{t('common.missing')}</span>{/if}
 					</li>
 				{/each}
 			</ul>

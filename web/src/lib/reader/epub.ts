@@ -5,6 +5,7 @@
 // Security: book content is untrusted. Scripts must not run, and the page's CSP forbids them (ADR
 // 0009). This module adds a second layer: script resources are refused and every chapter is
 // stripped of <script>, <iframe>, event handlers and `javascript:` URLs before it is shown.
+import { t } from '../i18n/index.svelte';
 import '../../vendor/foliate-js/view.js';
 import { Overlayer } from '../../vendor/foliate-js/overlayer.js';
 import type {
@@ -451,10 +452,11 @@ export function createEpubEngine(): EpubEngine {
 			try {
 				response = await fetch(url, { credentials: 'include' });
 			} catch {
-				throw new Error('Cannot reach the server.');
+				throw new Error(t('common.error.cannotReach'));
 			}
-			if (response.status === 404) throw new Error('This book is not on disk right now.');
-			if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+			if (response.status === 404) throw new Error(t('web.reader.notOnDisk'));
+			if (!response.ok)
+				throw new Error(t('web.reader.serverAnswered', { status: response.status }));
 			const blob = await response.blob();
 			const file = new File([blob], hint.name, { type: hint.type });
 
@@ -471,8 +473,8 @@ export function createEpubEngine(): EpubEngine {
 				view = null;
 				throw new Error(
 					e instanceof Error && e.message
-						? `Cannot open this book: ${e.message}`
-						: 'Cannot open this book.',
+						? t('web.reader.cannotOpenWhy', { why: e.message })
+						: t('web.reader.cannotOpen'),
 					{ cause: e }
 				);
 			}

@@ -4,6 +4,7 @@
 	import { HIGHLIGHT_COLORS } from '../api/reader2';
 	import { highlightColor, textOf } from '../annotations/list';
 	import { languageName } from '../dictionary/language';
+	import { t } from '../i18n/index.svelte';
 	import { placePopover } from '../reader/popover';
 	import type { ReaderTools } from '../reader/tools.svelte';
 
@@ -45,13 +46,13 @@
 </script>
 
 {#snippet swatches(current: string | null, pick: (c: (typeof HIGHLIGHT_COLORS)[number]) => void)}
-	<div class="swatches" role="group" aria-label="Highlight">
+	<div class="swatches" role="group" aria-label={t('common.highlight')}>
 		{#each HIGHLIGHT_COLORS as color (color)}
 			<button
 				type="button"
 				class={['swatch', color]}
-				aria-label="Highlight {color}"
-				title="Highlight {color}"
+				aria-label={t('reader.highlightColor', { color: t(`common.color.${color}`) })}
+				title={t('reader.highlightColor', { color: t(`common.color.${color}`) })}
 				aria-pressed={current === color}
 				onclick={() => pick(color)}
 			></button>
@@ -64,7 +65,7 @@
 		class="popup"
 		role="dialog"
 		tabindex="-1"
-		aria-label={edited ? 'Highlight' : 'Selection'}
+		aria-label={edited ? t('common.highlight') : t('reader.selection')}
 		data-testid="selection-popup"
 		style:left="{place.left}px"
 		style:top={place.top === undefined ? 'auto' : `${place.top}px`}
@@ -76,15 +77,15 @@
 			<div class="tools">
 				{@render swatches(highlightColor(edited.color), (c) => void tools.recolor(c))}
 				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
-					Copy
+					{t('reader.copy')}
 				</button>
 				<button type="button" class="btn small secondary" onclick={() => tools.close()}>
-					Close
+					{t('common.close')}
 				</button>
 			</div>
 			<p class="quote">{textOf(edited).highlight ?? ''}</p>
 			<label class="note">
-				<span>Note</span>
+				<span>{t('common.note')}</span>
 				<textarea
 					rows="3"
 					maxlength="4000"
@@ -103,7 +104,7 @@
 					else void tools.removeEdited();
 				}}
 			>
-				{confirming ? 'Delete highlight and note?' : 'Delete highlight'}
+				{confirming ? t('web.reader.deleteBoth') : t('web.reader.deleteHighlight')}
 			</button>
 		{:else if tools.selection}
 			<div class="tools">
@@ -114,11 +115,11 @@
 						class="btn small secondary"
 						onclick={() => void tools.highlight('yellow', true)}
 					>
-						Note
+						{t('common.note')}
 					</button>
 				{/if}
 				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
-					Copy
+					{t('reader.copy')}
 				</button>
 				{#if tools.enabled}
 					<button
@@ -127,7 +128,7 @@
 						aria-expanded={tools.dictionaryOpen}
 						onclick={() => tools.toggleDictionary()}
 					>
-						Look up
+						{t('reader.lookUp')}
 					</button>
 				{/if}
 			</div>
@@ -135,35 +136,34 @@
 			{#if tools.dictionaryOpen && hasLookup}
 				<div class="lookup" aria-live="polite">
 					{#if lookup.translation !== 'hidden'}
-						<section aria-label="Translation">
-							<h2>Translation · {languageName(lookup.target)}</h2>
+						<section aria-label={t('reader.translation')}>
+							<h2>{t('reader.translationOf', { language: languageName(lookup.target) })}</h2>
 							{#if lookup.translation === 'loading'}
-								<p class="muted">Translating…</p>
+								<p class="muted">{t('reader.translating')}</p>
 							{:else if lookup.translation === 'too-long'}
-								<p class="muted">The selection is too long to translate.</p>
+								<p class="muted">{t('reader.tooLongTranslate')}</p>
 							{:else if lookup.translation === 'error'}
-								<p class="muted">Could not translate: {lookup.problem}</p>
+								<p class="muted">{t('reader.couldNotTranslate', { why: lookup.problem ?? '' })}</p>
 							{:else}
 								<p class="translated" lang={lookup.target}>{lookup.translated}</p>
 							{/if}
 						</section>
 					{/if}
 					{#if lookup.dictionary !== 'hidden'}
-						<section aria-label="Dictionary">
-							<h2>Dictionary · {languageName(lookup.source)}</h2>
+						<section aria-label={t('reader.dictionary')}>
+							<h2>{t('reader.dictionaryOf', { language: languageName(lookup.source) })}</h2>
 							{#if lookup.dictionary === 'loading'}
-								<p class="muted">Looking up…</p>
+								<p class="muted">{t('reader.lookingUp')}</p>
 							{:else if lookup.dictionary === 'too-long'}
-								<p class="muted">The selection is too long to look up.</p>
+								<p class="muted">{t('reader.tooLongLookup')}</p>
 							{:else if lookup.dictionary === 'error'}
-								<p class="muted">Could not look up: {lookup.problem}</p>
+								<p class="muted">{t('reader.couldNotLookUp', { why: lookup.problem ?? '' })}</p>
 							{:else if lookup.dictionary === 'no-dictionary'}
 								<p class="muted">
-									No dictionary for {languageName(lookup.source)} on this server: ask your admin to build
-									one.
+									{t('reader.noDictionary', { language: languageName(lookup.source) })}
 								</p>
 							{:else if lookup.entries.length === 0}
-								<p class="muted">No entry for “{lookup.text}”.</p>
+								<p class="muted">{t('reader.noEntry', { word: lookup.text })}</p>
 							{:else}
 								{#each lookup.entries as entry, i (i)}
 									<article>
@@ -190,7 +190,7 @@
 									</article>
 								{/each}
 								<p class="attribution">
-									From
+									{t('reader.from')}
 									<a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">
 										Wiktionary
 									</a>, CC BY-SA.

@@ -30,6 +30,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.PageAction
+import app.moreader.feature.reader.R
 import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderError
 import app.moreader.feature.reader.ReaderSession
@@ -81,7 +82,7 @@ internal fun ReadiumReaderHost(
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
     if (activity == null) {
-        session.error = ReaderError.Message("The reader needs a FragmentActivity.")
+        session.error = ReaderError.Resource(R.string.reader_error_activity)
         return
     }
     val systemDark = isSystemInDarkTheme()
@@ -117,7 +118,8 @@ internal fun ReadiumReaderHost(
                     // Readium refuses a publication its navigator cannot show (a "PDF" with several parts,
                     // a restricted one): say so instead of crashing.
                     session.loading = false
-                    session.error = ReaderError.Message("This book cannot be shown: ${e.message.orEmpty().substringAfter("] ")}")
+                    session.error =
+                        ReaderError.Resource(R.string.reader_error_show, listOf(e.message.orEmpty().substringAfter("] ")))
                     return@DisposableEffect onDispose {}
                 }
             val fm: FragmentManager = activity.supportFragmentManager

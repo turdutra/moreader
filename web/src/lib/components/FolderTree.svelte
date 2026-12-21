@@ -7,6 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { CollectionInfo } from '../api/organise';
+	import { t } from '../i18n/index.svelte';
 	import { buildTree, pathTo, treeKey, visibleRows, type TreeNode } from '../organise/tree';
 
 	interface Props {
@@ -68,17 +69,17 @@
 
 	function badge(node: TreeNode<CollectionInfo>): string | null {
 		const f = node.folder;
-		if (!f.mine) return `shared by ${f.owner ?? 'someone'}`;
-		if (f.kind === 'smart') return 'smart';
-		if (f.ordered) return 'list';
+		if (!f.mine) return t('web.tree.sharedBy', { owner: f.owner ?? t('web.tree.someone') });
+		if (f.kind === 'smart') return t('web.tree.smart');
+		if (f.ordered) return t('web.tree.list');
 		return null;
 	}
 </script>
 
 {#if roots.length === 0}
-	<p class="muted small">No folders yet.</p>
+	<p class="muted small">{t('common.noFolders')}</p>
 {:else}
-	<ul role="tree" aria-label="Folders" bind:this={treeEl}>
+	<ul role="tree" aria-label={t('web.tree.folders')} bind:this={treeEl}>
 		{#each rows as row (row.node.folder.id)}
 			<li
 				role="treeitem"
@@ -103,8 +104,10 @@
 						class="twisty"
 						type="button"
 						tabindex="-1"
-						aria-label="{expanded.has(row.node.folder.id) ? 'Close' : 'Open'} {row.node.folder
-							.name}"
+						aria-label={t(
+							expanded.has(row.node.folder.id) ? 'web.tree.closeNamed' : 'web.tree.openNamed',
+							{ name: row.node.folder.name }
+						)}
 						onclick={() => setOpen(row.node.folder.id, !expanded.has(row.node.folder.id))}
 					>
 						<span aria-hidden="true">{expanded.has(row.node.folder.id) ? '▾' : '▸'}</span>

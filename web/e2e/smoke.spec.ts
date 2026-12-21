@@ -923,7 +923,9 @@ test('admin: a second user limited to one library and to "Teen" sees only what i
 			'Hide from my library',
 			'Write a review…',
 			'Notes and highlights…',
-			'File details…'
+			'File details…',
+			// Every user may identify unless the admin says otherwise (ADR 0022).
+			'Identify…'
 		]);
 		await expect(gear.getByText('Admin')).toHaveCount(0);
 		await kidPage.keyboard.press('Escape');
@@ -1157,6 +1159,91 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await page.unrouteAll({ behavior: 'wait' });
 });
 
+// Self-contained (it signs in itself), so it can run alone: `-g 'may identify'`.
+test('a user may identify a book from the gear until the admin takes the permission away', async ({
+	browser
+}) => {
+	const reader = { name: 'book-finder', password: 'e2e-book-finder-pass' };
+	const adminContext = await browser.newContext({ baseURL });
+	const userContext = await browser.newContext({ baseURL });
+	try {
+		const adminPage = await adminContext.newPage();
+		const adminProblems = watchErrors(adminPage);
+		await logIn(adminPage);
+		const made = await adminPage.request.post('/api/v1/users', {
+			headers: CSRF,
+			data: { username: reader.name, password: reader.password }
+		});
+		expect(made.status(), await made.text()).toBe(201);
+		const alice = (await listTitles(adminPage.request)).find((w) => /alice/i.test(w.title))!;
+
+		const userPage = await userContext.newPage();
+		const userProblems = watchErrors(userPage);
+		// Nothing leaves the machine: the providers' answer is made up here.
+		await userPage.route('**/api/v1/works/*/candidates*', (route) =>
+			route.fulfill({
+				json: {
+					errors: [],
+					candidates: [
+						{
+							provider: 'openlibrary',
+							external_id: 'OL2W',
+							score: 0.7,
+							title: 'Another made-up candidate',
+							authors: ['Somebody'],
+							narrators: [],
+							cover_url: null
+						}
+					]
+				}
+			})
+		);
+		await logIn(userPage, reader.name, reader.password);
+		await userPage.goto(`/works/${alice.id}`);
+
+		// --- With the permission (the default): identify, and nothing else of the admin's ----------
+		let menu = await openMenu(userPage, 'Book menu');
+		await expect(menu.getByRole('menuitem', { name: 'Edit details…' })).toHaveCount(0);
+		await menu.getByRole('menuitem', { name: 'Identify…' }).click();
+		const identify = userPage.getByRole('dialog', { name: /^Identify “/ });
+		// No candidates are stored, so the search has run by itself.
+		await expect(identify.getByTestId('candidate')).toContainText('Another made-up candidate');
+		await expect(identify.getByLabel('ISBN (optional)')).toBeVisible();
+		await expect(identify.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+		// A real write by a user who is not an admin.
+		await identify.getByRole('button', { name: 'No match' }).click();
+		await expect(identify).toHaveCount(0);
+		const detail = await (await userPage.request.get(`/api/v1/works/${alice.id}`)).json();
+		expect(detail.match_state).toBe('no_match');
+		expect(detail.can_identify).toBe(true);
+		expect(userProblems.splice(0)).toEqual([]);
+
+		// --- The admin takes it away, next to the other access settings -------------------------
+		await adminPage.goto('/admin');
+		const row = adminPage
+			.getByRole('region', { name: 'Users' })
+			.getByRole('listitem')
+			.filter({ hasText: reader.name });
+		await row.getByRole('button', { name: `Access of ${reader.name}` }).click();
+		const access = row.getByTestId('user-access');
+		await access.getByLabel('May identify books').uncheck();
+		await access.getByRole('button', { name: 'Save access' }).click();
+		await expect(access.getByRole('status')).toContainText('Saved');
+		await expect(row.getByTestId('access-summary')).toContainText('cannot identify books');
+		expect(adminProblems.splice(0)).toEqual([]);
+
+		await userPage.reload();
+		menu = await openMenu(userPage, 'Book menu');
+		await expect(menu.getByRole('menuitem', { name: 'File details…' })).toBeVisible();
+		await expect(menu.getByRole('menuitem', { name: 'Identify…' })).toHaveCount(0);
+		expect((await userPage.request.get(`/api/v1/works/${alice.id}/match`)).status()).toBe(404);
+		expect(userProblems.splice(0)).toEqual([]);
+	} finally {
+		await userContext.close();
+		await adminContext.close();
+	}
+});
+
 test('on a phone the sections are behind the menu button and nothing scrolls sideways', async () => {
 	const before = page.viewportSize();
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -1266,6 +1353,28 @@ test('an invite link makes one account, and only one', async ({ browser }) => {
 	await page.reload();
 	await expect(invites.getByRole('button', { name: 'Create invite link' })).toBeVisible();
 	await expect(invites.getByRole('list', { name: 'Open invites' })).toHaveCount(0);
+});
+
+test('the language can be changed to Portuguese and back', async () => {
+	await page.goto('/settings');
+	await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('pt-BR');
+	// The page follows at once.
+	await expect(page.getByRole('heading', { name: 'Configurações', level: 1 })).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+	await expect(page.getByRole('heading', { name: 'Alterar senha' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Biblioteca' })).toBeVisible();
+
+	// The choice stays after a reload.
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
+	await expect(page.getByPlaceholder('Buscar título ou autor…')).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /\d+ livros?/ })).toBeVisible();
+
+	// Back to what the browser says (the tests run in en-US).
+	await page.goto('/settings');
+	await page.getByRole('combobox', { name: 'Idioma', exact: true }).selectOption('');
+	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });
 
 test('admin, then log out', async () => {

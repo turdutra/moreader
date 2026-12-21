@@ -12,6 +12,7 @@
 use sqlx::{Sqlite, Transaction};
 
 use crate::link;
+use crate::matching::{self, MatchState};
 use crate::reviews::{self, MoveCounts};
 use crate::{ContributorRole, Db, Result};
 
@@ -195,8 +196,7 @@ pub async fn apply_unlocked(
 }
 
 /// The body of [`apply`] and [`apply_unlocked`]; `None` if there is no such work, else the patch
-/// that was written. With `skip_locked` the fields locked right now are left out of it, and an
-/// empty result writes nothing at all.
+/// that was written.
 async fn apply_in_tx(
     db: &Db,
     work_id: i64,
@@ -208,10 +208,84 @@ async fn apply_in_tx(
 ) -> Result<Option<WorkPatch>> {
     // IMMEDIATE: nobody else writes between our reads and writes (new authors, lock list).
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let written = write_patch(&mut tx, work_id, patch, lock, unlock, now, skip_locked).await?;
+    tx.commit().await?;
+    Ok(written)
+}
+
+/// What is recorded with a metadata candidate that is applied: the provider's record, the new
+/// match state and, when a person chose it, who.
+#[derive(Debug, Clone)]
+pub struct AppliedCandidate {
+    pub provider: String,
+    pub external_id: String,
+    /// The whole candidate as JSON.
+    pub raw_json: String,
+    pub state: MatchState,
+    pub score: f64,
+    /// The user who picked it (ADR 0022); `None` when no person did (the automatic match and
+    /// "match again").
+    pub identified_by: Option<i64>,
+}
+
+/// [`apply_unlocked`] for a metadata candidate, **together with its record**: the provider's
+/// record, the match state, the end of the stored candidates and who chose it are written in the
+/// same transaction, so the work is never changed without saying so.
+pub async fn apply_candidate(
+    db: &Db,
+    work_id: i64,
+    patch: &WorkPatch,
+    applied: &AppliedCandidate,
+    now: i64,
+) -> Result<PatchOutcome> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let Some(written) = write_patch(&mut tx, work_id, patch, &[], &[], now, true).await? else {
+        return Ok(PatchOutcome::WorkGone);
+    };
+    matching::upsert_source_conn(
+        &mut tx,
+        work_id,
+        &applied.provider,
+        &applied.external_id,
+        &applied.raw_json,
+        true,
+        now,
+    )
+    .await?;
+    matching::clear_candidates_conn(&mut tx, work_id).await?;
+    matching::set_match_conn(&mut tx, work_id, applied.state, Some(applied.score), now).await?;
+    if let Some(user_id) = applied.identified_by {
+        // `updated_at` moves too: clients cache by it, and a candidate may change only the cover.
+        sqlx::query(
+            "UPDATE works SET last_identified_by = ?1, last_identified_at = ?2, updated_at = ?2
+             WHERE id = ?3",
+        )
+        .bind(user_id)
+        .bind(now)
+        .bind(work_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(PatchOutcome::Written(written.fields()))
+}
+
+/// Write `patch` and the lock changes on `tx`; `None` if there is no such work, else the patch
+/// that was written. With `skip_locked` the fields locked right now are left out of it, and an
+/// empty result writes nothing at all.
+async fn write_patch(
+    tx: &mut Transaction<'_, Sqlite>,
+    work_id: i64,
+    patch: &WorkPatch,
+    lock: &[&str],
+    unlock: &[&str],
+    now: i64,
+    skip_locked: bool,
+) -> Result<Option<WorkPatch>> {
     let Some(current): Option<String> =
         sqlx::query_scalar("SELECT locked_fields FROM works WHERE id = ?")
             .bind(work_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
     else {
         return Ok(None);
@@ -228,7 +302,7 @@ async fn apply_in_tx(
     };
 
     let series_id = match &patch.series {
-        Some(Some(s)) => Some(series_get_or_create_tx(&mut tx, &s.name).await?),
+        Some(Some(s)) => Some(series_get_or_create_tx(tx, &s.name).await?),
         _ => None,
     };
 
@@ -279,15 +353,14 @@ async fn apply_in_tx(
     qb.push(", locked_fields = ")
         .push_bind(encode_locked(&locked));
     qb.push(" WHERE id = ").push_bind(work_id);
-    qb.build().execute(&mut *tx).await?;
+    qb.build().execute(&mut **tx).await?;
 
     if let Some(names) = &patch.authors {
-        replace_credits_tx(&mut tx, work_id, ContributorRole::Author, names).await?;
+        replace_credits_tx(tx, work_id, ContributorRole::Author, names).await?;
     }
     if let Some(names) = &patch.narrators {
-        replace_credits_tx(&mut tx, work_id, ContributorRole::Narrator, names).await?;
+        replace_credits_tx(tx, work_id, ContributorRole::Narrator, names).await?;
     }
-    tx.commit().await?;
     Ok(Some(patch.clone()))
 }
 

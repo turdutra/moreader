@@ -22,7 +22,11 @@ What works now:
   1:02:05** for the format used last, with ▾ for every format and how far it is; **Download ▾** (per format, with
   its size); five stars (tap to rate, which offers a review; tap the same rating to clear it); **Status ▾** (with the
   reading history); and one **gear**: folders, hide, review, notes and highlights (with the Markdown export), file
-  details. Admins also get "Open in browser" there for the admin tools, and a "Needs review" chip. Reviews are private.
+  details, and **Identify…** for whoever may (ADR 0022). Admins also get "Open in browser" there for the admin
+  tools, and see who identified a book; who may identify sees a "Needs review" chip. Reviews are private.
+- **Identify** (ADR 0022): the server's suggested matches, or a search by title, author and ISBN; a result shows
+  its cover, title, authors, year and source and is applied after a confirmation, or the book is marked as having no
+  match. Online only; the menu entry is disabled offline.
 - Reading: every EPUB, PDF, MOBI/AZW3 and FB2 file opens in the app. The book is downloaded with the app's own HTTP client into the cache (re-checked with the server's
   ETag on each open; the last six stay, and signing out removes them all) and opened from there. EPUB and PDF use the Readium toolkit, MOBI/AZW3/FB2
   use foliate-js (the web client's engine) in a locked-down WebView. One screen for all of them: table of

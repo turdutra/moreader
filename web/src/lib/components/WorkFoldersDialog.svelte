@@ -10,6 +10,7 @@
 		type FolderRef
 	} from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
 	import { buildTree, workFolderChoices } from '../organise/tree';
 	import Modal from './Modal.svelte';
@@ -55,11 +56,11 @@
 			if (on) {
 				await addCollectionWorks(folder.id, [workId]);
 				onchanged([...containing, folder]);
-				note = `Added to ${folder.name}.`;
+				note = t('web.workFolders.added', { name: folder.name });
 			} else {
 				await removeCollectionWork(folder.id, workId);
 				onchanged(containing.filter((f) => f.id !== folder.id));
-				note = `Removed from ${folder.name}.`;
+				note = t('web.workFolders.removed', { name: folder.name });
 			}
 		});
 	}
@@ -73,21 +74,21 @@
 			await addCollectionWorks(made.id, [workId]);
 			newName = '';
 			onchanged([...containing, { id: made.id, name: made.name }]);
-			note = `Added to ${made.name}.`;
+			note = t('web.workFolders.added', { name: made.name });
 		});
 	}
 </script>
 
-<Modal title="Folders of “{title}”" {onclose}>
+<Modal title={t('web.workFolders.title', { title })} {onclose}>
 	{#if folders.loading && !folders.loaded}
-		<p class="muted" role="status">Loading your folders…</p>
+		<p class="muted" role="status">{t('common.loadingFolders')}</p>
 	{:else if folders.error}
 		<p class="alert" role="alert">{folders.error}</p>
 	{:else if choices.length === 0}
-		<p class="muted">No folder yet.</p>
+		<p class="muted">{t('web.workFolders.none')}</p>
 	{/if}
 	<fieldset>
-		<legend class="visually-hidden">Folders that hold this book</legend>
+		<legend class="visually-hidden">{t('web.workFolders.holding')}</legend>
 		{#each choices as folder (folder.id)}
 			<div class="opt" style:padding-left="{(folder.depth - 1) * 1.1}rem">
 				<label>
@@ -101,7 +102,7 @@
 				</label>
 				{#if inside.has(folder.id)}
 					<a href={resolve('/folders/[id]', { id: String(folder.id) })}>
-						Open<span class="visually-hidden"> {folder.name}</span>
+						{t('common.open')}<span class="visually-hidden"> {folder.name}</span>
 					</a>
 				{/if}
 			</div>
@@ -109,11 +110,11 @@
 	</fieldset>
 	<form class="row" onsubmit={create}>
 		<label class="field grow">
-			New folder
+			{t('common.newFolder')}
 			<input bind:value={newName} maxlength="200" />
 		</label>
 		<button class="btn secondary" type="submit" disabled={busy || newName.trim() === ''}>
-			Create and add
+			{t('web.workFolders.createAndAdd')}
 		</button>
 	</form>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
