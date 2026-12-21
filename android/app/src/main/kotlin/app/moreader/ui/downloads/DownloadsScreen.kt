@@ -10,12 +10,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,12 +34,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.download.AfterFinish
 import app.moreader.data.download.DownloadSettings
+import app.moreader.data.download.DownloadSort
 import app.moreader.data.download.DownloadState
+import app.moreader.data.download.waitsItsTurn
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
@@ -46,7 +54,14 @@ object DownloadsTags {
     const val WIFI = "downloads-wifi"
     const val DELETE_ALL = "downloads-delete-all"
     const val DELETE_ALL_CONFIRM = "downloads-delete-all-confirm"
+    const val CHECK = "downloads-check"
     const val USED = "downloads-used"
+    const val BAR = "downloads-bar"
+    const val SORT = "downloads-sort"
+    const val MORE = "downloads-more"
+    const val REMOVE_FINISHED = "downloads-remove-finished"
+    const val REMOVE_FINISHED_CONFIRM = "downloads-remove-finished-confirm"
+    const val AFTER_FINISH = "downloads-after-finish"
 
     fun row(itemId: Long) = "downloads-row-$itemId"
 
@@ -62,6 +77,9 @@ class DownloadsActions(
     val onRetry: (Long) -> Unit,
     val onCheck: () -> Unit,
     val onOpen: (DownloadEntity) -> Unit,
+    val onSort: (DownloadSort) -> Unit,
+    val onAfterFinish: (AfterFinish) -> Unit,
+    val onRemoveFinished: () -> Unit,
 )
 
 /** What is on this device for offline use: sizes, delete one or all, and the settings that govern downloading. */
@@ -75,22 +93,25 @@ fun DownloadsScreen(
     background: @Composable () -> Unit = {},
 ) {
     var confirmAll by remember { mutableStateOf(false) }
+    var confirmFinished by remember { mutableStateOf(false) }
     LazyColumn(modifier.testTag(DownloadsTags.LIST), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { StorageBar(state) }
         item { SettingsCard(state.settings, actions) }
         item { background() }
         item {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.downloads_used, formatBytes(state.usedBytes), state.items.size),
-                    Modifier.weight(1f).testTag(DownloadsTags.USED),
+                    stringResource(R.string.downloads_count, state.items.size),
+                    Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall,
                 )
-                TextButton(onClick = actions.onCheck, enabled = !state.checking) { Text(stringResource(R.string.downloads_check)) }
-                TextButton(
-                    onClick = { confirmAll = true },
-                    enabled = state.items.isNotEmpty(),
-                    modifier = Modifier.testTag(DownloadsTags.DELETE_ALL),
-                ) { Text(stringResource(R.string.downloads_delete_all)) }
+                SortMenu(state.settings.sort, actions.onSort)
+                MoreMenu(
+                    state,
+                    onCheck = actions.onCheck,
+                    onRemoveFinished = { confirmFinished = true },
+                    onRemoveAll = { confirmAll = true },
+                )
             }
             if (state.checking) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             state.checkedChanged?.let {
@@ -104,30 +125,160 @@ fun DownloadsScreen(
         if (state.items.isEmpty()) {
             item { MessageState(stringResource(R.string.downloads_empty), stringResource(R.string.downloads_empty_body)) }
         }
-        items(state.items, key = { it.itemId }) { row -> DownloadRow(row, coverUrl(row), actions) }
+        items(state.items, key = { it.itemId }) { row ->
+            DownloadRow(row, waitsItsTurn(row, state.items), coverUrl(row), actions)
+        }
     }
     if (confirmAll) {
-        AlertDialog(
-            onDismissRequest = { confirmAll = false },
-            title = { Text(stringResource(R.string.downloads_delete_all_title)) },
-            text = { Text(stringResource(R.string.downloads_delete_all_body, formatBytes(state.usedBytes))) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmAll = false
-                        actions.onDeleteAll()
-                    },
-                    modifier = Modifier.testTag(DownloadsTags.DELETE_ALL_CONFIRM),
-                ) { Text(stringResource(R.string.downloads_delete_all)) }
+        ConfirmRemoval(
+            title = stringResource(R.string.downloads_delete_all_title),
+            body = stringResource(R.string.downloads_delete_all_body, formatBytes(state.usedBytes)),
+            action = stringResource(R.string.downloads_delete_all),
+            tag = DownloadsTags.DELETE_ALL_CONFIRM,
+            onConfirm = actions.onDeleteAll,
+            onDismiss = { confirmAll = false },
+        )
+    }
+    if (confirmFinished) {
+        val count = state.finished.size
+        ConfirmRemoval(
+            title = stringResource(R.string.downloads_remove_finished_title),
+            body =
+                pluralStringResource(
+                    R.plurals.downloads_remove_finished_body,
+                    count,
+                    count,
+                    formatBytes(state.finished.sumOf { it.bytes }),
+                ),
+            action = stringResource(R.string.finished_remove),
+            tag = DownloadsTags.REMOVE_FINISHED_CONFIRM,
+            onConfirm = actions.onRemoveFinished,
+            onDismiss = { confirmFinished = false },
+        )
+    }
+}
+
+/** What the downloads take, against the limit the user set, or against the room left on the phone. */
+@Composable
+private fun StorageBar(state: DownloadsState) {
+    val limit = state.settings.limitBytes
+    val whole = if (limit > 0) limit else state.usedBytes + state.freeBytes
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            if (limit > 0) {
+                stringResource(R.string.downloads_storage_limited, formatBytes(state.usedBytes), formatBytes(limit))
+            } else {
+                stringResource(R.string.downloads_storage_unlimited, formatBytes(state.usedBytes), formatBytes(state.freeBytes))
             },
-            dismissButton = { TextButton(onClick = { confirmAll = false }) { Text(stringResource(R.string.cancel)) } },
+            Modifier.testTag(DownloadsTags.USED),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        LinearProgressIndicator(
+            progress = { if (whole > 0) (state.usedBytes.toFloat() / whole).coerceIn(0f, 1f) else 0f },
+            modifier = Modifier.fillMaxWidth().testTag(DownloadsTags.BAR),
         )
     }
 }
 
 @Composable
+private fun sortName(sort: DownloadSort): String =
+    stringResource(
+        when (sort) {
+            DownloadSort.LastOpened -> R.string.downloads_sort_opened
+            DownloadSort.Size -> R.string.downloads_sort_size
+            DownloadSort.Title -> R.string.downloads_sort_title
+        },
+    )
+
+@Composable
+private fun SortMenu(
+    current: DownloadSort,
+    onSort: (DownloadSort) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, modifier = Modifier.testTag(DownloadsTags.SORT)) {
+            Text(stringResource(R.string.downloads_sort, sortName(current)))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DownloadSort.entries.forEach { sort ->
+                DropdownMenuItem(
+                    text = { Text(sortName(sort)) },
+                    onClick = {
+                        open = false
+                        onSort(sort)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreMenu(
+    state: DownloadsState,
+    onCheck: () -> Unit,
+    onRemoveFinished: () -> Unit,
+    onRemoveAll: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(DownloadsTags.MORE)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            @Composable
+            fun item(
+                text: Int,
+                enabled: Boolean,
+                tag: String,
+                action: () -> Unit,
+            ) = DropdownMenuItem(
+                text = { Text(stringResource(text)) },
+                enabled = enabled,
+                modifier = Modifier.testTag(tag),
+                onClick = {
+                    open = false
+                    action()
+                },
+            )
+            item(R.string.downloads_check, !state.checking, DownloadsTags.CHECK, onCheck)
+            item(R.string.downloads_remove_finished, state.finished.isNotEmpty(), DownloadsTags.REMOVE_FINISHED, onRemoveFinished)
+            item(R.string.downloads_delete_all, state.items.isNotEmpty(), DownloadsTags.DELETE_ALL, onRemoveAll)
+        }
+    }
+}
+
+@Composable
+private fun ConfirmRemoval(
+    title: String,
+    body: String,
+    action: String,
+    tag: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onConfirm()
+                },
+                modifier = Modifier.testTag(tag),
+            ) { Text(action) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
 private fun DownloadRow(
     row: DownloadEntity,
+    waitsItsTurn: Boolean,
     cover: String?,
     actions: DownloadsActions,
 ) {
@@ -143,10 +294,22 @@ private fun DownloadRow(
                 row.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
                 Text(
                     when (row.state) {
-                        DownloadState.COMPLETE -> stringResource(R.string.download_done, formatBytes(row.bytes))
-                        DownloadState.FAILED -> stringResource(R.string.download_failed, downloadErrorText(row.error))
-                        DownloadState.RUNNING -> downloadProgressText(row)
-                        else -> queuedText(row)
+                        DownloadState.COMPLETE -> {
+                            stringResource(R.string.download_done, formatBytes(row.bytes)) +
+                                if (row.removeWhenClosed) "\n" + stringResource(R.string.download_remove_on_close) else ""
+                        }
+
+                        DownloadState.FAILED -> {
+                            stringResource(R.string.download_failed, downloadErrorText(row.error))
+                        }
+
+                        DownloadState.RUNNING -> {
+                            downloadProgressText(row)
+                        }
+
+                        else -> {
+                            if (waitsItsTurn) stringResource(R.string.download_waiting_turn) else queuedText(row)
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (row.state ==
@@ -232,6 +395,20 @@ private fun SettingsCard(
                 onPick = actions.onComicWidth,
             )
             Text(stringResource(R.string.downloads_comic_hint), style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            val after =
+                listOf(
+                    stringResource(R.string.downloads_after_finish_ask),
+                    stringResource(R.string.downloads_after_finish_remove),
+                    stringResource(R.string.downloads_after_finish_keep),
+                )
+            Choice(
+                label = stringResource(R.string.downloads_after_finish),
+                current = after[settings.afterFinish.ordinal],
+                options = after.mapIndexed { index, text -> text to index },
+                onPick = { actions.onAfterFinish(AfterFinish.entries[it]) },
+                modifier = Modifier.testTag(DownloadsTags.AFTER_FINISH),
+            )
         }
     }
 }
@@ -242,12 +419,13 @@ private fun Choice(
     current: String,
     options: List<Pair<String, Int>>,
     onPick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Box {
-            OutlinedButton(onClick = { open = true }) { Text(current) }
+            OutlinedButton(onClick = { open = true }, modifier = modifier) { Text(current) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { (text, value) ->
                     DropdownMenuItem(

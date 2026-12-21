@@ -11,7 +11,8 @@ All text a person reads is written here, once, in English (`en.json`) and Brazil
 
 ## Merging a branch that has text of its own
 
-Run `just i18n-check`: it names every web literal (`file:line`), every Kotlin literal on screen and
+Run `just i18n-check` **before** `just i18n` (a string the branch reworded in a `strings.xml` is
+reported as "differs from the catalog", and `just i18n` would write the old text over it). It names every web literal (`file:line`), every Kotlin literal on screen and
 every string somebody added to a `strings.xml` by hand. For each one add the message to both JSON
 files (an Android resource `name` becomes `android.<module>.<name>`, `%1$s` becomes `{name}`), use
 it from the code, then `just i18n`. `just i18n` does not overwrite a `strings.xml` that still has

@@ -135,6 +135,15 @@
   while a scan runs, differing ISBNs and a one-sided series index keep works apart only within one
   format (EPUB and MOBI with their own ISBNs link), and an ISBN join across audiences copies no
   metadata.
+- 2026-12-21: Android downloads (branch `t3/android-uidt-bulk-downloads`, not merged): "Download all" runs as a
+  user-initiated data transfer job on Android 14+ (WorkManager otherwise), in reading order, 2 items at a time;
+  asking again fetches only what is missing; storage section (bar, sort, "Remove finished books"), "After finishing
+  a book" (Ask / Remove with Undo / Keep), no removal while a book is open (ADR 0015, amendment 2; Room v7).
+  Review of PR #7 addressed (leaving a screen mid-queue, removal during a transfer and at sign-out, finishing a
+  book with another format still arriving, a retry charged twice, colliding job ids, broken items at the head).
+  Checked: the unit tests of the touched packages (292), `assembleDebug`, `ktlintCheck lint`. Left to CI: the full `test`, `assembleRelease`, `lintRelease`. The new strings are English only.
+  Problems: not run on a device (the job itself, its notification, reboot, the Wi-Fi hand-over, removal at close);
+  the branch adds Room migration 6→7, so another branch adding a version 7 must be renumbered.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
 - Queued: "Identify" (search the providers, pick the right book, apply) in the Android app, and

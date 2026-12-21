@@ -436,11 +436,13 @@ function main(argv) {
 			const module = Object.keys(ANDROID_MODULES).find((m) =>
 				path.startsWith(`android/${ANDROID_MODULES[m]}/`)
 			);
-			for (const resource of unknown)
-				problems.push(
+			for (const resource of unknown) {
+				if (!check && prune) console.log(`removing ${describeResource(resource)} from ${path}`);
+				else problems.push(
 					`${path}: ${describeResource(resource)} is not in the catalog: ` +
 						`add android.${module}.${resource.key.split(' ')[1]} to i18n/en.json and i18n/pt-BR.json`
 				);
+			}
 			if (check) {
 				if (xml && path.includes('/values/'))
 					for (const resource of changedResources(current, content))

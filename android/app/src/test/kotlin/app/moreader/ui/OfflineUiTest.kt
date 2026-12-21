@@ -92,6 +92,9 @@ class OfflineUiTest {
                 onRetry = { calls += "retry=$it" },
                 onCheck = { calls += "check" },
                 onOpen = { calls += "open=${it.itemId}" },
+                onSort = { calls += "sort=${it.key}" },
+                onAfterFinish = { calls += "after=${it.key}" },
+                onRemoveFinished = { calls += "removeFinished" },
             )
     }
 
@@ -106,7 +109,7 @@ class OfflineUiTest {
         rule.setContent {
             MoreaderTheme { DownloadsScreen(DownloadsState(items, DownloadSettings(), 17_400_000), { null }, rec.actions) }
         }
-        rule.onNodeWithText(string(R.string.downloads_used, "17.4 MB", 3)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.downloads_storage_unlimited, "17.4 MB", "0 B")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.download_done, "12.4 MB")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.download_progress, "5.0 MB", "10.0 MB")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.download_failed, "no room")).assertIsDisplayed()
@@ -114,6 +117,7 @@ class OfflineUiTest {
         rule.onNodeWithTag(DownloadsTags.delete(1)).performClick()
         assertEquals(listOf("delete=1"), rec.calls)
 
+        rule.onNodeWithTag(DownloadsTags.MORE).performScrollTo().performClick()
         rule.onNodeWithTag(DownloadsTags.DELETE_ALL).performClick()
         assertEquals("nothing is deleted before the user confirms", listOf("delete=1"), rec.calls)
         rule.onNodeWithTag(DownloadsTags.DELETE_ALL_CONFIRM).performClick()

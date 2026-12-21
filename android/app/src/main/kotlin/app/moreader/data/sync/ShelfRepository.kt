@@ -50,6 +50,11 @@ class ShelfRepository(
     private val writer: SyncWriter,
     /** Unix seconds. */
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    /**
+     * The user changed whether a work is finished, here on this device (not through a pull): every such change of the
+     * app goes through this class.
+     */
+    private val onFinishedChanged: suspend (workId: Long, finished: Boolean) -> Unit = { _, _ -> },
 ) {
     private val serverId get() = writer.serverId
     private val readLock = Mutex()
@@ -120,7 +125,24 @@ class ShelfRepository(
         workId: Long,
         status: ReadStatus,
         today: String = LocalDate.now(ZoneOffset.UTC).toString(),
-    ) = readLock.withLock { setStatusLocked(workId, status, today) }
+    ) = reportingFinished(workId) { readLock.withLock { setStatusLocked(workId, status, today) } }
+
+    /** Runs [change] and tells [onFinishedChanged] when it made the work finished, or no longer so. */
+    private suspend fun <T> reportingFinished(
+        workId: Long,
+        change: suspend () -> T,
+    ): T {
+        val before = personal.readsOf(serverId, workId)
+        val result = change()
+        val after = personal.readsOf(serverId, workId)
+        // A second finished read of a finished book is a new "finished" too.
+        val gained = after.count { it.status == "finished" } > before.count { it.status == "finished" }
+        when {
+            gained && after.saysFinished() -> onFinishedChanged(workId, true)
+            before.saysFinished() && !after.saysFinished() -> onFinishedChanged(workId, false)
+        }
+        return result
+    }
 
     private suspend fun setStatusLocked(
         workId: Long,
@@ -190,14 +212,24 @@ class ShelfRepository(
         workId: Long,
         draft: ReadDraft,
     ): Boolean =
-        readLock.withLock {
-            if (draft.isOpen && personal.readsOf(serverId, workId).any { it.isOpen }) return@withLock false
-            create(workId, draft)
-            true
+        reportingFinished(workId) {
+            readLock.withLock {
+                if (draft.isOpen && personal.readsOf(serverId, workId).any { it.isOpen }) return@withLock false
+                create(workId, draft)
+                true
+            }
         }
 
     /** Replaces the status, dates and format of a read. Returns false for a second open read. */
     suspend fun updateRead(
+        readId: Long,
+        draft: ReadDraft,
+    ): Boolean {
+        val workId = personal.read(serverId, readId)?.workId ?: return false
+        return reportingFinished(workId) { updateReadLocked(readId, draft) }
+    }
+
+    private suspend fun updateReadLocked(
         readId: Long,
         draft: ReadDraft,
     ): Boolean =
@@ -232,18 +264,12 @@ class ShelfRepository(
 
     private val ReadEntity.isOpen get() = status == "want" || status == "reading"
 
-    /** The server's order: by the finish, else start, else creation date; a read not sent yet counts as newer. */
-    private fun List<ReadEntity>.newestFirst(): List<ReadEntity> =
-        sortedWith(
-            compareByDescending<ReadEntity> {
-                it.finishedOn ?: it.startedOn ?: LocalDate.ofEpochDay(it.createdAt / 86_400).toString()
-            }.thenByDescending { if (it.id < 0) Long.MAX_VALUE / 2 - it.id else it.id },
-        )
-
     suspend fun deleteRead(readId: Long) {
         val row = personal.read(serverId, readId) ?: return
-        personal.upsertRead(row.copy(deleted = true, updatedAt = clock()))
-        writer.queue(OutboxKinds.READ_DELETE, ReadDeleteOp.serializer(), ReadDeleteOp(readId))
+        reportingFinished(row.workId) {
+            personal.upsertRead(row.copy(deleted = true, updatedAt = clock()))
+            writer.queue(OutboxKinds.READ_DELETE, ReadDeleteOp.serializer(), ReadDeleteOp(readId))
+        }
     }
 
     /** Clears a date of a read (a `null` in the PATCH). */
@@ -259,3 +285,18 @@ class ShelfRepository(
 }
 
 internal fun List<ReadStatus>.byWire(wire: String): ReadStatus = firstOrNull { it.wire == wire } ?: ReadStatus.Unknown
+
+/** The server's order: by the finish, else start, else creation date; a read not sent yet counts as newer. */
+internal fun List<ReadEntity>.newestFirst(): List<ReadEntity> =
+    sortedWith(
+        compareByDescending<ReadEntity> {
+            it.finishedOn ?: it.startedOn ?: LocalDate.ofEpochDay(it.createdAt / 86_400).toString()
+        }.thenByDescending { if (it.id < 0) Long.MAX_VALUE / 2 - it.id else it.id },
+    )
+
+/**
+ * Whether the reads of one work say the user is done with it: the newest read is "finished" and nothing is open
+ * (somebody reading it again has not finished it).
+ */
+internal fun List<ReadEntity>.saysFinished(): Boolean =
+    none { it.status == "want" || it.status == "reading" } && newestFirst().firstOrNull()?.status == "finished"

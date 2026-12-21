@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Downloads for offline use run as WorkManager jobs with a progress notification (a dataSync foreground service). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Android 14+: "Download all" runs as a user-initiated data transfer job, which survives a reboot. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 13+: asked when the first audiobook starts and before the first download. Both work without it, their
          notifications do not. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -60,6 +63,12 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!-- The user-initiated transfer of a request for several items (only JobScheduler may bind it). -->
+        <service
+            android:name=".work.TransferJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Hands a Markdown export to the app the user picks in the share sheet, and nothing else (export_paths.xml). -->
         <provider

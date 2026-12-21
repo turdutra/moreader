@@ -183,3 +183,73 @@ the public SDK, so the last row looks at all networks of the device instead.
 ### Not testable without a device
 How a real Tailscale VPN reports its transports on each Android version, the hand-over between Wi-Fi and mobile data,
 expedited quota, the Android 15 timeout, Doze delaying the 15-minute re-check, and manufacturer task killers.
+
+## Amendment 2 (2026-12-21): requests for several items, and storage
+
+### User-initiated data transfer jobs (Android 14+)
+A request for several items ("Download all" on a series or folder, or a book with more than one format) that the
+user confirms while the app is on screen becomes **one** `JobScheduler` job with `setUserInitiated(true)`
+(`RUN_USER_INITIATED_JOBS`). Such a job is not held to the Android 15 `dataSync` time limit or to job quotas.
+WorkManager does not offer it, so `TransferJobService` is our own; it runs the same per-item code as `DownloadWorker`
+(`work/ItemTransfer`), so there is one download implementation.
+
+- It asks for any network (`NETWORK_TYPE_ANY`, never "unmetered": VPN), storage not low, the estimated bytes, an
+  exponential backoff from 30 s, and is persisted across reboots. It shows its notification first thing in `onStartJob`.
+- WorkManager stays in charge of single taps, Android 8 to 13, a request made while the app is not on screen, and
+  any refusal by the system to schedule the job.
+- **Wi-Fi only.** The job asks `NetworkPolicy` like a worker does. When the network is not allowed (at the start or
+  mid-transfer) it hands its items back to WorkManager, which already has the Wi-Fi callback and the periodic
+  re-check. The request does not become user-initiated again by itself.
+- **Failures.** 8 real failures per item as before; a failed item is retried in the next run of the job (backoff).
+  After 3 failures in a row the job asks whether the server answers at all (`/api/v1/info`): if not, the run stops;
+  if it does, the items are at fault and the next ones go on, so a few broken items never hold back the rest.
+
+### One owner per item
+`downloads.runner` says who runs an unfinished item: `job` (the user-initiated job), `work` (its own WorkManager job)
+or empty (waiting its turn). A worker that finds it is not the owner does nothing; the job cancels an item it loses or
+that is deleted. Inside the process one lock per item keeps two transfers off the same file. At sign-in (and so after a
+reboot or a killed process) `repair` leaves a job that JobScheduler still has, and gives everything else unfinished
+without a job to WorkManager.
+
+### What survives leaving a screen, a removal and sign-out
+- Queueing, the Wi-Fi rule change, retry and removal finish even when the screen that asked goes (`NonCancellable`),
+  and the rows of a request are written in one transaction: no item is left owned by a job that was never asked for.
+- A removal deletes the row first, stops the running transfer, then deletes the directory under the item's lock.
+  After a row is created it only changes by column, so a late write cannot bring it back. Sign-out stops the
+  transfers and waits for them before it clears the files.
+
+### Order and concurrency
+A request keeps the order the user reads in (`batchId`, `queuePos`): a series in the server's series order (volume,
+chapter, title, specials last), a folder in its reading order (also the works not cached on the device). At most
+**2 items** of one request transfer at a time (`DownloadManager.BULK_CONCURRENCY`); the rest show "Waiting its turn".
+The next starts when one completes, fails for good or is removed; an item in its retry backoff keeps its place.
+Two requests each have their own 2.
+
+Asking again queues only what is neither complete, queued nor running. A failed item keeps its files: finished files
+are not requested again and a cut-off file continues with `Range`. The storage check and the confirmation count only
+what is missing. An item that used up its attempts is now marked
+**failed** (before, it stayed "queued" with no job and "Download all" skipped it).
+
+### Storage
+The Downloads tab shows the space used against the limit (or the free space), sorts by last opened, size or title, and
+has "Remove finished books" and "Remove all downloads" (both confirm and say what is freed). A finished book loses
+only its **complete** downloads (also with Ask and Undo, looked at again when the removal happens): a format still
+arriving, or cut off, stays. A book is *finished* when
+its newest read is "finished" and none is open (a re-read is not finished).
+
+**After finishing a book** (device setting): **Ask** (default; dialog with "Don't ask again"), **Remove the download**
+(snackbar with Undo; the files go only when the snackbar is gone) or **Keep it**. It is triggered in
+`ShelfRepository`, through which every change of a read in the app goes. Reads that arrive by sync (finished on the web
+or another phone) do not trigger it; "Remove finished books" covers them.
+
+**Never under an open book.** A book in a reader's screen, or loaded in the audiobook player (also paused), is only
+marked (`removeWhenClosed`) and removed when closed; if the process dies first, a few seconds after the next start of
+the UI. The same holds for "Remove" on the Downloads tab, and "Check for changes" does not replace an open book's
+files. The exception is lost access (404/403): it removes at once, as before.
+
+Room version 7 adds `batchId`, `queuePos`, `runner`, `openedAt` and `removeWhenClosed` to `downloads`.
+
+### Not testable without a device
+That the system accepts and runs the user-initiated job and shows its notification, the Task Manager's "Stop", the
+job after a real reboot, the hand-over when Wi-Fi drops, and a removal at close with a real reader and player.
+

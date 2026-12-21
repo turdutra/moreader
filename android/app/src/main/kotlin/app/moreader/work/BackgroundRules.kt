@@ -24,13 +24,14 @@ class ForegroundRules(
 
     companion object {
         fun of(context: Context) = ForegroundRules(appVisible = ::isAppVisible, batteryExempt = { isBatteryExempt(context) })
-
-        private fun isAppVisible(): Boolean {
-            val info = ActivityManager.RunningAppProcessInfo()
-            ActivityManager.getMyMemoryState(info)
-            return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-        }
     }
+}
+
+/** Whether the user can see the app now. */
+fun isAppVisible(): Boolean {
+    val info = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(info)
+    return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
 }
 
 fun isBatteryExempt(context: Context): Boolean =
