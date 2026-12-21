@@ -38,6 +38,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -62,6 +63,7 @@ import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
 
 object LibraryTags {
+    const val SHOW_HIDDEN = "library-show-hidden"
     const val GRID = "library-grid"
     const val SEARCH = "library-search"
     const val CONTINUE_ROW = "continue-row"
@@ -84,11 +86,16 @@ fun LibraryContent(
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
     minCellWidth: Int = 128,
+    /** The "Show hidden" switch (ADR 0014); null hides it. */
+    showHidden: Boolean = false,
+    onShowHiddenChange: ((Boolean) -> Unit)? = null,
+    /** Works the user hid: marked in the grid when they are shown. */
+    hiddenIds: Set<Long> = emptySet(),
 ) {
     val refresh = works.loadState.refresh
     val filtering = query.isNotBlank() || kind != null
     Column(modifier.fillMaxSize()) {
-        SearchAndFilters(query, kind, onQueryChange, onKindChange)
+        SearchAndFilters(query, kind, onQueryChange, onKindChange, showHidden, onShowHiddenChange)
         if (offline) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -133,7 +140,15 @@ fun LibraryContent(
                 }
 
                 else -> {
-                    WorkGrid(works, continueItems.takeIf { !filtering }.orEmpty(), selectedWorkId, onOpenWork, gridState, minCellWidth)
+                    WorkGrid(
+                        works,
+                        continueItems.takeIf { !filtering }.orEmpty(),
+                        selectedWorkId,
+                        onOpenWork,
+                        gridState,
+                        minCellWidth,
+                        hiddenIds,
+                    )
                 }
             }
         }
@@ -146,6 +161,8 @@ private fun SearchAndFilters(
     kind: ItemKind?,
     onQueryChange: (String) -> Unit,
     onKindChange: (ItemKind?) -> Unit,
+    showHidden: Boolean,
+    onShowHiddenChange: ((Boolean) -> Unit)?,
 ) {
     val focus = LocalFocusManager.current
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,6 +190,16 @@ private fun SearchAndFilters(
             item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
             item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
             item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
+            if (onShowHiddenChange != null) {
+                item {
+                    FilterChip(
+                        selected = showHidden,
+                        onClick = { onShowHiddenChange(!showHidden) },
+                        label = { Text(stringResource(R.string.filter_show_hidden)) },
+                        modifier = Modifier.testTag(LibraryTags.SHOW_HIDDEN),
+                    )
+                }
+            }
         }
     }
 }
@@ -194,6 +221,7 @@ private fun WorkGrid(
     onOpenWork: (Long) -> Unit,
     gridState: LazyGridState,
     minCellWidth: Int,
+    hiddenIds: Set<Long>,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
@@ -209,7 +237,9 @@ private fun WorkGrid(
             }
         }
         items(count = works.itemCount, key = works.itemKey { it.id }) { index ->
-            works[index]?.let { work -> WorkCard(work, selected = work.id == selectedWorkId, onClick = { onOpenWork(work.id) }) }
+            works[index]?.let { work ->
+                WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+            }
         }
         if (works.loadState.append is LoadState.Error) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "append-error") {
@@ -266,6 +296,7 @@ private fun ContinueRow(
 private fun WorkCard(
     work: WorkSummary,
     selected: Boolean,
+    hidden: Boolean,
     onClick: () -> Unit,
 ) {
     val container = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background
@@ -275,6 +306,7 @@ private fun WorkCard(
             .clickable(onClick = onClick)
             .background(container)
             .padding(4.dp)
+            .alpha(if (hidden) 0.55f else 1f)
             .testTag("work-${work.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -299,7 +331,8 @@ private fun WorkCard(
         }
         Text(
             work.kinds.map { it.label() }.joinToString(" · ") +
-                if (work.missing) " · " + stringResource(R.string.work_missing) else "",
+                (if (work.missing) " · " + stringResource(R.string.work_missing) else "") +
+                (if (hidden) " · " + stringResource(R.string.work_hidden) else ""),
             style = MaterialTheme.typography.labelSmall,
             color = if (work.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             maxLines = 1,

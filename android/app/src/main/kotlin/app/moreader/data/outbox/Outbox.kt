@@ -40,9 +40,15 @@ data class DrainResult(
 /**
  * The persistent queue of requests that must reach the server eventually (phase 7's outbox), in Room
  * so that it survives the process dying and a phone that stays offline. Each row is one request: a [kind]
- * and a JSON payload. A row that fails stays, with exponential backoff ([backoffMs]); rows are sent oldest
- * first and a failure that looks like the network being down ends the round, because the rest would fail too.
- * Retrying a row sends the same payload (for listening: the same `client_id`), so the server counts it once.
+ * and a JSON payload.
+ *
+ * Order matters: a folder must exist before works are put in it, so rows go out **oldest first, one at a
+ * time**, and a row that waits in its backoff holds back every later row of an ordered kind (everything except
+ * the independent ones, [INDEPENDENT_KINDS]: listening time depends on nothing). A failure that looks like the
+ * network being down ends the round, because the rest would fail too. A row that fails stays, with exponential
+ * backoff ([backoffMs]); retrying sends the same payload (for listening: the same `client_id`), so the server
+ * counts it once. Each row is read again just before it is sent, so a handler that learned a server id
+ * ([remap]) has already rewritten the rows that refer to the temporary one.
  */
 class Outbox(
     private val dao: OutboxDao,
@@ -50,13 +56,28 @@ class Outbox(
     /** The most rows kept per kind. */
     private val maxPerKind: Int = MAX_PER_KIND,
 ) {
+    /**
+     * Stores a request. A row with the same [dedupeKey] of the same login that has not gone out yet is replaced:
+     * only the latest position, review or folder order counts.
+     */
     suspend fun enqueue(
         serverId: Long,
         userId: Long,
         kind: String,
         payloadJson: String,
+        dedupeKey: String? = null,
     ) {
-        dao.insert(OutboxEntity(serverId = serverId, userId = userId, kind = kind, payloadJson = payloadJson, createdAt = clock()))
+        if (dedupeKey != null) dao.deleteByDedupe(serverId, userId, dedupeKey)
+        dao.insert(
+            OutboxEntity(
+                serverId = serverId,
+                userId = userId,
+                kind = kind,
+                payloadJson = payloadJson,
+                createdAt = clock(),
+                dedupeKey = dedupeKey,
+            ),
+        )
         dao.trim(kind, maxPerKind)
     }
 
@@ -71,37 +92,39 @@ class Outbox(
         dao.deleteOlderThan(clock() - MAX_AGE_MS)
         var sent = 0
         var dropped = 0
-        var stop = false
+        var blocked = false
         var afterId = 0L
-        while (!stop) {
-            val now = clock()
-            val batch = dao.due(target.serverId, target.userId, if (ignoreBackoff) Long.MAX_VALUE else now, afterId, BATCH)
-            if (batch.isEmpty()) break
-            afterId = batch.last().id
-            for (row in batch) {
-                val handler = target.handlers[row.kind]
-                if (handler == null) {
-                    // A kind this version does not know (a downgrade): keep it, do not send it anywhere.
-                    dao.reschedule(row.id, row.attempts, clock() + backoffMs(row.attempts + 1))
-                    continue
+        while (true) {
+            val row = dao.rows(target.serverId, target.userId, afterId, 1).firstOrNull() ?: break
+            afterId = row.id
+            val ordered = row.kind !in INDEPENDENT_KINDS
+            if (ordered && blocked) continue
+            if (!ignoreBackoff && row.nextAttemptAt > clock()) {
+                if (ordered) blocked = true
+                continue
+            }
+            val handler = target.handlers[row.kind]
+            if (handler == null) {
+                // A kind this version does not know (a downgrade): keep it, do not send it anywhere, and do not let it
+                // hold anything back (the rows it depends on are of its own, newer kind).
+                dao.reschedule(row.id, row.attempts, clock() + backoffMs(row.attempts + 1))
+                continue
+            }
+            when (run(handler, row)) {
+                OutboxOutcome.Sent -> {
+                    dao.delete(row.id)
+                    sent++
                 }
-                when (run(handler, row)) {
-                    OutboxOutcome.Sent -> {
-                        dao.delete(row.id)
-                        sent++
-                    }
 
-                    OutboxOutcome.Dropped -> {
-                        dao.delete(row.id)
-                        dropped++
-                    }
+                OutboxOutcome.Dropped -> {
+                    dao.delete(row.id)
+                    dropped++
+                }
 
-                    OutboxOutcome.Retry -> {
-                        val attempts = row.attempts + 1
-                        dao.reschedule(row.id, attempts, clock() + backoffMs(attempts))
-                        stop = true
-                        break
-                    }
+                OutboxOutcome.Retry -> {
+                    val attempts = row.attempts + 1
+                    dao.reschedule(row.id, attempts, clock() + backoffMs(attempts))
+                    break
                 }
             }
         }
@@ -120,6 +143,23 @@ class Outbox(
             OutboxOutcome.Retry
         }
 
+    /**
+     * The server gave an id to something made offline under the temporary id [from]: every waiting row of this login
+     * that names it in one of [fields] (JSON number fields of the payload) is rewritten to [to].
+     */
+    suspend fun remap(
+        serverId: Long,
+        userId: Long,
+        fields: Set<String>,
+        from: Long,
+        to: Long,
+    ) {
+        for (row in dao.all(serverId, userId)) {
+            val rewritten = IdRemap.apply(row.payloadJson, fields, from, to) ?: continue
+            dao.updatePayload(row.id, rewritten)
+        }
+    }
+
     suspend fun pending(serverId: Long): Int = dao.count(serverId)
 
     /** Forgets everything: the login ended (sign-out, revoked session) and no row may go out with another token. */
@@ -128,9 +168,11 @@ class Outbox(
     companion object {
         const val MAX_PER_KIND = 1000
         const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
-        private const val BATCH = 50
         private const val BASE_BACKOFF_MS = 15_000L
         private const val MAX_BACKOFF_MS = 15L * 60 * 1000
+
+        /** Kinds that depend on no other row: they are not held back by a row that waits. */
+        val INDEPENDENT_KINDS = setOf("listening")
 
         /** 15 s after the first failure, doubling, at most 15 minutes. */
         fun backoffMs(attempts: Int): Long {

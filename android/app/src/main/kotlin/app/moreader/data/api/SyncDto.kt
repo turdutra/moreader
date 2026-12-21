@@ -1,0 +1,223 @@
+package app.moreader.data.api
+
+import app.moreader.data.model.ReadFormat
+import app.moreader.data.model.ReadStatus
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+/*
+ * Wire types of phase 7: the changes feed, the user's own reviews, reads, folders, hidden works and bookmarks.
+ * Checked against openapi.json by ApiContractTest like the rest of this package.
+ */
+
+@Serializable
+data class ReviewInfoDto(
+    @SerialName("work_id") val workId: Long,
+    val body: String,
+    @SerialName("private") val isPrivate: Boolean,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
+)
+
+@Serializable
+data class ReviewChangeDto(
+    @SerialName("work_id") val workId: Long,
+    val body: String,
+    @SerialName("private") val isPrivate: Boolean,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val deleted: Boolean,
+    @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
+)
+
+@Serializable
+data class ReadInfoDto(
+    val id: Long,
+    @SerialName("work_id") val workId: Long,
+    val status: ReadStatus,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("started_on") val startedOn: String? = null,
+    @SerialName("finished_on") val finishedOn: String? = null,
+    @SerialName("format_hint") val formatHint: ReadFormat? = null,
+)
+
+@Serializable
+data class ReadChangeDto(
+    val id: Long,
+    @SerialName("work_id") val workId: Long,
+    val status: ReadStatus,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val deleted: Boolean,
+    @SerialName("started_on") val startedOn: String? = null,
+    @SerialName("finished_on") val finishedOn: String? = null,
+    @SerialName("format_hint") val formatHint: ReadFormat? = null,
+)
+
+@Serializable
+data class CollectionChangeDto(
+    val id: Long,
+    val name: String,
+    val kind: String,
+    val ordered: Boolean,
+    val visibility: String,
+    val position: Long,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val deleted: Boolean,
+    @SerialName("cover_work_id") val coverWorkId: Long? = null,
+    val description: String? = null,
+    val filter: JsonObject? = null,
+    @SerialName("parent_id") val parentId: Long? = null,
+)
+
+@Serializable
+data class CollectionWorkChangeDto(
+    @SerialName("collection_id") val collectionId: Long,
+    @SerialName("work_id") val workId: Long,
+    val position: Long,
+    @SerialName("added_at") val addedAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+@Serializable
+data class HiddenChangeDto(
+    @SerialName("work_id") val workId: Long,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+@Serializable
+data class BookmarkInfoDto(
+    val id: String,
+    @SerialName("item_id") val itemId: Long,
+    val kind: String,
+    val locator: JsonObject,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val color: String? = null,
+    val note: String? = null,
+    val page: Long? = null,
+)
+
+@Serializable
+data class AnnotationChangeDto(
+    val id: String,
+    @SerialName("item_id") val itemId: Long,
+    val kind: String,
+    val locator: JsonObject,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    val deleted: Boolean,
+    val color: String? = null,
+    val note: String? = null,
+    val page: Long? = null,
+)
+
+/**
+ * `GET /me/changes`. [resync] is true when an admin changed what this user may see since the cursor the client
+ * sent: the client drops what it cached from the server and fetches everything again (ADR 0015). A server that
+ * does not send the field means false.
+ */
+@Serializable
+data class ChangesInfoDto(
+    @SerialName("server_time") val serverTime: Long,
+    val reviews: List<ReviewChangeDto>,
+    val reads: List<ReadChangeDto>,
+    val collections: List<CollectionChangeDto>,
+    @SerialName("collection_works") val collectionWorks: List<CollectionWorkChangeDto>,
+    @SerialName("hidden_works") val hiddenWorks: List<HiddenChangeDto>,
+    val annotations: List<AnnotationChangeDto>,
+    val resync: Boolean = false,
+)
+
+@Serializable
+data class ProgressSyncDto(
+    @SerialName("server_time") val serverTime: Long,
+    val progress: List<ProgressInfoDto>,
+)
+
+@Serializable
+data class ReviewRequestDto(
+    val body: String = "",
+    @SerialName("private") val isPrivate: Boolean = false,
+    @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
+)
+
+@Serializable
+data class CreateReadRequestDto(
+    val status: ReadStatus,
+    @SerialName("started_on") val startedOn: String? = null,
+    @SerialName("finished_on") val finishedOn: String? = null,
+    @SerialName("format_hint") val formatHint: ReadFormat? = null,
+)
+
+@Serializable
+data class CreateCollectionRequestDto(
+    val name: String,
+    val description: String? = null,
+    val filter: JsonObject? = null,
+    val kind: String? = null,
+    val ordered: Boolean? = null,
+    @SerialName("parent_id") val parentId: Long? = null,
+    val visibility: String? = null,
+)
+
+@Serializable
+data class CollectionInfoDto(
+    val id: Long,
+    val name: String,
+    val kind: String,
+    val ordered: Boolean,
+    val visibility: String,
+    val position: Long,
+    val owner: String,
+    val mine: Boolean,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("cover_work_id") val coverWorkId: Long? = null,
+    val description: String? = null,
+    val filter: JsonObject? = null,
+    @SerialName("parent_id") val parentId: Long? = null,
+)
+
+@Serializable
+data class WorkIdsDto(
+    @SerialName("work_ids") val workIds: List<Long>,
+)
+
+@Serializable
+data class HideRequestDto(
+    @SerialName("work_ids") val workIds: List<Long>,
+)
+
+@Serializable
+data class HideResponseDto(
+    val hidden: Long,
+)
+
+@Serializable
+data class AddedWorksDto(
+    val added: Long,
+)
+
+@Serializable
+data class CreateBookmarkRequestDto(
+    val color: String? = null,
+    val id: String? = null,
+    val locator: JsonObject? = null,
+    val note: String? = null,
+    val page: Long? = null,
+)
+
+/** The field names of the PATCH bodies the app sends as plain JSON objects (a `null` value means "clear it"). */
+object PatchFields {
+    val read = setOf("status", "started_on", "finished_on", "format_hint")
+    val collection = setOf("name", "description", "ordered", "position", "cover_work_id", "visibility")
+    val bookmark = setOf("color", "note")
+}

@@ -12,6 +12,7 @@ internal object WorkQueries {
         kind: ItemKind?,
         limit: Int,
         offset: Int,
+        includeHidden: Boolean = true,
     ): SimpleSQLiteQuery {
         val args = mutableListOf<Any>(serverId)
         val sql = StringBuilder("SELECT * FROM works WHERE serverId = ?")
@@ -23,6 +24,10 @@ internal object WorkQueries {
         if (kind != null && kind != ItemKind.Unknown) {
             sql.append(" AND instr(kinds, ?) > 0")
             args += ",${kind.wire},"
+        }
+        if (!includeHidden) {
+            sql.append(" AND id NOT IN (SELECT workId FROM hidden_works WHERE serverId = ? AND deleted = 0)")
+            args += serverId
         }
         sql.append(" ORDER BY sortTitle, id LIMIT ? OFFSET ?")
         args += limit

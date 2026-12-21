@@ -196,4 +196,99 @@
     <string name="reader_preparing">Getting the book…</string>
     <string name="reader_open_failed">The book did not open</string>
     <string name="reader_no_file">The server has no file for this book right now.</string>
+
+    <!-- Phase 7: downloads for offline use -->
+    <string name="ok">OK</string>
+    <string name="tab_folders">Folders</string>
+    <string name="tab_downloads">Downloads</string>
+    <string name="download_notification_title">Downloading %1$s</string>
+    <string name="download_channel">Downloads</string>
+    <string name="download_action">Download</string>
+    <string name="download_done">On this device · %1$s</string>
+    <string name="download_remove">Remove download</string>
+    <string name="download_failed">Download failed: %1$s</string>
+    <string name="download_waiting_network">Waiting for the network…</string>
+    <string name="download_queued">Waiting to start…</string>
+    <string name="download_progress">Downloading %1$s of %2$s</string>
+    <string name="download_progress_unknown">Downloading %1$s</string>
+    <string name="download_planning">Checking the size…</string>
+    <string name="download_planning_failed">Could not check the size</string>
+    <plurals name="download_confirm_title">
+        <item quantity="one">Download %1$d item?</item>
+        <item quantity="other">Download %1$d items?</item>
+    </plurals>
+    <string name="download_confirm_body">It takes about %1$s on this device. You can read and listen offline, and remove it again on the Downloads tab.</string>
+    <string name="download_confirm_skipped">%1$d more are already there.</string>
+    <plurals name="download_queued">
+        <item quantity="one">%1$d item will download in the background.</item>
+        <item quantity="other">%1$d items will download in the background.</item>
+    </plurals>
+    <string name="download_nothing_new">Everything is already on this device or on its way.</string>
+    <string name="download_nothing">There is nothing to download here.</string>
+    <string name="download_over_limit">That is %1$s and would pass your storage limit of %2$s (%3$s used). Remove something or raise the limit on the Downloads tab.</string>
+    <string name="download_no_space">That needs %1$s and the device has %2$s free.</string>
+    <string name="downloads_used">%1$s used · %2$d downloaded</string>
+    <string name="downloads_check">Check for changes</string>
+    <string name="downloads_check_none">Nothing changed on the server.</string>
+    <string name="downloads_check_changed">%1$d downloads were changed or removed.</string>
+    <string name="downloads_delete_all">Delete all</string>
+    <string name="downloads_delete_all_title">Delete all downloads?</string>
+    <string name="downloads_delete_all_body">This frees %1$s. Your library and your progress stay.</string>
+    <string name="downloads_empty">Nothing downloaded</string>
+    <string name="downloads_empty_body">Open a book, comic or audiobook and tap Download to read and listen offline.</string>
+    <string name="downloads_wifi_only">Download on Wi-Fi only</string>
+    <string name="downloads_wifi_only_hint">Waits for an unmetered network.</string>
+    <string name="downloads_limit">Storage limit</string>
+    <string name="downloads_no_limit">No limit</string>
+    <string name="downloads_comic_width">Comic page width</string>
+    <string name="downloads_comic_original">Original</string>
+    <string name="downloads_comic_px">%1$d px</string>
+    <string name="downloads_comic_hint">Comics are saved as page images at this width: smaller files, still sharp on a phone. Changing it applies to new downloads.</string>
+
+    <!-- Phase 7: folders and hiding -->
+    <string name="folder_new">New folder</string>
+    <string name="folder_new_inside">New folder inside</string>
+    <string name="folders_empty">No folders yet</string>
+    <string name="folders_empty_body">Folders and reading lists are yours: they do not touch the files. Tap + to make one.</string>
+    <string name="folder_name">Name</string>
+    <string name="folder_rename">Rename</string>
+    <string name="folder_move">Move</string>
+    <string name="folder_move_title">Move %1$s to</string>
+    <string name="folder_top_level">Top level</string>
+    <string name="folder_delete">Delete</string>
+    <string name="folder_delete_title">Delete %1$s?</string>
+    <string name="folder_delete_body">The folders inside it go too. The books stay in your library.</string>
+    <string name="folder_reading_list">Reading list</string>
+    <string name="folder_reading_list_hint">Keeps the works in the order you put them.</string>
+    <string name="folder_smart">Smart folder</string>
+    <plurals name="folder_works">
+        <item quantity="one">%1$d work</item>
+        <item quantity="other">%1$d works</item>
+    </plurals>
+    <string name="folder_pending">not sent yet</string>
+    <string name="folder_menu">Options for %1$s</string>
+    <string name="folder_download_all">Download all</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="folder_empty_body">Open a book and use “Folders” to put it here.</string>
+    <string name="folder_remove_work">Remove</string>
+    <plurals name="folder_unknown_works">
+        <item quantity="one">%1$d work is not loaded on this device yet.</item>
+        <item quantity="other">%1$d works are not loaded on this device yet.</item>
+    </plurals>
+    <string name="series_download_all">Download all</string>
+    <string name="filter_show_hidden">Show hidden</string>
+    <string name="work_hidden">Hidden</string>
+    <string name="personal_title">Your shelf</string>
+    <string name="personal_hidden_note">You hid this work: it is out of your library until you unhide it.</string>
+    <string name="personal_rate">Rate</string>
+    <string name="personal_no_rating">No rating</string>
+    <string name="personal_write_review">Write a review</string>
+    <string name="personal_edit_review">Edit review</string>
+    <string name="personal_review_title">Your review</string>
+    <string name="personal_review_private">Only I can see it</string>
+    <string name="personal_hide">Hide</string>
+    <string name="personal_unhide">Unhide</string>
+    <string name="personal_folders">Folders (%1$d)</string>
+    <string name="personal_folders_title">Put in folders</string>
+    <string name="personal_no_folders">You have no folders yet. Make one on the Folders tab.</string>
 </resources>

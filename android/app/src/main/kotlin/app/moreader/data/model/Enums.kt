@@ -100,3 +100,15 @@ enum class ReadingDirection(
 
 object ReadingDirectionSerializer :
     WireEnumSerializer<ReadingDirection>("ReadingDirection", ReadingDirection.entries, ReadingDirection.Unknown)
+
+/** What a read was done with (`ReadFormat` of the API). */
+@Serializable(with = ReadFormatSerializer::class)
+enum class ReadFormat(
+    override val wire: String,
+) : WireValue {
+    Ebook("ebook"),
+    Audiobook("audiobook"),
+    Unknown("unknown"),
+}
+
+object ReadFormatSerializer : WireEnumSerializer<ReadFormat>("ReadFormat", ReadFormat.entries, ReadFormat.Unknown)

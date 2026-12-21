@@ -1,0 +1,33 @@
+package app.moreader
+
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.download.DownloadManager
+import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.Mappers
+import app.moreader.data.sync.BookmarkRepository
+import app.moreader.data.sync.FolderRepository
+import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.ProgressStore
+import app.moreader.data.sync.ShelfRepository
+import app.moreader.data.sync.SyncRepository
+import app.moreader.data.sync.SyncWriter
+
+/**
+ * Everything that belongs to one login and works offline (ADR 0015): the stores over Room that the screens read and
+ * write, the downloads, and the sync. Built once per login by the [AppContainer]; a new login gets a new one.
+ */
+class AccountServices(
+    val session: ActiveSession,
+    val api: MoreaderApi,
+    val db: MoreaderDatabase,
+    val writer: SyncWriter,
+    val progress: ProgressStore,
+    val shelf: ShelfRepository,
+    val hidden: HiddenRepository,
+    val folders: FolderRepository,
+    val bookmarks: BookmarkRepository,
+    val downloads: DownloadManager,
+    val sync: SyncRepository,
+    val mappers: Mappers,
+)

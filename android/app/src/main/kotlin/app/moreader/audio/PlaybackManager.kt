@@ -12,7 +12,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,9 +22,11 @@ import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.download.LocalDownloads
 import app.moreader.data.net.forStreaming
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
+import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +52,10 @@ class PlaybackSession(
     val serverId: Long,
     val userId: Long,
     val generation: Long,
+    /** Positions through Room and the outbox, so a position survives the network being down (phase 7). */
+    val progress: ProgressStore? = null,
+    /** Audiobooks downloaded for offline listening: played from there. */
+    val downloads: LocalDownloads? = null,
 )
 
 /**
@@ -83,7 +91,13 @@ class PlaybackManager(
     private val _state = MutableStateFlow(PlayerUiState())
     override val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private val dataSourceFactory = OkHttpDataSource.Factory(httpClient.forStreaming())
+    private val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient.forStreaming())
+
+    /**
+     * What the player reads from: `file:` URIs (a downloaded book) from the disk, everything else over the app's HTTP
+     * client ([DefaultDataSource] hands http(s) to the factory it is given).
+     */
+    private val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpDataSourceFactory)
     private var exo: ExoPlayer? = null
 
     private var book: Audiobook? = null
@@ -197,7 +211,7 @@ class PlaybackManager(
                 val api = signedIn.api
                 val loaded =
                     try {
-                        withContext(Dispatchers.IO) { AudiobookLoader(api).load(itemId) }
+                        withContext(Dispatchers.IO) { AudiobookLoader(api, signedIn.downloads, signedIn.progress).load(itemId) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -205,12 +219,13 @@ class PlaybackManager(
                         fail(e.toLoadError())
                         return@launch
                     }
-                begin(api, loaded, prefs, play)
+                begin(api, signedIn.progress, loaded, prefs, play)
             }
     }
 
     private fun begin(
         api: MoreaderApi,
+        progressStore: ProgressStore?,
         loaded: Audiobook,
         prefs: PlayerPrefs,
         play: Boolean,
@@ -221,7 +236,7 @@ class PlaybackManager(
         saver =
             ProgressSaver(
                 scope = appScope,
-                sink = { body -> api.putProgress(loaded.itemId, body) },
+                sink = { body -> progressStore?.put(loaded.itemId, body) ?: api.putProgress(loaded.itemId, body) },
                 onStale = { current -> _state.update { it.copy(serverPositionS = current.positionS) } },
                 clock = clock,
             )

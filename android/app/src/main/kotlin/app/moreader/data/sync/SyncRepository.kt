@@ -1,0 +1,122 @@
+package app.moreader.data.sync
+
+import androidx.room.withTransaction
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.ChangesInfoDto
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.SyncStateEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+
+/** What a sync round did. */
+sealed interface SyncResult {
+    /** [rows] changes were applied; [resynced]: the server asked for everything to be fetched again. */
+    data class Done(
+        val rows: Int,
+        val resynced: Boolean,
+        /** Outbox rows of this login that are still waiting. */
+        val outboxWaiting: Int,
+    ) : SyncResult
+
+    /** The server could not be reached; nothing changed. */
+    data object Offline : SyncResult
+
+    /** The token was refused or the server answered something unusable. */
+    data class Failed(
+        val error: Throwable,
+    ) : SyncResult
+}
+
+/**
+ * Pulls the server's changes into Room (ADR 0015): `GET /me/changes?since=` (reviews, reads, folders, hidden works,
+ * bookmarks, with tombstones) and `GET /progress?since=`, each with its own cursor, the `server_time` of its last
+ * answer. Rules:
+ *
+ * - The outbox goes first, so what this device wrote is on the server before its rows come back.
+ * - Every row is merged by `updated_at`, last write wins ([app.moreader.data.db.PersonalDao]): a server row older than
+ *   the local one (a change not sent yet) is ignored, a tombstone is a row with `deleted = true`. The margin the server
+ *   leaves before `server_time` makes rows arrive twice; merging them is harmless.
+ * - `resync: true` (an admin changed what this user may see): everything cached from the server is dropped (works,
+ *   folders, hidden, bookmarks, reads, reviews, positions, the cursors) and fetched again from the start;
+ *   [afterResync] then checks that the downloaded items are still allowed (a 404 removes them). The outbox stays.
+ */
+class SyncRepository(
+    private val api: MoreaderApi,
+    private val db: MoreaderDatabase,
+    private val serverId: Long,
+    private val userId: Long,
+    /** Sends the outbox; returns how many rows still wait. */
+    private val flushOutbox: suspend () -> Int = { 0 },
+    private val afterResync: suspend () -> Unit = {},
+    private val onUnauthorized: () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val personal = db.personal()
+    private val mutex = Mutex()
+
+    suspend fun sync(): SyncResult =
+        mutex.withLock {
+            try {
+                val waiting = flushOutbox()
+                var state = personal.syncState(serverId, userId) ?: SyncStateEntity(serverId, userId, 0, 0, 0)
+                var changes = api.changes(state.changesSince)
+                var resynced = false
+                if (changes.resync) {
+                    // Fetch it all again; a `resync` on that answer is not asked for again (nothing is older than 0).
+                    wipeServerData()
+                    state = SyncStateEntity(serverId, userId, 0, 0, 0)
+                    changes = api.changes(0)
+                    resynced = true
+                }
+                val progress = api.progressSince(state.progressSince)
+                var rows = 0
+                db.withTransaction {
+                    rows += apply(changes)
+                    for (p in progress.progress) if (personal.mergeProgress(p.toEntity(serverId))) rows++
+                    personal.upsertSyncState(
+                        SyncStateEntity(serverId, userId, changes.serverTime, progress.serverTime, clock()),
+                    )
+                    personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
+                }
+                if (resynced) afterResync()
+                SyncResult.Done(rows, resynced, waiting)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                SyncResult.Offline
+            } catch (e: ApiException) {
+                if (e.isUnauthorized) onUnauthorized()
+                SyncResult.Failed(e)
+            } catch (e: Exception) {
+                SyncResult.Failed(e)
+            }
+        }
+
+    /** Drops what was cached from the server for this login: mirrors, cursors and the library cache. The outbox stays. */
+    private suspend fun wipeServerData() {
+        db.withTransaction {
+            personal.wipeMirrors(serverId)
+            db.library().wipeServer(serverId)
+        }
+    }
+
+    /** Merges one answer of the changes feed; returns how many rows changed something. */
+    internal suspend fun apply(changes: ChangesInfoDto): Int {
+        var n = 0
+        for (r in changes.reviews) if (personal.mergeReview(r.toEntity(serverId))) n++
+        for (r in changes.reads) if (personal.mergeRead(r.toEntity(serverId))) n++
+        for (c in changes.collections) if (personal.mergeCollection(c.toEntity(serverId))) n++
+        for (w in changes.collectionWorks) if (personal.mergeCollectionWork(w.toEntity(serverId))) n++
+        for (h in changes.hiddenWorks) if (personal.mergeHidden(h.toEntity(serverId))) n++
+        for (a in changes.annotations) if (personal.mergeAnnotation(a.toEntity(serverId))) n++
+        return n
+    }
+
+    companion object {
+        /** Tombstones are kept this long (the outbox keeps rows for 30 days, so none can still wait on one). */
+        const val TOMBSTONE_KEEP_SECONDS = 35L * 24 * 60 * 60
+    }
+}

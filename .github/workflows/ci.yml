@@ -96,7 +96,8 @@ jobs:
           path: web/test-results/
           if-no-files-found: ignore
 
-  # The Android app (android/): ktlint, Android lint, unit and Robolectric tests, and a debug APK to
+  # The Android app (android/): ktlint, Android lint, unit and Robolectric tests, debug and release APKs (the release is
+  # signed when the secrets exist) to
   # download from the run page and install on a phone. The API contract test reads openapi.json.
   android:
     runs-on: ubuntu-latest
@@ -121,11 +122,37 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
-      - run: ./gradlew --no-daemon ktlintCheck lint test assembleDebug
+      # The release key comes from GitHub secrets (never from the repo): with them the release APKs are signed, without
+      # them (forks, a repository that has no key yet) the build still runs and produces unsigned ones.
+      - name: Release keystore (only when the secrets exist)
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MOREADER_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/moreader-release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No signing secrets: the release APKs are built unsigned."
+          fi
+      - run: ./gradlew --no-daemon ktlintCheck lint lintRelease test assembleDebug assembleRelease
+        env:
+          MOREADER_KEYSTORE: ${{ steps.keystore.outputs.signed == 'true' && format('{0}/moreader-release.jks', runner.temp) || '' }}
+          MOREADER_KEYSTORE_PASSWORD: ${{ secrets.MOREADER_KEYSTORE_PASSWORD }}
+          MOREADER_KEY_ALIAS: ${{ secrets.MOREADER_KEY_ALIAS }}
+          MOREADER_KEY_PASSWORD: ${{ secrets.MOREADER_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: moreader-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moreader-release-apk-${{ steps.keystore.outputs.signed == 'true' && 'signed' || 'unsigned' }}
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()

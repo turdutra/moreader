@@ -116,11 +116,14 @@ class OutboxTest {
             assertEquals(1, result.sent)
             assertEquals(1, result.dropped)
             assertEquals(2, result.waiting) // b (backing off) and c
-            // c is due, b is not: next round sends c alone, in order
+            // c is due but b is not, and c may depend on b: nothing goes out until b may be tried again
             seen.clear()
             answer = { OutboxOutcome.Sent }
             box.drain(target())
-            assertEquals(listOf("c"), seen)
+            assertEquals(emptyList<String>(), seen)
+            now += Outbox.backoffMs(1)
+            box.drain(target())
+            assertEquals(listOf("b", "c"), seen)
         }
 
     @Test fun `an exception counts as a failure`() =

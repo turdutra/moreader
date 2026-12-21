@@ -20,6 +20,13 @@
     <string name="comic_end_title">You reached the end.</string>
     <string name="comic_next_card">Next: %1$s</string>
 
+    <string name="comic_bookmarks">Bookmarks</string>
+    <string name="comic_bookmarks_empty">No bookmarks yet. Tap the star to mark a page.</string>
+    <string name="comic_bookmark_add">Bookmark this page</string>
+    <string name="comic_bookmark_remove_here">Remove the bookmark from this page</string>
+    <string name="comic_bookmark_page">Page %1$d</string>
+    <string name="comic_bookmark_remove">Remove the bookmark on page %1$d</string>
+
     <string name="comic_direction">Reading direction</string>
     <string name="comic_direction_ltr">Left to right</string>
     <string name="comic_direction_rtl">Right to left</string>

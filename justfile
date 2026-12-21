@@ -85,13 +85,21 @@ _web-deps:
 # The Android toolchain env script exists on the dev machine only; CI installs the JDK and SDK with actions.
 # Gradle runs with --no-daemon: the dev machine is memory-tight (limits are in android/gradle.properties).
 
-# Build the debug APK: android/app/build/outputs/apk/debug/app-debug.apk
+# Build the debug APKs (one per ABI): android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk and armeabi-v7a
 android-build:
     #!/usr/bin/env bash
     set -euo pipefail
     env_script="${MOREADER_ANDROID_ENV:-$HOME/projects/.toolchains/android/env.sh}"
     [ ! -f "$env_script" ] || . "$env_script"
     cd {{android}} && ./gradlew --no-daemon assembleDebug
+
+# The release APKs (R8, one per ABI): signed when MOREADER_KEYSTORE & co are set, see android/README.md; else unsigned
+android-release:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    env_script="${MOREADER_ANDROID_ENV:-$HOME/projects/.toolchains/android/env.sh}"
+    [ ! -f "$env_script" ] || . "$env_script"
+    cd {{android}} && ./gradlew --no-daemon assembleRelease lintRelease
 
 # ktlint, Android lint and the unit and Robolectric UI tests (the API contract test reads openapi.json)
 android-test:

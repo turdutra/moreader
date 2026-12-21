@@ -8,6 +8,7 @@ import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.sync.HiddenRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -19,13 +20,46 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
     val repository: LibraryRepository,
+    private val hidden: HiddenRepository? = null,
+    /** Pulls the server's changes (pull to refresh); null when there is no account. */
+    private val syncNow: (suspend () -> Unit)? = null,
 ) : ViewModel() {
+    private val _showHidden = MutableStateFlow(false)
+
+    /** Hidden works are listed too (ADR 0014's "Show hidden"), marked. */
+    val showHidden: StateFlow<Boolean> = _showHidden
+
+    val hasHidden: Boolean get() = hidden != null
+
+    /** The works the user hid, for marking them when shown. */
+    val hiddenIds: StateFlow<Set<Long>> =
+        (hidden?.observeHiddenIds() ?: flowOf(emptySet())).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    fun onShowHiddenChange(value: Boolean) {
+        _showHidden.value = value
+    }
+
+    /** Pull to refresh: sends what waits and pulls the server's changes (silent when offline). */
+    fun sync() {
+        val run = syncNow ?: return
+        viewModelScope.launch {
+            try {
+                run()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // offline or signed out: the screen already says so
+            }
+        }
+    }
+
     private val _query = MutableStateFlow("")
     private val _kind = MutableStateFlow<ItemKind?>(null)
     private val _selectedWork = MutableStateFlow<Long?>(null)
@@ -43,9 +77,10 @@ class LibraryViewModel(
         combine(
             _query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
             _kind,
-        ) { query, kind -> query.trim() to kind }
+            _showHidden,
+        ) { query, kind, showHidden -> Triple(query.trim(), kind, showHidden) }
             .distinctUntilChanged()
-            .flatMapLatest { (query, kind) -> repository.works(query.ifEmpty { null }, kind) }
+            .flatMapLatest { (query, kind, showHidden) -> repository.works(query.ifEmpty { null }, kind, showHidden) }
             .cachedIn(viewModelScope)
 
     val continueItems: StateFlow<List<ContinueItem>> =
@@ -73,7 +108,7 @@ class LibraryViewModel(
     fun refreshContinue() {
         viewModelScope.launch {
             try {
-                repository.refreshContinue()
+                repository.refreshContinue(_showHidden.value)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

@@ -1,0 +1,133 @@
+package app.moreader.support
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import app.moreader.data.api.ApiJson
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.download.DownloadManager
+import app.moreader.data.download.DownloadScheduler
+import app.moreader.data.download.DownloadSettings
+import app.moreader.data.download.FileFetcher
+import app.moreader.data.model.Role
+import app.moreader.data.model.UserInfo
+import app.moreader.data.net.AuthState
+import app.moreader.data.outbox.Outbox
+import app.moreader.data.outbox.OutboxHandler
+import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.Mappers
+import app.moreader.data.sync.BookmarkRepository
+import app.moreader.data.sync.FolderRepository
+import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.ProgressStore
+import app.moreader.data.sync.ShelfRepository
+import app.moreader.data.sync.SyncRepository
+import app.moreader.data.sync.SyncWriter
+import java.io.File
+
+/** A scheduler that only remembers what it was asked. */
+class RecordingScheduler : DownloadScheduler {
+    val scheduled = mutableListOf<Triple<Long, Long, Long>>()
+    val wifi = mutableListOf<Boolean>()
+    val cancelled = mutableListOf<Long>()
+    var cancelledAll = false
+
+    override fun schedule(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        wifiOnly: Boolean,
+    ) {
+        scheduled += Triple(serverId, userId, itemId)
+        wifi += wifiOnly
+    }
+
+    override fun cancel(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ) {
+        cancelled += itemId
+    }
+
+    override fun cancelAll() {
+        cancelledAll = true
+    }
+}
+
+/**
+ * The offline services of one login over an in-memory Room, a scripted server and a temporary `filesDir`: what
+ * `AppContainer.account()` builds, wired by hand so tests can look inside.
+ */
+class AccountFixture(
+    val fake: FakeServer,
+    val filesDir: File,
+    val serverId: Long = 1,
+    val userId: Long = 7,
+    var settings: DownloadSettings = DownloadSettings(),
+    var usableSpace: Long = Long.MAX_VALUE / 2,
+) {
+    val context: Context = ApplicationProvider.getApplicationContext()
+    val db: MoreaderDatabase = MoreaderDatabase.inMemory(context)
+    val http = TestHttp(listOf(fake.baseUrl)).also { it.auth.credentials = AuthState.Credentials(fake.baseUrl, "tok-123") }
+    val api: MoreaderApi = http.api(fake.baseUrl)
+    var now = 1_000_000L
+    var seconds = 1_800_000_000L
+    var unauthorized = 0
+    val outbox = Outbox(db.outbox(), clock = { now })
+    val kicks = mutableListOf<Unit>()
+    val writer = SyncWriter(outbox, serverId, userId) { kicks += Unit }
+    val scheduler = RecordingScheduler()
+    val progress = ProgressStore(api, db.personal(), writer) { unauthorized++ }
+    val shelf = ShelfRepository(db.personal(), writer) { seconds }
+    val hidden = HiddenRepository(db.personal(), writer) { seconds }
+    val bookmarks = BookmarkRepository(db.personal(), writer, { seconds }, newId = { "bm-${++ids}" })
+    private var ids = 0
+    val mappers = Mappers(serverId, api, ApiJson)
+    val folders = FolderRepository(db.personal(), db.library(), writer, api, mappers, { seconds }, { now })
+    val fetcher = FileFetcher(http.client)
+    val downloads =
+        DownloadManager(
+            filesDir,
+            db,
+            api,
+            fetcher,
+            serverId,
+            userId,
+            scheduler,
+            { settings },
+            { unauthorized++ },
+            { usableSpace },
+            { now },
+        )
+    var flushes = 0
+    var afterResync = 0
+
+    val sync =
+        SyncRepository(
+            api,
+            db,
+            serverId,
+            userId,
+            flushOutbox = {
+                flushes++
+                drain().waiting
+            },
+            afterResync = { afterResync++ },
+            onUnauthorized = { unauthorized++ },
+            clock = { now },
+        )
+
+    fun handlers(): Map<String, OutboxHandler> =
+        OutboxHandlers(api, db.personal(), outbox, serverId, userId, { unauthorized++ }) { seconds }.all()
+
+    /** Sends everything that is due (ignoring the backoff, as when the network comes back). */
+    suspend fun drain(ignoreBackoff: Boolean = true) = outbox.drain(OutboxTarget(serverId, userId, handlers()), ignoreBackoff)
+
+    fun session() =
+        ActiveSession(serverId, "Test shelf", fake.baseUrl, UserInfo(userId, "arthur", Role.User), "Pixel", signedInAt = 1, generation = 1)
+
+    fun close() = db.close()
+}

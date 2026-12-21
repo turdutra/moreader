@@ -17,3 +17,8 @@
 /fixtures/library/
 __pycache__/
 /fixtures/formats/
+
+# Android signing material: never in the repo
+*.jks
+*.keystore
+keystore.properties

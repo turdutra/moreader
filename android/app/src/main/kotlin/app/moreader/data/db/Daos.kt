@@ -96,6 +96,12 @@ abstract class LibraryDao {
         workId: Long,
     ): Flow<List<ItemEntity>>
 
+    @Query("SELECT * FROM works WHERE serverId = :serverId AND id IN (:ids)")
+    abstract fun observeWorksByIds(
+        serverId: Long,
+        ids: List<Long>,
+    ): Flow<List<WorkEntity>>
+
     @Upsert
     abstract suspend fun upsertDetail(detail: WorkDetailEntity)
 
@@ -163,7 +169,16 @@ abstract class OutboxDao {
     @Insert
     abstract suspend fun insert(row: OutboxEntity): Long
 
-    /** The rows of one login to send, oldest first. [now] = Long.MAX_VALUE ignores the backoff. */
+    /** The rows of one login, oldest first, after [afterId]: the drain walks them in order (backoff is the caller's rule). */
+    @Query("SELECT * FROM outbox WHERE server_id = :serverId AND user_id = :userId AND id > :afterId ORDER BY id LIMIT :limit")
+    abstract suspend fun rows(
+        serverId: Long,
+        userId: Long,
+        afterId: Long,
+        limit: Int,
+    ): List<OutboxEntity>
+
+    /** The rows of one login that may be sent at [now] (the backoff is over), oldest first. [now] = Long.MAX_VALUE ignores the backoff. */
     @Query(
         "SELECT * FROM outbox WHERE server_id = :serverId AND user_id = :userId AND next_attempt_at <= :now " +
             "AND id > :afterId ORDER BY id LIMIT :limit",
@@ -174,6 +189,26 @@ abstract class OutboxDao {
         now: Long,
         afterId: Long,
         limit: Int,
+    ): List<OutboxEntity>
+
+    /** Rows of a login that a newer one with the same [dedupeKey] replaces. */
+    @Query("DELETE FROM outbox WHERE server_id = :serverId AND user_id = :userId AND dedupe_key = :dedupeKey")
+    abstract suspend fun deleteByDedupe(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    )
+
+    @Query("UPDATE outbox SET payload_json = :payload WHERE id = :id")
+    abstract suspend fun updatePayload(
+        id: Long,
+        payload: String,
+    )
+
+    @Query("SELECT * FROM outbox WHERE server_id = :serverId AND user_id = :userId ORDER BY id")
+    abstract suspend fun all(
+        serverId: Long,
+        userId: Long,
     ): List<OutboxEntity>
 
     @Query("DELETE FROM outbox WHERE id = :id")
@@ -214,5 +249,445 @@ abstract class OutboxDao {
 
     /** Sign-out and a revoked session: what was not sent is not sent with another account's token later. */
     @Query("DELETE FROM outbox")
+    abstract suspend fun deleteAll()
+}
+
+/** The mirrors of the user's own data (ADR 0015). Merges are last-write-wins by `updatedAt`. */
+@Dao
+abstract class PersonalDao {
+    // ---- progress ----
+    @Query("SELECT * FROM progress WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun progress(
+        serverId: Long,
+        itemId: Long,
+    ): ProgressEntity?
+
+    @Query("SELECT * FROM progress WHERE serverId = :serverId AND itemId = :itemId")
+    abstract fun observeProgress(
+        serverId: Long,
+        itemId: Long,
+    ): Flow<ProgressEntity?>
+
+    @Upsert
+    abstract suspend fun upsertProgress(row: ProgressEntity)
+
+    /** A row from the server: kept unless the local one is newer (a position that has not been sent yet). */
+    @Transaction
+    open suspend fun mergeProgress(row: ProgressEntity): Boolean {
+        val current = progress(row.serverId, row.itemId)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertProgress(row)
+        return true
+    }
+
+    // ---- reads ----
+    @Query("SELECT * FROM reads WHERE serverId = :serverId AND workId = :workId AND deleted = 0 ORDER BY updatedAt DESC, id DESC")
+    abstract fun observeReads(
+        serverId: Long,
+        workId: Long,
+    ): Flow<List<ReadEntity>>
+
+    @Query("SELECT * FROM reads WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun read(
+        serverId: Long,
+        id: Long,
+    ): ReadEntity?
+
+    @Query("SELECT * FROM reads WHERE serverId = :serverId AND workId = :workId AND deleted = 0 ORDER BY updatedAt DESC, id DESC")
+    abstract suspend fun readsOf(
+        serverId: Long,
+        workId: Long,
+    ): List<ReadEntity>
+
+    @Query("SELECT MIN(id) FROM reads WHERE serverId = :serverId")
+    abstract suspend fun minReadId(serverId: Long): Long?
+
+    @Upsert
+    abstract suspend fun upsertRead(row: ReadEntity)
+
+    @Query("DELETE FROM reads WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun deleteRead(
+        serverId: Long,
+        id: Long,
+    )
+
+    @Query("UPDATE reads SET id = :newId WHERE serverId = :serverId AND id = :oldId")
+    abstract suspend fun renameRead(
+        serverId: Long,
+        oldId: Long,
+        newId: Long,
+    )
+
+    @Transaction
+    open suspend fun mergeRead(row: ReadEntity): Boolean {
+        val current = read(row.serverId, row.id)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertRead(row)
+        return true
+    }
+
+    /** The server gave a read made offline its real id: the local row (and what refers to it) takes it over. */
+    @Transaction
+    open suspend fun remapRead(
+        serverId: Long,
+        oldId: Long,
+        real: ReadEntity,
+    ) {
+        deleteRead(serverId, oldId)
+        mergeRead(real)
+    }
+
+    // ---- reviews ----
+    @Query("SELECT * FROM reviews WHERE serverId = :serverId AND workId = :workId")
+    abstract fun observeReview(
+        serverId: Long,
+        workId: Long,
+    ): Flow<ReviewEntity?>
+
+    @Query("SELECT * FROM reviews WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun review(
+        serverId: Long,
+        workId: Long,
+    ): ReviewEntity?
+
+    @Upsert
+    abstract suspend fun upsertReview(row: ReviewEntity)
+
+    @Transaction
+    open suspend fun mergeReview(row: ReviewEntity): Boolean {
+        val current = review(row.serverId, row.workId)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertReview(row)
+        return true
+    }
+
+    // ---- hidden works ----
+    @Query("SELECT workId FROM hidden_works WHERE serverId = :serverId AND deleted = 0")
+    abstract fun observeHiddenIds(serverId: Long): Flow<List<Long>>
+
+    @Query("SELECT workId FROM hidden_works WHERE serverId = :serverId AND deleted = 0")
+    abstract suspend fun hiddenIds(serverId: Long): List<Long>
+
+    @Query("SELECT * FROM hidden_works WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun hidden(
+        serverId: Long,
+        workId: Long,
+    ): HiddenWorkEntity?
+
+    @Upsert
+    abstract suspend fun upsertHidden(row: HiddenWorkEntity)
+
+    @Transaction
+    open suspend fun mergeHidden(row: HiddenWorkEntity): Boolean {
+        val current = hidden(row.serverId, row.workId)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertHidden(row)
+        return true
+    }
+
+    // ---- folders ----
+    @Query("SELECT * FROM collections WHERE serverId = :serverId AND deleted = 0 ORDER BY position, name COLLATE NOCASE, id")
+    abstract fun observeCollections(serverId: Long): Flow<List<CollectionEntity>>
+
+    @Query("SELECT * FROM collections WHERE serverId = :serverId AND deleted = 0")
+    abstract suspend fun collections(serverId: Long): List<CollectionEntity>
+
+    @Query("SELECT * FROM collections WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun collection(
+        serverId: Long,
+        id: Long,
+    ): CollectionEntity?
+
+    @Query("SELECT MIN(id) FROM collections WHERE serverId = :serverId")
+    abstract suspend fun minCollectionId(serverId: Long): Long?
+
+    @Upsert
+    abstract suspend fun upsertCollection(row: CollectionEntity)
+
+    @Transaction
+    open suspend fun mergeCollection(row: CollectionEntity): Boolean {
+        val current = collection(row.serverId, row.id)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertCollection(row)
+        return true
+    }
+
+    @Query(
+        "SELECT * FROM collection_works WHERE serverId = :serverId AND collectionId = :collectionId AND deleted = 0 ORDER BY position, addedAt, workId",
+    )
+    abstract fun observeCollectionWorks(
+        serverId: Long,
+        collectionId: Long,
+    ): Flow<List<CollectionWorkEntity>>
+
+    @Query(
+        "SELECT * FROM collection_works WHERE serverId = :serverId AND collectionId = :collectionId AND deleted = 0 ORDER BY position, addedAt, workId",
+    )
+    abstract suspend fun collectionWorks(
+        serverId: Long,
+        collectionId: Long,
+    ): List<CollectionWorkEntity>
+
+    @Query("SELECT collectionId FROM collection_works WHERE serverId = :serverId AND workId = :workId AND deleted = 0")
+    abstract fun observeCollectionsOfWork(
+        serverId: Long,
+        workId: Long,
+    ): Flow<List<Long>>
+
+    @Query("SELECT * FROM collection_works WHERE serverId = :serverId AND collectionId = :collectionId AND workId = :workId")
+    abstract suspend fun collectionWork(
+        serverId: Long,
+        collectionId: Long,
+        workId: Long,
+    ): CollectionWorkEntity?
+
+    @Upsert
+    abstract suspend fun upsertCollectionWork(row: CollectionWorkEntity)
+
+    @Transaction
+    open suspend fun mergeCollectionWork(row: CollectionWorkEntity): Boolean {
+        val current = collectionWork(row.serverId, row.collectionId, row.workId)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertCollectionWork(row)
+        return true
+    }
+
+    @Query("SELECT COUNT(*) FROM collection_works WHERE serverId = :serverId AND collectionId = :collectionId AND deleted = 0")
+    abstract suspend fun countCollectionWorks(
+        serverId: Long,
+        collectionId: Long,
+    ): Int
+
+    @Query("UPDATE collections SET id = :newId WHERE serverId = :serverId AND id = :oldId")
+    abstract suspend fun renameCollection(
+        serverId: Long,
+        oldId: Long,
+        newId: Long,
+    )
+
+    @Query("UPDATE collections SET parentId = :newId WHERE serverId = :serverId AND parentId = :oldId")
+    abstract suspend fun renameParent(
+        serverId: Long,
+        oldId: Long,
+        newId: Long,
+    )
+
+    @Query("UPDATE collection_works SET collectionId = :newId WHERE serverId = :serverId AND collectionId = :oldId")
+    abstract suspend fun renameCollectionOfWorks(
+        serverId: Long,
+        oldId: Long,
+        newId: Long,
+    )
+
+    /** The server gave a folder made offline its real id: the row, its children and its works follow. */
+    @Transaction
+    open suspend fun remapCollection(
+        serverId: Long,
+        oldId: Long,
+        real: CollectionEntity,
+    ) {
+        val current = collection(serverId, oldId)
+        // The row may meanwhile have been changed locally (renamed, moved): keep the local fields, take the id.
+        if (current != null) {
+            upsertCollection(current.copy(id = real.id))
+            deleteCollectionRow(serverId, oldId)
+        } else {
+            upsertCollection(real)
+        }
+        renameParent(serverId, oldId, real.id)
+        renameCollectionOfWorks(serverId, oldId, real.id)
+    }
+
+    @Query("DELETE FROM collections WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun deleteCollectionRow(
+        serverId: Long,
+        id: Long,
+    )
+
+    // ---- bookmarks ----
+    @Query(
+        "SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId AND kind = 'bookmark' AND deleted = 0 ORDER BY page, createdAt",
+    )
+    abstract fun observeBookmarks(
+        serverId: Long,
+        itemId: Long,
+    ): Flow<List<AnnotationEntity>>
+
+    @Query(
+        "SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId AND kind = 'bookmark' AND deleted = 0 ORDER BY page, createdAt",
+    )
+    abstract suspend fun bookmarks(
+        serverId: Long,
+        itemId: Long,
+    ): List<AnnotationEntity>
+
+    @Query("SELECT * FROM annotations WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun annotation(
+        serverId: Long,
+        id: String,
+    ): AnnotationEntity?
+
+    @Upsert
+    abstract suspend fun upsertAnnotation(row: AnnotationEntity)
+
+    @Transaction
+    open suspend fun mergeAnnotation(row: AnnotationEntity): Boolean {
+        val current = annotation(row.serverId, row.id)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertAnnotation(row)
+        return true
+    }
+
+    // ---- sync state ----
+    @Query("SELECT * FROM sync_state WHERE serverId = :serverId AND userId = :userId")
+    abstract suspend fun syncState(
+        serverId: Long,
+        userId: Long,
+    ): SyncStateEntity?
+
+    @Upsert
+    abstract suspend fun upsertSyncState(row: SyncStateEntity)
+
+    // ---- wiping ----
+    @Query("DELETE FROM progress WHERE serverId = :serverId")
+    abstract suspend fun deleteProgress(serverId: Long)
+
+    @Query("DELETE FROM reads WHERE serverId = :serverId")
+    abstract suspend fun deleteReads(serverId: Long)
+
+    @Query("DELETE FROM reviews WHERE serverId = :serverId")
+    abstract suspend fun deleteReviews(serverId: Long)
+
+    @Query("DELETE FROM hidden_works WHERE serverId = :serverId")
+    abstract suspend fun deleteHidden(serverId: Long)
+
+    @Query("DELETE FROM collections WHERE serverId = :serverId")
+    abstract suspend fun deleteCollections(serverId: Long)
+
+    @Query("DELETE FROM collection_works WHERE serverId = :serverId")
+    abstract suspend fun deleteCollectionWorksOf(serverId: Long)
+
+    @Query("DELETE FROM annotations WHERE serverId = :serverId")
+    abstract suspend fun deleteAnnotations(serverId: Long)
+
+    @Query("DELETE FROM sync_state WHERE serverId = :serverId")
+    abstract suspend fun deleteSyncState(serverId: Long)
+
+    /**
+     * The server says what this user may see changed (`resync`): everything cached from the server is dropped, the
+     * cursors start over, and the next pull fetches it all again. The outbox and the downloaded files stay (the files
+     * are re-checked against the server after the pull).
+     */
+    @Transaction
+    open suspend fun wipeMirrors(serverId: Long) {
+        deleteProgress(serverId)
+        deleteReads(serverId)
+        deleteReviews(serverId)
+        deleteHidden(serverId)
+        deleteCollections(serverId)
+        deleteCollectionWorksOf(serverId)
+        deleteAnnotations(serverId)
+        deleteSyncState(serverId)
+    }
+
+    /** Tombstones older than [before] (unix seconds): the outbox keeps rows for 30 days, so nothing waits on them. */
+    @Transaction
+    open suspend fun purgeTombstones(before: Long) {
+        purgeReads(before)
+        purgeReviews(before)
+        purgeHidden(before)
+        purgeCollections(before)
+        purgeCollectionWorks(before)
+        purgeAnnotations(before)
+    }
+
+    @Query("DELETE FROM reads WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeReads(before: Long)
+
+    @Query("DELETE FROM reviews WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeReviews(before: Long)
+
+    @Query("DELETE FROM hidden_works WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeHidden(before: Long)
+
+    @Query("DELETE FROM collections WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeCollections(before: Long)
+
+    @Query("DELETE FROM collection_works WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeCollectionWorks(before: Long)
+
+    @Query("DELETE FROM annotations WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeAnnotations(before: Long)
+}
+
+@Dao
+abstract class DownloadDao {
+    @Query("SELECT * FROM downloads WHERE serverId = :serverId AND userId = :userId ORDER BY createdAt DESC, itemId")
+    abstract fun observeAll(
+        serverId: Long,
+        userId: Long,
+    ): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE serverId = :serverId AND userId = :userId ORDER BY createdAt DESC, itemId")
+    abstract suspend fun all(
+        serverId: Long,
+        userId: Long,
+    ): List<DownloadEntity>
+
+    @Query("SELECT * FROM downloads WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    abstract suspend fun get(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): DownloadEntity?
+
+    @Query("SELECT * FROM downloads WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    abstract fun observe(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    ): Flow<DownloadEntity?>
+
+    @Upsert
+    abstract suspend fun upsert(row: DownloadEntity)
+
+    @Query("DELETE FROM downloads WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    abstract suspend fun delete(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    )
+
+    @Query(
+        "UPDATE downloads SET bytes = :bytes, totalBytes = CASE WHEN :total > 0 THEN :total ELSE totalBytes END WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",
+    )
+    abstract suspend fun progress(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        bytes: Long,
+        total: Long,
+    )
+
+    /** Bytes the downloads of this user hold (finished ones and what a running one has so far). */
+    @Query("SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE serverId = :serverId AND userId = :userId")
+    abstract suspend fun usedBytes(
+        serverId: Long,
+        userId: Long,
+    ): Long
+
+    @Query(
+        "SELECT COALESCE(SUM(totalBytes - bytes), 0) FROM downloads WHERE serverId = :serverId AND userId = :userId AND state IN ('queued','running') AND totalBytes > bytes",
+    )
+    abstract suspend fun pendingBytes(
+        serverId: Long,
+        userId: Long,
+    ): Long
+
+    /** A download that was running when the process died is queued again at start-up. */
+    @Query("UPDATE downloads SET state = 'queued' WHERE state = 'running'")
+    abstract suspend fun requeueRunning()
+
+    @Query("DELETE FROM downloads")
     abstract suspend fun deleteAll()
 }

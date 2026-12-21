@@ -1,11 +1,20 @@
 package app.moreader.audio
 
+import android.net.Uri
 import app.moreader.data.api.FileDto
+import app.moreader.data.api.ItemDetailDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.download.DownloadLayout
+import app.moreader.data.download.DownloadManifest
+import app.moreader.data.download.LocalDownloads
 import app.moreader.data.model.ContributorRole
+import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /** A file of the book and where Media3 reads it from. */
 data class BookTrack(
@@ -29,56 +38,108 @@ data class Audiobook(
     val savedUpdatedAt: Long?,
 )
 
-/** Loads an audiobook from the API: item, files, chapters and the saved position. */
+/**
+ * Loads an audiobook: item, files, chapters and the saved position. From the downloaded copy when the book is on the
+ * device (then nothing here needs the server: the manifest has the item, the files and the chapters, and the position
+ * is the one in Room, refreshed from the server only if it answers quickly), otherwise from the API.
+ */
 class AudiobookLoader(
     private val api: MoreaderApi,
+    private val downloads: LocalDownloads? = null,
+    private val progress: ProgressStore? = null,
 ) {
-    suspend fun load(itemId: Long): Audiobook =
+    suspend fun load(itemId: Long): Audiobook {
+        val manifest = downloads?.manifest(itemId)
+        val dir = if (manifest != null) downloads?.directory(itemId) else null
+        if (manifest != null && dir != null && manifest.item != null && manifest.files.isNotEmpty()) return loadLocal(manifest, dir)
+        return loadRemote(itemId)
+    }
+
+    private suspend fun savedPosition(itemId: Long): ProgressInfoDto? =
+        if (progress != null) progress.get(itemId) else runCatching { api.progress(itemId) }.getOrNull()
+
+    private suspend fun loadLocal(
+        manifest: DownloadManifest,
+        dir: File,
+    ): Audiobook {
+        val detail = manifest.item!!
+        val files = manifest.files.map { FileDto(it.fileId, it.path, it.size, false, it.contentType, "", it.durationS, it.trackNo) }
+        val byId = manifest.files.associateBy { it.fileId }
+        val row =
+            if (progress != null) {
+                withTimeoutOrNull(LOCAL_PROGRESS_WAIT_MS) { runCatching { progress.get(detail.id) }.getOrNull() }
+                    ?: progress.local(detail.id)
+            } else {
+                null
+            }
+        val cover = File(dir, DownloadLayout.COVER).takeIf { it.isFile }?.let { Uri.fromFile(it).toString() }
+        return assemble(
+            detail,
+            files,
+            manifest.chapters.map { it.title to it.startS },
+            row,
+            cover,
+        ) { f -> Uri.fromFile(File(dir, byId.getValue(f.id).name)).toString() }
+    }
+
+    private suspend fun loadRemote(itemId: Long): Audiobook =
         coroutineScope {
             val item = async { api.item(itemId) }
             val files = async { api.itemFiles(itemId) }
             // Chapters and the saved position are nice to have: the book still plays without them.
             val chapters =
                 async { runCatching { api.chapters(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
-            val progress =
-                async { runCatching { api.progress(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
-
+            val progressRow =
+                async { runCatching { savedPosition(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
             val detail = item.await()
-            val playable = sortTracks(files.await().filter { !it.missing })
-            if (playable.isEmpty()) throw NoAudioFilesException()
-
-            var specs =
-                playable.map {
-                    TrackSpec(it.id, it.durationS?.takeIf { d -> d > 0 } ?: estimateSeconds(it.size), basename(it.path))
-                }
-            // One file without a length: trust the item's total.
-            if (playable.size == 1 && playable[0].durationS?.let { it > 0 } != true && (detail.durationS ?: 0.0) > 0) {
-                specs = listOf(specs[0].copy(durationS = detail.durationS!!))
-            }
-            val timeline = Timeline(specs)
-            val rows = chapters.await().orEmpty().map { it.title to it.startS }
-            val real = Chapters.fromRows(rows, timeline.totalS)
-            val progressRow = progress.await()
-            Audiobook(
-                itemId = itemId,
-                workId = detail.workId,
-                title = detail.workTitle,
-                authors = detail.authors.filter { it.role == ContributorRole.Author }.joinToString(", ") { it.name },
-                coverUrl = detail.coverUrl?.let { api.resolve(it, mapOf("size" to "full")).toString() },
-                tracks = playable.mapIndexed {
-                    i,
-                    f,
-                    ->
-                    BookTrack(specs[i], api.fileUrl(f.id).toString(), f.contentType.takeIf { it.startsWith("audio/") })
-                },
-                timeline = timeline,
-                chapters = real.ifEmpty { Chapters.fromTracks(timeline) },
-                saved = progressRow?.let { SavedPosition(it.positionS, it.percent) },
-                savedUpdatedAt = progressRow?.updatedAt,
-            )
+            assemble(
+                detail,
+                files.await(),
+                chapters.await().orEmpty().map { it.title to it.startS },
+                progressRow.await(),
+                detail.coverUrl?.let { api.resolve(it, mapOf("size" to "full")).toString() },
+            ) { f -> api.fileUrl(f.id).toString() }
         }
 
+    private fun assemble(
+        detail: ItemDetailDto,
+        allFiles: List<FileDto>,
+        chapterRows: List<Pair<String, Double?>>,
+        progressRow: ProgressInfoDto?,
+        coverUrl: String?,
+        urlOf: (FileDto) -> String,
+    ): Audiobook {
+        val playable = sortTracks(allFiles.filter { !it.missing })
+        if (playable.isEmpty()) throw NoAudioFilesException()
+
+        var specs =
+            playable.map {
+                TrackSpec(it.id, it.durationS?.takeIf { d -> d > 0 } ?: estimateSeconds(it.size), basename(it.path))
+            }
+        // One file without a length: trust the item's total.
+        if (playable.size == 1 && playable[0].durationS?.let { it > 0 } != true && (detail.durationS ?: 0.0) > 0) {
+            specs = listOf(specs[0].copy(durationS = detail.durationS!!))
+        }
+        val timeline = Timeline(specs)
+        val real = Chapters.fromRows(chapterRows, timeline.totalS)
+        return Audiobook(
+            itemId = detail.id,
+            workId = detail.workId,
+            title = detail.workTitle,
+            authors = detail.authors.filter { it.role == ContributorRole.Author }.joinToString(", ") { it.name },
+            coverUrl = coverUrl,
+            tracks = playable.mapIndexed { i, f -> BookTrack(specs[i], urlOf(f), f.contentType.takeIf { it.startsWith("audio/") }) },
+            timeline = timeline,
+            chapters = real.ifEmpty { Chapters.fromTracks(timeline) },
+            saved = progressRow?.let { SavedPosition(it.positionS, it.percent) },
+            savedUpdatedAt = progressRow?.updatedAt,
+        )
+    }
+
     companion object {
+        /** How long a downloaded book waits for the server to say where the other devices left off. */
+        private const val LOCAL_PROGRESS_WAIT_MS = 2_500L
+
         /** A guess for a file the scanner could not measure: about 96 kbit/s. Only seeking is affected. */
         fun estimateSeconds(sizeBytes: Long): Double = sizeBytes.coerceAtLeast(0) / 12_000.0
 

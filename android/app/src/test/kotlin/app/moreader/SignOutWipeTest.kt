@@ -2,6 +2,7 @@ package app.moreader
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.data.download.DownloadLayout
 import app.moreader.data.repo.BookCache
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
@@ -34,6 +35,24 @@ class SignOutWipeTest {
 
             assertFalse("cacheDir/books is gone", BookCache.root(context.cacheDir).exists())
             assertTrue(files.none { it.exists() })
+        }
+
+    @Test fun `clearing the local data also removes every download of every server and user`() =
+        runBlocking {
+            val downloads =
+                listOf(
+                    File(DownloadLayout.itemDir(context.filesDir, 1, 7, 5), "f1.epub"),
+                    File(DownloadLayout.itemDir(context.filesDir, 1, 8, 5), "manifest.json"),
+                    File(DownloadLayout.itemDir(context.filesDir, 2, 7, 6), "p0"),
+                ).onEach {
+                    it.parentFile!!.mkdirs()
+                    it.writeText("downloaded")
+                }
+
+            container.clearLocalData()
+
+            assertFalse("filesDir/downloads is gone", DownloadLayout.root(context.filesDir).exists())
+            assertTrue(downloads.none { it.exists() })
         }
 
     @Test fun `with no books downloaded clearing is a no-op`() =

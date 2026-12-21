@@ -16,6 +16,10 @@ import app.moreader.data.auth.AndroidKeystoreCipher
 import app.moreader.data.auth.EncryptedTokenStore
 import app.moreader.data.auth.TokenStore
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.download.DownloadLayout
+import app.moreader.data.download.DownloadManager
+import app.moreader.data.download.DownloadSettingsStore
+import app.moreader.data.download.FileFetcher
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
@@ -26,10 +30,22 @@ import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
+import app.moreader.data.sync.BookmarkRepository
+import app.moreader.data.sync.FolderRepository
+import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.ProgressStore
+import app.moreader.data.sync.ShelfRepository
+import app.moreader.data.sync.SyncRepository
+import app.moreader.data.sync.SyncResult
+import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.work.SyncScheduler
+import app.moreader.work.WorkDownloadScheduler
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -37,7 +53,12 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -83,7 +104,8 @@ class AppContainer(
     /** The signed-in session as playback uses it (API, whose rows, which login), or null. */
     private fun currentPlaybackSession(): PlaybackSession? =
         (sessions.state.value as? SessionState.SignedIn)?.session?.let {
-            PlaybackSession(MoreaderApi(it.baseUrl, httpClient), it.serverId, it.user.id, it.generation)
+            val account = account(it)
+            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.downloads)
         }
 
     /** What a repository does on a 401: end the session, unless a newer login has replaced [session] meanwhile. */
@@ -100,14 +122,105 @@ class AppContainer(
 
     private fun outboxTarget(): OutboxTarget? {
         val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
-        val api = MoreaderApi(session.baseUrl, httpClient)
+        val account = account(session)
         return OutboxTarget(
             serverId = session.serverId,
             userId = session.user.id,
-            handlers = mapOf(
-                ListeningOutbox.KIND to ListeningOutbox.handler(api.listeningSink(), onUnauthorized = unauthorizedHandler(session)),
-            ),
+            handlers = account.outboxHandlers() +
+                mapOf(
+                    ListeningOutbox.KIND to
+                        ListeningOutbox.handler(account.api.listeningSink(), onUnauthorized = unauthorizedHandler(session)),
+                ),
         )
+    }
+
+    private fun AccountServices.outboxHandlers() =
+        OutboxHandlers(api, db.personal(), outbox, session.serverId, session.user.id, unauthorizedHandler(session)).all()
+
+    // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
+
+    val downloadSettings: DownloadSettingsStore by lazy {
+        DownloadSettingsStore(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("downloads") })
+    }
+
+    private val downloadScheduler by lazy { WorkDownloadScheduler(context) }
+    private val fetcher by lazy { FileFetcher(httpClient) }
+    private val accountLock = Any()
+    private var cachedAccount: AccountServices? = null
+
+    /** The services of [session] (one set per login: a new login gets new ones, the old are dropped). */
+    fun account(session: ActiveSession): AccountServices =
+        synchronized(accountLock) {
+            cachedAccount?.takeIf { it.session.generation == session.generation }
+                ?: buildAccount(session).also { cachedAccount = it }
+        }
+
+    /** The account of the current login, or null when signed out. */
+    fun currentAccount(): AccountServices? = (sessions.state.value as? SessionState.SignedIn)?.session?.let(::account)
+
+    /** Like [currentAccount] but waits for the stored session to be read at start-up (background jobs start cold). */
+    suspend fun awaitAccount(): AccountServices? {
+        val state = sessions.state.first { it !is SessionState.Loading }
+        return (state as? SessionState.SignedIn)?.session?.let(::account)
+    }
+
+    private fun buildAccount(session: ActiveSession): AccountServices {
+        val api = MoreaderApi(session.baseUrl, httpClient)
+        val writer = SyncWriter(outbox, session.serverId, session.user.id) { outboxRunner.kick() }
+        val onUnauthorized = unauthorizedHandler(session)
+        val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
+        val downloads =
+            DownloadManager(
+                filesDir = context.filesDir,
+                db = database,
+                api = api,
+                fetcher = fetcher,
+                serverId = session.serverId,
+                userId = session.user.id,
+                scheduler = downloadScheduler,
+                settings = { downloadSettings.current() },
+                onUnauthorized = onUnauthorized,
+            )
+        val sync =
+            SyncRepository(
+                api = api,
+                db = database,
+                serverId = session.serverId,
+                userId = session.user.id,
+                flushOutbox = { outboxRunner.drainNow(ignoreBackoff = true)?.waiting ?: 0 },
+                afterResync = {
+                    downloads.verifyAccess()
+                    downloads.checkForUpdates()
+                },
+                onUnauthorized = onUnauthorized,
+            )
+        return AccountServices(
+            session = session,
+            api = api,
+            db = database,
+            writer = writer,
+            progress = ProgressStore(api, database.personal(), writer, onUnauthorized),
+            shelf = ShelfRepository(database.personal(), writer),
+            hidden = HiddenRepository(database.personal(), writer),
+            folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
+            bookmarks = BookmarkRepository(database.personal(), writer),
+            downloads = downloads,
+            sync = sync,
+            mappers = mappers,
+        )
+    }
+
+    private val syncGate = Mutex()
+
+    /**
+     * Pulls the server's changes now (app start, the network came back, pull to refresh). If the server cannot be
+     * reached a WorkManager job is queued that runs when there is a network, even if the process is gone by then.
+     */
+    suspend fun syncNow(): SyncResult? {
+        val account = currentAccount() ?: return null
+        val result = syncGate.withLock { account.sync.sync() }
+        if (result is SyncResult.Offline) runCatching { SyncScheduler.onceWhenOnline(context) }
+        return result
     }
 
     /**
@@ -168,7 +281,10 @@ class AppContainer(
                 if (state is SessionState.SignedIn) {
                     outboxRunner.start()
                     outboxRunner.kick(ignoreBackoff = true)
+                    runCatching { SyncScheduler.periodic(context) }
+                    appScope.launch { syncNow() }
                 } else {
+                    if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
                     withContext(Dispatchers.Main) { if (playbackCreated) playback.close() }
                 }
             }
@@ -182,7 +298,10 @@ class AppContainer(
             context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        if (sessions.state.value is SessionState.SignedIn) outboxRunner.kick(ignoreBackoff = true)
+                        if (sessions.state.value is SessionState.SignedIn) {
+                            outboxRunner.kick(ignoreBackoff = true)
+                            appScope.launch { syncNow() }
+                        }
                     }
                 },
             )
@@ -199,20 +318,27 @@ class AppContainer(
     }
 
     /** Books are downloaded with [httpClient] into the cache, and the reader opens those local files (ADR 0013). */
-    fun bookRepository(session: ActiveSession) =
-        BookRepository(
-            api = MoreaderApi(session.baseUrl, httpClient),
+    fun bookRepository(session: ActiveSession): BookRepository {
+        val account = account(session)
+        return BookRepository(
+            api = account.api,
             booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
             onUnauthorized = unauthorizedHandler(session),
+            downloads = account.downloads,
+            progress = account.progress,
         )
+    }
 
-    fun libraryRepository(session: ActiveSession) =
-        LibraryRepository(
+    fun libraryRepository(session: ActiveSession): LibraryRepository {
+        val account = account(session)
+        return LibraryRepository(
             session = session,
-            api = MoreaderApi(session.baseUrl, httpClient),
+            api = account.api,
             db = database,
             onUnauthorized = unauthorizedHandler(session),
+            progress = account.progress,
         )
+    }
 
     /**
      * Everything of the account that lives outside Room, removed when a session ends (sign-out, revoked token):
@@ -229,6 +355,9 @@ class AppContainer(
             pageImageLoader.memoryCache?.clear()
             pageImageLoader.diskCache?.clear()
             BookCache.clear(context.cacheDir)
+            // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
+            runCatching { downloadScheduler.cancelAll() }
+            DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
         }
 }
