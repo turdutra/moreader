@@ -132,6 +132,10 @@
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
+- Builds on this machine: `source /home/coder/projects/.toolchains/rust-env.sh` (mold linker, sccache
+  shared by every worktree, 3 jobs). From 2026-12-21 new agents push their branch and open a pull
+  request: GitHub CI (free, public repo) runs the full suite; locally agents run the tests of the
+  area they changed, and the orchestrator reruns everything only when a merge had conflicts.
 - Agents share one CARGO_TARGET_DIR (low RAM); the orchestrator verifies merges with its own
   `server/target-orch` to avoid half-rebuilt crates from parallel agents. Stale-build symptom: impossible unresolved
   imports of workspace crates; fix with `touch server/crates/*/src/lib.rs`.
