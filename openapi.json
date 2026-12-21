@@ -6784,7 +6784,8 @@
           "title",
           "authors",
           "percent",
-          "updated_at"
+          "updated_at",
+          "hidden"
         ],
         "properties": {
           "authors": {
@@ -6810,7 +6811,7 @@
           },
           "hidden": {
             "type": "boolean",
-            "description": "You hid the work (only listed with `include_hidden=true`). Always sent (not required in\nthe schema, see `WorkSummary`)."
+            "description": "You hid the work (only listed with `include_hidden=true`)."
           },
           "item_id": {
             "type": "integer",
@@ -9010,7 +9011,8 @@
           "id",
           "title",
           "kinds",
-          "missing"
+          "missing",
+          "hidden"
         ],
         "properties": {
           "chapter_number": {
@@ -9028,7 +9030,7 @@
           },
           "hidden": {
             "type": "boolean",
-            "description": "You hid it (only listed with `include_hidden=true`). Always sent (not required in the\nschema, see `WorkSummary`)."
+            "description": "You hid it (only listed with `include_hidden=true`)."
           },
           "id": {
             "type": "integer",
@@ -9583,6 +9585,8 @@
           "tags",
           "authors",
           "items",
+          "hidden",
+          "collections",
           "locked_fields",
           "created_at",
           "updated_at"
@@ -9620,7 +9624,7 @@
             "items": {
               "$ref": "#/components/schemas/CollectionRef"
             },
-            "description": "Your folders that contain it (`GET /api/v1/collections/{id}`), by name. Always sent."
+            "description": "Your folders that contain it (`GET /api/v1/collections/{id}`), by name."
           },
           "cover_url": {
             "type": [
@@ -9647,7 +9651,7 @@
           },
           "hidden": {
             "type": "boolean",
-            "description": "You hid it (ADR 0014). Always sent (not required in the schema, see `WorkSummary`)."
+            "description": "You hid it (ADR 0014)."
           },
           "id": {
             "type": "integer",
@@ -9930,7 +9934,8 @@
           "title",
           "authors",
           "kinds",
-          "missing"
+          "missing",
+          "hidden"
         ],
         "properties": {
           "authors": {
@@ -9957,7 +9962,7 @@
           },
           "hidden": {
             "type": "boolean",
-            "description": "You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. Always\nsent (marked not required in the schema only so that clients written before ADR 0014 keep\ncompiling)."
+            "description": "You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`."
           },
           "id": {
             "type": "integer",

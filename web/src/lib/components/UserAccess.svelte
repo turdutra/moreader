@@ -5,7 +5,14 @@
 	import type { LibraryInfo, UserDetail } from '../api/admin';
 	import { updateUser, userAccessOf, type UserAccess } from '../api/organise';
 	import { errorMessage } from '../format';
-	import { accessWarning, formOf, patchOf, sameForm, type AccessForm } from '../organise/access';
+	import {
+		accessWarning,
+		formOf,
+		patchOf,
+		sameForm,
+		withMaxAge,
+		type AccessForm
+	} from '../organise/access';
 
 	interface Props {
 		user: UserDetail;
@@ -42,10 +49,8 @@
 		try {
 			const updated = await updateUser(user.id, patchOf($state.snapshot(form)));
 			const fresh = userAccessOf(updated);
-			if (fresh) {
-				saved = formOf(fresh);
-				form = formOf(fresh);
-			}
+			saved = formOf(fresh);
+			form = formOf(fresh);
 			done = true;
 			onsaved(updated);
 		} catch (e) {
@@ -101,7 +106,10 @@
 	<div class="grid">
 		<label class="field">
 			Highest age rating
-			<select bind:value={form.maxAge} onchange={() => (done = false)}>
+			<select
+				value={form.maxAge}
+				onchange={(e) => ((form = withMaxAge(form, e.currentTarget.value)), (done = false))}
+			>
 				<option value="">No limit</option>
 				{#each ageRatings as r (r)}
 					<option value={r}>{r}</option>

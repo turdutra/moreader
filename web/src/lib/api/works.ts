@@ -16,6 +16,12 @@ export interface WorkQuery {
 	kind?: ItemKind;
 	/** Only works that have an item in this library. */
 	libraryId?: number;
+	/** A filter as JSON text (`filter.ts`, ADR 0014). */
+	filter?: string;
+	/** `title`, `added`, `series`, `rating` or `last_read`, `-` in front reverses. */
+	sort?: string;
+	/** Also list the works I hid. */
+	includeHidden?: boolean;
 	limit?: number;
 	offset?: number;
 }
@@ -26,7 +32,10 @@ export function listWorks(query: WorkQuery = {}, client: Api = api): Promise<Wor
 		offset: query.offset,
 		q: query.q || undefined,
 		kind: query.kind,
-		library_id: query.libraryId
+		library_id: query.libraryId,
+		filter: query.filter || undefined,
+		sort: query.sort || undefined,
+		include_hidden: query.includeHidden ? true : undefined
 	};
 	return call(client.GET('/api/v1/works', { params: { query: params } }));
 }

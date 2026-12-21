@@ -425,9 +425,7 @@ pub struct ContinueEntry {
     pub duration_s: Option<f64>,
     /// When the position was last updated (unix seconds).
     pub updated_at: i64,
-    /// You hid the work (only listed with `include_hidden=true`). Always sent (not required in
-    /// the schema, see `WorkSummary`).
-    #[schema(required = false)]
+    /// You hid the work (only listed with `include_hidden=true`).
     pub hidden: bool,
 }
 

@@ -1462,11 +1462,8 @@ export interface components {
 			 * @description Audio: total length in seconds.
 			 */
 			duration_s?: number | null;
-			/**
-			 * @description You hid the work (only listed with `include_hidden=true`). Always sent (not required in
-			 *     the schema, see `WorkSummary`).
-			 */
-			hidden?: boolean;
+			/** @description You hid the work (only listed with `include_hidden=true`). */
+			hidden: boolean;
 			/** Format: int64 */
 			item_id: number;
 			kind: components['schemas']['ItemKind'];
@@ -2458,11 +2455,8 @@ export interface components {
 			/** Format: double */
 			chapter_number?: number | null;
 			cover_url?: string | null;
-			/**
-			 * @description You hid it (only listed with `include_hidden=true`). Always sent (not required in the
-			 *     schema, see `WorkSummary`).
-			 */
-			hidden?: boolean;
+			/** @description You hid it (only listed with `include_hidden=true`). */
+			hidden: boolean;
 			/**
 			 * Format: int64
 			 * @description The work id.
@@ -2692,8 +2686,8 @@ export interface components {
 			 * @description Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
 			 */
 			chapter_number?: number | null;
-			/** @description Your folders that contain it (`GET /api/v1/collections/{id}`), by name. Always sent. */
-			collections?: components['schemas']['CollectionRef'][];
+			/** @description Your folders that contain it (`GET /api/v1/collections/{id}`), by name. */
+			collections: components['schemas']['CollectionRef'][];
 			cover_url?: string | null;
 			/**
 			 * Format: int64
@@ -2702,8 +2696,8 @@ export interface components {
 			created_at: number;
 			description?: string | null;
 			genres: string[];
-			/** @description You hid it (ADR 0014). Always sent (not required in the schema, see `WorkSummary`). */
-			hidden?: boolean;
+			/** @description You hid it (ADR 0014). */
+			hidden: boolean;
 			/** Format: int64 */
 			id: number;
 			isbn?: string | null;
@@ -2804,12 +2798,8 @@ export interface components {
 			chapter_number?: number | null;
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
-			/**
-			 * @description You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. Always
-			 *     sent (marked not required in the schema only so that clients written before ADR 0014 keep
-			 *     compiling).
-			 */
-			hidden?: boolean;
+			/** @description You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. */
+			hidden: boolean;
 			/** Format: int64 */
 			id: number;
 			/** @description The formats this work is available in, without repeats. */

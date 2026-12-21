@@ -7,7 +7,8 @@ export const MAX_DEPTH = 8;
 /** What the tree needs of a folder (a `CollectionInfo` has all of it). */
 export interface FolderLike {
 	id: number;
-	parent_id: number | null;
+	/** Null or absent at the top (the server sends null, the generated type leaves it out). */
+	parent_id?: number | null;
 	name: string;
 	kind: 'folder' | 'smart';
 	position: number;
@@ -35,8 +36,8 @@ export function buildTree<T extends FolderLike>(list: readonly T[]): TreeNode<T>
 	for (const f of list) byId.set(f.id, f);
 	const children = new Map<number | null, T[]>();
 	for (const f of list) {
-		const parent =
-			f.parent_id !== null && f.parent_id !== f.id && byId.has(f.parent_id) ? f.parent_id : null;
+		const wanted = f.parent_id ?? null;
+		const parent = wanted !== null && wanted !== f.id && byId.has(wanted) ? wanted : null;
 		const bucket = children.get(parent) ?? [];
 		bucket.push(f);
 		children.set(parent, bucket);

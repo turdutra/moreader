@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, call, createApi, getJson, parseRetryAfter } from './client';
+import { ApiError, call, createApi, parseRetryAfter } from './client';
 import { getServerInfo } from './info';
 import { getMe, login } from './auth';
 import { getScanStatus } from './admin';
@@ -115,16 +115,6 @@ describe('parseRetryAfter', () => {
 		expect(parseRetryAfter(null)).toBeNull();
 		expect(parseRetryAfter('')).toBeNull();
 		expect(parseRetryAfter('soon')).toBeNull();
-	});
-});
-
-describe('getJson', () => {
-	it('sends the same headers as the generated client', async () => {
-		const fetchFn = jsonFetch({ ok: true });
-		await getJson('/x', { fetch: fetchFn });
-		const init = fetchFn.mock.calls[0][1] as RequestInit;
-		expect(init.credentials).toBe('include');
-		expect(new Headers(init.headers).get('X-Requested-With')).toBe('moreader');
 	});
 });
 

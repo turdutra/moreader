@@ -6,8 +6,10 @@
 // - the setup returns when /healthz answers and the startup scan has finished (the scan status API
 //   says `idle` with a finish time), so the tests start with a filled library.
 //
-// It publishes E2E_BASE_URL, E2E_ADMIN_USER, E2E_ADMIN_PASSWORD and E2E_EXTRA_LIBRARY (an empty
-// folder the test may add as a second library) for the test workers.
+// It publishes E2E_BASE_URL, E2E_ADMIN_USER, E2E_ADMIN_PASSWORD, E2E_EXTRA_LIBRARY (an empty folder
+// the test may add as a second library) and E2E_COMICS_LIBRARY (a folder with one tiny comic, to be
+// added as a library by the test that needs it: the server's own library holds no comic) for the
+// test workers.
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
 	cpSync,
@@ -23,6 +25,7 @@ import {
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 
 const ADMIN_USER = 'admin';
 const ADMIN_PASSWORD = 'e2e-correct-horse-battery';
@@ -70,6 +73,95 @@ export function tinyPdf(): Buffer {
 	for (const offset of offsets) out += `${String(offset).padStart(10, '0')} 00000 n \n`;
 	out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 	return Buffer.from(out, 'latin1');
+}
+
+/** A solid-colour PNG (8-bit RGB), `width` x `height` pixels. */
+export function tinyPng(
+	width: number,
+	height: number,
+	[r, g, b]: [number, number, number]
+): Buffer {
+	const chunk = (type: string, data: Buffer) => {
+		const head = Buffer.alloc(8);
+		head.writeUInt32BE(data.length, 0);
+		head.write(type, 4, 'latin1');
+		const crc = Buffer.alloc(4);
+		crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+		return Buffer.concat([head, data, crc]);
+	};
+	const header = Buffer.alloc(13);
+	header.writeUInt32BE(width, 0);
+	header.writeUInt32BE(height, 4);
+	header.set([8, 2, 0, 0, 0], 8); // 8 bit, RGB, deflate, no filter method, no interlace
+	const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(width).fill([r, g, b]).flat())]);
+	const raw = Buffer.concat(Array.from({ length: height }, () => row));
+	return Buffer.concat([
+		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+		chunk('IHDR', header),
+		chunk('IDAT', deflateSync(raw)),
+		chunk('IEND', Buffer.alloc(0))
+	]);
+}
+
+/** A ZIP file with the entries stored as they are (no compression). */
+function zipStored(entries: { name: string; data: Buffer }[]): Buffer {
+	const parts: Buffer[] = [];
+	const central: Buffer[] = [];
+	let offset = 0;
+	for (const { name, data } of entries) {
+		const nameBytes = Buffer.from(name, 'utf8');
+		const crc = crc32(data);
+		const local = Buffer.alloc(30);
+		local.writeUInt32LE(0x04034b50, 0);
+		local.writeUInt16LE(20, 4); // version needed
+		local.writeUInt16LE(0x0800, 6); // UTF-8 names
+		local.writeUInt32LE(crc, 14);
+		local.writeUInt32LE(data.length, 18);
+		local.writeUInt32LE(data.length, 22);
+		local.writeUInt16LE(nameBytes.length, 26);
+		parts.push(local, nameBytes, data);
+		const entry = Buffer.alloc(46);
+		entry.writeUInt32LE(0x02014b50, 0);
+		entry.writeUInt16LE(20, 4);
+		entry.writeUInt16LE(20, 6);
+		entry.writeUInt16LE(0x0800, 8);
+		entry.writeUInt32LE(crc, 16);
+		entry.writeUInt32LE(data.length, 20);
+		entry.writeUInt32LE(data.length, 24);
+		entry.writeUInt16LE(nameBytes.length, 28);
+		entry.writeUInt32LE(offset, 42);
+		central.push(entry, nameBytes);
+		offset += local.length + nameBytes.length + data.length;
+	}
+	const directory = Buffer.concat(central);
+	const end = Buffer.alloc(22);
+	end.writeUInt32LE(0x06054b50, 0);
+	end.writeUInt16LE(entries.length, 8);
+	end.writeUInt16LE(entries.length, 10);
+	end.writeUInt32LE(directory.length, 12);
+	end.writeUInt32LE(offset, 16);
+	return Buffer.concat([...parts, directory, end]);
+}
+
+/** A comic book archive (CBZ) with four tiny pages and a `ComicInfo.xml` (series and number). */
+export function tinyComic(): Buffer {
+	const comicInfo =
+		'<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>\n' +
+		'<Title>Tiny Comic</Title><Series>Tiny Series</Series><Number>1</Number><Volume>1</Volume>\n' +
+		'<Writer>E2E Writer</Writer><PageCount>4</PageCount>\n</ComicInfo>\n';
+	const colours: [number, number, number][] = [
+		[200, 40, 40],
+		[40, 160, 60],
+		[40, 80, 200],
+		[220, 200, 40]
+	];
+	return zipStored([
+		{ name: 'ComicInfo.xml', data: Buffer.from(comicInfo, 'utf8') },
+		...colours.map((colour, i) => ({
+			name: `page-${String(i + 1).padStart(2, '0')}.png`,
+			data: tinyPng(60, 90, colour)
+		}))
+	]);
 }
 
 class Fatal extends Error {}
@@ -120,8 +212,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	const config = join(work, 'config');
 	const library = join(work, 'library');
 	const extra = join(work, 'second-library');
+	const comics = join(work, 'comics-library');
 	mkdirSync(config);
 	mkdirSync(extra);
+	mkdirSync(comics);
 	// Keep the modification times: the scanner skips files younger than a few seconds (they might
 	// still be copied), which a plain copy would be.
 	cpSync(fixtures, library, { recursive: true, preserveTimestamps: true });
@@ -130,6 +224,11 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	writeFileSync(pdf, tinyPdf());
 	const hourAgo = new Date(Date.now() - 3_600_000);
 	utimesSync(pdf, hourAgo, hourAgo);
+	// The tiny comic goes into a folder of its own that a test adds as a library when it needs it
+	// (the first test counts the books of the main library and has no comic to open).
+	const comic = join(comics, 'Tiny Comic 01.cbz');
+	writeFileSync(comic, tinyComic());
+	utimesSync(comic, hourAgo, hourAgo);
 
 	const port = await freePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
@@ -215,5 +314,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	process.env.E2E_ADMIN_USER = ADMIN_USER;
 	process.env.E2E_ADMIN_PASSWORD = ADMIN_PASSWORD;
 	process.env.E2E_EXTRA_LIBRARY = extra;
+	process.env.E2E_COMICS_LIBRARY = comics;
 	return stop;
 }
