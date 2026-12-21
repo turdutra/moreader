@@ -202,6 +202,28 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/clippings/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * One clipping with its book and the exact place: what a link to a clipping
+		 *     (`/journal/clippings/<id>`) needs to show it and to open the reader there.
+		 */
+		get: operations['get_clipping'];
+		put?: never;
+		post?: never;
+		/** Delete a clipping. */
+		delete: operations['delete_clipping'];
+		options?: never;
+		head?: never;
+		/** Change the note, the rectangle of a region, or the start and length of a moment. */
+		patch: operations['update_clipping'];
+		trace?: never;
+	};
 	'/api/v1/collections': {
 		parameters: {
 			query?: never;
@@ -656,6 +678,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/{id}/clippings': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Keep a quote, a region, a page or a moment of a book. */
+		post: operations['create_clipping'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}/files': {
 		parameters: {
 			query?: never;
@@ -918,6 +957,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/clippings': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** All your clippings, newest first. */
+		get: operations['list_my_clippings'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/ereaders': {
 		parameters: {
 			query?: never;
@@ -988,6 +1044,60 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/journal': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your Journal: the timeline of what you read, with your reviews, and what you are reading. */
+		get: operations['get_my_journal'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/journal/export.md': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Your Journal as a Markdown file: per book its reads, your rating and review, and your
+		 *     clippings (quotes with notes, moments as timestamps, pages and regions by page number).
+		 */
+		get: operations['export_my_journal'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/journal/summary': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The numbers above the timeline. */
+		get: operations['get_my_journal_summary'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/libraries': {
 		parameters: {
 			query?: never;
@@ -1003,6 +1113,24 @@ export interface paths {
 		 *     hidden works do. This is not access control: the books still open.
 		 */
 		put: operations['set_my_libraries'];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/reading-goals/{year}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your reading goal for a year. */
+		get: operations['get_reading_goal'];
+		/** Set or remove your reading goal for a year. */
+		put: operations['put_reading_goal'];
 		post?: never;
 		delete?: never;
 		options?: never;
@@ -1418,6 +1546,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/{id}/clippings': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your clippings of a book, newest first. */
+		get: operations['list_work_clippings'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/{id}/cover': {
 		parameters: {
 			query?: never;
@@ -1437,6 +1582,26 @@ export interface paths {
 		 *     matching never replaces it (unlock `cover` to allow that).
 		 */
 		post: operations['upload_cover'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/journal-review': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Write a review of a book that has no finished read: creates the read (of that month, or of
+		 *     unknown date) and the review together. A review the book already has is replaced.
+		 */
+		post: operations['create_past_read_review'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1731,9 +1896,17 @@ export interface components {
 			/** @description At least 8 characters. */
 			new: string;
 		};
-		/** @description Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device. */
+		/**
+		 * @description Your reviews, reads, folders, hidden works, annotations and clippings that changed, for syncing
+		 *     a device.
+		 */
 		ChangesInfo: {
 			annotations: components['schemas']['AnnotationChange'][];
+			/**
+			 * @description Your clippings (ADR 0023). Always sent; optional in the schema because older servers do
+			 *     not have it.
+			 */
+			clippings?: components['schemas']['ClippingChange'][];
 			collection_works: components['schemas']['CollectionWorkChange'][];
 			collections: components['schemas']['CollectionChange'][];
 			/**
@@ -1747,7 +1920,7 @@ export interface components {
 			 * @description True when an admin changed what you may see at or after the `since` you sent (libraries,
 			 *     age limit, role). Entries that became forbidden are not sent as deletions, so a client must
 			 *     **drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden
-			 *     works, annotations; and its cached works, items, covers and downloads of books it can no
+			 *     works, annotations, clippings; and its cached works, items, covers and downloads of books it can no
 			 *     longer fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep
 			 *     `server_time` as usual. Always false for `since=0`.
 			 */
@@ -1772,6 +1945,99 @@ export interface components {
 			 */
 			start_s?: number | null;
 			title: string;
+		};
+		/** @description A clipping in the changes feed. */
+		ClippingChange: components['schemas']['ClippingInfo'] & {
+			/** @description True: it was deleted. The other fields are then still the last known values. */
+			deleted: boolean;
+		};
+		/** @description A clipping and the book it is from. */
+		ClippingEntry: components['schemas']['ClippingInfo'] & {
+			work: components['schemas']['ReadWork'];
+		};
+		/** @description A clipping and where it is. */
+		ClippingInfo: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** @description A UUID (chosen by the client when it creates it offline). Its address in the clients. */
+			id: string;
+			/**
+			 * Format: int64
+			 * @description The item its place is in; null once that file is gone (the text and note stay, but there
+			 *     is nowhere to open).
+			 */
+			item_id?: number | null;
+			item_kind?: components['schemas']['ItemKind'] | null;
+			kind: components['schemas']['ClippingKind'];
+			/**
+			 * @description Where the reader opens: the Readium Locator of a quote (or of an image region in an
+			 *     ebook), `{"type":"comic","page":n,"pages":count}` for a comic page or region (`page`
+			 *     1-based, as in progress and bookmarks), `{"type":"audio","position_s":s}` for a moment;
+			 *     null for a PDF page or region (use `page_index`).
+			 */
+			locator?: Record<string, never> | null;
+			note?: string | null;
+			/**
+			 * Format: int64
+			 * @description The page of a page or region, 0 is the first (the number of
+			 *     `GET /api/v1/items/{id}/pages/{index}` for comics).
+			 */
+			page_index?: number | null;
+			/**
+			 * Format: double
+			 * @description Where a moment starts, in seconds from the start of the whole audiobook.
+			 */
+			position_s?: number | null;
+			/** @description The words of a quote (plain text), else null. */
+			quote?: string | null;
+			rect?: components['schemas']['ClippingRect'] | null;
+			/** @description The highlight it was made from ("Save as clipping"), which may no longer exist. */
+			source_highlight_id?: string | null;
+			/**
+			 * Format: double
+			 * @description How long a moment is: it covers `position_s` to `position_s + span_s`.
+			 */
+			span_s?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+			/** Format: int64 */
+			work_id: number;
+		};
+		/**
+		 * @description What a clipping is.
+		 * @enum {string}
+		 */
+		ClippingKind: 'quote' | 'region' | 'page' | 'moment';
+		/** @description One page of clippings. */
+		ClippingPage: {
+			/** @description Newest first. */
+			items: components['schemas']['ClippingEntry'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many match in all.
+			 */
+			total: number;
+		};
+		/** @description A part of a page, as fractions (0 to 1) of its width and height, from the top left. */
+		ClippingRect: {
+			/** Format: double */
+			h: number;
+			/** Format: double */
+			w: number;
+			/** Format: double */
+			x: number;
+			/** Format: double */
+			y: number;
 		};
 		/** @description A folder in the changes feed (yours only; folders you follow are read through the API). */
 		CollectionChange: {
@@ -1977,6 +2243,44 @@ export interface components {
 			 */
 			page?: number | null;
 		};
+		/** @description What `POST /api/v1/items/{id}/clippings` takes. Send the fields of the kind and no others. */
+		CreateClippingRequest: {
+			/**
+			 * @description A UUID (8 to 64 letters, digits and dashes). Without one the server makes it. Sending the
+			 *     same id again is harmless (a retry).
+			 */
+			id?: string | null;
+			kind: components['schemas']['ClippingKind'];
+			/**
+			 * @description `quote`: a Readium Locator with `href` and `text.highlight` (the words, at most 4 KiB), as
+			 *     highlights store it; may be left out with `source_highlight_id`. `region` in an EPUB, MOBI
+			 *     or FB2 (an image): a Locator with `href`. At most 16 KiB.
+			 */
+			locator?: Record<string, never> | null;
+			/** @description At most 10 KiB. */
+			note?: string | null;
+			/**
+			 * Format: int64
+			 * @description `page`, and `region` of a comic or PDF: the page, 0 is the first.
+			 */
+			page_index?: number | null;
+			/**
+			 * Format: double
+			 * @description `moment`: where it starts, seconds from the start of the whole audiobook.
+			 */
+			position_s?: number | null;
+			rect?: components['schemas']['ClippingRect'] | null;
+			/**
+			 * @description `quote`: the highlight of this item being saved as a clipping. A second save of the same
+			 *     highlight returns the first clipping.
+			 */
+			source_highlight_id?: string | null;
+			/**
+			 * Format: double
+			 * @description `moment`: how long it is, more than 0 and at most 3600. Default 30.
+			 */
+			span_s?: number | null;
+		};
 		/** @description What `POST /api/v1/collections` takes. */
 		CreateCollectionRequest: {
 			/** @description Up to 5000 characters. */
@@ -2079,6 +2383,11 @@ export interface components {
 			/** @description `/invite/<code>`: put the server's address in front to get the link. */
 			path: string;
 		};
+		/**
+		 * @description How much of a read's date is known.
+		 * @enum {string}
+		 */
+		DatePrecision: 'day' | 'month' | 'unknown';
 		/** @description A signed-in device (session) of the current user. */
 		DeviceInfo: {
 			/**
@@ -2409,6 +2718,93 @@ export interface components {
 		 * @enum {string}
 		 */
 		ItemKind: 'epub' | 'pdf' | 'audio' | 'comic' | 'mobi' | 'fb2';
+		/** @description One read in your Journal. Its address in the clients is `read.id` (`/journal?read=<id>`). */
+		JournalEntry: {
+			/**
+			 * Format: int64
+			 * @description How many clippings of the book you have.
+			 */
+			clippings: number;
+			/**
+			 * @description The day it is filed under (`YYYY-MM-DD`): when it ended, else started, else was added.
+			 *     Null: unknown date, shown under "Earlier". With `read.date_precision` = `month`, only the
+			 *     month counts.
+			 */
+			date?: string | null;
+			/** @description The book has a review, on this entry or another: do not offer "Write a review". */
+			has_review: boolean;
+			progress?: components['schemas']['JournalProgress'] | null;
+			read: components['schemas']['ReadInfo'];
+			review?: components['schemas']['ReviewInfo'] | null;
+			work: components['schemas']['ReadWork'];
+		};
+		/** @description A page of your Journal. */
+		JournalPage: {
+			/** @description Finished and abandoned reads, newest first; unknown dates last. A re-read is another entry. */
+			items: components['schemas']['JournalEntry'][];
+			/** Format: int64 */
+			limit: number;
+			/**
+			 * Format: int64
+			 * @description Where this page starts (with `read`, the page that read is on).
+			 */
+			offset: number;
+			/** @description Books you are reading (open reads with status `reading`). The filters do not apply. */
+			reading_now: components['schemas']['JournalEntry'][];
+			/** @description Not paged. Empty when `year` or `status` is given. */
+			reviews_without_read: components['schemas']['UnreadReview'][];
+			/**
+			 * Format: int64
+			 * @description How many reads match in all.
+			 */
+			total: number;
+			/** @description The years that have entries, newest first (for the year filter). */
+			years: number[];
+		};
+		/** @description Where you are in a book you are reading: its most recently read item. */
+		JournalProgress: {
+			/** Format: int64 */
+			item_id: number;
+			item_kind: components['schemas']['ItemKind'];
+			/**
+			 * Format: double
+			 * @description 0 to 100.
+			 */
+			percent: number;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			updated_at: number;
+		};
+		/** @description The stats strip of a year. The full charts are `GET /api/v1/me/stats`. */
+		JournalSummary: {
+			/**
+			 * Format: double
+			 * @description Mean rating, in stars, of the books finished that year; null without ratings.
+			 */
+			average_rating?: number | null;
+			/**
+			 * Format: int64
+			 * @description Finished reads with a date in the year (a re-read counts again).
+			 */
+			books_finished: number;
+			/** Format: int64 */
+			distinct_works: number;
+			/**
+			 * Format: int64
+			 * @description Your reading goal for the year (books), if you set one.
+			 */
+			goal?: number | null;
+			/** Format: double */
+			hours_listened: number;
+			/** Format: int64 */
+			pages_read: number;
+			/** Format: int64 */
+			rating_count: number;
+			/** Format: int32 */
+			year: number;
+		};
 		/** @description A KOReader reading position and the book it belongs to, if known. */
 		KoreaderProgress: {
 			device: string;
@@ -2664,6 +3060,32 @@ export interface components {
 			count: number;
 			pages: components['schemas']['PageInfo'][];
 		};
+		/** @description A review of a book read before the Journal, with when it was read. */
+		PastReadRequest: {
+			/** @description Plain text, at most 20000 characters. Default empty. */
+			body?: string;
+			format_hint?: components['schemas']['ReadFormat'] | null;
+			/**
+			 * Format: int32
+			 * @description 1 to 12.
+			 */
+			month?: number | null;
+			/**
+			 * Format: int64
+			 * @description 1 to 10 (half stars), or null. A review needs a rating or some text.
+			 */
+			rating_half_stars?: number | null;
+			/**
+			 * Format: int32
+			 * @description When it was read: give `year` and `month`, or neither for "I don't remember".
+			 */
+			year?: number | null;
+		};
+		/** @description The read and the review that were written. */
+		PastReadResponse: {
+			read: components['schemas']['ReadInfo'];
+			review: components['schemas']['ReviewInfo'];
+		};
 		/** @description The `409` body of `PUT /api/v1/items/{id}/progress`: the stored position is newer. */
 		ProgressConflict: {
 			/** @description The row the server keeps. */
@@ -2796,7 +3218,9 @@ export interface components {
 			 * @description Unix seconds.
 			 */
 			created_at: number;
-			/** @description `YYYY-MM-DD`. Always set when `status` is `finished`. */
+			/** @description Always sent; absent from older servers (means `day`). */
+			date_precision?: components['schemas']['DatePrecision'];
+			/** @description `YYYY-MM-DD`. Set when `status` is `finished`, unless `date_precision` is `unknown`. */
 			finished_on?: string | null;
 			format_hint?: components['schemas']['ReadFormat'] | null;
 			/** Format: int64 */
@@ -2836,6 +3260,11 @@ export interface components {
 			authors: components['schemas']['ContributorInfo'][];
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
+			/**
+			 * @description The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is
+			 *     404). What you wrote about it stays. Absent from older servers (means false).
+			 */
+			gone?: boolean;
 			/** Format: int64 */
 			id: number;
 			title: string;
@@ -2845,6 +3274,24 @@ export interface components {
 		 * @enum {string}
 		 */
 		ReadingDirection: 'ltr' | 'rtl' | 'webtoon';
+		/** @description How many books you want to finish in a year. */
+		ReadingGoal: {
+			/**
+			 * Format: int64
+			 * @description Null: no goal.
+			 */
+			books?: number | null;
+			/** Format: int32 */
+			year: number;
+		};
+		/** @description What `PUT /api/v1/me/reading-goals/{year}` takes. */
+		ReadingGoalRequest: {
+			/**
+			 * Format: int64
+			 * @description 1 to 10000, or null to remove the goal.
+			 */
+			books?: number | null;
+		};
 		/** @description What `POST /api/v1/invite/redeem` takes. */
 		RedeemInviteRequest: {
 			code: string;
@@ -3287,6 +3734,17 @@ export interface components {
 			translation: string;
 		};
 		/**
+		 * @description A review of a book that has no read to carry it (a rating given before the Journal, or from
+		 *     the book page). Show it under "Earlier"; `POST /api/v1/works/{id}/journal-review` gives it a
+		 *     read.
+		 */
+		UnreadReview: {
+			/** Format: int64 */
+			clippings: number;
+			review: components['schemas']['ReviewInfo'];
+			work: components['schemas']['ReadWork'];
+		};
+		/**
 		 * @description What `PATCH /api/v1/annotations/{id}` takes. A field that is absent stays; `null` clears it
 		 *     (a highlight always has a colour).
 		 */
@@ -3298,6 +3756,22 @@ export interface components {
 		UpdateBookmarkRequest: {
 			color?: string | null;
 			note?: string | null;
+		};
+		/** @description What `PATCH /api/v1/clippings/{id}` takes. A field that is absent stays. */
+		UpdateClippingRequest: {
+			/** @description `null` or empty clears it. */
+			note?: string | null;
+			/**
+			 * Format: double
+			 * @description Only for a moment.
+			 */
+			position_s?: number | null;
+			rect?: components['schemas']['ClippingRect'] | null;
+			/**
+			 * Format: double
+			 * @description Only for a moment.
+			 */
+			span_s?: number | null;
 		};
 		/**
 		 * @description What `PATCH /api/v1/collections/{id}` takes. A field that is absent stays; `null` clears the
@@ -3336,6 +3810,7 @@ export interface components {
 		};
 		/** @description A change to a read. Fields left out stay as they are; null clears a date or the hint. */
 		UpdateReadRequest: {
+			date_precision?: components['schemas']['DatePrecision'] | null;
 			finished_on?: string | null;
 			format_hint?: components['schemas']['ReadFormat'] | null;
 			/**
@@ -4372,6 +4847,156 @@ export interface operations {
 			};
 			/** @description Matching is not set up (`metadata_unavailable`) */
 			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_clipping: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Clipping id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingEntry'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such clipping of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_clipping: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Clipping id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such clipping of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_clipping: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Clipping id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateClippingRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingInfo'];
+				};
+			};
+			/** @description A field the kind does not have, or out of range (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such clipping of yours */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -6163,6 +6788,96 @@ export interface operations {
 			};
 		};
 	};
+	create_clipping: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateClippingRequest'];
+			};
+		};
+		responses: {
+			/** @description You already had it (this id, or this highlight) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingInfo'];
+				};
+			};
+			/** @description Created */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingInfo'];
+				};
+			};
+			/** @description A kind this format does not have (`unsupported_item`); missing, wrong or surplus fields (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The id belongs to something else (`conflict`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown kind (`invalid_request`) */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_item_files: {
 		parameters: {
 			query?: never;
@@ -7026,6 +7741,54 @@ export interface operations {
 			};
 		};
 	};
+	list_my_clippings: {
+		parameters: {
+			query?: {
+				/** @description Only this kind. */
+				kind?: components['schemas']['ClippingKind'];
+				/** @description Only this book. */
+				work_id?: number;
+				/** @description Search the quotes and notes (case and accents do not matter). */
+				q?: string;
+				/** @description Page size, 1 to 500 (default 100). */
+				limit?: number;
+				/** @description How many to skip (default 0). */
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_ereaders: {
 		parameters: {
 			query?: never;
@@ -7310,6 +8073,156 @@ export interface operations {
 			};
 		};
 	};
+	get_my_journal: {
+		parameters: {
+			query?: {
+				/** @description Only reads of this year. */
+				year?: number;
+				/** @description Only `finished` or only `abandoned`. */
+				status?: components['schemas']['ReadStatus'];
+				/** @description Only entries that carry a review with text. */
+				has_review?: boolean;
+				/** @description Search titles, authors, reviews, quotes and notes (case and accents do not matter). */
+				q?: string;
+				/** @description Page size, 1 to 500 (default 50). */
+				limit?: number;
+				/** @description How many to skip (default 0). */
+				offset?: number;
+				/**
+				 * @description A read id (from a link): answer with the page that has it. `offset` is then used only if
+				 *     the filters leave the read out.
+				 */
+				read?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['JournalPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description `read` is not a read of yours */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	export_my_journal: {
+		parameters: {
+			query?: {
+				/** @description Only the books with a read in this year. Default: everything. */
+				year?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A UTF-8 Markdown document, as an attachment */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'text/markdown': string;
+				};
+			};
+			/** @description Bad year (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_my_journal_summary: {
+		parameters: {
+			query?: {
+				/** @description Default: the current year in your time zone. */
+				year?: number;
+				/**
+				 * @description Your time zone in minutes east of UTC, from -840 to 840 (default 0), as in
+				 *     `GET /api/v1/me/stats`.
+				 */
+				tz_offset_minutes?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['JournalSummary'];
+				};
+			};
+			/** @description Bad year or `tz_offset_minutes` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_my_libraries: {
 		parameters: {
 			query?: never;
@@ -7379,6 +8292,99 @@ export interface operations {
 			};
 			/** @description A library does not exist or you may not use it */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_reading_goal: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Year */
+				year: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadingGoal'];
+				};
+			};
+			/** @description Bad year (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	put_reading_goal: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Year */
+				year: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ReadingGoalRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadingGoal'];
+				};
+			};
+			/** @description Bad year or number (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -8852,6 +9858,64 @@ export interface operations {
 			};
 		};
 	};
+	list_work_clippings: {
+		parameters: {
+			query?: {
+				/** @description Only this kind. */
+				kind?: components['schemas']['ClippingKind'];
+				/** @description Search the quotes and notes (case and accents do not matter). */
+				q?: string;
+				/** @description Page size, 1 to 500 (default 100). */
+				limit?: number;
+				/** @description How many to skip (default 0). */
+				offset?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_cover: {
 		parameters: {
 			query?: {
@@ -8983,6 +10047,77 @@ export interface operations {
 			};
 			/** @description Not a JPEG, PNG, WebP or GIF image (`unsupported_image`) */
 			415: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_past_read_review: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['PastReadRequest'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PastReadResponse'];
+				};
+			};
+			/** @description Bad rating, text or month, or a month without a year (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The book already has a finished or abandoned read (`read_exists`): write the review with `PUT /api/v1/works/{id}/review` */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

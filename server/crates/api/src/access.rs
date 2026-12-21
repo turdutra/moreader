@@ -32,6 +32,20 @@ pub(crate) async fn require_work(
     }
 }
 
+/// [`require_work`] for the routes about the user's own reads, review and clippings: a gone work
+/// they keep something on counts (ADR 0023).
+pub(crate) async fn require_own_work(
+    state: &AppState,
+    access: &Access,
+    work_id: i64,
+) -> Result<(), ApiError> {
+    if access.can_access_own_work(&state.db, work_id).await? {
+        Ok(())
+    } else {
+        Err(no_such_work())
+    }
+}
+
 pub(crate) async fn require_item(
     state: &AppState,
     access: &Access,

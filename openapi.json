@@ -994,6 +994,213 @@
         ]
       }
     },
+    "/api/v1/clippings/{id}": {
+      "get": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "One clipping with its book and the exact place: what a link to a clipping\n(`/journal/clippings/<id>`) needs to show it and to open the reader there.",
+        "operationId": "get_clipping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Clipping id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingEntry"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such clipping of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "Delete a clipping.",
+        "operationId": "delete_clipping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Clipping id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such clipping of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "Change the note, the rectangle of a region, or the start and length of a moment.",
+        "operationId": "update_clipping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Clipping id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClippingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field the kind does not have, or out of range (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such clipping of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/collections": {
       "get": {
         "tags": [
@@ -3467,6 +3674,127 @@
         ]
       }
     },
+    "/api/v1/items/{id}/clippings": {
+      "post": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "Keep a quote, a region, a page or a moment of a book.",
+        "operationId": "create_clipping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClippingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "You already had it (this id, or this highlight)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A kind this format does not have (`unsupported_item`); missing, wrong or surplus fields (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The id belongs to something else (`conflict`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown kind (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/files": {
       "get": {
         "tags": [
@@ -4717,6 +5045,104 @@
         ]
       }
     },
+    "/api/v1/me/clippings": {
+      "get": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "All your clippings, newest first.",
+        "operationId": "list_my_clippings",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ClippingKind"
+            }
+          },
+          {
+            "name": "work_id",
+            "in": "query",
+            "description": "Only this book.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search the quotes and notes (case and accents do not matter).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/ereaders": {
       "get": {
         "tags": [
@@ -5108,6 +5534,264 @@
         ]
       }
     },
+    "/api/v1/me/journal": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Your Journal: the timeline of what you read, with your reviews, and what you are reading.",
+        "operationId": "get_my_journal",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "description": "Only reads of this year.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only `finished` or only `abandoned`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReadStatus"
+            }
+          },
+          {
+            "name": "has_review",
+            "in": "query",
+            "description": "Only entries that carry a review with text.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search titles, authors, reviews, quotes and notes (case and accents do not matter).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "read",
+            "in": "query",
+            "description": "A read id (from a link): answer with the page that has it. `offset` is then used only if\nthe filters leave the read out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`read` is not a read of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/journal/export.md": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Your Journal as a Markdown file: per book its reads, your rating and review, and your\nclippings (quotes with notes, moments as timestamps, pages and regions by page number).",
+        "operationId": "export_my_journal",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "description": "Only the books with a read in this year. Default: everything.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A UTF-8 Markdown document, as an attachment",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad year (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/journal/summary": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "The numbers above the timeline.",
+        "operationId": "get_my_journal_summary",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "description": "Default: the current year in your time zone.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "tz_offset_minutes",
+            "in": "query",
+            "description": "Your time zone in minutes east of UTC, from -840 to 840 (default 0), as in\n`GET /api/v1/me/stats`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad year or `tz_offset_minutes` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/libraries": {
       "get": {
         "tags": [
@@ -5193,6 +5877,144 @@
           },
           "404": {
             "description": "A library does not exist or you may not use it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/reading-goals/{year}": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Your reading goal for a year.",
+        "operationId": "get_reading_goal",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "description": "Year",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingGoal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad year (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Set or remove your reading goal for a year.",
+        "operationId": "put_reading_goal",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "description": "Year",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadingGoalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingGoal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad year or number (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7319,6 +8141,114 @@
         ]
       }
     },
+    "/api/v1/works/{id}/clippings": {
+      "get": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "Your clippings of a book, newest first.",
+        "operationId": "list_work_clippings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ClippingKind"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search the quotes and notes (case and accents do not matter).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/{id}/cover": {
       "get": {
         "tags": [
@@ -7492,6 +8422,106 @@
           },
           "415": {
             "description": "Not a JPEG, PNG, WebP or GIF image (`unsupported_image`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/journal-review": {
+      "post": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Write a review of a book that has no finished read: creates the read (of that month, or of\nunknown date) and the review together. A review the book already has is replaced.",
+        "operationId": "create_past_read_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PastReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PastReadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad rating, text or month, or a month without a year (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The book already has a finished or abandoned read (`read_exists`): write the review with `PUT /api/v1/works/{id}/review`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8565,7 +9595,7 @@
       },
       "ChangesInfo": {
         "type": "object",
-        "description": "Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device.",
+        "description": "Your reviews, reads, folders, hidden works, annotations and clippings that changed, for syncing\na device.",
         "required": [
           "server_time",
           "resync",
@@ -8583,6 +9613,13 @@
             "items": {
               "$ref": "#/components/schemas/AnnotationChange"
             }
+          },
+          "clippings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClippingChange"
+            },
+            "description": "Your clippings (ADR 0023). Always sent; optional in the schema because older servers do\nnot have it."
           },
           "collection_works": {
             "type": "array",
@@ -8618,7 +9655,7 @@
           },
           "resync": {
             "type": "boolean",
-            "description": "True when an admin changed what you may see at or after the `since` you sent (libraries,\nage limit, role). Entries that became forbidden are not sent as deletions, so a client must\n**drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden\nworks, annotations; and its cached works, items, covers and downloads of books it can no\nlonger fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep\n`server_time` as usual. Always false for `since=0`."
+            "description": "True when an admin changed what you may see at or after the `since` you sent (libraries,\nage limit, role). Entries that became forbidden are not sent as deletions, so a client must\n**drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden\nworks, annotations, clippings; and its cached works, items, covers and downloads of books it can no\nlonger fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep\n`server_time` as usual. Always false for `since=0`."
           },
           "reviews": {
             "type": "array",
@@ -8662,6 +9699,230 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "ClippingChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClippingInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "deleted"
+            ],
+            "properties": {
+              "deleted": {
+                "type": "boolean",
+                "description": "True: it was deleted. The other fields are then still the last known values."
+              }
+            }
+          }
+        ],
+        "description": "A clipping in the changes feed."
+      },
+      "ClippingEntry": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClippingInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "work"
+            ],
+            "properties": {
+              "work": {
+                "$ref": "#/components/schemas/ReadWork"
+              }
+            }
+          }
+        ],
+        "description": "A clipping and the book it is from."
+      },
+      "ClippingInfo": {
+        "type": "object",
+        "description": "A clipping and where it is.",
+        "required": [
+          "id",
+          "work_id",
+          "kind",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "string",
+            "description": "A UUID (chosen by the client when it creates it offline). Its address in the clients."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The item its place is in; null once that file is gone (the text and note stay, but there\nis nowhere to open)."
+          },
+          "item_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemKind",
+                "description": "The format of that item; null with `item_id`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ClippingKind"
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Where the reader opens: the Readium Locator of a quote (or of an image region in an\nebook), `{\"type\":\"comic\",\"page\":n,\"pages\":count}` for a comic page or region (`page`\n1-based, as in progress and bookmarks), `{\"type\":\"audio\",\"position_s\":s}` for a moment;\nnull for a PDF page or region (use `page_index`)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The page of a page or region, 0 is the first (the number of\n`GET /api/v1/items/{id}/pages/{index}` for comics)."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Where a moment starts, in seconds from the start of the whole audiobook."
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words of a quote (plain text), else null."
+          },
+          "rect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingRect",
+                "description": "The rectangle of a region."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_highlight_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The highlight it was made from (\"Save as clipping\"), which may no longer exist."
+          },
+          "span_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How long a moment is: it covers `position_s` to `position_s + span_s`."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ClippingKind": {
+        "type": "string",
+        "description": "What a clipping is.",
+        "enum": [
+          "quote",
+          "region",
+          "page",
+          "moment"
+        ]
+      },
+      "ClippingPage": {
+        "type": "object",
+        "description": "One page of clippings.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClippingEntry"
+            },
+            "description": "Newest first."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match in all."
+          }
+        }
+      },
+      "ClippingRect": {
+        "type": "object",
+        "description": "A part of a page, as fractions (0 to 1) of its width and height, from the top left.",
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "properties": {
+          "h": {
+            "type": "number",
+            "format": "double"
+          },
+          "w": {
+            "type": "number",
+            "format": "double"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -9138,6 +10399,81 @@
           }
         }
       },
+      "CreateClippingRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/items/{id}/clippings` takes. Send the fields of the kind and no others.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A UUID (8 to 64 letters, digits and dashes). Without one the server makes it. Sending the\nsame id again is harmless (a retry)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ClippingKind"
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "`quote`: a Readium Locator with `href` and `text.highlight` (the words, at most 4 KiB), as\nhighlights store it; may be left out with `source_highlight_id`. `region` in an EPUB, MOBI\nor FB2 (an image): a Locator with `href`. At most 16 KiB."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 10 KiB."
+          },
+          "page_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`page`, and `region` of a comic or PDF: the page, 0 is the first."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`moment`: where it starts, seconds from the start of the whole audiobook."
+          },
+          "rect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingRect",
+                "description": "`region`: the part of the page."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_highlight_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`quote`: the highlight of this item being saved as a clipping. A second save of the same\nhighlight returns the first clipping."
+          },
+          "span_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`moment`: how long it is, more than 0 and at most 3600. Default 30."
+          }
+        }
+      },
       "CreateCollectionRequest": {
         "type": "object",
         "description": "What `POST /api/v1/collections` takes.",
@@ -9444,6 +10780,15 @@
             "description": "`/invite/<code>`: put the server's address in front to get the link."
           }
         }
+      },
+      "DatePrecision": {
+        "type": "string",
+        "description": "How much of a read's date is known.",
+        "enum": [
+          "day",
+          "month",
+          "unknown"
+        ]
       },
       "DeviceInfo": {
         "type": "object",
@@ -10218,6 +11563,204 @@
           "fb2"
         ]
       },
+      "JournalEntry": {
+        "type": "object",
+        "description": "One read in your Journal. Its address in the clients is `read.id` (`/journal?read=<id>`).",
+        "required": [
+          "read",
+          "work",
+          "has_review",
+          "clippings"
+        ],
+        "properties": {
+          "clippings": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clippings of the book you have."
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The day it is filed under (`YYYY-MM-DD`): when it ended, else started, else was added.\nNull: unknown date, shown under \"Earlier\". With `read.date_precision` = `month`, only the\nmonth counts."
+          },
+          "has_review": {
+            "type": "boolean",
+            "description": "The book has a review, on this entry or another: do not offer \"Write a review\"."
+          },
+          "progress": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JournalProgress",
+                "description": "Only in `reading_now`, and only when a position was saved."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read": {
+            "$ref": "#/components/schemas/ReadInfo"
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReviewInfo",
+                "description": "Your rating and review of the book, on **one** entry only: the newest finished or\nabandoned read (the open read if there is none)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work": {
+            "$ref": "#/components/schemas/ReadWork"
+          }
+        }
+      },
+      "JournalPage": {
+        "type": "object",
+        "description": "A page of your Journal.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items",
+          "reading_now",
+          "reviews_without_read",
+          "years"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JournalEntry"
+            },
+            "description": "Finished and abandoned reads, newest first; unknown dates last. A re-read is another entry."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where this page starts (with `read`, the page that read is on)."
+          },
+          "reading_now": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JournalEntry"
+            },
+            "description": "Books you are reading (open reads with status `reading`). The filters do not apply."
+          },
+          "reviews_without_read": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnreadReview"
+            },
+            "description": "Not paged. Empty when `year` or `status` is given."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reads match in all."
+          },
+          "years": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The years that have entries, newest first (for the year filter)."
+          }
+        }
+      },
+      "JournalProgress": {
+        "type": "object",
+        "description": "Where you are in a book you are reading: its most recently read item.",
+        "required": [
+          "item_id",
+          "item_kind",
+          "percent",
+          "updated_at"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "percent": {
+            "type": "number",
+            "format": "double",
+            "description": "0 to 100."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          }
+        }
+      },
+      "JournalSummary": {
+        "type": "object",
+        "description": "The stats strip of a year. The full charts are `GET /api/v1/me/stats`.",
+        "required": [
+          "year",
+          "books_finished",
+          "distinct_works",
+          "pages_read",
+          "hours_listened",
+          "rating_count"
+        ],
+        "properties": {
+          "average_rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Mean rating, in stars, of the books finished that year; null without ratings."
+          },
+          "books_finished": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Finished reads with a date in the year (a re-read counts again)."
+          },
+          "distinct_works": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "goal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Your reading goal for the year (books), if you set one."
+          },
+          "hours_listened": {
+            "type": "number",
+            "format": "double"
+          },
+          "pages_read": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rating_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "KoreaderProgress": {
         "type": "object",
         "description": "A KOReader reading position and the book it belongs to, if known.",
@@ -10773,6 +12316,67 @@
           }
         }
       },
+      "PastReadRequest": {
+        "type": "object",
+        "description": "A review of a book read before the Journal, with when it was read.",
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Plain text, at most 20000 characters. Default empty."
+          },
+          "format_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "month": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 12.",
+            "minimum": 0
+          },
+          "rating_half_stars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 to 10 (half stars), or null. A review needs a rating or some text."
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "When it was read: give `year` and `month`, or neither for \"I don't remember\"."
+          }
+        }
+      },
+      "PastReadResponse": {
+        "type": "object",
+        "description": "The read and the review that were written.",
+        "required": [
+          "read",
+          "review"
+        ],
+        "properties": {
+          "read": {
+            "$ref": "#/components/schemas/ReadInfo"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewInfo"
+          }
+        }
+      },
       "ProgressConflict": {
         "type": "object",
         "description": "The `409` body of `PUT /api/v1/items/{id}/progress`: the stored position is newer.",
@@ -11024,12 +12628,16 @@
             "format": "int64",
             "description": "Unix seconds."
           },
+          "date_precision": {
+            "$ref": "#/components/schemas/DatePrecision",
+            "description": "Always sent; absent from older servers (means `day`)."
+          },
           "finished_on": {
             "type": [
               "string",
               "null"
             ],
-            "description": "`YYYY-MM-DD`. Always set when `status` is `finished`."
+            "description": "`YYYY-MM-DD`. Set when `status` is `finished`, unless `date_precision` is `unknown`."
           },
           "format_hint": {
             "oneOf": [
@@ -11131,6 +12739,10 @@
             ],
             "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
           },
+          "gone": {
+            "type": "boolean",
+            "description": "The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is\n404). What you wrote about it stays. Absent from older servers (means false)."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -11148,6 +12760,41 @@
           "rtl",
           "webtoon"
         ]
+      },
+      "ReadingGoal": {
+        "type": "object",
+        "description": "How many books you want to finish in a year.",
+        "required": [
+          "year"
+        ],
+        "properties": {
+          "books": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Null: no goal."
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ReadingGoalRequest": {
+        "type": "object",
+        "description": "What `PUT /api/v1/me/reading-goals/{year}` takes.",
+        "properties": {
+          "books": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 to 10000, or null to remove the goal."
+          }
+        }
       },
       "RedeemInviteRequest": {
         "type": "object",
@@ -12119,6 +13766,27 @@
           }
         }
       },
+      "UnreadReview": {
+        "type": "object",
+        "description": "A review of a book that has no read to carry it (a rating given before the Journal, or from\nthe book page). Show it under \"Earlier\"; `POST /api/v1/works/{id}/journal-review` gives it a\nread.",
+        "required": [
+          "work",
+          "review",
+          "clippings"
+        ],
+        "properties": {
+          "clippings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewInfo"
+          },
+          "work": {
+            "$ref": "#/components/schemas/ReadWork"
+          }
+        }
+      },
       "UpdateAnnotationRequest": {
         "type": "object",
         "description": "What `PATCH /api/v1/annotations/{id}` takes. A field that is absent stays; `null` clears it\n(a highlight always has a colour).",
@@ -12156,6 +13824,46 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "UpdateClippingRequest": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/clippings/{id}` takes. A field that is absent stays.",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` or empty clears it."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Only for a moment."
+          },
+          "rect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingRect",
+                "description": "Only for a region."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "span_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Only for a moment."
           }
         }
       },
@@ -12258,6 +13966,17 @@
         "type": "object",
         "description": "A change to a read. Fields left out stay as they are; null clears a date or the hint.",
         "properties": {
+          "date_precision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatePrecision",
+                "description": "Left out: stays, unless the status or `finished_on` changes (then `day`). `month` keeps\nonly the month of `finished_on` (stored as its first day); `day` makes a month read an\nexact one, also when the day sent is the stored one; `unknown` drops both dates of a\nfinished read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finished_on": {
             "type": [
               "string",
@@ -13140,6 +14859,14 @@
     {
       "name": "annotations",
       "description": "Your highlights and bookmarks, and their Markdown export (ADR 0020)"
+    },
+    {
+      "name": "clippings",
+      "description": "Quotes, page regions, pages and audiobook moments you keep (ADR 0023)"
+    },
+    {
+      "name": "journal",
+      "description": "Your timeline of reads with reviews, the reading goal and the journal export (ADR 0023)"
     },
     {
       "name": "dictionaries",
