@@ -157,7 +157,7 @@ fun DownloadsScreen(
 }
 
 @Composable
-private fun LinkResultDialog(
+internal fun LinkResultDialog(
     result: LinkResult,
     onDismiss: () -> Unit,
 ) {

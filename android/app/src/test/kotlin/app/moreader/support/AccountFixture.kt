@@ -27,6 +27,8 @@ import app.moreader.data.net.Reachability
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxHandler
 import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.phone.LocalBooks
+import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
 import app.moreader.data.sync.AnnotationRepository
@@ -218,7 +220,7 @@ class AccountFixture(
 }
 
 /** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */
-fun AccountFixture.services(): AccountServices =
+fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
     AccountServices(
         session = session(),
         api = api,
@@ -238,6 +240,24 @@ fun AccountFixture.services(): AccountServices =
         libraries = libraries,
         journal = journal,
         clippings = clippings,
+        phoneBooks = phone,
+        localBooks =
+            phone?.let {
+                LocalBooks(
+                    db,
+                    serverId,
+                    userId,
+                    toModel = { work -> mappers.toModel(work) },
+                    coverOf = { null },
+                    phoneCoverOf = { id ->
+                        it.coverFile(id)?.let { file ->
+                            android.net.Uri
+                                .fromFile(file)
+                                .toString()
+                        }
+                    },
+                )
+            },
         settings =
             AccountSettingsRepository(
                 api = api,

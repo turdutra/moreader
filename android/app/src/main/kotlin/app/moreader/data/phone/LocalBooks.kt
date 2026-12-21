@@ -1,0 +1,121 @@
+package app.moreader.data.phone
+
+import app.moreader.data.db.DownloadEntity
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.PhoneBookEntity
+import app.moreader.data.db.WorkEntity
+import app.moreader.data.download.DownloadState
+import app.moreader.data.model.Contributor
+import app.moreader.data.model.ContributorRole
+import app.moreader.data.model.ItemKind
+import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.WorkSummary
+import app.moreader.data.repo.Mappers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.util.Locale
+
+/**
+ * What is on this phone, as the Library lists it (ADR 0024): the books added from the phone and the server's books that
+ * have a complete download. **Only Room is read here**, never the server, so the list is there with the server away or
+ * hanging, which is what the "On this phone" chip is for.
+ *
+ * @param toModel how the Library shows a cached work
+ * @param coverOf the downloaded cover of a server item (a `file:` URI), if there is one
+ * @param phoneCoverOf the cover of a phone book (a `file:` URI), if it has one
+ */
+class LocalBooks(
+    db: MoreaderDatabase,
+    private val serverId: Long,
+    private val userId: Long,
+    private val toModel: (WorkEntity) -> WorkSummary,
+    private val coverOf: (itemId: Long) -> String?,
+    private val phoneCoverOf: (itemId: Long) -> String?,
+) {
+    private val phone = db.phone()
+    private val downloads = db.downloads()
+    private val hiddenWorks = db.personal().observeHiddenIds(serverId)
+    private val excludedWorks = db.visibility().observeExcludedWorks(serverId)
+
+    private fun complete(rows: List<DownloadEntity>) = rows.filter { it.state == DownloadState.COMPLETE }
+
+    /**
+     * The phone books that are not also a server book, for the normal Books view: one whose link has already made the
+     * download of its server item is left out (the server's book shows), until that download is gone.
+     */
+    fun phoneBooks(): Flow<List<WorkSummary>> =
+        combine(phone.observeAll(), downloads.observeAll(serverId, userId)) { books, rows ->
+            val have = complete(rows).map { it.itemId }.toSet()
+            books.filterNot { it.linkedServerId == serverId && it.linkedItemId in have }
+        }.map { books -> books.map { it.toSummary() }.sortedForLibrary() }
+            .distinctUntilChanged()
+
+    /**
+     * "On this phone": the server's books with a complete download, and the phone books. Like the Library's own grid it
+     * leaves out the books the user hid and those only in libraries they unticked, unless [includeHidden] ("Show
+     * hidden"); both are in Room.
+     */
+    fun onThisPhone(includeHidden: Boolean = false): Flow<List<WorkSummary>> =
+        combine(
+            phoneBooks(),
+            downloads.observeAll(serverId, userId),
+            phone.observeDownloadedWorks(serverId, userId),
+            hiddenWorks,
+            excludedWorks,
+        ) { phoneBooks, rows, works, hidden, excluded ->
+            val left = if (includeHidden) emptySet() else hidden.toSet() + excluded.toSet()
+            val cached = works.associateBy { it.id }
+            val served =
+                complete(rows).groupBy { it.workId }.filterKeys { it !in left }.map { (workId, group) ->
+                    val kinds = group.map { ItemKind.entries.firstOrNull { k -> k.wire == it.kind } ?: ItemKind.Unknown }.distinct()
+                    val first = group.first()
+                    val cover = group.firstNotNullOfOrNull { coverOf(it.itemId) }
+                    val base =
+                        cached[workId]?.let(toModel)
+                            ?: WorkSummary(workId, first.title, first.subtitle, emptyList(), null, kinds, false, null, null, null)
+                    // What is on the phone is what the chips and the card say.
+                    base.copy(kinds = kinds, coverUrl = cover ?: base.coverUrl)
+                }
+            (served + phoneBooks).sortedForLibrary()
+        }.distinctUntilChanged()
+
+    private fun PhoneBookEntity.toSummary(): WorkSummary {
+        val itemId = PhoneIds.itemId(id)
+        return WorkSummary(
+            id = itemId,
+            title = title,
+            subtitle = null,
+            contributors = if (author.isEmpty()) emptyList() else listOf(Contributor(0, author, ContributorRole.Author)),
+            coverUrl = phoneCoverOf(itemId),
+            kinds = listOf(ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown),
+            missing = false,
+            ratingHalfStars = null,
+            readStatus = if (finished) ReadStatus.Finished else null,
+            series = null,
+        )
+    }
+
+    companion object {
+        /** The Library's order: by title, as the server and its cache do. */
+        fun List<WorkSummary>.sortedForLibrary(): List<WorkSummary> = sortedWith(compareBy({ Mappers.sortKey(it.title) }, { it.id }))
+
+        /** The Library's search: every word must be in the title, subtitle or a name. */
+        fun WorkSummary.matches(
+            query: String,
+            kind: ItemKind?,
+        ): Boolean {
+            if (kind != null && kind != ItemKind.Unknown && kind !in kinds) return false
+            val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) return true
+            val text = Mappers.searchText(title, subtitle, contributors.map { it.name })
+            return words.all { it in text }
+        }
+
+        fun List<WorkSummary>.matching(
+            query: String,
+            kind: ItemKind?,
+        ) = filter { it.matches(query, kind) }
+    }
+}

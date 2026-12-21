@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +69,8 @@ import app.moreader.R
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
+import app.moreader.data.phone.PhoneIds
+import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.toLoadError
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
@@ -76,6 +81,7 @@ import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
+import app.moreader.ui.phone.PhoneBadge
 
 object LibraryTags {
     const val SHOW_HIDDEN = "library-show-hidden"
@@ -83,6 +89,9 @@ object LibraryTags {
     const val SEARCH = "library-search"
     const val CONTINUE_ROW = "continue-row"
     const val CHIPS = "library-chips"
+    const val ON_PHONE = "library-on-phone"
+    const val ON_PHONE_GRID = "library-on-phone-grid"
+    const val ADD_BOOKS = "library-add-books"
 
     fun view(view: LibraryView) = "library-view-${view.name}"
 }
@@ -104,6 +113,9 @@ fun LibraryTop(
     /** "Show hidden" (ADR 0014); null hides the chip. */
     onShowHiddenChange: ((Boolean) -> Unit)? = null,
     showHidden: Boolean = false,
+    /** "On this phone" (ADR 0024); null hides the chip (the chip is for the Books view). */
+    onPhoneChange: ((Boolean) -> Unit)? = null,
+    onPhone: Boolean = false,
     chipsVisible: Boolean = true,
     /** After the search field: the account button (a "+" for adding books goes before it). */
     actions: @Composable RowScope.() -> Unit = {},
@@ -167,7 +179,16 @@ fun LibraryTop(
                 item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
                 item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
                 item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
-                // "On this phone" (books added from the phone) gets its chip here.
+                if (onPhoneChange != null) {
+                    item {
+                        FilterChip(
+                            selected = onPhone,
+                            onClick = { onPhoneChange(!onPhone) },
+                            label = { Text(stringResource(R.string.phone_chip)) },
+                            modifier = Modifier.testTag(LibraryTags.ON_PHONE),
+                        )
+                    }
+                }
                 if (onShowHiddenChange != null) {
                     item {
                         FilterChip(
@@ -180,6 +201,14 @@ fun LibraryTop(
                 }
             }
         }
+    }
+}
+
+/** "+" in the top row of the Books view: adds books from the phone (ADR 0024). */
+@Composable
+fun AddBooksButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.testTag(LibraryTags.ADD_BOOKS)) {
+        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.phone_add))
     }
 }
 
@@ -231,6 +260,8 @@ fun LibraryContent(
     hiddenIds: Set<Long> = emptySet(),
     /** "Retry" after a failure: tries the server at once. */
     onRetry: () -> Unit = {},
+    /** Books from the phone (ADR 0024), mixed into the list by title; they show even while the server does not answer. */
+    phoneBooks: List<WorkSummary> = emptyList(),
 ) {
     val refresh = works.loadState.refresh
     PullToRefreshBox(
@@ -239,6 +270,11 @@ fun LibraryContent(
         modifier = modifier.fillMaxSize(),
     ) {
         when {
+            // Local books do not wait for the server (which may be slow, away or erroring).
+            works.itemCount == 0 && phoneBooks.isNotEmpty() -> {
+                WorkGrid(works, emptyList(), selectedWorkId, onOpenWork, gridState, minCellWidth, hiddenIds, phoneBooks)
+            }
+
             works.itemCount == 0 && refresh is LoadState.Loading -> {
                 CenteredProgress()
             }
@@ -278,6 +314,7 @@ fun LibraryContent(
                     gridState,
                     minCellWidth,
                     hiddenIds,
+                    phoneBooks,
                 )
             }
         }
@@ -286,14 +323,23 @@ fun LibraryContent(
 
 /** "No connection: showing what is stored on this device." */
 @Composable
-fun OfflineBanner() {
+fun OfflineBanner(
+    /** Turns on the "On this phone" chip; null offers nothing. */
+    onShowOnPhone: (() -> Unit)? = null,
+) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Text(
-            LocalServerProblem.current?.message() ?: stringResource(R.string.library_offline),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                LocalServerProblem.current?.message() ?: stringResource(R.string.library_offline),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            if (onShowOnPhone != null) {
+                TextButton(onClick = onShowOnPhone, contentPadding = PaddingValues(0.dp)) {
+                    Text(stringResource(R.string.library_offline_show_on_phone))
+                }
+            }
+        }
     }
 }
 
@@ -315,7 +361,30 @@ private fun WorkGrid(
     gridState: LazyGridState,
     minCellWidth: Int,
     hiddenIds: Set<Long>,
+    phoneBooks: List<WorkSummary>,
 ) {
+    // Server pages arrive by title; the phone books are placed among the ones loaded (see [mixEntries]). The places hold
+    // indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be shorter
+    // by the time they run (a refresh), and is only asked for an item that is still in it.
+    val snapshot = works.itemSnapshotList
+    val entries =
+        if (phoneBooks.isEmpty()) {
+            null
+        } else {
+            mixEntries(
+                (0 until snapshot.size).map { snapshot[it]?.title.orEmpty() },
+                phoneBooks,
+                complete = snapshot.isEmpty() || works.loadState.append.endOfPaginationReached,
+            )
+        }
+    // Books that land above the first one on screen move it down: Compose keeps following that item. A list that was at
+    // its top stays there.
+    val atTop by remember(
+        gridState,
+    ) { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
+    val wasAtTop = atTop
+    val places = entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.id }
+    LaunchedEffect(places) { if (wasAtTop) gridState.requestScrollToItem(0) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
         state = gridState,
@@ -329,9 +398,26 @@ private fun WorkGrid(
                 ContinueRow(continueItems, onOpenWork)
             }
         }
-        items(count = works.itemCount, key = works.itemKey { it.id }) { index ->
-            works[index]?.let { work ->
-                WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+        if (entries == null) {
+            items(count = works.itemCount, key = works.itemKey { it.id }) { index ->
+                works[index]?.let { work ->
+                    WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+                }
+            }
+        } else {
+            items(
+                count = entries.size,
+                key = { position ->
+                    val e = entries[position]
+                    e.phone?.id ?: snapshot.getOrNull(e.index)?.id ?: (Long.MIN_VALUE + e.index)
+                },
+            ) { position ->
+                val entry = entries[position]
+                // Only asked for (which loads more pages near it) while it is still in the live list.
+                val work = entry.phone ?: if (entry.index < works.itemCount) works[entry.index] else snapshot.getOrNull(entry.index)
+                if (work != null) {
+                    WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+                }
             }
         }
         if (works.loadState.append is LoadState.Error) {
@@ -387,7 +473,7 @@ private fun ContinueRow(
 }
 
 @Composable
-private fun WorkCard(
+internal fun WorkCard(
     work: WorkSummary,
     selected: Boolean,
     hidden: Boolean,
@@ -412,7 +498,10 @@ private fun WorkCard(
             ).testTag("work-${work.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+        Box {
+            CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+            if (PhoneIds.isPhone(work.id)) PhoneBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+        }
         Text(work.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         volumeChapterLabel(work.volumeNumber, work.chapterNumber)?.let {
             Text(
@@ -442,4 +531,35 @@ private fun WorkCard(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** One place of the mixed grid: a phone book, or the loaded server work at [index]. */
+internal data class MixEntry(
+    val index: Int,
+    val phone: WorkSummary? = null,
+)
+
+/**
+ * Where the phone books go among the server's (ADR 0024): the server's pages come by title, so each phone book stands
+ * before the first loaded server book whose title sorts after its own. Phone books that sort after everything loaded so
+ * far wait until the list has been read to its end, so scrolling down reaches them in their place; with no server book
+ * loaded at all (still loading, or the server away) they all show.
+ *
+ * @param titles the titles of the loaded server books, in the server's order
+ * @param phoneBooks sorted by title
+ */
+internal fun mixEntries(
+    titles: List<String>,
+    phoneBooks: List<WorkSummary>,
+    complete: Boolean,
+): List<MixEntry> {
+    val entries = mutableListOf<MixEntry>()
+    var next = 0
+    for ((index, title) in titles.withIndex()) {
+        val key = Mappers.sortKey(title)
+        while (next < phoneBooks.size && Mappers.sortKey(phoneBooks[next].title) < key) entries += MixEntry(-1, phoneBooks[next++])
+        entries += MixEntry(index)
+    }
+    if (complete) while (next < phoneBooks.size) entries += MixEntry(-1, phoneBooks[next++])
+    return entries
 }

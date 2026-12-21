@@ -1108,6 +1108,26 @@ abstract class PhoneDao {
     @Query("SELECT * FROM phone_books WHERE id = :id")
     abstract suspend fun get(id: Long): PhoneBookEntity?
 
+    @Query("SELECT * FROM phone_books WHERE id = :id")
+    abstract fun observe(id: Long): Flow<PhoneBookEntity?>
+
+    @Query("UPDATE phone_books SET linkedServerId = :serverId, linkedItemId = :itemId WHERE id = :id")
+    abstract suspend fun setLinked(
+        id: Long,
+        serverId: Long,
+        itemId: Long,
+    )
+
+    /** The works of this account's complete downloads, as cached: the Library's "On this phone" reads them. */
+    @Query(
+        "SELECT * FROM works WHERE serverId = :serverId AND id IN " +
+            "(SELECT workId FROM downloads WHERE serverId = :serverId AND userId = :userId AND state = 'complete')",
+    )
+    abstract fun observeDownloadedWorks(
+        serverId: Long,
+        userId: Long,
+    ): Flow<List<WorkEntity>>
+
     @Query("SELECT COALESCE(SUM(bytes), 0) FROM phone_books")
     abstract suspend fun usedBytes(): Long
 

@@ -11,6 +11,8 @@ data class ViewFilter(
     val query: String = "",
     val kind: ItemKind? = null,
     val showHidden: Boolean = false,
+    /** The books on this phone only (the Books view; ADR 0024). */
+    val onPhone: Boolean = false,
 )
 
 /** After a restart only the last view comes back; the filters live as long as the app. */

@@ -55,7 +55,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         JournalWorkEntity::class,
         JournalCacheEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -220,6 +220,15 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** A phone book remembers which server item its link has already made a download of (ADR 0024). */
+        val MIGRATION_10_11 =
+            object : Migration(10, 11) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `phone_books` ADD COLUMN `linkedServerId` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `phone_books` ADD COLUMN `linkedItemId` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -233,6 +242,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

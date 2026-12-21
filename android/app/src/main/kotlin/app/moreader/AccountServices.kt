@@ -9,6 +9,7 @@ import app.moreader.data.download.LocalDownloads
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
+import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.repo.ActiveSession
@@ -56,6 +57,8 @@ class AccountServices(
     /** Links books from the phone to this server's copy (ADR 0024); null in tests that need none. */
     val phoneLinker: PhoneLinker? = null,
     val phoneBooks: PhoneBooks? = null,
+    /** What is on this phone, for the Library (ADR 0024); null in tests that need none. */
+    val localBooks: LocalBooks? = null,
     /** Language, appearance, translation language and dictionaries, the same on every device (ADR 0025). */
     val settings: AccountSettingsRepository,
 )

@@ -83,6 +83,7 @@
     <string name="continue_title">Continuar</string>
     <string name="continue_item_percent">%1$d%%</string>
     <string name="library_offline">Sem conexão: mostrando os livros salvos neste aparelho.</string>
+    <string name="library_offline_show_on_phone">Mostrar só os livros deste celular</string>
     <string name="server_certificate_untrusted">O certificado do servidor não é confiável.</string>
     <string name="server_address_not_found">O endereço do servidor não foi encontrado.</string>
     <string name="not_on_phone">Não está neste celular</string>
@@ -646,6 +647,13 @@
     <string name="downloads_blocked_dismiss">Fechar</string>
     <string name="background_restricted">O Android restringe este app em segundo plano: os downloads esperam até você abri-lo.</string>
     <string name="background_app_settings">Abrir as configurações do app</string>
+    <string name="phone_chip">Neste aparelho</string>
+    <string name="phone_empty_title">Nada neste aparelho ainda</string>
+    <string name="phone_empty_body">Os livros que você baixa ou adiciona deste aparelho ficam aqui e abrem sem o servidor.</string>
+    <string name="phone_book_clippings">Recortes</string>
+    <string name="phone_book_no_clippings">Nada recortado deste livro ainda.</string>
+    <string name="phone_book_gone">Este livro não está mais no aparelho.</string>
+    <string name="phone_clipping_page">Página %1$d</string>
     <string name="phone_add">Adicionar livros deste celular</string>
     <string name="phone_importing">Copiando para o moreader…</string>
     <string name="phone_importing_file">Arquivo %1$d de %2$d: %3$s</string>

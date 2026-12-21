@@ -142,6 +142,7 @@ import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.label
+import app.moreader.ui.common.missingHere
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
 import app.moreader.ui.downloads.DownloadPromptDialog
@@ -177,11 +178,13 @@ import app.moreader.ui.lang.LanguagesScreen
 import app.moreader.ui.lang.LanguagesViewModel
 import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
+import app.moreader.ui.library.AddBooksButton
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryTop
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.LibraryViewStore
+import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
 import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.library.rememberHideOnScroll
@@ -191,8 +194,10 @@ import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.phone.PhoneBookRoute
 import app.moreader.ui.phone.PhoneImportHost
 import app.moreader.ui.phone.SignOutDialog
+import app.moreader.ui.phone.rememberBookPicker
 import app.moreader.ui.player.AudioBookmark
 import app.moreader.ui.player.AudioBookmarks
 import app.moreader.ui.player.MiniPlayer
@@ -569,6 +574,7 @@ fun SignedInRoot(
                             deps.syncNow,
                             deps.account?.libraries,
                             deps.viewStore,
+                            deps.account?.localBooks,
                         )
                     }
                 },
@@ -640,7 +646,7 @@ fun SignedInRoot(
         workId: Long,
         open: () -> Unit,
     ) {
-        if (onPhoneOnly?.contains(workId) == false) notHere = open else open()
+        if (missingHere(onPhoneOnly, workId)) notHere = open else open()
     }
     notHere?.let { details ->
         NotOnPhoneDialog(
@@ -762,7 +768,7 @@ fun SignedInRoot(
     }
 
     fun openVolume(volume: SeriesVolume) {
-        if (onPhoneOnly?.contains(volume.workId) == false) {
+        if (missingHere(onPhoneOnly, volume.workId)) {
             notHere = { navController.navigate("book/${volume.workId}") }
         } else if (volume.isComic && volume.readable) {
             readComic(volume.itemId!!)
@@ -797,9 +803,12 @@ fun SignedInRoot(
                                 onDismiss = { choosingAppearance = false },
                             )
                         }
+                        // "+" in the top row of the Library: the same flow as the Downloads menu's.
+                        val addBooks = deps.phoneImporter?.let { rememberBookPicker(it) }
                         LibraryScaffold(
                             session = session,
                             viewModel = libraryViewModel,
+                            onAddBooks = addBooks,
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
                             onSignOut = { signingOut = true },
@@ -864,6 +873,7 @@ fun SignedInRoot(
                                         onOpenFolder = { navController.navigate("folder/$it") },
                                         onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                         onJournal = ::openJournal,
+                                        onOpenClipping = ::openClipping,
                                     )
                                 }
                             },
@@ -925,6 +935,7 @@ fun SignedInRoot(
                                 onOpenFolder = { navController.navigate("folder/$it") },
                                 onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                 onJournal = ::openJournal,
+                                onOpenClipping = ::openClipping,
                             )
                         }
                     }
@@ -944,6 +955,7 @@ fun SignedInRoot(
                             onOpenFolder = { navController.navigate("folder/$it") },
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onJournal = ::openJournal,
+                            onOpenClipping = ::openClipping,
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -1861,7 +1873,13 @@ private fun WorkDetailRoute(
     onOpenFolder: (Long) -> Unit,
     onIdentify: (Long) -> Unit,
     onJournal: (workId: Long, edit: Boolean) -> Unit,
+    onOpenClipping: (Clipping, title: String) -> Unit,
 ) {
+    // A book from the phone (ADR 0024) has a page of its own.
+    if (PhoneIds.isPhone(workId) && account != null) {
+        PhoneBookRoute(account, session, workId, onBack, onRead, onListen, onOpenClipping)
+        return
+    }
     val viewModel: WorkDetailViewModel =
         viewModel(
             key = "work-${session.serverId}-${session.signedInAt}-$workId",
@@ -1960,6 +1978,7 @@ private fun IdentifyRoute(
 private fun LibraryScaffold(
     session: ActiveSession,
     viewModel: LibraryViewModel,
+    onAddBooks: (() -> Unit)?,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onSignOut: () -> Unit,
@@ -1979,6 +1998,9 @@ private fun LibraryScaffold(
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val selected by viewModel.selectedWork.collectAsStateWithLifecycle()
     val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
+    val onPhone by viewModel.onPhone.collectAsStateWithLifecycle()
+    val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
+    val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
     val (scroll, chipsVisible) = rememberHideOnScroll(view)
     var menuOpen by remember { mutableStateOf(false) }
     // No title bar: the account button sits at the end of the search row, so the list gets that height.
@@ -2064,13 +2086,32 @@ private fun LibraryScaffold(
                     onKindChange = viewModel::onKindChange,
                     showHidden = filter.showHidden,
                     onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
+                    onPhone = onPhone,
+                    onPhoneChange = if (view == LibraryView.Books && viewModel.hasLocal) viewModel::onPhoneChange else null,
                     chipsVisible = chipsVisible,
-                    actions = { accountButton() },
+                    actions = {
+                        if (view == LibraryView.Books && onAddBooks != null) AddBooksButton(onAddBooks)
+                        accountButton()
+                    },
                 )
-                if (offline) OfflineBanner()
+                if (offline && !(view == LibraryView.Books && onPhone)) {
+                    val canShow = view == LibraryView.Books && viewModel.hasLocal
+                    OfflineBanner(onShowOnPhone = if (canShow) ({ viewModel.onPhoneChange(true) }) else null)
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (view) {
                         LibraryView.Books -> {
+                            if (onPhone) {
+                                LocalBooksContent(
+                                    books = onThisPhone,
+                                    filtering = filter.query.isNotBlank() || filter.kind != null,
+                                    selectedWorkId = if (twoPane) selected else null,
+                                    onOpenWork = onOpenWork,
+                                    minCellWidth = if (twoPane) 120 else 128,
+                                    hiddenIds = hiddenIds,
+                                )
+                                return@Box
+                            }
                             LibraryContent(
                                 works = works,
                                 continueItems = continueItems,
@@ -2085,6 +2126,7 @@ private fun LibraryScaffold(
                                 onRetry = viewModel::retryNow,
                                 minCellWidth = if (twoPane) 120 else 128,
                                 hiddenIds = hiddenIds,
+                                phoneBooks = phoneBooks,
                             )
                         }
 

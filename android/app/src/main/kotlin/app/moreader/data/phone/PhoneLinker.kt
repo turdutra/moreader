@@ -213,6 +213,8 @@ class PhoneLinker(
             val adopted = adopt(itemId, row, item, matches, wanted, local)
             if (adopted != AdoptResult.Adopted) return if (adopted == AdoptResult.NoSpace) LinkResult.NoSpace else LinkResult.Failed
         }
+        // From here on the server's book is the one on show; this one waits to be erased.
+        books.setLinked(itemId, writer.serverId, item.id)
         checkpoint(LinkStep.Downloaded)
 
         // Opened while the server was being asked: not moved under the reader, finished by the next try.

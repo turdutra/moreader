@@ -28,7 +28,13 @@ val LocalOnPhoneOnly = compositionLocalOf<Set<Long>?> { null }
 
 @Composable
 @ReadOnlyComposable
-fun notOnPhone(workId: Long): Boolean = LocalOnPhoneOnly.current?.let { workId !in it } == true
+fun notOnPhone(workId: Long): Boolean = missingHere(LocalOnPhoneOnly.current, workId)
+
+/** A book from the phone (ADR 0024, a negative id) is always here. */
+fun missingHere(
+    onPhone: Set<Long>?,
+    workId: Long,
+): Boolean = workId > 0 && onPhone != null && workId !in onPhone
 
 /** The small "Offline" line, on the screens that show stored data. */
 @Composable

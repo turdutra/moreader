@@ -270,6 +270,16 @@ later is offered with the "newer position" question, in the comic reader too. Op
 opened at is never saved back, so an old local place cannot overwrite a newer one. While the question is unanswered
 nothing is sent. A cached ebook is re-checked in the background, so a changed file is used from the next opening.
 
+### Positions: never over another device's without asking
+This replaces "a `409` met by the background sender replaces the local row silently" above. For each item the app keeps
+a **base**: the server row reading here started from, or none (`data/sync/PositionRule`, stored in `journal_cache`).
+Before every send, from the readers, the player or the outbox, the server is asked. A row that is not the base, not
+this device's own and not the same place is another device's news: the position is saved in Room, the send waits, and
+the user is asked. Jump takes theirs; Stay makes theirs the base, and ours is sent only if the user really read on.
+Waving the dialog away answers nothing: nothing is sent, and the next opening asks again. With the app closed the
+outbox row stays (it holds nothing else back), and a sync does not overwrite a position that waits. A clipping visit
+takes a later place from another device as the one to go back to.
+
 ### "Unreachable" is one thing (`data/net`)
 `ServerAnswersInterceptor` on the one `OkHttpClient` judges every answer of the signed-in server. Unreachable: any
 `IOException` (no route, DNS, timeout, TLS), a redirect, a web page, 502/503/504/511/407 and 520-530, and a 401, 403
@@ -278,6 +288,10 @@ stored data and a small offline line. Only our server can end a session or take 
 
 Android's "connected" and "validated" flags decide nothing (Tailscale and AdGuard make them unreliable); a network
 change only asks the server again.
+
+One failed or odd request does not flip the app offline: `/info` is asked, and only its failure does. A return must
+hold for a second before the screens load again. A certificate that is not trusted, and a server name that stays
+unknown while other names resolve, have their own words in the offline line.
 
 ### Timeouts and coming back
 Interactive requests: 3 s to connect, 8 s in all, and a DNS lookup is cut off after 3 s. Downloads, streams, sync and
@@ -289,8 +303,11 @@ the app comes to the front. On recovery the outbox is sent, a sync runs and the 
 The setup of ADR 0025 never appears, and nothing waits for it, while the server is unreachable. Books from the phone
 (ADR 0024) are local books like downloads: they open at once and the server is never asked about them.
 
+A server answer that arrives after the stored list loads at least as far as was on screen, so the list does not move.
+
 ### What is available
-While offline, books that are neither downloaded nor cached are dimmed and marked "Not on this phone"; tapping one says
+While offline (with a button in the offline line that turns on "On this phone"), books that are neither on the
+phone, downloaded nor cached are dimmed and marked "Not on this phone"; tapping one says
 so at once and still offers its page.
 
 ### Not testable without a device
