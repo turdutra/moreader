@@ -432,6 +432,18 @@ pub struct WorkFilter {
     pub sort: Option<Sort>,
 }
 
+/// The format and filter chips of the works list, for counting matches elsewhere (series,
+/// folders): the same conditions, from the same code.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkMatch {
+    /// As [`WorkFilter::library_id`].
+    pub library_id: Option<i64>,
+    /// As [`WorkFilter::kind`].
+    pub kind: Option<ItemKind>,
+    /// As [`WorkFilter::expr`].
+    pub expr: Option<Filter>,
+}
+
 /// What to order a list of works by (ADR 0014).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
@@ -616,19 +628,7 @@ fn push_filters(
             access.item_cond("p")
         ));
     }
-    if filter.library_id.is_some() || filter.kind.is_some() {
-        qb.push(format!(
-            " AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND {}",
-            access.item_cond("i")
-        ));
-        if let Some(library_id) = filter.library_id {
-            qb.push(" AND i.library_id = ").push_bind(library_id);
-        }
-        if let Some(kind) = filter.kind {
-            qb.push(" AND i.kind = ").push_bind(kind.as_str());
-        }
-        qb.push(")");
-    }
+    push_items_match(qb, access, filter.library_id, filter.kind);
     if let Some(q) = filter.q.as_deref() {
         push_text_terms(qb, q);
     }
@@ -636,6 +636,45 @@ fn push_filters(
         qb.push(" AND ");
         expr.push_sql(qb, access);
     }
+}
+
+/// ` AND (an item the viewer may see is in the library and of the kind)` for those given.
+fn push_items_match(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    access: &Access,
+    library_id: Option<i64>,
+    kind: Option<ItemKind>,
+) {
+    if library_id.is_none() && kind.is_none() {
+        return;
+    }
+    qb.push(format!(
+        " AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND {}",
+        access.item_cond("i")
+    ));
+    if let Some(library_id) = library_id {
+        qb.push(" AND i.library_id = ").push_bind(library_id);
+    }
+    if let Some(kind) = kind {
+        qb.push(" AND i.kind = ").push_bind(kind.as_str());
+    }
+    qb.push(")");
+}
+
+/// A boolean SQL expression: the work `w` matches the chips (`1` without any). The caller has
+/// already limited `w` to what the viewer may see.
+pub(crate) fn push_match(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    access: &Access,
+    chips: &WorkMatch,
+) {
+    qb.push("(1");
+    push_items_match(qb, access, chips.library_id, chips.kind);
+    if let Some(expr) = &chips.expr {
+        qb.push(" AND ");
+        expr.push_sql(qb, access);
+    }
+    qb.push(")");
 }
 
 /// ` ORDER BY ... LIMIT ? OFFSET ?` for the page query (`s` is the joined series).

@@ -109,8 +109,10 @@
   clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
   Markdown export; `openapi.json` and web types regenerated (additions only). Review fixes (PR #13):
   the purge keeps works with reads, reviews or clippings as "gone" works (ADR 0014 amendment), and
-  clients hear when a clipping loses its file. A file re-added after that rejoins by ISBN/ASIN or
-  merge, not by title alone. Next: web and Android Journal.
+  clients hear when a clipping loses its file. Next: web and Android Journal.
+  Follow-ups (branch `t3/gone-works-library-ids`, not merged): deleting a library forgets its id in
+  gone works and orphaned clippings (ids are reused); a re-added file rejoins its gone work by title
+  and author too (migration 0018; 0017 is PR #15's). "Merge duplicate books" skips gone works.
   **For the client PRs:** undated reads (`date_precision: "unknown"`) must sort last, under
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
@@ -197,6 +199,18 @@
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
+- 2026-12-21 20:35 UTC: v0.1.6 prepared (pt-BR #11, identify #9, in-app updater #10, Journal server #13,
+  faster Android CI #14: three parallel jobs). Open: #15 first-login setup and #16 Journal web (both in
+  review fixes). Building: Journal Android, phone books core, server follow-ups (library id reuse, gone
+  books rejoin by title, per-series and per-folder counts). Rule for all clients: visiting a clipping
+  never moves the saved position; drafts of reviews and notes are never lost. New agents:
+  claude-sonnet-5-6, medium effort.
+- Requested for v0.1.7 (Arthur, 2026-12-21): Downloads opens on the books, its options move to a
+  "Download settings" screen behind a gear and in the account menu (in #17); offline always works, local
+  data first, whatever is wrong with the network (branch t3/android-local-first, on top of #19).
+- Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
+  phone" filter in Library (only after local-first has been tried on a real phone); the account button
+  becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
 - v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
   together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
   Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
@@ -211,6 +225,14 @@
 - Final step (Arthur, 2026-12-20): after phase 7 is merged, a Claude Fable 5.2 agent reviews the
   whole codebase (server, web, Android, Docker/CI) for security and memory efficiency and
   PROPOSES changes (no edits); the orchestrator brings the list to Arthur.
+
+- 2026-12-21: Android in-app updates (`app.moreader.update`): version numbers from the release tag (else
+  `server/Cargo.toml`), check of GitHub's latest release (once a day on start + "Check for updates" in the account
+  menu), verified download (GitHub's SHA-256, same package and signing key, higher versionCode) and a
+  PackageInstaller install. ADR 0018 amended, `android/README.md` "Updating the app". Not yet tried on a phone:
+  the system dialogs, the "install unknown apps" round trip, and an update from one signed release to the next
+  (needs two releases that have the updater). The strings are in `strings.xml` (`update_*`, `menu_check_updates`)
+  and need pt-BR.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

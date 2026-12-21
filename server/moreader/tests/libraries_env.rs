@@ -1,5 +1,7 @@
 //! `MOREADER_LIBRARIES` creates libraries at startup, and a bad value stops the server.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
@@ -37,7 +39,7 @@ fn server(config: &std::path::Path, port: u16, libraries: &str) -> Child {
 fn wait_until_up(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if common::answers(port) {
             return;
         }
         std::thread::sleep(Duration::from_millis(100));

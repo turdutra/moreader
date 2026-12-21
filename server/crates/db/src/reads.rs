@@ -32,6 +32,16 @@ pub(crate) fn sort_date_of(table: &str) -> String {
     )
 }
 
+/// SQL: the user's latest read of the work `w` is `finished` (what "read it" means on series and
+/// folder cards).
+pub(crate) fn finished_sql(user_id: i64, w: &str) -> String {
+    format!(
+        "(SELECT fr.status FROM reads fr WHERE fr.user_id = {user_id} AND fr.work_id = {w}.id
+          AND fr.deleted_at IS NULL ORDER BY {} DESC, fr.id DESC LIMIT 1) IS 'finished'",
+        sort_date_of("fr")
+    )
+}
+
 /// How much of a read's date is known (ADR 0023).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DatePrecision {

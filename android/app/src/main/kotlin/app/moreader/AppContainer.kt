@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import app.moreader.audio.ListeningOutbox
@@ -69,6 +70,13 @@ import app.moreader.translate.MlKitTranslator
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.theme.AppAppearance
 import app.moreader.ui.theme.AppearanceStore
+import app.moreader.update.AndroidPackageInfos
+import app.moreader.update.ApkDownloader
+import app.moreader.update.PackageInstallerApkInstaller
+import app.moreader.update.ReleaseChecker
+import app.moreader.update.UpdateController
+import app.moreader.update.UpdateHttp
+import app.moreader.update.UpdatePrefs
 import app.moreader.work.SyncScheduler
 import app.moreader.work.SystemDownloadScheduler
 import app.moreader.work.UserInitiatedJobs
@@ -436,6 +444,22 @@ class AppContainer(
                     .maxSizeBytes(PAGE_CACHE_BYTES)
                     .build()
             }.build()
+    }
+
+    // ---- in-app updates (the app is side-loaded) ----
+
+    val updates: UpdateController by lazy {
+        val http = UpdateHttp(httpClient)
+        UpdateController(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            checker = ReleaseChecker(http, BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList()),
+            downloader = ApkDownloader(http),
+            packages = AndroidPackageInfos(context),
+            installer = PackageInstallerApkInstaller(context),
+            prefs = UpdatePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("updates") }),
+            directory = context.cacheDir.resolve("updates"),
+            currentVersion = BuildConfig.VERSION_NAME,
+        )
     }
 
     init {

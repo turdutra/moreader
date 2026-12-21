@@ -18,6 +18,7 @@ import app.moreader.feature.reader.SafeFragmentFactory
 import app.moreader.i18n.AppLocales
 import app.moreader.ui.AppRoot
 import app.moreader.ui.theme.MoreaderTheme
+import app.moreader.update.UpdateHost
 import kotlinx.coroutines.launch
 
 /** The scrims `enableEdgeToEdge` uses by default behind a three-button navigation bar. */
@@ -38,6 +39,8 @@ class MainActivity : FragmentActivity() {
         // Not again after a rotation: the screens keep what they took from the intent.
         if (savedInstanceState == null) takeInviteLink(intent)
         lifecycleScope.launch { AppLocales.recreate.collect { recreate() } }
+        // At most once a day, and quiet unless there is a newer version.
+        container.updates.checkAutomatically()
         setContent {
             val appearance by container.appearance.state.collectAsStateWithLifecycle()
             val dark = appearance.isDark(isSystemInDarkTheme())
@@ -51,6 +54,7 @@ class MainActivity : FragmentActivity() {
             }
             MoreaderTheme(darkTheme = dark) {
                 AppRoot(container)
+                UpdateHost(container.updates)
             }
         }
     }

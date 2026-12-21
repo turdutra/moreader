@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.5"
+    "version": "0.1.6"
   },
   "paths": {
     "/api/v1/annotations/{id}": {
@@ -1227,6 +1227,52 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "counts",
+            "in": "query",
+            "description": "Fill in `work_count`, `matching_count` and `finished_count` of every folder, smart ones\nincluded. Implied by `kind`, `filter` and `library_id`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`, for `matching_count`. Every folder stays listed (0 = none).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "As on `GET /api/v1/works` (JSON text), for `matching_count`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`, for `matching_count`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "With counts: count the works you hid too (default false, as the works list; note that\nopening a normal folder shows its hidden works).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1243,7 +1289,7 @@
             }
           },
           "400": {
-            "description": "Bad query parameter (`invalid_request`)",
+            "description": "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6706,6 +6752,24 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`: only series with a work in this format are listed, and\n`matching_count` counts those works.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "As on `GET /api/v1/works` (JSON text): only series with a matching work are listed.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6719,7 +6783,7 @@
             }
           },
           "400": {
-            "description": "Bad query parameter (`invalid_request`)",
+            "description": "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10228,12 +10292,28 @@
             ],
             "description": "A smart folder's filter (see `POST /api/v1/filters/validate`); null for a normal folder."
           },
+          "finished_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only in a list with counts: how many of the works you finished."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
           },
           "kind": {
             "$ref": "#/components/schemas/CollectionKind"
+          },
+          "matching_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only in a list with counts: how many of those works match `kind`, `filter` and\n`library_id`."
           },
           "mine": {
             "type": "boolean",
@@ -10277,7 +10357,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "How many works of a normal folder you can see in it; null for a smart folder (open it)."
+            "description": "How many works of a normal folder you can see in it; null for a smart folder (open it).\nIn a list with counts (see `GET /api/v1/collections`) it is set for smart folders too,\nand follows `include_hidden` like the works list."
           }
         }
       },
@@ -13578,6 +13658,11 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "matching_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them match `kind`, `filter` and `library_id` (all of them without any):\n\"3 of 7\". Absent from older servers."
           },
           "name": {
             "type": "string"
