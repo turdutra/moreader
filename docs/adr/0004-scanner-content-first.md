@@ -35,3 +35,7 @@ See PLAN.md, "Scanner for a messy library".
 ## Note (2026-12-21)
 The "Inbox" screen is replaced by a "Needs review" filter in the library and "Identify…" in each
 book's menu (see ADR 0014, amendment of the same date). The matching rules are unchanged.
+
+## Note (2026-12-21): title and author link formats
+"title/author metadata" above also decides which work a new file joins when there is no ISBN/ASIN
+match; rules and limits in ADR 0006, amendment "linking by title and author".

@@ -3,12 +3,13 @@
 	import {
 		createLibrary,
 		deleteLibrary,
+		linkDuplicates,
 		listLibraries,
 		updateLibrary,
 		type LibraryInfo,
 		type LibraryKind
 	} from '../api/admin';
-	import { errorMessage } from '../format';
+	import { errorMessage, linkSummary } from '../format';
 	import { t, type MessageKey } from '../i18n/index.svelte';
 	import Quarantine from './Quarantine.svelte';
 	import ScanControl from './ScanControl.svelte';
@@ -44,6 +45,23 @@
 	let deleting = $state(false);
 	/** Counts finished scans, so the list of set-aside files is read again after each. */
 	let scans = $state(0);
+
+	let linking = $state(false);
+	let linkResult = $state<string | null>(null);
+	let linkError = $state<string | null>(null);
+
+	async function link() {
+		linking = true;
+		linkResult = linkError = null;
+		try {
+			linkResult = linkSummary(await linkDuplicates());
+			await load();
+		} catch (e) {
+			linkError = errorMessage(e);
+		} finally {
+			linking = false;
+		}
+	}
 
 	async function load() {
 		try {
@@ -238,6 +256,23 @@
 		</ul>
 	{/if}
 
+	{#if libraries.length > 0}
+		<div class="duplicates">
+			<div class="row">
+				<button
+					class="btn secondary small"
+					disabled={linking}
+					title={t('web.duplicates.help')}
+					onclick={link}
+				>
+					{linking ? t('web.duplicates.merging') : t('web.duplicates.button')}
+				</button>
+				{#if linkResult}<span class="muted small" role="status">{linkResult}</span>{/if}
+			</div>
+			{#if linkError}<p class="alert" role="alert">{linkError}</p>{/if}
+		</div>
+	{/if}
+
 	<form class="add" onsubmit={create}>
 		<h3>{t('web.libraries.addHeading')}</h3>
 		<div class="fields">
@@ -335,6 +370,14 @@
 
 	.edit {
 		width: 100%;
+	}
+
+	.duplicates {
+		margin-top: 0.75rem;
+	}
+
+	.duplicates .row {
+		flex-wrap: wrap;
 	}
 
 	.add {

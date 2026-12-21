@@ -158,7 +158,8 @@
 			"translator_unavailable": "Não foi possível acessar o serviço de tradução.",
 			"unsupported_language": "Este idioma não é compatível: {detail}",
 			"job_running": "Um dicionário está sendo instalado. Espere ou cancele.",
-			"no_server_file": "Não há arquivo para este idioma em dictionaries/import."
+			"no_server_file": "Não há arquivo para este idioma em dictionaries/import.",
+			"scan_running": "Há uma varredura em andamento. Tente de novo quando ela terminar."
 		},
 		"books": "{count, plural, one {# livro} other {# livros}}",
 		"addToFolder": "Adicionar à pasta…",
@@ -1123,6 +1124,14 @@
 			"failedPlain": "{name}: falhou.",
 			"rebuild": "Remontar",
 			"rebuildFile": "Remontar a partir do arquivo no servidor"
+		},
+		"duplicates": {
+			"button": "Mesclar livros duplicados",
+			"merging": "Mesclando…",
+			"help": "Une livros que aparecem duas vezes porque os formatos não foram ligados: mesmo título e autor.",
+			"nothing": "Nada para mesclar.",
+			"merged": "{count, plural, one {# duplicado mesclado.} other {# duplicados mesclados.}}",
+			"keptApart": "{count, plural, one {# grupo de livros parecidos ficou para você conferir.} other {# grupos de livros parecidos ficaram para você conferir.}}"
 		}
 	},
 	"reader": {

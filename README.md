@@ -242,6 +242,26 @@ ratings and progress.
 - Failures never stop the server: each is logged and shown in `last_error`. Every scan logs a
   one-line summary at `info` level; the details of single files are at `debug`.
 
+### One book, several formats
+
+An EPUB, a MOBI and an audiobook of one book are one entry, with one rating and one set of reviews
+([ADR 0006](docs/adr/0006-ratings-belong-to-work.md)). A new file joins a book you already have when
+it has the same ISBN or ASIN, or else the same title and an author in common. Accents, case,
+punctuation and a missing leading article do not count (`A canção de Aquiles` is
+`A Cancao de Aquiles`). It does **not** join when:
+
+- the titles differ in a subtitle (`Title: Subtitle` and `Title`), a volume or a series number;
+- both are of one format (two EPUBs, say) and their ISBNs (or ASINs) differ, or only one has a
+  series number;
+- two books could take it, or the two libraries are not visible to the same users;
+- it is a comic (comics have their own series and volumes);
+- you split it off that book before.
+
+Books that appeared twice before this existed are merged once, at the first start after the
+upgrade (the log says how many). An admin can run it again with **Merge duplicate books** under
+Libraries (not while a scan runs). It leaves alone books you edited by hand on both sides, or that
+a user rated or reviewed differently; merge those from the gear menu if they are the same.
+
 ### Metadata matching
 
 Lookups can be turned off **per library** (the admin screen, or `metadata_lookups` in
@@ -486,6 +506,7 @@ cookie) and answers errors as `{"error", "message"}`.
 | `POST /api/v1/works/{id}/cover` | Admin. Multipart upload (`file`), at most 8 MiB; the cover is locked. |
 | `POST /api/v1/works/merge` | Admin. `{into, from: [...]}`: move the items of the other books into one and delete the others. |
 | `POST /api/v1/items/{id}/split` | Admin. Move an item into a new book that copies the metadata. |
+| `POST /api/v1/works/link-duplicates` | Admin. Merge the books that are one book in two formats (same title and author): `{merged_works, kept_apart}`. |
 | `GET /api/v1/candidates/cover` | Admin. A candidate's cover, fetched by the server (the browser never contacts a provider). |
 | `GET /api/v1/works?filter&sort&include_hidden` | The list also takes a [filter](#folders-hiding-and-your-own-organisation), a sort and `include_hidden`. |
 | `/api/v1/collections…`, `/api/v1/me/hidden…`, `/api/v1/filters/validate` | Folders, reading lists, smart folders and hiding (see above). |

@@ -157,6 +157,16 @@ export function passwordErrorMessage(error: unknown): string {
 	return errorMessage(error);
 }
 
+/** What merging the duplicate books did, in words. */
+export function linkSummary(report: { merged_works: number; kept_apart: number }): string {
+	const merged =
+		report.merged_works === 0
+			? t('web.duplicates.nothing')
+			: t('web.duplicates.merged', { count: report.merged_works });
+	if (report.kept_apart === 0) return merged;
+	return `${merged} ${t('web.duplicates.keptApart', { count: report.kept_apart })}`;
+}
+
 /** Counts of a scan summary as `label: number` pairs (unknown shapes show what is numeric). */
 export function summaryCounts(
 	summary: Record<string, unknown> | string | null

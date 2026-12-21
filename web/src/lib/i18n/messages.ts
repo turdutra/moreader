@@ -154,6 +154,7 @@ export const en = {
 	'common.serverError.unsupported_language': 'This language is not supported: {detail}',
 	'common.serverError.job_running': 'A dictionary is being installed. Wait or cancel it.',
 	'common.serverError.no_server_file': 'There is no file for this language in dictionaries/import.',
+	'common.serverError.scan_running': 'A scan is running. Try again when it has finished.',
 	'common.books': '{count, plural, one {# book} other {# books}}',
 	'common.addToFolder': 'Add to folder…',
 	'common.saveSmartFolder': 'Save as smart folder…',
@@ -998,6 +999,12 @@ export const en = {
 	'web.dictionaries.failedPlain': '{name}: failed.',
 	'web.dictionaries.rebuild': 'Rebuild',
 	'web.dictionaries.rebuildFile': 'Rebuild from the file on the server',
+	'web.duplicates.button': 'Merge duplicate books',
+	'web.duplicates.merging': 'Merging…',
+	'web.duplicates.help': 'Join books that appear twice because their formats were not linked: same title and author.',
+	'web.duplicates.nothing': 'Nothing to merge.',
+	'web.duplicates.merged': '{count, plural, one {Merged # duplicate.} other {Merged # duplicates.}}',
+	'web.duplicates.keptApart': '{count, plural, one {# group of look-alikes left for you to check.} other {# groups of look-alikes left for you to check.}}',
 	'reader.highlightIn': 'Highlight in {color}',
 	'reader.highlightColor': 'Highlight {color}',
 	'reader.colour': 'Colour',
@@ -1202,6 +1209,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.serverError.unsupported_language': 'Este idioma não é compatível: {detail}',
 	'common.serverError.job_running': 'Um dicionário está sendo instalado. Espere ou cancele.',
 	'common.serverError.no_server_file': 'Não há arquivo para este idioma em dictionaries/import.',
+	'common.serverError.scan_running': 'Há uma varredura em andamento. Tente de novo quando ela terminar.',
 	'common.books': '{count, plural, one {# livro} other {# livros}}',
 	'common.addToFolder': 'Adicionar à pasta…',
 	'common.saveSmartFolder': 'Salvar como pasta inteligente…',
@@ -2046,6 +2054,12 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.dictionaries.failedPlain': '{name}: falhou.',
 	'web.dictionaries.rebuild': 'Remontar',
 	'web.dictionaries.rebuildFile': 'Remontar a partir do arquivo no servidor',
+	'web.duplicates.button': 'Mesclar livros duplicados',
+	'web.duplicates.merging': 'Mesclando…',
+	'web.duplicates.help': 'Une livros que aparecem duas vezes porque os formatos não foram ligados: mesmo título e autor.',
+	'web.duplicates.nothing': 'Nada para mesclar.',
+	'web.duplicates.merged': '{count, plural, one {# duplicado mesclado.} other {# duplicados mesclados.}}',
+	'web.duplicates.keptApart': '{count, plural, one {# grupo de livros parecidos ficou para você conferir.} other {# grupos de livros parecidos ficaram para você conferir.}}',
 	'reader.highlightIn': 'Destacar em {color}',
 	'reader.highlightColor': 'Destacar em {color}',
 	'reader.colour': 'Cor',
@@ -2298,6 +2312,8 @@ export interface MessageArgs {
 	'web.dictionaries.cancelled': 'name';
 	'web.dictionaries.failed': 'name' | 'error';
 	'web.dictionaries.failedPlain': 'name';
+	'web.duplicates.merged': 'count';
+	'web.duplicates.keptApart': 'count';
 	'reader.highlightIn': 'color';
 	'reader.highlightColor': 'color';
 	'reader.searchingFound': 'percent' | 'found';

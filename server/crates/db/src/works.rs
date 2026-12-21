@@ -177,8 +177,9 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let (work_id,): (i64,) = sqlx::query_as(
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language, isbn, asin,
-                            volume_number, chapter_number, reading_direction, age_rating, genres, tags)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                            volume_number, chapter_number, reading_direction, age_rating, genres, tags,
+                            title_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&new.title)
     .bind(&new.subtitle)
@@ -194,6 +195,7 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind(&age_rating)
     .bind(string_array_json(&new.genres))
     .bind(string_array_json(&new.tags))
+    .bind(domain::link::title_key(&new.title))
     .fetch_one(&mut *tx)
     .await?;
 

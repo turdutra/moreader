@@ -158,7 +158,8 @@
 			"translator_unavailable": "The translation service cannot be reached.",
 			"unsupported_language": "This language is not supported: {detail}",
 			"job_running": "A dictionary is being installed. Wait or cancel it.",
-			"no_server_file": "There is no file for this language in dictionaries/import."
+			"no_server_file": "There is no file for this language in dictionaries/import.",
+			"scan_running": "A scan is running. Try again when it has finished."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -1123,6 +1124,14 @@
 			"failedPlain": "{name}: failed.",
 			"rebuild": "Rebuild",
 			"rebuildFile": "Rebuild from the file on the server"
+		},
+		"duplicates": {
+			"button": "Merge duplicate books",
+			"merging": "Merging…",
+			"help": "Join books that appear twice because their formats were not linked: same title and author.",
+			"nothing": "Nothing to merge.",
+			"merged": "{count, plural, one {Merged # duplicate.} other {Merged # duplicates.}}",
+			"keptApart": "{count, plural, one {# group of look-alikes left for you to check.} other {# groups of look-alikes left for you to check.}}"
 		}
 	},
 	"reader": {

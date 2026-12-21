@@ -1,6 +1,7 @@
 //! Domain types and rules for moreader. No IO in this crate (see AGENTS.md).
 
 pub mod age;
+pub mod link;
 
 use std::fmt;
 
@@ -192,6 +193,45 @@ pub fn normalize_name(name: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `Poe, Edgar Allan` becomes `Edgar Allan Poe`. Anything else is returned trimmed.
+pub fn normalise_person(name: &str) -> String {
+    let name =
+        collapse_spaces(name.trim_matches(|c: char| c == '-' || c == ',' || c.is_whitespace()));
+    let parts: Vec<&str> = name.split(',').map(str::trim).collect();
+    if parts.len() == 2
+        && !parts[0].is_empty()
+        && !parts[1].is_empty()
+        && word_count(parts[0]) <= 2
+        && word_count(parts[1]) <= 3
+        && !has_digit(&name)
+        && !is_suffix(parts[1])
+    {
+        format!("{} {}", parts[1], parts[0])
+    } else {
+        name
+    }
+}
+
+fn is_suffix(s: &str) -> bool {
+    matches!(
+        s.to_lowercase().trim_end_matches('.'),
+        "jr" | "sr" | "ii" | "iii" | "phd" | "md"
+    )
+}
+
+/// Spaces collapsed to one, none at the ends.
+fn collapse_spaces(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn word_count(s: &str) -> usize {
+    s.split_whitespace().count()
+}
+
+fn has_digit(s: &str) -> bool {
+    s.chars().any(|c| c.is_ascii_digit())
 }
 
 #[cfg(test)]

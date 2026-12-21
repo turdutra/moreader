@@ -33,6 +33,10 @@ describe('hard-coded text', () => {
 		).toEqual(['Book menu', 'Close menu', 'Cover of', 'Hello there', 'Save the book', 'Some help']);
 		expect(codeFindings("throw new Error('This file is broken.');")).toHaveLength(1);
 		expect(codeFindings("console.warn('Cannot do that here'); t('common.ok');")).toEqual([]);
+		// A sentence built around values, and a phrase that does not start with a capital.
+		expect(codeFindings('const a = `Merged ${n} ${word}.`;')).toHaveLength(1);
+		expect(codeFindings("const b = 'group of look-alikes';")).toHaveLength(1);
+		expect(codeFindings('const c = `${w}px`; const d = `btn ${kind}`;')).toEqual([]);
 	});
 
 	it('is found in Kotlin that shows a literal', () => {

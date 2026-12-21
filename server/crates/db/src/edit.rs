@@ -11,6 +11,7 @@
 
 use sqlx::{Sqlite, Transaction};
 
+use crate::link;
 use crate::reviews::{self, MoveCounts};
 use crate::{ContributorRole, Db, Result};
 
@@ -235,6 +236,8 @@ async fn apply_in_tx(
     qb.push_bind(now);
     if let Some(v) = &patch.title {
         qb.push(", title = ").push_bind(v.clone());
+        qb.push(", title_key = ")
+            .push_bind(domain::link::title_key(v));
     }
     if let Some(v) = &patch.subtitle {
         qb.push(", subtitle = ").push_bind(v.clone());
@@ -288,7 +291,10 @@ async fn apply_in_tx(
     Ok(Some(patch.clone()))
 }
 
-async fn series_get_or_create_tx(tx: &mut Transaction<'_, Sqlite>, name: &str) -> Result<i64> {
+pub(crate) async fn series_get_or_create_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    name: &str,
+) -> Result<i64> {
     let key = domain::normalize_name(name);
     let existing: Option<i64> =
         sqlx::query_scalar("SELECT id FROM series WHERE name_key = ? ORDER BY id LIMIT 1")
@@ -308,7 +314,7 @@ async fn series_get_or_create_tx(tx: &mut Transaction<'_, Sqlite>, name: &str) -
 
 /// Replace the people credited in `role` with `names` (in order; blank names and repeats are
 /// dropped). Authors left without any credit are deleted.
-async fn replace_credits_tx(
+pub(crate) async fn replace_credits_tx(
     tx: &mut Transaction<'_, Sqlite>,
     work_id: i64,
     role: ContributorRole,
@@ -406,6 +412,18 @@ pub struct MergeOutcome {
 /// [`repoint_work_data`] before the old work is deleted, or it would be deleted with it.
 pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<MergeOutcome> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let outcome = merge_works_tx(&mut tx, into, from, now).await?;
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+/// [`merge_works`] inside a transaction the caller owns.
+pub(crate) async fn merge_works_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    into: i64,
+    from: &[i64],
+    now: i64,
+) -> Result<MergeOutcome> {
     let mut outcome = MergeOutcome {
         moved_items: 0,
         deleted: Vec::new(),
@@ -417,7 +435,7 @@ pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<M
         }
         let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM works WHERE id = ?)")
             .bind(old)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         if !exists {
             continue;
@@ -426,17 +444,17 @@ pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<M
             .bind(into)
             .bind(now)
             .bind(old)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?
             .rows_affected();
-        let counts = repoint_work_data(&mut tx, old, into, now).await?;
+        let counts = repoint_work_data(tx, old, into, now).await?;
         outcome.user_data.reviews_moved += counts.reviews_moved;
         outcome.user_data.reviews_dropped += counts.reviews_dropped;
         outcome.user_data.reads_moved += counts.reads_moved;
         outcome.user_data.reads_dropped += counts.reads_dropped;
         sqlx::query("DELETE FROM works WHERE id = ?")
             .bind(old)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         outcome.moved_items += moved;
         outcome.deleted.push(old);
@@ -445,24 +463,61 @@ pub async fn merge_works(db: &Db, into: i64, from: &[i64], now: i64) -> Result<M
         sqlx::query("UPDATE works SET updated_at = ? WHERE id = ?")
             .bind(now)
             .bind(into)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
-    tx.commit().await?;
     Ok(outcome)
 }
 
 /// Re-point the data that belongs to work `old` to work `into`, so deleting `old` loses nothing:
 /// the items are moved by the caller; reviews and reads move here (ADR 0006), with the conflict
 /// rules of [`crate::reviews::move_reviews_and_reads`]. Progress hangs off the item, so it moves
-/// with it. Add any new per-work user data here, in this transaction.
+/// with it. Folders and hidden works move too (and the split records). Add any new per-work user
+/// data here, in this transaction.
 async fn repoint_work_data(
     tx: &mut Transaction<'_, Sqlite>,
     old: i64,
     into: i64,
     now: i64,
 ) -> Result<MoveCounts> {
+    repoint_organisation(tx, old, into, now).await?;
+    link::repoint_splits_tx(tx, old, into).await?;
     reviews::move_reviews_and_reads_tx(tx, old, into, now).await
+}
+
+/// Folders, reading lists, folder covers and hidden works that name `old` now name `into`
+/// (deleting `old` would otherwise drop them). A merged work stays hidden only for those who had
+/// hidden both: nobody loses sight of a book by a merge.
+async fn repoint_organisation(
+    tx: &mut Transaction<'_, Sqlite>,
+    old: i64,
+    into: i64,
+    now: i64,
+) -> Result<()> {
+    for sql in [
+        // A folder that had `into` removed and `old` in it gets it back.
+        "UPDATE collection_works SET deleted_at = NULL, updated_at = ?3,
+             position = (SELECT o.position FROM collection_works o
+                         WHERE o.collection_id = collection_works.collection_id AND o.work_id = ?1)
+         WHERE work_id = ?2 AND deleted_at IS NOT NULL AND collection_id IN
+             (SELECT collection_id FROM collection_works WHERE work_id = ?1 AND deleted_at IS NULL)",
+        "INSERT OR IGNORE INTO collection_works
+             (collection_id, work_id, position, added_at, updated_at)
+         SELECT collection_id, ?2, position, added_at, ?3 FROM collection_works
+         WHERE work_id = ?1 AND deleted_at IS NULL",
+        "UPDATE collections SET cover_work_id = ?2, updated_at = ?3 WHERE cover_work_id = ?1",
+        "UPDATE hidden_works SET deleted_at = ?3, updated_at = ?3
+         WHERE work_id = ?2 AND deleted_at IS NULL AND user_id NOT IN
+             (SELECT user_id FROM hidden_works WHERE work_id = ?1 AND deleted_at IS NULL)",
+    ] {
+        sqlx::query(sql)
+            .bind(old)
+            .bind(into)
+            .bind(now)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// What [`split_item`] did.
@@ -477,7 +532,8 @@ pub struct SplitOutcome {
 /// copy). Reviews, ratings and reads stay on the **original** work: they are about the book as a
 /// person knew it (ADR 0006), the split cannot tell which of the two books the person meant, and
 /// copying them would double-count stats; progress follows the item. A person who meant the new
-/// work re-rates it, and nothing is lost. Returns `None` if there is no such item. Both works get
+/// work re-rates it, and nothing is lost. The split is recorded ([`crate::link`]) so that linking
+/// by title or identifier does not join the two again. Returns `None` if there is no such item. Both works get
 /// `updated_at = now`.
 pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitOutcome>> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
@@ -491,11 +547,11 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     let new: i64 = sqlx::query_scalar(
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language,
                             isbn, asin, published_year, locked_fields, volume_number,
-                            chapter_number, reading_direction, age_rating, genres, tags,
+                            chapter_number, reading_direction, age_rating, genres, tags, title_key,
                             created_at, updated_at)
          SELECT title, subtitle, description, series_id, series_index, language, isbn, asin,
                 published_year, locked_fields, volume_number, chapter_number, reading_direction,
-                age_rating, genres, tags, ?1, ?1 FROM works WHERE id = ?2
+                age_rating, genres, tags, title_key, ?1, ?1 FROM works WHERE id = ?2
          RETURNING id",
     )
     .bind(now)
@@ -543,6 +599,8 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
         .bind(old)
         .execute(&mut *tx)
         .await?;
+    // Remembered, so that neither a scan nor the linking pass puts them together again.
+    link::record_split_tx(&mut tx, item_id, old, new).await?;
     tx.commit().await?;
     Ok(Some(SplitOutcome {
         old_work_id: old,

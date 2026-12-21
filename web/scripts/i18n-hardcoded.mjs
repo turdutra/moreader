@@ -90,11 +90,18 @@ const allowed = (text) => {
 	// What is left when the names are taken out has no words of its own.
 	return !hasWords([...ALLOW].reduce((rest, name) => rest.replaceAll(name, ' '), trimmed));
 };
-/** A string in code that reads like text: a capitalised word, or a capitalised phrase. */
-const looksLikeText = (text) =>
+/**
+ * A string in code that reads like text: a capitalised word, a capitalised phrase, or three or
+ * more lowercase words. In a template (`Merged ${n}.`), one capitalised word before a value is
+ * enough.
+ */
+const looksLikeText = (text, template = false) =>
 	/^\p{Lu}\p{Ll}+…?$/u.test(text)
 		? !CODE_WORDS.has(text)
-		: /^\s*\p{Lu}[\p{L}'’]*[,:]? [^]*\p{L}{2,}/u.test(text) || /\p{L}{2,}…$/u.test(text);
+		: /^\s*\p{Lu}[\p{L}'’]*[,:]? [^]*\p{L}{2,}/u.test(text) ||
+			/\p{L}{2,}…$/u.test(text) ||
+			/^\p{Ll}{2,}( [\p{Ll}'’-]{2,}){2,}[.!?]?$/u.test(text) ||
+			(template && /^\p{Lu}\p{Ll}{2,} /u.test(text));
 
 const TRANSLATE = new Set(['t', 'tx']);
 
@@ -112,7 +119,7 @@ export function codeFindings(code, offsetLine = 0) {
 		if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text = node.text;
 		else if (ts.isTemplateExpression(node))
 			text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(' x ');
-		if (text !== null && looksLikeText(text) && !allowed(text)) {
+		if (text !== null && looksLikeText(text, ts.isTemplateExpression(node)) && !allowed(text)) {
 			const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line;
 			found.push({ line: line + 1 + offsetLine, text });
 		}
