@@ -15,6 +15,8 @@ import app.moreader.audio.ReadAloudController
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.auth.AndroidKeystoreCipher
 import app.moreader.data.auth.EncryptedTokenStore
@@ -53,6 +55,7 @@ import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -62,6 +65,7 @@ import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.translate.MlKitTranslator
 import app.moreader.ui.lang.LanguageServices
+import app.moreader.ui.theme.AppearanceStore
 import app.moreader.work.SyncScheduler
 import app.moreader.work.SystemDownloadScheduler
 import app.moreader.work.UserInitiatedJobs
@@ -187,6 +191,14 @@ class AppContainer(
         SystemDownloadScheduler(WorkDownloadScheduler(context), UserInitiatedJobs(context, appVisible = ::isAppVisible))
     }
 
+    /** Light or dark on this device; the account's choice lands here (ADR 0025). */
+    val appearance by lazy { AppearanceStore(context) }
+    private val accountSettings by lazy {
+        AccountSettingsStore(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("account_settings") },
+        )
+    }
+
     /** What the readers and the player have open: its download is not removed under it. */
     val openBooks = OpenBooks()
     private val fetcher by lazy { FileFetcher(httpClient) }
@@ -234,6 +246,17 @@ class AppContainer(
                 remember = { downloadSettings.setAfterFinish(it) },
             )
         val libraries = LibraryVisibilityRepository(database.visibility(), writer, api)
+        val settings =
+            AccountSettingsRepository(
+                api = api,
+                store = accountSettings,
+                writer = writer,
+                device = AndroidDeviceSettings(context, appearance) { languagePrefs },
+                waiting = {
+                    database.outbox().all(session.serverId, session.user.id).any { it.kind == OutboxKinds.SETTINGS_PATCH }
+                },
+                onUnauthorized = onUnauthorized,
+            )
         val sync =
             SyncRepository(
                 api = api,
@@ -246,6 +269,7 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 onUnauthorized = onUnauthorized,
+                settings = settings,
             )
         return AccountServices(
             session = session,
@@ -264,6 +288,7 @@ class AppContainer(
             annotations = AnnotationRepository(database.personal(), writer),
             exporter = AnnotationExporter(api, context.cacheDir) { outboxRunner.drainNow(ignoreBackoff = true) },
             libraries = libraries,
+            settings = settings,
         )
     }
 
@@ -500,6 +525,7 @@ class AppContainer(
             synchronized(accountLock) { cachedAccount }?.downloads?.close()
             DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
+            accountSettings.clear()
             // The dictionaries came with this login, and the exports are its notes.
             if (languagesCreated) languages.downloads.cancelAll()
             dictionaries.clear()

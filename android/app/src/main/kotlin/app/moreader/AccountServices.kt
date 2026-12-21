@@ -1,5 +1,6 @@
 package app.moreader
 
+import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
@@ -41,4 +42,6 @@ class AccountServices(
     val exporter: AnnotationExporter,
     /** The libraries the user chose not to see. */
     val libraries: LibraryVisibilityRepository,
+    /** Language, appearance, translation language and dictionaries, the same on every device (ADR 0025). */
+    val settings: AccountSettingsRepository,
 )

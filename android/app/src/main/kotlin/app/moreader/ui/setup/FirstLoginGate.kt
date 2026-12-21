@@ -1,0 +1,63 @@
+package app.moreader.ui.setup
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.api.AccountSettingsDto
+import app.moreader.ui.common.LogoImage
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val ASK_TIMEOUT_MS = 5_000L
+
+/** What is cached about the account; null inside means the server was never asked. */
+private data class Cached(
+    val settings: AccountSettingsDto?,
+)
+
+/**
+ * Shows [setup] to an account that has not been through it, else [content] (ADR 0025). An account known to be set up
+ * goes straight in, offline too; otherwise the server is asked first, for a few seconds at most. [login] tells one
+ * sign-in from the next.
+ */
+@Composable
+fun FirstLoginGate(
+    repository: AccountSettingsRepository,
+    login: Long,
+    setup: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val cached by remember(repository) { repository.settings.map(::Cached) }.collectAsStateWithLifecycle(null)
+    // Kept across the recreation that a change of language causes.
+    var asked by rememberSaveable(login) { mutableStateOf(false) }
+    LaunchedEffect(repository) {
+        withTimeoutOrNull(ASK_TIMEOUT_MS) { repository.refresh() }
+        asked = true
+    }
+    val known = cached
+    when {
+        known == null || (known.settings?.setupDone != true && !asked) -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LogoImage(Modifier.height(120.dp)) }
+        }
+
+        known.settings?.setupDone == false -> {
+            setup()
+        }
+
+        else -> {
+            content()
+        }
+    }
+}

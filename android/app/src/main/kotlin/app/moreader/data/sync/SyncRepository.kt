@@ -1,6 +1,7 @@
 package app.moreader.data.sync
 
 import androidx.room.withTransaction
+import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ChangesInfoDto
 import app.moreader.data.api.MoreaderApi
@@ -53,6 +54,8 @@ class SyncRepository(
     private val afterResync: suspend () -> Unit = {},
     private val onUnauthorized: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Where the account's settings in the feed go (ADR 0025). */
+    private val settings: AccountSettingsRepository? = null,
 ) {
     private val personal = db.personal()
     private val mutex = Mutex()
@@ -62,6 +65,7 @@ class SyncRepository(
             try {
                 val waiting = flushOutbox()
                 val librariesBefore = db.visibility().hiddenLibraries(serverId)
+                val settingsBefore = settings?.current()
                 var state = personal.syncState(serverId, userId) ?: SyncStateEntity(serverId, userId, 0, 0, 0)
                 var changes = api.changes(state.changesSince)
                 var resynced = false
@@ -83,6 +87,7 @@ class SyncRepository(
                     )
                     personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                 }
+                changes.settings?.let { settings?.receive(it, settingsBefore) }
                 if (resynced) afterResync()
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {

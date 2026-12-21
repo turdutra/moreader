@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.lang.PackDownload
+import app.moreader.i18n.AppLanguage
 import app.moreader.ui.common.message
 
 object LanguagesTags {
@@ -60,6 +61,8 @@ data class LanguagesActions(
     val onDeleteDictionary: (String) -> Unit,
     val onDownloadModel: (String) -> Unit,
     val onDeleteModel: (String) -> Unit,
+    /** The app's language was picked here (the account keeps it). */
+    val onAppLanguage: (AppLanguage) -> Unit = {},
 )
 
 /** Download and delete dictionaries and translation models, and choose what to translate into (ADR 0007). */
@@ -86,7 +89,7 @@ fun LanguagesScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            item { AppLanguageRow() }
+            item { AppLanguageRow(actions.onAppLanguage) }
             item { HorizontalDivider() }
             item { TargetRow(state, actions.onTarget) }
             item { Heading(stringResource(R.string.languages_dictionaries)) }
@@ -106,9 +109,12 @@ fun LanguagesScreen(
             }
             items(state.dictionaries, key = { "dictionary-${it.language}" }) { row ->
                 val bytes = row.installedBytes ?: row.serverBytes
+                val wanted = if (row.onAccount && row.installedBytes == null) stringResource(R.string.languages_on_account) else null
                 PackRow(
                     name = languageName(row.language),
-                    detail = bytes?.let { Formatter.formatShortFileSize(context, it) },
+                    detail = listOfNotNull(bytes?.let { Formatter.formatShortFileSize(context, it) }, wanted)
+                        .joinToString(" · ")
+                        .ifEmpty { null },
                     installed = row.installedBytes != null,
                     download = row.download,
                     // Downloading again fetches only a rebuilt file (the server's ETag).

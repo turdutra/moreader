@@ -89,6 +89,8 @@ class OutboxHandlers(
                     api.setMyLibraries(it.hiddenLibraryIds)
                     onLibrariesSent()
                 },
+            // Refused: the next sync brings the server's settings back.
+            OutboxKinds.SETTINGS_PATCH to op(SettingsPatchOp.serializer()) { api.updateSettings(it.fields) },
             OutboxKinds.BOOKMARK_CREATE to
                 op(BookmarkCreateOp.serializer(), onRefused = { markAnnotationDeleted(it.id) }) { createBookmark(it) },
             OutboxKinds.BOOKMARK_UPDATE to op(BookmarkUpdateOp.serializer()) { api.updateBookmark(it.id, it.fields) },

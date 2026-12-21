@@ -40,6 +40,9 @@ object OutboxKinds {
     /** The libraries the user unticked: the whole list, so only the latest row counts. */
     const val LIBRARIES_PUT = "libraries_put"
 
+    /** A change of the account's settings (ADR 0025); sent in the order made. */
+    const val SETTINGS_PATCH = "settings_patch"
+
     /** The payload fields that hold a folder id, and the one that holds a read id (what a temporary id is replaced in). */
     val COLLECTION_ID_FIELDS = setOf("collection_id", "parent_id")
     val READ_ID_FIELDS = setOf("read_id")
@@ -170,6 +173,12 @@ data class AnnotationUpdateOp(
 @Serializable
 data class AnnotationIdOp(
     val id: String,
+)
+
+/** The fields of a `PATCH /me/settings`. */
+@Serializable
+data class SettingsPatchOp(
+    val fields: JsonObject,
 )
 
 @Serializable

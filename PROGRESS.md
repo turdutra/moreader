@@ -105,6 +105,12 @@
   codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
   stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
 
+- 2026-12-21: First-login setup and per-account settings (ADR 0025, branch `t3/account-setup-settings`,
+  not merged): migration 0017 (0016 is the Journal server's, PR #13), `GET/PATCH /me/settings` and
+  the settings in `/me/changes`; web `/welcome` screen, settings saved with the account; Android
+  setup screen, Appearance (System / Light / Dark) in the account menu, settings applied at sign-in
+  and sync. Not tried on a real device or browser; the new browser step runs in CI only.
+
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
   (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
@@ -187,13 +193,6 @@
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
 - After merging the other branches in flight: run `just i18n-check`, which names their strings that
   are not in the catalog; add them to both JSON files, then `just i18n` (i18n/README.md).
-- Then: first-login setup (web + app): app language, translation language, dictionaries to download.
-  Stored per account on the server (not per device): a new device or a web login uses the saved
-  language at once and offers the saved dictionaries pre-ticked; the setup shows only on the
-  account's first login.
-  Also an Appearance choice (System / Light / Dark), asked in the same first-login setup next to the
-  languages and saved with these account settings
-  (the app only follows the phone today; the web has its own switch).
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,

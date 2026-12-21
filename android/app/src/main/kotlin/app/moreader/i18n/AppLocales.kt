@@ -8,6 +8,9 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.util.Locale
 
 /** The language of the app: the phone's, or one of ours (i18n/README.md). [name] is never translated. */
@@ -39,6 +42,11 @@ object AppLocales {
     private const val PREFS = "moreader_language"
     private const val KEY = "tag"
 
+    private val _recreate = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Below Android 13: the language changed from outside a screen (a sync), so the activity must be drawn again. */
+    val recreate: SharedFlow<Unit> = _recreate.asSharedFlow()
+
     private val platform get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     fun current(context: Context): AppLanguage =
@@ -60,7 +68,7 @@ object AppLocales {
         } else {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY, language.tag) }
             apply(context.applicationContext)
-            (context as? Activity)?.recreate()
+            if (context is Activity) context.recreate() else _recreate.tryEmit(Unit)
         }
     }
 
