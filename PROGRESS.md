@@ -104,6 +104,10 @@
   picker in web Settings and on the Android Languages screen (per-app language), known server error
   codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
   stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
+- 2026-12-21: Books from the phone, Android core (ADR 0024, see its amendment): import from the file picker and "Open
+  with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
+  (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
+  badge and "+" (after the three-tabs Library is merged). Not yet tried on a phone.
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone

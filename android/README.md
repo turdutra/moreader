@@ -65,6 +65,22 @@ What works now:
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
+## Books from the phone (ADR 0024)
+
+- **Add:** Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
+  another app. The file is copied into `filesDir/phone/<n>/`; the copy shows progress, can be cancelled and counts
+  against the storage limit.
+- **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
+  album, folder or name pattern make one book). Not CB7, CBT or folders of images.
+- **Where:** listed on the Downloads tab (remove, mark as finished, look up on the server). Signing out keeps them
+  unless you tick "Also remove them".
+- **Server:** see the amendment of ADR 0024 for what is sent (only fingerprints) and how a match becomes a download.
+
+Code: `data/phone/` (`PhoneBooks` import and catalogue, `Fingerprint`, `Metadata`, `ComicArchive`, `PhoneLinker`),
+`ui/phone/`. **Not tested without a device:** the system file picker and what names and sizes real providers report,
+"Open with" / Share from real apps, `PdfRenderer` covers, tags and durations of real M4B/M4A/FLAC/Ogg files, large RAR
+files, and playback of imported audio.
+
 ## Reader 2 (ADR 0020)
 
 | | EPUB | PDF | MOBI, AZW3, FB2 | Comics | Audiobooks |
@@ -272,7 +288,7 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room (version 7): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/db/               Room (version 9): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
                          sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,

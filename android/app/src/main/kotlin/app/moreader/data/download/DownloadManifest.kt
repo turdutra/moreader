@@ -23,6 +23,11 @@ data class ManifestFile(
     @SerialName("track_no") val trackNo: Long? = null,
     /** The server's ETag of the bytes on disk ("" while the download is unfinished). */
     val etag: String = "",
+    /**
+     * Set when the bytes on disk came from the phone and are not the server's (an MP3 with other tags, ADR 0024):
+     * [size] is what is on disk, this what the server lists.
+     */
+    @SerialName("server_size") val serverSize: Long? = null,
 )
 
 /**

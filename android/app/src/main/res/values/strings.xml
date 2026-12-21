@@ -483,4 +483,49 @@
     <string name="download_action_size">Download · %1$s</string>
     <string name="download_action_done">Downloaded</string>
     <string name="download_choose_format">Download another format</string>
+    <string name="phone_menu">More</string>
+    <string name="phone_add">Add books from this phone</string>
+    <string name="phone_importing">Copying to moreader…</string>
+    <string name="phone_importing_file">File %1$d of %2$d: %3$s</string>
+    <plurals name="phone_added">
+        <item quantity="one">%1$d book added</item>
+        <item quantity="other">%1$d books added</item>
+    </plurals>
+    <string name="phone_added_none">Nothing added</string>
+    <plurals name="phone_duplicates">
+        <item quantity="one">%1$d file was already on your phone.</item>
+        <item quantity="other">%1$d files were already on your phone.</item>
+    </plurals>
+    <string name="phone_linked">“%1$s” is on your server: it is that book now.</string>
+    <string name="phone_problem_unsupported">Not a format moreader opens.</string>
+    <string name="phone_problem_unreadable">The file could not be read.</string>
+    <string name="phone_problem_protected">The book is protected (DRM).</string>
+    <string name="phone_problem_over_limit">It would pass your storage limit. Remove something or raise the limit on the Downloads tab.</string>
+    <string name="phone_problem_no_space">The device does not have enough free space.</string>
+    <string name="phone_problem_file">%1$s: %2$s</string>
+    <string name="phone_sign_in_to_read">You will find it under Downloads after you sign in.</string>
+    <string name="phone_open">Open</string>
+    <string name="phone_on_phone">Added from this phone · %1$s</string>
+    <string name="phone_finished">Finished</string>
+    <string name="phone_remove_title">Remove from moreader?</string>
+    <string name="phone_remove_body">moreader’s copy of “%1$s” is deleted, with its position, highlights and bookmarks. They are only on this phone.</string>
+    <string name="phone_remove_finished_note">Books added from this phone are deleted with their position, highlights and bookmarks.</string>
+    <string name="phone_finished_ask_body">Remove %1$s from moreader? Its position, highlights and bookmarks go with it. Frees %2$s.</string>
+    <string name="phone_finished_removed">Removed %1$s</string>
+    <string name="phone_look_up">Look for this book on my server</string>
+    <string name="phone_mark_finished">Mark as finished</string>
+    <string name="phone_mark_unfinished">Mark as not finished</string>
+    <string name="phone_link_not_found">Your server does not have this file.</string>
+    <string name="phone_link_different">Your server has this file, but its book is made of other files. The copy on the phone stays as it is.</string>
+    <string name="phone_link_offline">Could not reach your server. Try again later.</string>
+    <string name="phone_link_busy">Close the book first.</string>
+    <string name="phone_link_failed">The server’s answer could not be used.</string>
+    <string name="phone_check_setting">Check new phone books against my server</string>
+    <string name="phone_check_setting_hint">Sends a fingerprint of each new book (not the file or its name) to see if your server has it.</string>
+    <string name="sign_out_title">Sign out?</string>
+    <plurals name="sign_out_phone_books">
+        <item quantity="one">%1$d book added from this phone stays on it.</item>
+        <item quantity="other">%1$d books added from this phone stay on it.</item>
+    </plurals>
+    <string name="sign_out_remove_phone_books">Also remove them</string>
 </resources>

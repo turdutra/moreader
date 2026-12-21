@@ -25,6 +25,7 @@ object Endpoints {
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
 
     val getItem = Endpoint("get_item", "GET", "/api/v1/items/{id}")
+    val getItemByFingerprint = Endpoint("get_item_by_fingerprint", "GET", "/api/v1/items/by-fingerprint/{fingerprint}")
     val listItemChapters = Endpoint("list_item_chapters", "GET", "/api/v1/items/{id}/chapters")
     val listItemFiles = Endpoint("list_item_files", "GET", "/api/v1/items/{id}/files")
     val getFileContent = Endpoint("get_file_content", "GET", "/api/v1/files/{id}/content")
@@ -92,6 +93,7 @@ object Endpoints {
             getCover,
             listContinue,
             getItem,
+            getItemByFingerprint,
             listItemChapters,
             listItemFiles,
             getFileContent,
@@ -160,6 +162,7 @@ object ApiSchemas {
             "ContinueEntry" to ContinueEntryDto.serializer().descriptor,
             "ErrorBody" to ErrorBodyDto.serializer().descriptor,
             "ItemDetail" to ItemDetailDto.serializer().descriptor,
+            "FingerprintMatch" to FingerprintMatchDto.serializer().descriptor,
             "ChapterInfo" to ChapterDto.serializer().descriptor,
             "FileInfo" to FileDto.serializer().descriptor,
             "ListeningRequest" to ListeningRequestDto.serializer().descriptor,

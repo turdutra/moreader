@@ -228,6 +228,8 @@ class DownloadManager(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Whether a reader or the player has the item open now: its files are not removed under it. */
     private val isOpen: (Long) -> Boolean = { false },
+    /** Bytes that count against the storage limit without being downloads: the books from the phone (ADR 0024). */
+    private val otherBytes: suspend () -> Long = { 0 },
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
@@ -332,7 +334,7 @@ class DownloadManager(
         val current = settings()
         // The rows these items have now are replaced: of what they count, only what is on disk stays.
         val replaced = plan.items.sumOf { dao.get(serverId, userId, it.itemId)?.bytes ?: 0 }
-        val used = dao.usedBytes(serverId, userId) - replaced + plan.items.sumOf { it.onDisk }
+        val used = dao.usedBytes(serverId, userId) + otherBytes() - replaced + plan.items.sumOf { it.onDisk }
         val pending = dao.pendingBytes(serverId, userId)
         val needed = plan.totalBytes
         if (current.limitBytes > 0 && used + pending + needed > current.limitBytes) {
@@ -884,6 +886,73 @@ class DownloadManager(
     /** The downloaded cover of an item, if there is one. */
     fun coverFile(itemId: Long): File? = File(dirOf(itemId), DownloadLayout.COVER).takeIf { it.isFile && it.length() > 0 }
 
+    // ---- a book from the phone becomes this download (ADR 0024) ----
+
+    /**
+     * Takes files that are already on the device as the download of [manifest]'s item: moves [files] (source to name
+     * under the item's directory) into place, writes the manifest and marks the item complete, without fetching the
+     * book. The row is written first as queued, so that a process that dies half way fetches the book instead of losing
+     * it.
+     */
+    suspend fun adopt(
+        manifest: DownloadManifest,
+        files: List<Pair<File, String>>,
+        title: String,
+        subtitle: String?,
+        coverPath: String?,
+        cover: File?,
+    ): Boolean =
+        toTheEnd {
+            if (closed) return@toTheEnd false
+            val itemId = manifest.itemId
+            if (dao.get(serverId, userId, itemId) != null) removeLocal(itemId)
+            lockOf(itemId).withLock {
+                val now = clock()
+                val row =
+                    DownloadEntity(
+                        serverId,
+                        userId,
+                        itemId,
+                        manifest.workId,
+                        manifest.kind,
+                        title,
+                        subtitle,
+                        coverPath,
+                        DownloadState.QUEUED,
+                        bytes = 0,
+                        totalBytes = files.sumOf { it.first.length() },
+                        pageWidth = manifest.pageWidth,
+                        error = null,
+                        createdAt = now,
+                        completedAt = 0,
+                    )
+                dao.upsert(row)
+                val dir = dirOf(itemId)
+                withContext(Dispatchers.IO) {
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    for ((source, name) in files) move(source, File(dir, name))
+                    cover?.takeIf { it.isFile }?.let { move(it, File(dir, DownloadLayout.COVER)) }
+                    manifest.write(dir)
+                }
+                if (!verify(itemId)) {
+                    dao.setState(serverId, userId, itemId, DownloadState.FAILED, DownloadError.FILES_MISMATCH)
+                    return@withLock false
+                }
+                dao.complete(serverId, userId, itemId, DownloadLayout.sizeOf(dir), completedAt = clock()) > 0
+            }
+        }
+
+    private fun move(
+        from: File,
+        to: File,
+    ) {
+        if (!from.renameTo(to)) {
+            from.copyTo(to, overwrite = true)
+            from.delete()
+        }
+    }
+
     // ---- access and freshness ----
 
     /**
@@ -966,7 +1035,7 @@ class DownloadManager(
             val manifest = manifest(row.itemId) ?: continue
             try {
                 val listed = api.itemFiles(row.itemId).filter { !it.missing }.associateBy { it.id }
-                var changed = manifest.files.any { f -> listed[f.fileId]?.size != f.size }
+                var changed = manifest.files.any { f -> listed[f.fileId]?.size != (f.serverSize ?: f.size) }
                 if (!changed) {
                     changed = manifest.files.any { f -> fetcher.check(api.fileUrl(f.fileId), f.etag) == false }
                 }

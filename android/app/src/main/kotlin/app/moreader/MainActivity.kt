@@ -2,11 +2,14 @@ package app.moreader
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
 import app.moreader.data.net.InviteLink
+import app.moreader.data.phone.contentSources
 import app.moreader.feature.reader.SafeFragmentFactory
 import app.moreader.i18n.AppLocales
 import app.moreader.ui.AppRoot
@@ -24,7 +27,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         val container = (application as MoreaderApplication).container
         // Not again after a rotation: the screens keep what they took from the intent.
-        if (savedInstanceState == null) takeInviteLink(intent)
+        if (savedInstanceState == null) {
+            takeInviteLink(intent)
+            takeSharedBooks(intent)
+        }
         setContent {
             MoreaderTheme {
                 AppRoot(container)
@@ -35,6 +41,15 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeInviteLink(intent)
+        takeSharedBooks(intent)
+    }
+
+    /** "Open with moreader" and Share → moreader (ADR 0024): copies the files into the app. */
+    private fun takeSharedBooks(intent: Intent?) {
+        val uris = sharedBooksOf(intent, packageName)
+        if (uris.isEmpty()) return
+        val resolver = applicationContext.contentResolver
+        (application as MoreaderApplication).container.phoneImporter.start { contentSources(resolver, uris) }
     }
 
     private fun takeInviteLink(intent: Intent?) {
@@ -56,4 +71,39 @@ internal fun inviteLinkOf(intent: Intent?): String? {
     // Far longer than any real invite link: not worth keeping (it would also be saved with the screen state).
     if (data.toString().length > InviteLink.MAX_LENGTH) return null
     return data.toString().takeIf { data.scheme == InviteLink.APP_SCHEME && data.host == InviteLink.APP_HOST }
+}
+
+/** The most files taken from one intent. */
+private const val MAX_SHARED = 500
+
+/**
+ * The files another app asks moreader to open or shares with it. Only `content:` URIs, and never our own provider's:
+ * a `file:` path could name the app's private files.
+ */
+internal fun sharedBooksOf(
+    intent: Intent?,
+    ownPackage: String,
+): List<Uri> {
+    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return emptyList()
+    val uris =
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                listOfNotNull(intent.data)
+            }
+
+            Intent.ACTION_SEND -> {
+                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            }
+
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            }
+
+            else -> {
+                emptyList()
+            }
+        }
+    return uris
+        .filter { it.scheme == "content" && it.authority?.substringAfterLast('@')?.startsWith(ownPackage) == false }
+        .take(MAX_SHARED)
 }

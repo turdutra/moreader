@@ -39,11 +39,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.db.PhoneBookEntity
 import app.moreader.data.download.AfterFinish
 import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadSort
 import app.moreader.data.download.DownloadState
 import app.moreader.data.download.waitsItsTurn
+import app.moreader.data.phone.LinkResult
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
@@ -62,6 +64,14 @@ object DownloadsTags {
     const val REMOVE_FINISHED = "downloads-remove-finished"
     const val REMOVE_FINISHED_CONFIRM = "downloads-remove-finished-confirm"
     const val AFTER_FINISH = "downloads-after-finish"
+    const val CHECK_PHONE = "downloads-check-phone"
+    const val PHONE_REMOVE_CONFIRM = "downloads-phone-remove-confirm"
+
+    fun phoneMenu(itemId: Long) = "downloads-phone-menu-$itemId"
+
+    fun lookUp(itemId: Long) = "downloads-phone-look-up-$itemId"
+
+    fun finished(itemId: Long) = "downloads-phone-finished-$itemId"
 
     fun row(itemId: Long) = "downloads-row-$itemId"
 
@@ -80,6 +90,11 @@ class DownloadsActions(
     val onSort: (DownloadSort) -> Unit,
     val onAfterFinish: (AfterFinish) -> Unit,
     val onRemoveFinished: () -> Unit,
+    /** Books from the phone (ADR 0024). */
+    val onPhoneFinished: (itemId: Long, finished: Boolean) -> Unit = { _, _ -> },
+    val onLookUp: (itemId: Long) -> Unit = {},
+    val onDismissLinkResult: () -> Unit = {},
+    val onCheckPhoneBooks: (Boolean) -> Unit = {},
 )
 
 /** What is on this device for offline use: sizes, delete one or all, and the settings that govern downloading. */
@@ -94,6 +109,7 @@ fun DownloadsScreen(
 ) {
     var confirmAll by remember { mutableStateOf(false) }
     var confirmFinished by remember { mutableStateOf(false) }
+    var confirmPhone by remember { mutableStateOf<DownloadEntity?>(null) }
     LazyColumn(modifier.testTag(DownloadsTags.LIST), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { StorageBar(state) }
         item { SettingsCard(state.settings, actions) }
@@ -126,13 +142,18 @@ fun DownloadsScreen(
             item { MessageState(stringResource(R.string.downloads_empty), stringResource(R.string.downloads_empty_body)) }
         }
         items(state.items, key = { it.itemId }) { row ->
-            DownloadRow(row, waitsItsTurn(row, state.items), coverUrl(row), actions)
+            val phone = state.phoneBooks[row.itemId]
+            if (phone != null) {
+                PhoneRow(row, phone, coverUrl(row), actions, onRemove = { confirmPhone = row })
+            } else {
+                DownloadRow(row, waitsItsTurn(row, state.items), coverUrl(row), actions)
+            }
         }
     }
     if (confirmAll) {
         ConfirmRemoval(
             title = stringResource(R.string.downloads_delete_all_title),
-            body = stringResource(R.string.downloads_delete_all_body, formatBytes(state.usedBytes)),
+            body = stringResource(R.string.downloads_delete_all_body, formatBytes(state.downloadedBytes)),
             action = stringResource(R.string.downloads_delete_all),
             tag = DownloadsTags.DELETE_ALL_CONFIRM,
             onConfirm = actions.onDeleteAll,
@@ -141,20 +162,125 @@ fun DownloadsScreen(
     }
     if (confirmFinished) {
         val count = state.finished.size
+        val body =
+            pluralStringResource(
+                R.plurals.downloads_remove_finished_body,
+                count,
+                count,
+                formatBytes(state.finished.sumOf { it.bytes }),
+            )
+        val phoneToo = state.finished.any { it.itemId in state.phoneBooks }
         ConfirmRemoval(
             title = stringResource(R.string.downloads_remove_finished_title),
-            body =
-                pluralStringResource(
-                    R.plurals.downloads_remove_finished_body,
-                    count,
-                    count,
-                    formatBytes(state.finished.sumOf { it.bytes }),
-                ),
+            body = if (phoneToo) body + "\n\n" + stringResource(R.string.phone_remove_finished_note) else body,
             action = stringResource(R.string.finished_remove),
             tag = DownloadsTags.REMOVE_FINISHED_CONFIRM,
             onConfirm = actions.onRemoveFinished,
             onDismiss = { confirmFinished = false },
         )
+    }
+    confirmPhone?.let { row ->
+        ConfirmRemoval(
+            title = stringResource(R.string.phone_remove_title),
+            body = stringResource(R.string.phone_remove_body, row.title),
+            action = stringResource(R.string.finished_remove),
+            tag = DownloadsTags.PHONE_REMOVE_CONFIRM,
+            onConfirm = { actions.onDelete(row.itemId) },
+            onDismiss = { confirmPhone = null },
+        )
+    }
+    state.linkResult?.let { LinkResultDialog(it, actions.onDismissLinkResult) }
+}
+
+@Composable
+private fun LinkResultDialog(
+    result: LinkResult,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Text(
+                when (result) {
+                    is LinkResult.Linked -> stringResource(R.string.phone_linked, result.title)
+                    LinkResult.NotFound -> stringResource(R.string.phone_link_not_found)
+                    LinkResult.Different -> stringResource(R.string.phone_link_different)
+                    LinkResult.Offline -> stringResource(R.string.phone_link_offline)
+                    LinkResult.Busy -> stringResource(R.string.phone_link_busy)
+                    LinkResult.Failed -> stringResource(R.string.phone_link_failed)
+                },
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
+    )
+}
+
+/** A book added from this phone: always on the device; its own menu (server look-up, finished) and Remove. */
+@Composable
+private fun PhoneRow(
+    row: DownloadEntity,
+    book: PhoneBookEntity,
+    cover: String?,
+    actions: DownloadsActions,
+    onRemove: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Card(
+        onClick = { actions.onOpen(row) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(DownloadsTags.row(row.itemId)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CoverImage(cover, row.title, Modifier.width(56.dp).aspectRatio(CoverAspect))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                row.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                val status = stringResource(R.string.phone_on_phone, formatBytes(row.bytes))
+                val notes =
+                    listOfNotNull(
+                        status,
+                        if (book.finished) stringResource(R.string.phone_finished) else null,
+                        if (row.removeWhenClosed) stringResource(R.string.download_remove_on_close) else null,
+                    )
+                Text(
+                    notes.joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onRemove, modifier = Modifier.testTag(DownloadsTags.delete(row.itemId))) {
+                        Text(stringResource(R.string.finished_remove))
+                    }
+                    Box {
+                        IconButton(onClick = { open = true }, modifier = Modifier.testTag(DownloadsTags.phoneMenu(row.itemId))) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
+                        }
+                        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.phone_look_up)) },
+                                modifier = Modifier.testTag(DownloadsTags.lookUp(row.itemId)),
+                                onClick = {
+                                    open = false
+                                    actions.onLookUp(row.itemId)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(if (book.finished) R.string.phone_mark_unfinished else R.string.phone_mark_finished),
+                                    )
+                                },
+                                modifier = Modifier.testTag(DownloadsTags.finished(row.itemId)),
+                                onClick = {
+                                    open = false
+                                    actions.onPhoneFinished(row.itemId, !book.finished)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -244,7 +370,7 @@ private fun MoreMenu(
             )
             item(R.string.downloads_check, !state.checking, DownloadsTags.CHECK, onCheck)
             item(R.string.downloads_remove_finished, state.finished.isNotEmpty(), DownloadsTags.REMOVE_FINISHED, onRemoveFinished)
-            item(R.string.downloads_delete_all, state.items.isNotEmpty(), DownloadsTags.DELETE_ALL, onRemoveAll)
+            item(R.string.downloads_delete_all, state.items.size > state.phoneBooks.size, DownloadsTags.DELETE_ALL, onRemoveAll)
         }
     }
 }
@@ -355,6 +481,18 @@ private fun SettingsCard(
                     Text(stringResource(R.string.downloads_wifi_only_hint), style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = settings.wifiOnly, onCheckedChange = actions.onWifiOnly, modifier = Modifier.testTag(DownloadsTags.WIFI))
+            }
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.phone_check_setting), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.phone_check_setting_hint), style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = settings.checkPhoneBooks,
+                    onCheckedChange = actions.onCheckPhoneBooks,
+                    modifier = Modifier.testTag(DownloadsTags.CHECK_PHONE),
+                )
             }
             HorizontalDivider()
             Choice(

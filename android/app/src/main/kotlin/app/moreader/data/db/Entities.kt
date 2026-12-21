@@ -332,3 +332,31 @@ data class LibraryEntity(
     val name: String,
     val workCount: Long,
 )
+
+// ---- Database version 9: books added from this phone (ADR 0024). ----
+
+/**
+ * A book copied from the phone into `filesDir/phone/<id>/`. Not tied to a server or a user: it stays through sign-out.
+ * The readers know it by the item id `-id` ([app.moreader.data.phone.PhoneIds]).
+ */
+@Entity(tableName = "phone_books")
+data class PhoneBookEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** An `ItemKind` wire value. */
+    val kind: String,
+    val title: String,
+    /** "" when the file does not say. */
+    val author: String,
+    /** Bytes on disk. */
+    val bytes: Long,
+    /** The server's content fingerprint (ADR 0004) of each file, in play order, one per line. */
+    val fingerprints: String,
+    val addedAt: Long,
+    @ColumnInfo(defaultValue = "0") val openedAt: Long = 0,
+    /** The user marked it as finished. */
+    @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
+    /** Removal was asked for while it was open: it goes when it is closed. */
+    @ColumnInfo(defaultValue = "0") val removeWhenClosed: Boolean = false,
+    /** Still to be looked up on the server (only when the user lets new books be checked). */
+    @ColumnInfo(defaultValue = "0") val checkServer: Boolean = false,
+)

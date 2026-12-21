@@ -1,5 +1,7 @@
 package app.moreader.data.download
 
+import app.moreader.data.phone.PhoneBooks
+import app.moreader.data.phone.PhoneIds
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,8 @@ class FinishedDownloads(
     private val downloads: DownloadManager,
     private val preference: suspend () -> AfterFinish,
     private val remember: suspend (AfterFinish) -> Unit,
+    /** Books from the phone follow the same setting (ADR 0024). */
+    private val phone: PhoneBooks? = null,
 ) {
     private val asking = MutableStateFlow<List<FinishedDownload>>(emptyList())
     private val pending = MutableStateFlow<List<FinishedDownload>>(emptyList())
@@ -55,6 +59,26 @@ class FinishedDownloads(
         // Nothing of it is complete yet: nothing to ask about.
         if (removal.itemIds.isEmpty()) return@withLock
         val entry = FinishedDownload(workId, rows.first().title, removal.itemIds, removal.bytes)
+        if (choice == AfterFinish.Ask) asking.update { it + entry } else pending.update { it + entry }
+    }
+
+    /** The user marked a book from the phone as finished, or took that back. */
+    suspend fun onPhoneBookFinished(
+        itemId: Long,
+        finished: Boolean,
+    ) = lock.withLock {
+        val books = phone ?: return@withLock
+        books.setFinished(itemId, finished)
+        asking.update { list -> list.filterNot { it.workId == itemId } }
+        pending.update { list -> list.filterNot { it.workId == itemId } }
+        if (!finished) {
+            books.keep(itemId)
+            return@withLock
+        }
+        val choice = preference()
+        if (choice == AfterFinish.Keep) return@withLock
+        val book = books.get(itemId) ?: return@withLock
+        val entry = FinishedDownload(itemId, book.title, listOf(itemId), book.bytes)
         if (choice == AfterFinish.Ask) asking.update { it + entry } else pending.update { it + entry }
     }
 
@@ -92,6 +116,12 @@ class FinishedDownloads(
 
     private suspend fun delete(entry: FinishedDownload) {
         // Looked at again now: one that started over since the question is not thrown away.
-        entry.itemIds.forEach { downloads.deleteIfComplete(it) }
+        for (id in entry.itemIds) {
+            if (!PhoneIds.isPhone(id)) {
+                downloads.deleteIfComplete(id)
+            } else if (phone?.get(id)?.finished == true) {
+                phone.delete(id)
+            }
+        }
     }
 }

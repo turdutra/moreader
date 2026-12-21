@@ -934,3 +934,60 @@ abstract class VisibilityDao {
         deleteHiddenLibraries(serverId)
     }
 }
+
+@Dao
+abstract class PhoneDao {
+    @Query("SELECT * FROM phone_books ORDER BY addedAt DESC, id DESC")
+    abstract fun observeAll(): Flow<List<PhoneBookEntity>>
+
+    @Query("SELECT * FROM phone_books ORDER BY addedAt DESC, id DESC")
+    abstract suspend fun all(): List<PhoneBookEntity>
+
+    @Query("SELECT * FROM phone_books WHERE id = :id")
+    abstract suspend fun get(id: Long): PhoneBookEntity?
+
+    @Query("SELECT COALESCE(SUM(bytes), 0) FROM phone_books")
+    abstract suspend fun usedBytes(): Long
+
+    @Insert
+    abstract suspend fun insert(row: PhoneBookEntity): Long
+
+    @Query("UPDATE phone_books SET openedAt = :at WHERE id = :id")
+    abstract suspend fun setOpened(
+        id: Long,
+        at: Long,
+    )
+
+    @Query("UPDATE phone_books SET finished = :finished, removeWhenClosed = removeWhenClosed AND :finished WHERE id = :id")
+    abstract suspend fun setFinished(
+        id: Long,
+        finished: Boolean,
+    )
+
+    @Query("UPDATE phone_books SET removeWhenClosed = :value WHERE id = :id")
+    abstract suspend fun setRemoveWhenClosed(
+        id: Long,
+        value: Boolean,
+    )
+
+    @Query("UPDATE phone_books SET checkServer = :value WHERE id = :id")
+    abstract suspend fun setCheckServer(
+        id: Long,
+        value: Boolean,
+    )
+
+    @Query("DELETE FROM phone_books WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("DELETE FROM progress WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteProgress(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("DELETE FROM annotations WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteAnnotations(
+        serverId: Long,
+        itemId: Long,
+    )
+}
