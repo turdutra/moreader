@@ -2,6 +2,8 @@
 //! books show up in the API with covers, and their files can be downloaded with Range requests.
 //! The library is a temporary copy of `fixtures/library` (run `just fixtures` first).
 
+mod common;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -80,7 +82,7 @@ impl Server {
             log,
         };
         let deadline = Instant::now() + Duration::from_secs(30);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        while !common::answers(port) {
             assert!(Instant::now() < deadline, "the server did not start");
             std::thread::sleep(Duration::from_millis(100));
         }
