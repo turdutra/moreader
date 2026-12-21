@@ -49,6 +49,8 @@ export type SeriesDetail = Schemas['SeriesDetail'];
 export interface SeriesQuery {
 	q?: string;
 	libraryId?: number;
+	/** As the works list: only series with a matching book are listed and counted (JSON text). */
+	filter?: string;
 	limit?: number;
 	offset?: number;
 	signal?: AbortSignal;
@@ -62,7 +64,8 @@ export function listSeries(query: SeriesQuery = {}, client: Api = api): Promise<
 					limit: query.limit,
 					offset: query.offset,
 					q: query.q || undefined,
-					library_id: query.libraryId
+					library_id: query.libraryId,
+					filter: query.filter
 				}
 			},
 			signal: query.signal

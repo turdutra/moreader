@@ -153,6 +153,15 @@
   the settings in `/me/changes`; web `/welcome` screen, settings saved with the account; Android
   setup screen, Appearance (System / Light / Dark) in the account menu, settings applied at sign-in
   and sync. Not tried on a real device or browser; the new browser step runs in CI only.
+- 2026-12-21: Books from the phone, Android core (ADR 0024, see its amendment): import from the file picker and "Open
+  with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
+  (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
+  badge and "+" (after the three-tabs Library is merged). Not yet tried on a phone.
+- 2026-12-21: Review fixes on the same branch (linking keeps the phone copy until the server item has everything; a
+  pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
+  Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
+  Room version 9: whichever merges second renumbers its migration.
+  The Series and Folders views use the server's counts (`matching_count`, `finished_count`).
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
