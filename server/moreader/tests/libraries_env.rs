@@ -137,3 +137,24 @@ fn a_malformed_setting_stops_the_server_too() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_dictionary_job_left_half_done_is_cleaned_up_at_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let dictionaries = config.join("dictionaries");
+    let download = dictionaries.join(".download/en.jsonl.part");
+    let work = dictionaries.join(".en.sqlite.build");
+    let import = dictionaries.join("import/en.jsonl");
+    for file in [&download, &work, &import] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "half").unwrap();
+    }
+    let port = free_port();
+    let mut child = server(&config, port, "");
+    wait_until_up(port);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!download.exists() && !work.exists());
+    assert!(import.exists(), "the admin's own file stays");
+}

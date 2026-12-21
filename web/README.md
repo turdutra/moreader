@@ -89,6 +89,8 @@ says which one it expects). It is **not** part of `just test`; CI runs it as the
   maths, per-series settings, the `{type: "comic", page, pages}` locator) and `route.ts` (which
   reader opens which item kind) too. `epub.ts` (the only importer of foliate-js) and `pdf.ts` (the only importer of
   pdfjs-dist) are thin engines behind small interfaces.
+- Admin → Dictionaries: `components/DictionariesAdmin.svelte`, `api/dictionaries.ts`,
+  `dictionary/admin.ts` (the job is polled once a second while it runs).
 - Reader 2 (ADR 0020). `src/lib/api/reader2.ts`: annotations, dictionaries and translation, with
   hand-written types until they are in `openapi.json` (`TODO(openapi)`); `reader2Supported(info)`
   hides all of it on an older server. `src/lib/annotations/` (order, locators, the store),

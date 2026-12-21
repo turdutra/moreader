@@ -58,6 +58,8 @@
 //! - `MOREADER_LIBRETRANSLATE_URL` (optional): the address of a LibreTranslate server of your own
 //!   (`http://libretranslate:5000`); it turns on `POST /api/v1/translate` for the web reader.
 //!   `MOREADER_LIBRETRANSLATE_KEY`: its API key, if it asks for one (ADR 0020).
+//! - `MOREADER_DICT_SOURCE_URL` (tests only): where the dictionary files are downloaded from,
+//!   instead of `https://kaikki.org/dictionary`.
 //! - `RUST_LOG` (default `info`).
 //!
 //! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
@@ -128,6 +130,10 @@ async fn serve() -> anyhow::Result<()> {
         PathBuf::from(std::env::var("MOREADER_CONFIG_DIR").unwrap_or_else(|_| "/config".into()));
     std::fs::create_dir_all(&config_dir)
         .with_context(|| format!("cannot create the config folder {}", config_dir.display()))?;
+    // Half a download or half a build of a dictionary that the last process left.
+    if let Err(error) = api::clean_up_dictionary_leftovers(&config_dir) {
+        tracing::warn!(%error, "cannot delete the leftovers of a dictionary job");
+    }
     let db_path = config_dir.join("moreader.db");
     let db = db::Db::open(&db_path)
         .await
@@ -313,6 +319,12 @@ async fn serve() -> anyhow::Result<()> {
     if let Some(code) = setup_code {
         state = state.with_setup_code(code);
     }
+    // Tests only: a local copy of the files of kaikki.org.
+    if let Some(base) = non_empty_env("MOREADER_DICT_SOURCE_URL") {
+        tracing::warn!(%base, "dictionaries are downloaded from MOREADER_DICT_SOURCE_URL");
+        state = state.with_dictionary_source(&base);
+    }
+    let dictionaries = state.clone();
 
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)
@@ -330,6 +342,7 @@ async fn serve() -> anyhow::Result<()> {
     for task in background {
         task.abort();
     }
+    dictionaries.cancel_dictionary_job();
     db.close().await;
     tracing::info!("moreader stopped");
     Ok(())

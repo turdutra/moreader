@@ -1187,6 +1187,23 @@ test('on a phone the sections are behind the menu button and nothing scrolls sid
 	}
 });
 
+test('admin: install a dictionary from the web page, then remove it', async () => {
+	await page.goto('/admin');
+	await expect(page.getByRole('heading', { name: 'Dictionaries' })).toBeVisible();
+	await expect(page.getByText('No dictionary installed.')).toBeVisible();
+	await expect(page.getByText('Translations: Portuguese')).toBeVisible();
+	await page.getByRole('button', { name: 'Add dictionary' }).click();
+	await expect(page.getByTestId('dictionary-job')).toContainText('English: installed');
+	await page.getByRole('button', { name: 'Manage English' }).click();
+	await expect(page.getByRole('menuitem', { name: 'Rebuild' })).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Remove' }).click();
+	await page
+		.getByRole('group', { name: 'Confirm removing English' })
+		.getByRole('button', { name: 'Remove' })
+		.click();
+	await expect(page.getByText('No dictionary installed.')).toBeVisible();
+});
+
 test('an invite link makes one account, and only one', async ({ browser }) => {
 	await page.goto('/admin');
 	const invites = page.getByTestId('invites');
