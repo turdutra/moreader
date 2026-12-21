@@ -174,7 +174,10 @@
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
-- Then: books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
+- v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
+  together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
+  Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
+- (merged into v0.1.7) books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
 - (started) full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
