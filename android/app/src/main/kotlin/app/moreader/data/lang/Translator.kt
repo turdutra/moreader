@@ -36,7 +36,7 @@ interface Translator {
     /** The languages whose model is on the device. */
     suspend fun downloaded(): Set<String>
 
-    /** Fetches the model of [language]; false when that failed. */
+    /** Fetches the model of [language]; false when it cannot, throws with the reason when the download failed. */
     suspend fun download(
         language: String,
         wifiOnly: Boolean,

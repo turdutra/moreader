@@ -11,6 +11,7 @@
 	} from '../api/admin';
 	import { ageRatings, organisationSupported, userAccessOf } from '../api/organise';
 	import { accessSummary } from '../organise/access';
+	import InvitesAdmin from './InvitesAdmin.svelte';
 	import UserAccess from './UserAccess.svelte';
 	import UserSecurity from './UserSecurity.svelte';
 	import { errorMessage, formatTimestamp } from '../format';
@@ -192,6 +193,8 @@
 			{/each}
 		</ul>
 	{/if}
+
+	<InvitesAdmin {libraries} ageRatings={ageRatings(session.info)} />
 
 	<form onsubmit={create}>
 		<h3>Add a user</h3>

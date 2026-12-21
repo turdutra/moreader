@@ -84,6 +84,31 @@ class MoreaderApi(
             body = json.encodeToString(LoginRequestDto.serializer(), LoginRequestDto(username, password, deviceName)),
         )
 
+    /** Succeeds while the invite [code] can be used; a 404 once it cannot (ADR 0021). */
+    suspend fun checkInvite(code: String): InviteCheckDto =
+        send(
+            Endpoints.checkInvite,
+            InviteCheckDto.serializer(),
+            body = json.encodeToString(InviteCodeRequestDto.serializer(), InviteCodeRequestDto(code)),
+        )
+
+    /** Creates the account an invite is good for and signs it in, like [login]. */
+    suspend fun redeemInvite(
+        code: String,
+        username: String,
+        password: String,
+        deviceName: String?,
+    ): LoginResponseDto =
+        send(
+            Endpoints.redeemInvite,
+            LoginResponseDto.serializer(),
+            body =
+                json.encodeToString(
+                    RedeemInviteRequestDto.serializer(),
+                    RedeemInviteRequestDto(code, username, password, deviceName),
+                ),
+        )
+
     suspend fun logout() {
         execute(request(Endpoints.logout, body = "")).use { }
     }

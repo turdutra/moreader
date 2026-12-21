@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,15 +41,18 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,6 +133,9 @@ import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryViewModel
+import app.moreader.ui.onboarding.InviteActions
+import app.moreader.ui.onboarding.InviteScreen
+import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
@@ -154,6 +161,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun AppRoot(container: AppContainer) {
     val state by container.sessions.state.collectAsStateWithLifecycle()
+    val pendingInvite by container.pendingInvite.collectAsStateWithLifecycle()
+    val inviteTaken = { container.pendingInvite.value = null }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when (val current = state) {
             SessionState.Loading -> {
@@ -163,7 +172,7 @@ fun AppRoot(container: AppContainer) {
             }
 
             is SessionState.SignedOut -> {
-                OnboardingRoute(container.sessions, current)
+                OnboardingRoute(container.sessions, current, pendingInvite, inviteTaken)
             }
 
             is SessionState.SignedIn -> {
@@ -192,15 +201,92 @@ fun AppRoot(container: AppContainer) {
                     onSignOut = { container.sessions.signOut() },
                     deps = deps,
                 )
+                if (pendingInvite != null) SignedInInviteNotice(onDismiss = inviteTaken)
             }
         }
     }
 }
 
+/** An invite link was opened while somebody is signed in: it cannot be used now. */
+@Composable
+fun SignedInInviteNotice(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.invite_signed_in_title)) },
+        text = { Text(stringResource(R.string.invite_signed_in_body)) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
+    )
+}
+
+/**
+ * Onboarding: the server and the login, or the invite flow (ADR 0021), which [pendingInvite] (a link
+ * the app was opened with) starts with that link filled in.
+ */
 @Composable
 fun OnboardingRoute(
     sessions: SessionManager,
     state: SessionState.SignedOut,
+    pendingInvite: String? = null,
+    onInviteTaken: () -> Unit = {},
+) {
+    // Null: not in the invite flow. Each time it is entered gets its own view model.
+    var invite by rememberSaveable(state.since) { mutableStateOf<String?>(null) }
+    var entries by rememberSaveable(state.since) { mutableIntStateOf(0) }
+    val enter = { link: String ->
+        entries += 1
+        invite = link
+    }
+    LaunchedEffect(pendingInvite) {
+        if (pendingInvite != null) {
+            enter(pendingInvite)
+            onInviteTaken()
+        }
+    }
+    val link = invite
+    if (link != null) {
+        InviteRoute(sessions, key = "invite-${state.since}-$entries", link = link, onClose = { invite = null })
+    } else {
+        ServerAndLogin(sessions, state, onInvite = { enter("") })
+    }
+}
+
+@Composable
+private fun InviteRoute(
+    sessions: SessionManager,
+    key: String,
+    link: String,
+    onClose: () -> Unit,
+) {
+    val viewModel: InviteViewModel =
+        viewModel(
+            key = key,
+            factory = viewModelFactory { initializer { InviteViewModel(sessions, defaultDeviceName(), link) } },
+        )
+    val ui by viewModel.state.collectAsStateWithLifecycle()
+    InviteScreen(
+        state = ui,
+        actions =
+            InviteActions(
+                onLinkChange = viewModel::onLinkChange,
+                onCheck = viewModel::check,
+                onConfirmCleartext = viewModel::confirmCleartext,
+                onDismissCleartext = viewModel::dismissCleartext,
+                onBackToLink = viewModel::backToLink,
+                onClose = onClose,
+                onUsernameChange = viewModel::onUsernameChange,
+                onPasswordChange = viewModel::onPasswordChange,
+                onAgainChange = viewModel::onAgainChange,
+                onDeviceNameChange = viewModel::onDeviceNameChange,
+                onCreate = viewModel::create,
+            ),
+    )
+}
+
+@Composable
+private fun ServerAndLogin(
+    sessions: SessionManager,
+    state: SessionState.SignedOut,
+    onInvite: () -> Unit,
 ) {
     val viewModel: OnboardingViewModel =
         viewModel(
@@ -234,6 +320,7 @@ fun OnboardingRoute(
                 onPasswordChange = viewModel::onPasswordChange,
                 onDeviceNameChange = viewModel::onDeviceNameChange,
                 onLogin = viewModel::login,
+                onInvite = onInvite,
             ),
     )
 }
@@ -1022,52 +1109,50 @@ private fun LibraryScaffold(
     val showHidden by viewModel.showHidden.collectAsStateWithLifecycle()
     val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
+    // No title bar: the account button sits at the end of the search row, so the grid gets that height.
+    val accountButton: @Composable () -> Unit = {
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                AccountAvatar(
+                    username = session.user.username,
+                    description = stringResource(R.string.menu_account_of, session.user.username),
+                )
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                // Who and where, as a small label above the actions: not menu rows that look tappable.
+                AccountMenuHeader(username = session.user.username, host = session.baseUrl.host)
+                HorizontalDivider()
+                if (onOpenLibraries != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_libraries)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenLibraries()
+                        },
+                    )
+                }
+                if (onOpenLanguages != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_languages)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenLanguages()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.menu_sign_out)) },
+                    onClick = {
+                        menuOpen = false
+                        onSignOut()
+                    },
+                )
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                actions = {
-                    IconButton(onClick = { menuOpen = true }) {
-                        AccountAvatar(
-                            username = session.user.username,
-                            description = stringResource(R.string.menu_account_of, session.user.username),
-                        )
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        // Who and where, as a small label above the actions: not menu rows that look tappable.
-                        AccountMenuHeader(username = session.user.username, host = session.baseUrl.host)
-                        HorizontalDivider()
-                        if (onOpenLibraries != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_libraries)) },
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenLibraries()
-                                },
-                            )
-                        }
-                        if (onOpenLanguages != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_languages)) },
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenLanguages()
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_sign_out)) },
-                            onClick = {
-                                menuOpen = false
-                                onSignOut()
-                            },
-                        )
-                    }
-                },
-            )
-        },
     ) { padding ->
         val library: @Composable (Modifier) -> Unit = { modifier ->
             LibraryContent(
@@ -1090,6 +1175,7 @@ private fun LibraryScaffold(
                 showHidden = showHidden,
                 onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
                 hiddenIds = hiddenIds,
+                searchTrailing = accountButton,
             )
         }
         if (twoPane) {

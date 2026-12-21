@@ -132,8 +132,16 @@ A new server has no users. Create the first admin in one of two ways:
    Case, spaces and dashes do not matter. The file is deleted when the setup succeeds, and every
    start before that makes a new code. Five wrong codes from one address lock it out for a while.
 
-Admins create the other users (`POST /api/v1/users`); there is no public sign-up. Anyone can change
-their own password (`PUT /api/v1/auth/password`, which signs out their other devices).
+Admins create the other users (`POST /api/v1/users`) or send them an **invite link**; there is no
+public sign-up. Anyone can change their own password (`PUT /api/v1/auth/password`, which signs out
+their other devices).
+
+**Invite links** (ADR 0021). Under Admin → Users, "Create invite link" makes a link that lasts 1, 7
+or 30 days, optionally with library access and an age limit. It is shown once. Whoever opens it (on
+a network that reaches the server) chooses a name and a password and gets **one** `user` account;
+after that the link is dead. In the Android app: "I have an invite link" on the first screen, or
+"Open in the app" on the web page. Open invites can be revoked from the same place. Send the link
+over a channel only that person reads: the first to use it gets the account.
 
 **Forgotten password, lost phone.** On the Admin page an admin can, for any *other* user:
 

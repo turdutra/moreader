@@ -521,6 +521,8 @@ enum Kind {
     },
     /// An admin-only operation: the restricted user gets 403.
     Admin,
+    /// An admin-only operation that does not admit to being there: 404 (ADR 0021).
+    HiddenAdmin,
     /// No library data is touched (the reason says why), or a dedicated test below covers it.
     Exempt(&'static str),
 }
@@ -578,6 +580,17 @@ const fn admin(method: &'static str, route: &'static str, path: &'static str) ->
         body: None,
         auth: Auth::Bearer,
         kind: Kind::Admin,
+    }
+}
+
+const fn hidden_admin(method: &'static str, route: &'static str, path: &'static str) -> Probe {
+    Probe {
+        method,
+        route,
+        path,
+        body: None,
+        auth: Auth::Bearer,
+        kind: Kind::HiddenAdmin,
     }
 }
 
@@ -1135,6 +1148,9 @@ const PROBES: &[Probe] = &[
     ),
     admin("GET", "/api/v1/libraries", "/api/v1/libraries"),
     admin("POST", "/api/v1/libraries", "/api/v1/libraries"),
+    hidden_admin("GET", "/api/v1/invites", "/api/v1/invites"),
+    hidden_admin("POST", "/api/v1/invites", "/api/v1/invites"),
+    hidden_admin("DELETE", "/api/v1/invites/{id}", "/api/v1/invites/1"),
     admin(
         "PATCH",
         "/api/v1/libraries/{id}",
@@ -1216,6 +1232,16 @@ const PROBES: &[Probe] = &[
         "public server facts (no library data)",
     ),
     exempt("POST", "/api/v1/setup", "first-run admin creation"),
+    exempt(
+        "POST",
+        "/api/v1/invite/check",
+        "public, about an invite code only (tests/invites.rs)",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/invite/redeem",
+        "public account creation; the new account's limits are tested in tests/invites.rs",
+    ),
     exempt("POST", "/api/v1/auth/login", "signing in; no library data"),
     exempt("POST", "/api/v1/auth/logout", "the user's own session"),
     exempt("GET", "/api/v1/auth/me", "the user's own account"),
@@ -1485,6 +1511,11 @@ async fn run_with(probe: &Probe, opts: Opts) {
             let r = w.send(probe, probe.path, &allowed).await;
             assert_eq!(r.status, StatusCode::FORBIDDEN, "{label}: {}", text(&r));
             assert_eq!(r.error_code(), "admin_required", "{label}");
+        }
+        Kind::HiddenAdmin => {
+            let r = w.send(probe, probe.path, &allowed).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{label}: {}", text(&r));
+            assert_eq!(r.error_code(), "not_found", "{label}");
         }
         Kind::Exempt(_) => {}
     }

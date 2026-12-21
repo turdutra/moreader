@@ -1,5 +1,6 @@
 package app.moreader.data.lang
 
+import android.util.Log
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.MoreaderApi
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,8 @@ data class PackDownload(
     val failed: Boolean = false,
     /** "Wi-Fi only" is on and there is no Wi-Fi. */
     val waitingForWifi: Boolean = false,
+    /** Why it failed, as the engine said it (shown to the user: "it failed" alone cannot be acted on). */
+    val error: String? = null,
 )
 
 /**
@@ -80,15 +83,18 @@ class LanguageDownloads(
                         _state.update { it + (pack to PackDownload(waitingForWifi = true)) }
                         return@launch
                     }
+                    var error: String? = null
                     val done =
                         try {
                             download(pack)
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Download of $pack failed", e)
+                            error = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                             false
                         }
-                    _state.update { if (done) it - pack else it + (pack to PackDownload(failed = true)) }
+                    _state.update { if (done) it - pack else it + (pack to PackDownload(failed = true, error = error)) }
                 }
         }
     }
@@ -100,3 +106,5 @@ class LanguageDownloads(
         _state.value = emptyMap()
     }
 }
+
+private const val TAG = "LanguageDownloads"

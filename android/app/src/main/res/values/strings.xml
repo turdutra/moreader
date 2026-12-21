@@ -59,6 +59,29 @@
     <string name="login_error_other">Sign-in failed: %1$s</string>
     <string name="login_error_unexpected">Sign-in failed. Check that this is a moreader server.</string>
 
+    <!-- Invite links (ADR 0021) -->
+    <string name="invite_have_link">I have an invite link</string>
+    <string name="invite_link_title">Use an invite link</string>
+    <string name="invite_link_intro">Paste the whole link you were sent. It makes one account.</string>
+    <string name="invite_link_label">Invite link</string>
+    <string name="invite_check">Check invite</string>
+    <string name="invite_checking">Checking…</string>
+    <string name="invite_cancel">Back to sign in</string>
+    <string name="invite_account_title">Create your account</string>
+    <string name="invite_password_again">Password again</string>
+    <string name="invite_create">Create account</string>
+    <string name="invite_creating">Creating…</string>
+    <string name="invite_error_link">That is not an invite link. It looks like https://your-server/invite/…</string>
+    <string name="invite_error_not_valid">This invite link is not valid any more. If you already made your account with it, sign in instead.</string>
+    <string name="invite_error_passwords_differ">The two passwords are not the same.</string>
+    <string name="invite_error_password_short">A password has at least 8 characters.</string>
+    <string name="invite_error_username">A username has 1 to 64 letters, digits or . _ - @ + characters.</string>
+    <string name="invite_error_username_taken">That username is taken. Choose another one.</string>
+    <string name="invite_error_not_stored">Your account was created, but this device could not store the session. Go back and sign in with it.</string>
+    <string name="invite_error_other">That did not work: %1$s</string>
+    <string name="invite_signed_in_title">Already signed in</string>
+    <string name="invite_signed_in_body">An invite link creates a new account. To use it on this device, sign out first and open the link again.</string>
+
     <!-- Library -->
     <string name="library_search">Search title, author or series</string>
     <string name="library_search_clear">Clear search</string>
@@ -314,6 +337,7 @@
     <string name="languages_update">Update</string>
     <string name="languages_delete">Delete</string>
     <string name="languages_failed">The download failed. Try again.</string>
+    <string name="languages_failed_reason">The download failed (%1$s). Try again.</string>
     <string name="languages_waiting_wifi">Not downloaded: “Wi-Fi only” is on (Downloads tab).</string>
     <string name="lookup_no_book_language">The book does not say its language, so there is no dictionary for it.</string>
     <string name="lookup_no_dictionary">No %1$s dictionary on this phone. Download it on the Languages screen (account menu).</string>

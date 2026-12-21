@@ -97,11 +97,17 @@ export interface SessionView {
 const PUBLIC_PATHS = ['/login', '/setup'];
 const ADMIN_PATHS = ['/admin'];
 
+/** The page of an invite link (ADR 0021): usable without an account. */
+function isInvitePath(pathname: string): boolean {
+	return /^\/invite\/[^/]+\/?$/.test(pathname);
+}
+
 /**
  * Where the current page must send the visitor, or `null` if they may stay.
  * - no users yet: only /setup;
- * - not signed in: only /login (with `?next=` to come back);
- * - signed in: not /login or /setup; /admin only for admins.
+ * - not signed in: only /login (with `?next=` to come back), and invite links;
+ * - signed in: not /login or /setup; /admin only for admins. Invite links stay (the page says
+ *   that one is signed in).
  * `returnTo` is the full path and query of the page, used for `?next=`; `next` is the `?next=` of
  * the page itself, where a signed-in user on /login goes.
  */
@@ -113,7 +119,7 @@ export function guardRedirect(
 ): string | null {
 	if (session.setupRequired) return pathname === '/setup' ? null : '/setup';
 	if (!session.loggedIn) {
-		if (pathname === '/login') return null;
+		if (pathname === '/login' || isInvitePath(pathname)) return null;
 		if (pathname === '/setup') return '/login';
 		const back = safeNext(returnTo);
 		return `/login${buildQuery({ next: back === '/' ? undefined : back })}`;

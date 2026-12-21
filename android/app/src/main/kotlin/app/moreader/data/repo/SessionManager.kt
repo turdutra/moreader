@@ -1,6 +1,7 @@
 package app.moreader.data.repo
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.LoginResponseDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ServerInfoDto
 import app.moreader.data.auth.TokenStore
@@ -41,6 +42,11 @@ data class ActiveSession(
      */
     val generation: Long = 0,
 )
+
+/** The invite was used and the account exists, but this device could not keep the session. */
+class AccountCreatedException(
+    cause: Throwable,
+) : Exception("The account was created, but the session could not be stored", cause)
 
 sealed interface SessionState {
     /** The stored session is being read at start-up. */
@@ -151,8 +157,48 @@ class SessionManager(
         password: String,
         deviceName: String,
     ) {
-        val api = apiFactory(url)
-        val response = api.login(username, password, deviceName.ifBlank { null })
+        val response = apiFactory(url).login(username, password, deviceName.ifBlank { null })
+        keep(url, info, deviceName, response)
+    }
+
+    /** Whether the invite [code] of this server can still be used (ADR 0021): 404 if not. */
+    suspend fun checkInvite(
+        url: HttpUrl,
+        code: String,
+    ) {
+        apiFactory(url).checkInvite(code)
+    }
+
+    /**
+     * Creates an account with an invite and signs in like [login]. If this fails after the server
+     * answered (the token cannot be stored), the account exists all the same: the exception is then
+     * an [AccountCreatedException].
+     */
+    suspend fun redeemInvite(
+        url: HttpUrl,
+        info: ServerInfoDto,
+        code: String,
+        username: String,
+        password: String,
+        deviceName: String,
+    ) {
+        val response = apiFactory(url).redeemInvite(code, username, password, deviceName.ifBlank { null })
+        try {
+            keep(url, info, deviceName, response)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw AccountCreatedException(e)
+        }
+    }
+
+    /** Stores the server, the user and the token of a new session. */
+    private suspend fun keep(
+        url: HttpUrl,
+        info: ServerInfoDto,
+        deviceName: String,
+        response: LoginResponseDto,
+    ) {
         try {
             mutex.withLock {
                 val now = clock()

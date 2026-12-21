@@ -23,6 +23,7 @@ mod error;
 mod export;
 mod files;
 mod hidden;
+mod invites;
 mod item;
 mod koreader;
 mod libraries;
@@ -77,6 +78,10 @@ pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
 pub use hidden::{HideRequest, HideResponse, MyLibraries};
+pub use invites::{
+    CreateInviteRequest, CreatedInvite, InviteCheckResponse, InviteCodeRequest, InviteInfo,
+    InviteStatus, RedeemInviteRequest,
+};
 pub use item::ItemDetail;
 pub use koreader::{KoreaderProgress, partial_md5};
 pub use libraries::{
@@ -230,6 +235,11 @@ impl Modify for SecurityAddon {
         users::update,
         users::reset_password,
         users::sign_out,
+        invites::create,
+        invites::list,
+        invites::revoke,
+        invites::check,
+        invites::redeem,
         libraries::list,
         libraries::summary,
         libraries::create,
@@ -339,12 +349,14 @@ impl Modify for SecurityAddon {
         SignOutRequest, SignedOut, AnnotationKind, AnnotationColor, AnnotationInfo,
         AnnotationEntry, AnnotationPage, CreateAnnotationRequest, UpdateAnnotationRequest,
         DictionaryInfo, DictionarySense, DictionaryEntry, WordLookup, LookupResponse,
-        TranslateRequest, TranslateResponse
+        TranslateRequest, TranslateResponse, CreateInviteRequest, CreatedInvite, InviteInfo,
+        InviteStatus, InviteCodeRequest, InviteCheckResponse, RedeemInviteRequest
     )),
     modifiers(&SecurityAddon),
     tags(
         (name = "auth", description = "First-run setup, sign-in and sessions"),
         (name = "users", description = "User management (admin only)"),
+        (name = "invites", description = "One-time links to create an account (ADR 0021)"),
         (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content"),
@@ -388,6 +400,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/users/{id}/password", post(users::reset_password))
         .route("/api/v1/users/{id}/sign-out", post(users::sign_out))
+        .route("/api/v1/invites", get(invites::list).post(invites::create))
+        .route("/api/v1/invites/{id}", delete(invites::revoke))
+        .route("/api/v1/invite/check", post(invites::check))
+        .route("/api/v1/invite/redeem", post(invites::redeem))
         .route(
             "/api/v1/libraries",
             get(libraries::list).post(libraries::create),

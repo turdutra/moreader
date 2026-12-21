@@ -81,8 +81,14 @@
   changes, hiding, folders/reading lists/smart folders, filters, comic bookmarks, user access
   admin, send to e-reader (migrations 0008, 0009); web screens + generated types + e2e steps.
 
+- 2026-12-21: One-time invite links (ADR 0021), branch `t3/one-time-invite-links`, not merged:
+  migration 0013, admin create/list/revoke (404 for others), public check/redeem with a per-address
+  limit, web (Admin → Users, `/invite/[code]`), Android ("I have an invite link" and the
+  `moreader://invite` deep link), tests on all three.
 
 ## Next
+- Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
+  (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the
   app, R8 release 11.4/9.7 MB per ABI). Fable 5.2 review done: logs/fable-review.md (top 10).
 - 2026-12-21: Review items done and merged: #1-#4 scanner (17 MB scan peak instead of 517 MB,
@@ -125,11 +131,29 @@
   admin can turn it off), only for works the user can see (404 otherwise), who/when recorded;
   new ADR (changes ADR 0014's admin-only metadata editing).
 - Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
+- Also running (agents, started 2026-12-21 after installing mold + line-table debug info so four
+  agents fit in RAM): linking items to works by title + author, accent-insensitive, with a one-off
+  pass over existing works; "Identify" in the Android app and for non-admins (permission
+  `can_identify`, on by default; ADR 0022).
+- 2026-12-21: invite links merged (with review fixes); library search row holds the account button
+  (no title bar). pt-BR translation agent started (shared catalog i18n/*.json). Storage management
+  and "after finishing a book: ask / remove / keep" added to the downloads agent.
+- 2026-12-21 17:30: machine overloaded (load ~150, six agents compiling). Paused with WIP commits:
+  identify (t3/identify-books-for-everyone a214f1c), downloads/storage (t3/android-uidt-bulk-downloads
+  3121256, only verification left), in-app updates (t3/android-in-app-updates 12bcad7), pt-BR
+  (t3/add-web-android-i18n). Running: review fixes of dictionaries (PR #5) and title linking (PR #4).
+  Resume two at a time. v0.1.4 released; v0.1.5-rc.1 (ML Kit R8 keep rules) building on GitHub.
+- Next after pt-BR + identify merge: Journal / Diário and the three-tab layout (ADR 0023): Library
+  (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
+- (started) full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
   Stored per account on the server (not per device): a new device or a web login uses the saved
   language at once and offers the saved dictionaries pre-ticked; the setup shows only on the
   account's first login.
+  Also an Appearance choice (System / Light / Dark), asked in the same first-login setup next to the
+  languages and saved with these account settings
+  (the app only follows the phone today; the web has its own switch).
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
@@ -140,6 +164,10 @@
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
+- Builds on this machine: `source /home/coder/projects/.toolchains/rust-env.sh` (mold linker, sccache
+  shared by every worktree, 3 jobs). From 2026-12-21 new agents push their branch and open a pull
+  request: GitHub CI (free, public repo) runs the full suite; locally agents run the tests of the
+  area they changed, and the orchestrator reruns everything only when a merge had conflicts.
 - Agents share one CARGO_TARGET_DIR (low RAM); the orchestrator verifies merges with its own
   `server/target-orch` to avoid half-rebuilt crates from parallel agents. Stale-build symptom: impossible unresolved
   imports of workspace crates; fix with `touch server/crates/*/src/lib.rs`.

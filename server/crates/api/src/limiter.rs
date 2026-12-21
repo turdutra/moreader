@@ -1,6 +1,6 @@
 //! Sign-in rate limiting: a small in-memory map of counters.
 //!
-//! Six kinds of key share one map (the prefix keeps them apart, so a stolen session guessing
+//! Seven kinds of key share one map (the prefix keeps them apart, so a stolen session guessing
 //! at the password change cannot lock the owner out of logging in):
 //! - `login:<username>|<ip>`: failed logins for one account from one address,
 //! - `pw:<username>|<ip>`: wrong current passwords in the password change,
@@ -10,6 +10,9 @@
 //!   apart from the login ones,
 //! - `setup:<ip>`: wrong first-run setup codes from one address. There is no key shared by all
 //!   addresses, so nobody else can lock the owner out of the setup.
+//! - `invite:<ip>`: invite codes that cannot be used, and names already taken at a redeem, from
+//!   one address (ADR 0021). A success does not clear it, or whoever holds one good code could
+//!   keep resetting it.
 //!
 //! After `max_failures` failures a key is locked for `base_lockout`, doubling with every further
 //! failure up to `max_lockout`. A success clears an account key (never an `ip:` key, or an
@@ -257,6 +260,21 @@ impl LoginLimiter {
                 format!("setup:{}", Self::ip_part(ip)),
                 self.account_limits(),
             )],
+            Instant::now(),
+        )
+    }
+
+    /// Reserve a check or redeem of an invite code, counted by address like logins (the same
+    /// limit as the `ip:` key).
+    pub fn begin_invite(&self, ip: &str) -> Result<Attempt<'_>, Denied> {
+        let limits = Limits {
+            max_failures: self.config.ip_max_failures,
+            max_in_flight: self.config.max_in_flight_per_ip,
+            success_clears: false,
+            parallel_floor: 1,
+        };
+        self.begin(
+            vec![(format!("invite:{}", Self::ip_part(ip)), limits)],
             Instant::now(),
         )
     }

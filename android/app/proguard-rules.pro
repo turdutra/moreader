@@ -62,3 +62,15 @@
 -dontwarn org.jsoup.**
 -dontwarn kotlin.reflect.jvm.internal.**
 -dontwarn javax.annotation.**
+
+# ---- ML Kit translation (ADR 0007) ----
+# A model download failed in the release build only ("getClass() on a null object reference"): ML Kit
+# bundles its own renamed copy of protobuf-lite (com.google.android.gms.internal.mlkit_*), which reads
+# message fields by name, and finds its components and telemetry (datatransport) by name too. R8 must
+# leave all of that as it is.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.datatransport.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.firebase.encoders.** { *; }
+-dontwarn com.google.mlkit.**
