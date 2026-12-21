@@ -71,6 +71,13 @@ interface SessionDao {
 
 @Dao
 abstract class LibraryDao {
+    /** Of these works, the cached ones whose libraries are known. */
+    @Query("SELECT id FROM works WHERE serverId = :serverId AND id IN (:ids) AND libraryIds != ''")
+    abstract suspend fun worksWithLibraries(
+        serverId: Long,
+        ids: List<Long>,
+    ): List<Long>
+
     @Upsert
     abstract suspend fun upsertWorks(works: List<WorkEntity>)
 
@@ -713,14 +720,16 @@ abstract class DownloadDao {
 }
 
 /**
- * The works that are only in libraries the user unticked, from what is cached: their library rows and the items of
- * the works whose detail was loaded. A work with nothing known about it is not in this list.
+ * True for a row of `works` that is only in libraries the user unticked: every id in its `libraryIds` (there is one
+ * comma more than ids) is among the unticked ones. A work whose libraries are not known is never one of them.
  */
-const val EXCLUDED_WORKS_SQL =
-    "SELECT workId FROM (SELECT workId, libraryId FROM work_libraries WHERE serverId = :serverId " +
-        "UNION SELECT workId, libraryId FROM items WHERE serverId = :serverId) " +
-        "GROUP BY workId HAVING SUM(CASE WHEN libraryId IN " +
-        "(SELECT libraryId FROM hidden_libraries WHERE serverId = :serverId) THEN 0 ELSE 1 END) = 0"
+private const val ONLY_UNTICKED =
+    "libraryIds != '' AND length(libraryIds) - length(replace(libraryIds, ',', '')) - 1 = " +
+        "(SELECT COUNT(*) FROM hidden_libraries h WHERE h.serverId = :serverId " +
+        "AND instr(works.libraryIds, ',' || h.libraryId || ',') > 0)"
+
+/** The works that are only in libraries the user unticked, from what is cached. */
+const val EXCLUDED_WORKS_SQL = "SELECT id FROM works WHERE serverId = :serverId AND " + ONLY_UNTICKED
 
 /** The libraries the user chose not to see, and what is needed to apply that offline (database version 5). */
 @Dao
@@ -773,26 +782,10 @@ abstract class VisibilityDao {
         upsertLibraries(rows)
     }
 
-    @Query("DELETE FROM work_libraries WHERE serverId = :serverId")
-    abstract suspend fun deleteWorkLibraries(serverId: Long)
-
-    @Upsert
-    abstract suspend fun upsertWorkLibraries(rows: List<WorkLibraryEntity>)
-
-    @Transaction
-    open suspend fun replaceWorkLibraries(
-        serverId: Long,
-        rows: List<WorkLibraryEntity>,
-    ) {
-        deleteWorkLibraries(serverId)
-        upsertWorkLibraries(rows)
-    }
-
     /** What is cached from the server (a resync). The user's choice stays: the next pull brings the server's. */
     @Transaction
     open suspend fun wipeCache(serverId: Long) {
         deleteLibraries(serverId)
-        deleteWorkLibraries(serverId)
     }
 
     /** Everything (sign-out). */

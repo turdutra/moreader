@@ -5,6 +5,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
 
 /**
  * The library of the signed-in server: the API when it can be reached, otherwise what was cached.
@@ -49,8 +51,8 @@ class LibraryRepository(
         query: String?,
         kind: ItemKind?,
         includeHidden: Boolean = false,
-        /** Works of libraries the user unticked, filtered out here too (offline, or before the server knows). */
-        excluded: Set<Long> = emptySet(),
+        /** Unticked libraries: their books are filtered out here too (offline, or before the server knows). */
+        hiddenLibraries: Set<Long> = emptySet(),
     ): Flow<PagingData<WorkSummary>> =
         Pager(
             PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = PAGE_SIZE, enablePlaceholders = false),
@@ -66,7 +68,7 @@ class LibraryRepository(
                 onUnauthorized = onUnauthorized,
                 clock = clock,
                 includeHidden = includeHidden,
-                excluded = if (includeHidden) emptySet() else excluded,
+                hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
             )
         }.flow
 
@@ -78,7 +80,27 @@ class LibraryRepository(
             val entries = api.continueReading(CONTINUE_LIMIT, includeHidden)
             dao.replaceContinue(session.serverId, entries.mapIndexed { i, e -> mappers.continueEntity(e, i) })
             _offline.value = false
+            cacheUnknownWorks(entries.map { it.workId })
         }
+
+    /**
+     * Which libraries a book is in is only in the works list and detail, and the Continue row is filtered by it
+     * offline: fetches the few books of the row whose libraries are not cached yet, once each.
+     */
+    private suspend fun cacheUnknownWorks(workIds: List<Long>) {
+        val known = dao.worksWithLibraries(session.serverId, workIds).toSet()
+        for (id in workIds.distinct().filterNot { it in known }) {
+            try {
+                refreshWork(id)
+            } catch (_: IOException) {
+                return
+            } catch (_: ApiException) {
+                // the row itself arrived; this book is tried again next time
+            } catch (_: BadResponseException) {
+                // likewise
+            }
+        }
+    }
 
     fun observeWork(id: Long): Flow<WorkDetail?> =
         combine(

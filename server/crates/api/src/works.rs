@@ -116,6 +116,9 @@ pub struct WorkSummary {
     pub chapter_number: Option<f64>,
     /// The formats this work is available in, without repeats.
     pub kinds: Vec<ItemKind>,
+    /// The libraries holding at least one item of this work that you may access, ascending. Never
+    /// lists a library you cannot use.
+    pub library_ids: Vec<i64>,
     /// `/api/v1/works/{id}/cover` when the work has a cover, else null.
     pub cover_url: Option<String>,
     /// True if none of its files is on disk now (they went missing or were never found).
@@ -192,6 +195,8 @@ pub struct WorkDetail {
     pub tags: Vec<String>,
     pub authors: Vec<ContributorInfo>,
     pub items: Vec<ItemInfo>,
+    /// The libraries holding the items above (only ones you may access), ascending.
+    pub library_ids: Vec<i64>,
     pub cover_url: Option<String>,
     /// Your rating in half stars (1 to 10), if you gave one.
     pub my_rating_half_stars: Option<i64>,
@@ -366,6 +371,7 @@ pub(crate) async fn summaries_for(
             chapter_number: s.work.chapter_number,
             authors: s.authors.into_iter().map(Into::into).collect(),
             kinds: s.kinds.into_iter().map(Into::into).collect(),
+            library_ids: s.library_ids,
             cover_url: cover_url(s.work.id, s.has_cover),
             missing: s.missing,
             hidden: s.hidden,
@@ -433,6 +439,13 @@ pub(crate) async fn load_detail(
             added_at: item.added_at,
         });
     }
+    // `item_infos` holds only the items the viewer may access.
+    let library_ids: Vec<i64> = item_infos
+        .iter()
+        .map(|i| i.library_id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let has_cover = covers::get(db, id).await?.is_some();
     let match_state = db::matching::get_match(db, id)
         .await?
@@ -471,6 +484,7 @@ pub(crate) async fn load_detail(
         match_state,
         authors: found.authors.into_iter().map(Into::into).collect(),
         items: item_infos,
+        library_ids,
         cover_url: cover_url(id, has_cover),
         created_at: work.created_at,
         updated_at: work.updated_at,

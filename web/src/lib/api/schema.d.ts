@@ -3137,6 +3137,8 @@ export interface components {
 			items: components['schemas']['ItemInfo'][];
 			/** @description Language code, e.g. `en`. */
 			language?: string | null;
+			/** @description The libraries holding the items above (only ones you may access), ascending. */
+			library_ids: number[];
 			/**
 			 * @description The fields a person edited by hand (`title`, `subtitle`, `description`, `series`,
 			 *     `language`, `isbn`, `asin`, `published_year`, `authors`, `narrators`, `cover`). Matching
@@ -3251,6 +3253,11 @@ export interface components {
 			id: number;
 			/** @description The formats this work is available in, without repeats. */
 			kinds: components['schemas']['ItemKind'][];
+			/**
+			 * @description The libraries holding at least one item of this work that you may access, ascending. Never
+			 *     lists a library you cannot use.
+			 */
+			library_ids: number[];
 			/** @description True if none of its files is on disk now (they went missing or were never found). */
 			missing: boolean;
 			/**

@@ -53,6 +53,9 @@ class LibraryViewModel(
     /** Works only in unticked libraries. */
     private val excluded: Flow<Set<Long>> = visibility?.observeExcludedWorkIds() ?: flowOf(emptySet())
 
+    /** The grid is keyed by these, not by [excluded]: that set grows as pages are cached, and would restart the list. */
+    private val hiddenLibraries: Flow<Set<Long>> = visibility?.observeHiddenLibraryIds() ?: flowOf(emptySet())
+
     /** A new choice reached the server: what it listed before is stale. */
     private val sent: Flow<Int> = visibility?.sent ?: flowOf(0)
 
@@ -60,7 +63,7 @@ class LibraryViewModel(
         val query: String,
         val kind: ItemKind?,
         val showHidden: Boolean,
-        val excluded: Set<Long>,
+        val hiddenLibraries: Set<Long>,
         val sent: Int,
     )
 
@@ -96,11 +99,11 @@ class LibraryViewModel(
             _query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
             _kind,
             _showHidden,
-            excluded,
+            hiddenLibraries,
             sent,
-        ) { query, kind, showHidden, excluded, sent -> GridKey(query.trim(), kind, showHidden, excluded, sent) }
+        ) { query, kind, showHidden, libraries, sent -> GridKey(query.trim(), kind, showHidden, libraries, sent) }
             .distinctUntilChanged()
-            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.kind, it.showHidden, it.excluded) }
+            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.kind, it.showHidden, it.hiddenLibraries) }
             .cachedIn(viewModelScope)
 
     /** The Continue row, without what was hidden or unticked here (also before the server knows). */

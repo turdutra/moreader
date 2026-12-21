@@ -55,6 +55,7 @@ class Mappers(
         cachedAt = now,
         volumeNumber = dto.volumeNumber,
         chapterNumber = dto.chapterNumber,
+        libraryIds = libraryColumn(dto.libraryIds),
     )
 
     fun toEntity(
@@ -85,6 +86,7 @@ class Mappers(
         cachedAt = now,
         volumeNumber = dto.volumeNumber,
         chapterNumber = dto.chapterNumber,
+        libraryIds = libraryColumn(dto.libraryIds),
     )
 
     fun detailEntity(
@@ -217,6 +219,9 @@ class Mappers(
     companion object {
         const val THUMB = "thumb"
         const val FULL = "full"
+
+        /** How [WorkEntity.libraryIds] is written. */
+        fun libraryColumn(ids: List<Long>) = if (ids.isEmpty()) "" else ids.joinToString(",", prefix = ",", postfix = ",")
 
         fun sortKey(title: String) = title.lowercase(Locale.ROOT)
 

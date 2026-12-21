@@ -66,6 +66,11 @@ data class WorkEntity(
     /** Comics (database version 2): the volume and chapter this work is. */
     val volumeNumber: Double? = null,
     val chapterNumber: Double? = null,
+    /**
+     * `,1,2,`: the libraries the work is in, as far as this user may use them; empty when not known (database
+     * version 6). What "My libraries" is applied with offline.
+     */
+    @ColumnInfo(defaultValue = "") val libraryIds: String = "",
 )
 
 /** The fields only the detail call returns. */
@@ -311,12 +316,4 @@ data class LibraryEntity(
     val id: Long,
     val name: String,
     val workCount: Long,
-)
-
-/** Which libraries a work has files in: the works list does not say, and offline filtering needs it. */
-@Entity(tableName = "work_libraries", primaryKeys = ["serverId", "workId", "libraryId"])
-data class WorkLibraryEntity(
-    val serverId: Long,
-    val workId: Long,
-    val libraryId: Long,
 )

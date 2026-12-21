@@ -50,9 +50,8 @@ private val MIGRATION_3_4_TABLES: List<String> =
         DownloadEntity::class,
         HiddenLibraryEntity::class,
         LibraryEntity::class,
-        WorkLibraryEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -129,10 +128,27 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** A work row says which libraries it is in (the server sends it), replacing the table of memberships. */
+        val MIGRATION_5_6 =
+            object : Migration(5, 6) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `libraryIds` TEXT NOT NULL DEFAULT ''")
+                    // What was known stays known: the memberships and the items of the works that were opened.
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO work_libraries (serverId, workId, libraryId) SELECT serverId, workId, libraryId FROM items",
+                    )
+                    db.execSQL(
+                        "UPDATE works SET libraryIds = COALESCE((SELECT ',' || group_concat(m.libraryId) || ',' FROM work_libraries m " +
+                            "WHERE m.serverId = works.serverId AND m.workId = works.id), '')",
+                    )
+                    db.execSQL("DROP TABLE work_libraries")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
 
         fun inMemory(context: Context): MoreaderDatabase =

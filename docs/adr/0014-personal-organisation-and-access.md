@@ -246,4 +246,6 @@ libraries leaves the works list and search, series, Continue, smart folders and 
 works). Normal folders list what was put in them. One function renders the rule
 (`Access::shown_cond`). `LibrarySummary` has `hidden`, and `GET /me/changes` sends
 `hidden_libraries`, the whole current list each time (no tombstones needed), so that an offline
-client can apply it to its cache. The Android app does not read it yet.
+client can apply it to its cache. `WorkSummary.library_ids` and `WorkDetail.library_ids` say which
+libraries hold an item of the work that the viewer may access (never one they may not), so the Android
+app applies the choice to its cache without asking library by library.

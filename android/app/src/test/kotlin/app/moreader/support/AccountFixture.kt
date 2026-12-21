@@ -99,7 +99,7 @@ class AccountFixture(
     val mappers = Mappers(serverId, api, ApiJson)
     val folders = FolderRepository(db.personal(), db.library(), writer, api, mappers, { seconds }, { now })
     val annotations = AnnotationRepository(db.personal(), writer, { seconds }, newId = { "an-${++ids}" })
-    val libraries = LibraryVisibilityRepository(db.visibility(), writer, api) { now }
+    val libraries = LibraryVisibilityRepository(db.visibility(), writer, api)
     val fetcher = FileFetcher(http.client)
     val downloads =
         DownloadManager(
@@ -131,7 +131,6 @@ class AccountFixture(
             afterResync = { afterResync++ },
             onUnauthorized = { unauthorized++ },
             clock = { now },
-            afterSync = libraries::afterSync,
         )
 
     fun handlers(): Map<String, OutboxHandler> =

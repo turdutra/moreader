@@ -27,7 +27,8 @@ internal class WorksPagingSource(
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long,
     private val includeHidden: Boolean = false,
-    private val excluded: Set<Long> = emptySet(),
+    /** The libraries the user unticked: their books are left out here too, before the server knows. */
+    private val hiddenLibraries: Set<Long> = emptySet(),
 ) : PagingSource<Int, WorkSummary>() {
     // Always restart from the top: pages are keyed by offset and nothing is loaded in front of a key.
     override fun getRefreshKey(state: PagingState<Int, WorkSummary>): Int? = null
@@ -44,7 +45,7 @@ internal class WorksPagingSource(
                 val entities = page.items.map { mappers.toEntity(it, clock()) }
                 dao.upsertWorks(entities)
                 offset += page.items.size
-                shown = entities.filterNot { it.id in excluded }
+                shown = entities.filterIndexed { i, _ -> !onlyIn(page.items[i].libraryIds, hiddenLibraries) }
                 next = offset.takeUnless { page.items.isEmpty() || it >= page.total }
             } while (shown.isEmpty() && next != null)
             onOffline(false)
@@ -76,6 +77,11 @@ internal class WorksPagingSource(
             nextKey = if (cached.size < limit) null else offset + cached.size,
         )
     }
+
+    private fun onlyIn(
+        libraries: List<Long>,
+        hidden: Set<Long>,
+    ) = libraries.isNotEmpty() && hidden.containsAll(libraries)
 
     private companion object {
         const val MAX_PAGE = 200

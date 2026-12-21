@@ -50,9 +50,9 @@ What works now:
   and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
 - **My libraries (ADR 0014).** "Libraries" in the account menu: untick one to leave its books out of the grid, series,
-  search and Continue row (not access control; downloads stay). Works offline through the outbox. Because the works
-  list does not say which library a book is in, the app asks per library (`GET /works?library_id=`) when the screen
-  opens and, while something is unticked, after a sync (at most hourly).
+  search and Continue row (not access control; downloads stay). Works offline through the outbox. The works list and
+  detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
+  row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
 ## Reader 2 (ADR 0020)
 
@@ -255,9 +255,9 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room (version 5): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/db/               Room (version 6): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
-                         sync_state, downloads, hidden_libraries, libraries, work_libraries
+                         sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
                          BookRepository + BookCache (books opened once; downloaded ones come first)
   data/outbox/           Outbox (Room, ordered, retry with backoff, replace-by-key, temp-id remapping) + OutboxRunner (sender)

@@ -1970,6 +1970,56 @@ async fn a_work_in_two_libraries_shows_only_the_items_the_user_may_use() {
         .map(|k| k.as_str().unwrap())
         .collect();
     assert!(!kinds.contains(&"pdf"), "{kinds:?}");
+
+    // `library_ids` never names a library the user may not use, in any answer that carries it.
+    let lib1: i64 = w.shared["library_one"].parse().unwrap();
+    let detail_uri = format!("/api/v1/works/{allowed_work}");
+    assert_eq!(detail.json["library_ids"], json!([lib1]));
+    assert_eq!(listed.json["items"][0]["library_ids"], json!([lib1]));
+    let r = w
+        .app
+        .send(
+            Req::post("/api/v1/me/hidden")
+                .bearer(&w.kid)
+                .json(json!({"work_ids": [allowed_work]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    for uri in [
+        "/api/v1/works?include_hidden=true".to_owned(),
+        format!("/api/v1/works?library_id={lib2}&include_hidden=true"),
+        "/api/v1/me/hidden".to_owned(),
+        format!("/api/v1/collections/{}/works", w.shared["my_folder"]),
+        format!(
+            "/api/v1/collections/{}/works?include_hidden=true",
+            w.shared["smart_folder"]
+        ),
+    ] {
+        let r = w.app.send(Req::get(&uri).bearer(&w.kid)).await;
+        assert_eq!(r.status, StatusCode::OK, "{uri}");
+        // (The library_id filter of a forbidden library matches nothing.)
+        let works = r.json["items"].as_array().unwrap();
+        assert_eq!(works.is_empty(), uri.contains("library_id="), "{uri}");
+        for work in works {
+            assert_eq!(work["library_ids"], json!([lib1]), "{uri}: {work}");
+        }
+    }
+    // An admin is told both, once each and in order (the work has two items in library one).
+    let all = json!([lib1, lib2]);
+    let r = w.app.send(Req::get(&detail_uri).bearer(&w.admin)).await;
+    assert_eq!(r.json["library_ids"], all);
+    let r = w
+        .app
+        .send(Req::get("/api/v1/works?include_hidden=true").bearer(&w.admin))
+        .await;
+    let listed = r.json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == allowed_work)
+        .unwrap()
+        .clone();
+    assert_eq!(listed["library_ids"], all);
 }
 
 #[tokio::test]

@@ -32,6 +32,7 @@ function work(overrides: Partial<WorkDetail> = {}): WorkDetail {
 		genres: [],
 		tags: [],
 		items: [],
+		library_ids: [],
 		cover_url: null,
 		locked_fields: ['title'],
 		match_state: 'confirmed',
