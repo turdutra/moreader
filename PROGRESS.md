@@ -107,8 +107,14 @@
 - 2026-12-21: Journal + Clippings **server API** (ADR 0023 "API", branch `t3/journal-clippings-api`, not
   merged): migration 0016 (rebuilds `reads` for month/unknown dates; `clippings`, `reading_goals`),
   clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
-  Markdown export; `openapi.json` and web types regenerated (additions only). Next: web and Android
-  Journal. The web History page still files a read of unknown date under the year it was added.
+  Markdown export; `openapi.json` and web types regenerated (additions only). Review fixes (PR #13):
+  the purge keeps works with reads, reviews or clippings as "gone" works (ADR 0014 amendment), and
+  clients hear when a clipping loses its file. A file re-added after that rejoins by ISBN/ASIN or
+  merge, not by title alone. Next: web and Android Journal.
+  **For the client PRs:** undated reads (`date_precision: "unknown"`) must sort last, under
+  "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
+  in the year the read was added); month reads show no day; an entry with `work.gone` has no book
+  page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone

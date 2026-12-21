@@ -543,7 +543,7 @@ pub(crate) async fn of_work(
     ApiPath(work_id): ApiPath<i64>,
     ApiQuery(query): ApiQuery<WorkClippingsQuery>,
 ) -> Result<Json<ClippingPage>, ApiError> {
-    crate::access::require_work(&state, &user.access, work_id).await?;
+    crate::access::require_own_work(&state, &user.access, work_id).await?;
     let query = MyClippingsQuery {
         kind: query.kind,
         work_id: Some(work_id),

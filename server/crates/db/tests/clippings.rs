@@ -83,11 +83,8 @@ async fn clippings_follow_their_book() {
     assert_eq!(of("clipping-b").await.work_id, split.new_work_id);
 
     // A purged item: the clipping stays on its work, with no place to open.
-    sqlx::query("DELETE FROM items WHERE id = ?")
-        .bind(a)
-        .execute(db.pool())
-        .await
-        .unwrap();
+    items::mark_item_missing(&db, a, 1).await.unwrap();
+    items::purge_missing(&db, 2).await.unwrap();
     let orphan = of("clipping-a").await;
     assert_eq!((orphan.work_id, orphan.item_id), (first, None));
 

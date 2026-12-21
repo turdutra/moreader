@@ -3,11 +3,11 @@
 //!
 //! A clipping belongs to a work and names the item its place is in. It is visible when the viewer
 //! may see the work and, while the item exists, the item. When a missing item is purged the
-//! clipping stays (with `item_id` NULL); an item moved to another work takes its clippings along
-//! (migration 0016). The places are checked by the caller; this module stores them. Deleting
+//! clipping stays (with `item_id` NULL), and the library the item was in is what is checked from
+//! then on; an item moved to another work takes its clippings along (migration 0016). The places are checked by the caller; this module stores them. Deleting
 //! keeps a tombstone for the changes feed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use domain::link::fold;
 use sqlx::FromRow;
@@ -82,13 +82,19 @@ const COLUMNS: &str = "c.*, i.kind AS item_kind, i.pages AS item_pages";
 const FROM: &str = "FROM clippings c JOIN works w ON w.id = c.work_id
     LEFT JOIN items i ON i.id = c.item_id";
 
-/// The clipping's work is visible, and its item while there is one (`w` and `c` as in [`FROM`]).
-fn visible(access: &Access) -> String {
+/// The clipping's work is visible (`work` is the condition on `w`), and its item while there is
+/// one; once it is gone, the library it was in (`w` and `c` as in [`FROM`]).
+fn visible_with(access: &Access, work: &str) -> String {
     format!(
-        "{} AND (c.item_id IS NULL OR EXISTS (SELECT 1 FROM items ci WHERE ci.id = c.item_id AND {}))",
-        access.work_cond("w"),
-        access.item_cond("ci")
+        "{work} AND ((c.item_id IS NULL AND {library})
+              OR EXISTS (SELECT 1 FROM items ci WHERE ci.id = c.item_id AND {item}))",
+        library = access.library_cond("c.library_id"),
+        item = access.item_cond("ci")
     )
+}
+
+fn visible(access: &Access) -> String {
+    visible_with(access, &access.own_work_cond("w"))
 }
 
 /// What the text search looks at.
@@ -161,16 +167,17 @@ pub async fn add(
     }
     let statement = if revive {
         "UPDATE clippings SET work_id = (SELECT work_id FROM items WHERE id = ?3),
+             library_id = (SELECT library_id FROM items WHERE id = ?3),
              locator_json = ?5, quote = ?6, page_index = ?7, rect_x = ?8, rect_y = ?9,
              rect_w = ?10, rect_h = ?11, position_s = ?12, span_s = ?13, note = ?14,
              source_highlight_id = ?15, search_text = ?16, created_at = ?17, updated_at = ?17,
              deleted_at = NULL
          WHERE id = ?1 AND user_id = ?2 AND kind = ?4"
     } else {
-        "INSERT INTO clippings (id, user_id, work_id, item_id, kind, locator_json, quote,
+        "INSERT INTO clippings (id, user_id, work_id, item_id, library_id, kind, locator_json, quote,
              page_index, rect_x, rect_y, rect_w, rect_h, position_s, span_s, note,
              source_highlight_id, search_text, created_at, updated_at)
-         SELECT ?1, ?2, work_id, id, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+         SELECT ?1, ?2, work_id, id, library_id, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                 ?17, ?17
          FROM items WHERE id = ?3"
     };
@@ -284,32 +291,32 @@ pub async fn all(db: &Db, access: &Access) -> Result<Vec<Clipping>> {
     Ok(rows)
 }
 
-/// What the Journal needs to know about the clippings of one work.
-#[derive(Debug, Clone, Default)]
-pub struct WorkClippings {
-    pub count: i64,
-    /// Their folded texts, one per line.
-    pub search_text: String,
-}
-
-/// [`WorkClippings`] of every work the viewer has live, visible clippings of.
-pub async fn by_work(db: &Db, access: &Access) -> Result<HashMap<i64, WorkClippings>> {
-    let rows: Vec<(i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT c.work_id, c.search_text {FROM}
-         WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}",
+/// How many live, visible clippings the viewer has of each work.
+pub async fn count_by_work(db: &Db, access: &Access) -> Result<HashMap<i64, i64>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT c.work_id, COUNT(*) {FROM}
+         WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}
+         GROUP BY c.work_id",
         visible(access)
     )))
     .bind(access.user_id)
     .fetch_all(db.pool())
     .await?;
-    let mut map: HashMap<i64, WorkClippings> = HashMap::new();
-    for (work_id, text) in rows {
-        let entry = map.entry(work_id).or_default();
-        entry.count += 1;
-        entry.search_text.push_str(&text);
-        entry.search_text.push('\n');
-    }
-    Ok(map)
+    Ok(rows.into_iter().collect())
+}
+
+/// The works with a clipping of the viewer that says `q` (already folded).
+pub(crate) async fn works_saying(db: &Db, access: &Access, q: &str) -> Result<HashSet<i64>> {
+    let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT c.work_id {FROM}
+         WHERE c.user_id = ? AND c.deleted_at IS NULL AND instr(c.search_text, ?) > 0 AND {}",
+        visible(access)
+    )))
+    .bind(access.user_id)
+    .bind(q)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// What to change. `None` keeps a field; for the note `Some(None)` clears it.
@@ -377,7 +384,7 @@ pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<C
         "SELECT {COLUMNS} {FROM}
          WHERE c.user_id = ? AND c.updated_at >= ? AND {}
          ORDER BY c.updated_at, c.id",
-        visible(access)
+        visible_with(access, &access.synced_work_cond("w"))
     )))
     .bind(access.user_id)
     .bind(since)

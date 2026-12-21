@@ -75,7 +75,8 @@ be highlighted.
 - After saving: "Saved to your Journal · View". The reader menu shows "N clippings in this book".
 - In the Journal: a "Clippings (N)" strip under each book's entry, and a **Clippings** view (next to
   the timeline) with all clippings across books: filter by kind and book, search. The Markdown export
-  includes quotes, moments as timestamps and regions/pages as image files next to the Markdown.
+  includes quotes, moments as timestamps and regions/pages by page number (image files next to
+  the Markdown are a later step).
 - **Highlights are only highlights**: coloured markup in the text with an optional note, listed in the
   reader's own annotations panel, and **never** shown in the Journal or counted as clippings. Existing
   highlights stay highlights; a highlight offers "Save as clipping" to copy it into one.
@@ -113,7 +114,7 @@ read or clipping the user may not see answers 404 (ADR 0014).
 - `id` is an optional client UUID (offline creation; a retry is harmless, a re-send after a delete
   brings it back). `GET /me/changes` carries `clippings` (with `deleted`).
 - `item_id` is **null** when the file was purged (missing for 30 days): the text and note stay in
-  the Journal, with nothing to open. A clipping goes only with its book.
+  the Journal, with nothing to open. The change shows in `/me/changes`. See "Gone books".
 - `q` ignores case, accents and punctuation. Limits: quote 4 KiB, note 10 KiB, locator 16 KiB,
   5000 per user and item.
 
@@ -144,8 +145,19 @@ read or clipping the user may not see answers 404 (ADR 0014).
 - `GET /api/v1/me/journal/export.md?year=`: Markdown, per book its reads, rating, review and
   clippings (regions and pages by page number; images are a later step).
 
+### Gone books
+The purge of files missing for 30 days never deletes a book somebody has a read, a review or a
+clipping of (ADR 0014, amendment): it stays without files, in no catalogue, and only those people
+see it, from their Journal (entries with `work.gone = true`, reads, review, clippings, export,
+cover). Do not link such an entry to a book page. A file for it again (the same ISBN or ASIN, or a
+merge) makes it an ordinary book; a file that only has the same title and author does not yet, and
+becomes a book of its own.
+
 ### Reads with an inexact date
 `ReadInfo.date_precision` is `day` (default), `month` (`finished_on` is the 1st) or `unknown`
-(finished, both dates null). Changing the status or `finished_on` of such a read makes it `day`.
+(finished, both dates null). Changing the status or `finished_on` of such a read makes it `day`,
+unless `PATCH /reads/{id}` says `date_precision` itself (`day`, `month` or `unknown`); send `day`
+to make a month read exact on the very day it is stored as. A month read takes a `started_on` on
+any day up to the end of its month.
 Reads of unknown date sort as the oldest, belong to no year and are **not counted in statistics**
 (also not in "all time"); month reads count in their month.

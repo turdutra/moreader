@@ -626,9 +626,10 @@ pub(crate) async fn cover(
     ApiQuery(query): ApiQuery<CoverQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let visible = user.user.access.can_access_work(&state.db, work_id).await?;
     serve_cover(
         &state,
-        &user.user.access,
+        visible,
         work_id,
         query.size.unwrap_or_default(),
         &headers,

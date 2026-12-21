@@ -48,6 +48,14 @@ fn locator(text: &str) -> Value {
         "text": {"before": "so ", "highlight": text, "after": " and"}})
 }
 
+fn cover() -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(40, 60, image::Rgba([1, 2, 3, 255]))
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
 fn quote(text: &str) -> Value {
     json!({"kind": "quote", "locator": locator(text)})
 }
@@ -449,24 +457,282 @@ async fn losing_access_hides_clippings_until_it_returns() {
     assert_eq!(b.get("/api/v1/me/clippings").await["total"], 1);
 }
 
+/// The files are gone for more than 30 days and the purge runs, as the server does it.
+async fn purge(b: &Books, items: &[i64]) -> db::items::Purged {
+    for &item in items {
+        assert!(
+            db::items::mark_item_missing(b.lib.app.db(), item, 1_000)
+                .await
+                .unwrap()
+        );
+    }
+    db::items::purge_missing(b.lib.app.db(), 2_000)
+        .await
+        .unwrap()
+}
+
+impl Books {
+    async fn status(&self, token: &str, uri: &str) -> StatusCode {
+        self.lib.app.send(Req::get(uri).bearer(token)).await.status
+    }
+}
+
 #[tokio::test]
-async fn a_purged_file_leaves_the_clipping_without_a_place() {
+async fn the_purge_keeps_what_the_journal_keeps() {
     let b = books().await;
+    let read = b
+        .read(
+            b.work,
+            json!({"status": "finished", "finished_on": "2025-01-02"}),
+        )
+        .await;
+    b.review(b.work, 8, "kept review").await;
     let clip = b.clip(b.epub, quote("still here")).await;
-    sqlx::query("DELETE FROM items WHERE id = ?")
-        .bind(b.epub)
+    let id = clip["id"].as_str().unwrap();
+    db::covers::store_cover(
+        b.lib.app.db(),
+        b.lib.app.config.path(),
+        b.work,
+        &cover(),
+        "image/png",
+        "test",
+        None,
+    )
+    .await
+    .unwrap();
+    // A book nobody keeps anything on goes entirely.
+    let unused = b.lib.work("Unread", "Nobody").await;
+    let (unused_item, _) = b
+        .lib
+        .item(unused, ItemKind::Epub, "u.epub", &[("u.epub", 1)])
+        .await;
+    let other = b.other_user().await;
+    sqlx::query("UPDATE clippings SET updated_at = 1")
         .execute(b.lib.app.db().pool())
         .await
         .unwrap();
-    let found = b
-        .get(&format!(
-            "/api/v1/clippings/{}",
-            clip["id"].as_str().unwrap()
-        ))
+
+    // One file first: the clipping loses its place, and sync clients hear of it.
+    let purged = purge(&b, &[b.epub]).await;
+    assert_eq!((purged.items, purged.works), (1, 0));
+    let changes = b.get("/api/v1/me/changes?since=100").await;
+    assert_eq!(changes["clippings"][0]["id"], id);
+    assert_eq!(changes["clippings"][0]["item_id"], Value::Null);
+    assert_eq!(changes["clippings"][0]["deleted"], false);
+
+    let purged = purge(&b, &[b.comic, b.audio, unused_item]).await;
+    assert_eq!((purged.items, purged.works), (3, 1));
+
+    // Not in any catalogue, the admin's neither.
+    for token in [&b.lib.user, &b.lib.admin, &other] {
+        let list = b
+            .lib
+            .app
+            .send(Req::get("/api/v1/works?include_hidden=true").bearer(token))
+            .await;
+        assert_eq!(list.json["total"], 0, "{:?}", list.json);
+        let uri = format!("/api/v1/works/{}", b.work);
+        assert_eq!(b.status(token, &uri).await, StatusCode::NOT_FOUND);
+    }
+
+    // The owner still has all of it, with title, authors and cover.
+    let j = b.get("/api/v1/me/journal").await;
+    assert_eq!(read_ids(&j["items"]), [read]);
+    let entry = &j["items"][0];
+    assert_eq!(entry["work"]["title"], "A Canção de Aquiles");
+    assert_eq!(entry["work"]["gone"], true);
+    assert_eq!(entry["work"]["authors"][0]["name"], "Madeline Miller");
+    assert_eq!(entry["review"]["body"], "kept review");
+    assert_eq!(entry["clippings"], 1);
+    let cover_url = entry["work"]["cover_url"].as_str().unwrap().to_owned();
+    assert_eq!(b.status(&b.lib.user, &cover_url).await, StatusCode::OK);
+    for uri in [
+        format!("/api/v1/clippings/{id}"),
+        format!("/api/v1/works/{}/clippings", b.work),
+        format!("/api/v1/works/{}/review", b.work),
+        format!("/api/v1/works/{}/reads", b.work),
+    ] {
+        assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::OK, "{uri}");
+        assert_eq!(b.status(&other, &uri).await, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(
+            b.status(&b.lib.admin, &uri).await,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    assert_eq!(b.status(&other, &cover_url).await, StatusCode::NOT_FOUND);
+    assert_eq!(b.get("/api/v1/me/reads").await["total"], 1);
+    let year = b.get("/api/v1/me/journal/summary?year=2025").await;
+    assert_eq!(year["books_finished"], 1);
+    assert_eq!(year["rating_count"], 1);
+    let export = b.send(Req::get("/api/v1/me/journal/export.md")).await;
+    let text = String::from_utf8_lossy(&export.body).into_owned();
+    assert!(
+        text.contains("kept review") && text.contains("still here"),
+        "{text}"
+    );
+
+    // A full sync sends the read, the review and the clipping as they are: no false deletions.
+    let changes = b.get("/api/v1/me/changes").await;
+    for feed in ["reads", "reviews", "clippings"] {
+        assert_eq!(changes[feed].as_array().unwrap().len(), 1, "{feed}");
+        assert_eq!(changes[feed][0]["deleted"], false, "{feed}");
+    }
+
+    // The owner can still edit it, and a deletion reaches the other devices.
+    b.review(b.work, 9, "on second thoughts").await;
+    let r = b.send(Req::delete(&format!("/api/v1/reads/{read}"))).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.json);
+    let r = b
+        .send(Req::delete(&format!("/api/v1/clippings/{id}")))
         .await;
-    assert_eq!(found["quote"], "still here");
-    assert_eq!(found["item_id"], Value::Null);
-    assert_eq!(found["item_kind"], Value::Null);
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let changes = b.get("/api/v1/me/changes").await;
+    assert_eq!(changes["reads"][0]["deleted"], true);
+    assert_eq!(changes["clippings"][0]["deleted"], true);
+    // The review is left, without a read.
+    let j = b.get("/api/v1/me/journal").await;
+    assert_eq!(j["reviews_without_read"][0]["work"]["id"], b.work);
+
+    // A file for it again (an ISBN match, a merge): an ordinary book once more.
+    b.lib
+        .item(b.work, ItemKind::Epub, "back.epub", &[("back.epub", 1)])
+        .await;
+    assert_eq!(b.get("/api/v1/works").await["total"], 1);
+    assert_eq!(
+        b.status(&other, &format!("/api/v1/works/{}", b.work)).await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_purge_never_widens_what_a_restricted_user_sees() {
+    let b = books().await;
+    // A second library, with the audiobook of the same book.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let second = db::libraries::create(
+        b.lib.app.db(),
+        "Elsewhere",
+        elsewhere.path().to_str().unwrap(),
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+    let audio = db::items::insert(
+        b.lib.app.db(),
+        &db::items::NewItem {
+            library_id: second,
+            work_id: b.work,
+            kind: ItemKind::Audio,
+            root_path: "b".into(),
+            duration_s: None,
+            pages: None,
+            files: vec![db::items::NewItemFile {
+                path: "b/1.mp3".into(),
+                fingerprint: "fp-b".into(),
+                size: 1,
+                track_no: Some(1),
+                duration_s: None,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let moment = b
+        .clip(audio, json!({"kind": "moment", "position_s": 5}))
+        .await;
+    let id = moment["id"].as_str().unwrap();
+    let user_id = db::users::find_by_username(b.lib.app.db(), "reader")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let allow = |libraries: Vec<i64>| {
+        Req::patch(&format!("/api/v1/users/{user_id}"))
+            .bearer(&b.lib.admin)
+            .json(json!({"library_access": "some", "library_ids": libraries}))
+    };
+    let r = b.lib.app.send(allow(vec![b.lib.library_id])).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    b.read(
+        b.work,
+        json!({"status": "finished", "finished_on": "2025-01-02"}),
+    )
+    .await;
+    let uri = format!("/api/v1/clippings/{id}");
+    assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::NOT_FOUND);
+
+    // Its file is purged; the book is still there through the other library.
+    purge(&b, &[audio]).await;
+    assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::NOT_FOUND);
+    assert_eq!(b.get("/api/v1/me/clippings").await["total"], 0);
+
+    // The whole book is gone: it was never in a library this user may use for that clipping.
+    purge(&b, &[b.epub, b.comic, b.audio]).await;
+    assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::NOT_FOUND);
+    assert_eq!(b.get("/api/v1/me/clippings").await["total"], 0);
+    let changes = b.get("/api/v1/me/changes").await;
+    assert_eq!(changes["clippings"], json!([]));
+
+    // Allowed only the other library: the book's last files were not in it, it stays away.
+    let r = b.lib.app.send(allow(vec![second])).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(b.get("/api/v1/me/journal").await["total"], 0);
+    assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::NOT_FOUND);
+    // Only the last files' library: the read, but not the clipping made in the other one.
+    let r = b.lib.app.send(allow(vec![b.lib.library_id])).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(b.get("/api/v1/me/journal").await["total"], 1);
+    assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::NOT_FOUND);
+    // Both: everything.
+    let r = b.lib.app.send(allow(vec![b.lib.library_id, second])).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(b.status(&b.lib.user, &uri).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_read_known_to_the_month_can_be_given_its_days() {
+    let b = books().await;
+    let made = b
+        .created(
+            &format!("/api/v1/works/{}/journal-review", b.work),
+            json!({"rating_half_stars": 6, "year": 2024, "month": 3}),
+        )
+        .await;
+    let read = made["read"]["id"].as_i64().unwrap();
+    let patch = |body: Value| b.send(Req::patch(&format!("/api/v1/reads/{read}")).json(body));
+
+    // A start within the month: it stays a month read.
+    let r = patch(json!({"started_on": "2024-03-10"})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["date_precision"], "month");
+    assert_eq!(r.json["finished_on"], "2024-03-01");
+    let r = patch(json!({"started_on": "2024-04-01"})).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // "It really was the first of March."
+    let r =
+        patch(json!({"started_on": null, "finished_on": "2024-03-01", "date_precision": "day"}))
+            .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["date_precision"], "day");
+    // Back to the month only, of another date.
+    let r = patch(json!({"finished_on": "2023-11-20", "date_precision": "month"})).await;
+    assert_eq!(r.json["finished_on"], "2023-11-01", "{:?}", r.json);
+    // "I don't remember after all", and then a date again.
+    let r = patch(json!({"date_precision": "unknown"})).await;
+    assert_eq!(r.json["finished_on"], Value::Null, "{:?}", r.json);
+    for body in [
+        json!({"date_precision": "day"}),
+        json!({"date_precision": "month"}),
+        json!({"date_precision": "unknown", "finished_on": "2024-01-01"}),
+        json!({"status": "reading", "date_precision": "month"}),
+    ] {
+        let r = patch(body.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}: {:?}", r.json);
+    }
+    let r = patch(json!({"finished_on": "2024-05-05", "date_precision": "month"})).await;
+    assert_eq!(r.json["finished_on"], "2024-05-01", "{:?}", r.json);
 }
 
 #[tokio::test]
@@ -734,4 +1000,19 @@ async fn the_journal_exports_as_markdown() {
         .send(Req::get("/api/v1/me/journal/export.md?year=2024"))
         .await;
     assert!(!String::from_utf8_lossy(&other_year.body).contains("Aquiles"));
+
+    // Read again the next year: the review moves to that entry, the export of 2025 keeps it.
+    b.read(
+        b.work,
+        json!({"status": "finished", "finished_on": "2026-02-02"}),
+    )
+    .await;
+    let first_year = b
+        .send(Req::get("/api/v1/me/journal/export.md?year=2025"))
+        .await;
+    let text = String::from_utf8_lossy(&first_year.body).into_owned();
+    assert!(
+        text.contains("★ 3.5 / 5") && !text.contains("2026-02-02"),
+        "{text}"
+    );
 }

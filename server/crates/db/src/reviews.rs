@@ -151,7 +151,7 @@ pub async fn changed_since(
         "SELECT r.* FROM reviews r JOIN works w ON w.id = r.work_id
          WHERE r.user_id = ? AND r.updated_at >= ? AND {}
          ORDER BY r.updated_at, r.work_id",
-        access.work_cond("w")
+        access.synced_work_cond("w")
     )))
     .bind(access.user_id)
     .bind(since)
