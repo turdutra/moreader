@@ -1020,7 +1020,6 @@ export const en = {
 	'web.welcome.dictionariesHint': 'The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.',
 	'web.welcome.noDictionaries': 'The server has no dictionaries yet.',
 	'web.welcome.notInstalled': '{language} (not on the server)',
-	'web.welcome.saveFailed': 'Could not save: {why}',
 	'reader.highlightIn': 'Highlight in {color}',
 	'reader.highlightColor': 'Highlight {color}',
 	'reader.colour': 'Colour',
@@ -2091,7 +2090,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.welcome.dictionariesHint': 'Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.',
 	'web.welcome.noDictionaries': 'O servidor ainda não tem dicionários.',
 	'web.welcome.notInstalled': '{language} (não está no servidor)',
-	'web.welcome.saveFailed': 'Não foi possível salvar: {why}',
 	'reader.highlightIn': 'Destacar em {color}',
 	'reader.highlightColor': 'Destacar em {color}',
 	'reader.colour': 'Cor',
@@ -2348,7 +2346,6 @@ export interface MessageArgs {
 	'web.duplicates.merged': 'count';
 	'web.duplicates.keptApart': 'count';
 	'web.welcome.notInstalled': 'language';
-	'web.welcome.saveFailed': 'why';
 	'reader.highlightIn': 'color';
 	'reader.highlightColor': 'color';
 	'reader.searchingFound': 'percent' | 'found';

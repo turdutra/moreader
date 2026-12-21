@@ -1150,8 +1150,7 @@
 		"welcome": {
 			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",
 			"noDictionaries": "O servidor ainda não tem dicionários.",
-			"notInstalled": "{language} (não está no servidor)",
-			"saveFailed": "Não foi possível salvar: {why}"
+			"notInstalled": "{language} (não está no servidor)"
 		}
 	},
 	"reader": {

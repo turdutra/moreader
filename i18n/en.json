@@ -1150,8 +1150,7 @@
 		"welcome": {
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
 			"noDictionaries": "The server has no dictionaries yet.",
-			"notInstalled": "{language} (not on the server)",
-			"saveFailed": "Could not save: {why}"
+			"notInstalled": "{language} (not on the server)"
 		}
 	},
 	"reader": {

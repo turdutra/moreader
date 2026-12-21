@@ -14,9 +14,12 @@ import {
 	chooseAppearance,
 	chooseLanguage,
 	finishSetup,
+	forgetSetupOriginals,
+	keepSetupOriginals,
 	loadAccountSettings,
 	needsSetup,
-	resetAccountSettings
+	resetAccountSettings,
+	restoreSetupOriginals
 } from './account.svelte';
 import { loadTargetLanguage, safeStorage } from './dictionary/language';
 import { languageChoice, locale, setLanguage } from './i18n/index.svelte';
@@ -122,15 +125,80 @@ describe('account settings', () => {
 		expect(server.update).not.toHaveBeenCalled();
 	});
 
-	it('mark the setup done, and keep the screen when the server cannot be told', async () => {
+	it('mark the setup done and send what was chosen', async () => {
 		server.get.mockResolvedValue(settings());
 		await loadAccountSettings(1);
-		server.update.mockRejectedValueOnce(new ApiError(0, 'network', 'offline'));
-		await expect(finishSetup()).rejects.toThrow('offline');
-		expect(needsSetup()).toBe(true);
 		server.update.mockImplementation(async (body) => settings(body));
 		await finishSetup({ appearance: 'light' });
 		expect(server.update).toHaveBeenLastCalledWith({ appearance: 'light', setup_done: true });
 		expect(needsSetup()).toBe(false);
+	});
+
+	it('never hold anyone in the setup when the server does not take it', async () => {
+		server.get.mockResolvedValue(settings());
+		await loadAccountSettings(1);
+		server.update.mockRejectedValue(new ApiError(500, 'internal', 'broken'));
+		await finishSetup({ appearance: 'dark' });
+		expect(needsSetup()).toBe(false);
+
+		// The next start: still failing, and the server still says the setup is not done.
+		resetAccountSettings();
+		await loadAccountSettings(1);
+		expect(needsSetup()).toBe(false);
+		expect(account.settings?.appearance).toBe('dark');
+		expect(theme.preference).toBe('dark');
+
+		server.update.mockImplementation(async (body) => settings(body));
+		await loadAccountSettings(1);
+		expect(server.update).toHaveBeenLastCalledWith({ appearance: 'dark', setup_done: true });
+	});
+
+	it('let an account through when even a refused request cannot be retried', async () => {
+		server.get.mockResolvedValue(settings());
+		await loadAccountSettings(1);
+		server.update.mockRejectedValue(new ApiError(400, 'invalid_request', 'no'));
+		await finishSetup();
+		expect(needsSetup()).toBe(false);
+	});
+
+	it('keep a newer choice when the answer to an older one arrives', async () => {
+		server.get.mockResolvedValue(settings({ setup_done: true }));
+		await loadAccountSettings(1);
+		const answers: ((s: AccountSettings) => void)[] = [];
+		server.update.mockImplementation(() => new Promise((done) => answers.push(done)));
+		const first = chooseAppearance('light');
+		const second = chooseAppearance('dark');
+		await vi.waitFor(() => expect(answers).toHaveLength(1));
+		answers[0](settings({ appearance: 'light', setup_done: true }));
+		await first;
+		expect(account.settings?.appearance).toBe('dark');
+		await vi.waitFor(() => expect(answers).toHaveLength(2));
+		answers[1](settings({ appearance: 'dark', setup_done: true }));
+		await second;
+		expect(account.settings?.appearance).toBe('dark');
+	});
+
+	it('take a preview back to what was there before, also after a reload', async () => {
+		setThemePreference('light');
+		server.get.mockResolvedValue(settings());
+		await loadAccountSettings(1);
+		keepSetupOriginals();
+		setLanguage('pt-BR');
+		setThemePreference('dark');
+
+		// The tab is closed and opened again: the preview is what the browser now holds.
+		resetAccountSettings();
+		await loadAccountSettings(1);
+		keepSetupOriginals();
+		restoreSetupOriginals();
+		expect(languageChoice()).toBeNull();
+		expect(theme.preference).toBe('light');
+
+		// Once used (or after "Continue") nothing is left to go back to.
+		setThemePreference('dark');
+		keepSetupOriginals();
+		forgetSetupOriginals();
+		restoreSetupOriginals();
+		expect(theme.preference).toBe('dark');
 	});
 });

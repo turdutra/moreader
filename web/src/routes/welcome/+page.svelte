@@ -2,7 +2,13 @@
 	// The first-login setup (ADR 0025): one screen, shown once per account (`guardRedirect`).
 	// Language and theme apply as they are picked; "Continue" saves them all, "Skip" puts them
 	// back and only marks the setup as done. The layout then goes on to `?next=`.
-	import { account, finishSetup } from '../../lib/account.svelte';
+	import {
+		account,
+		finishSetup,
+		forgetSetupOriginals,
+		keepSetupOriginals,
+		restoreSetupOriginals
+	} from '../../lib/account.svelte';
 	import DictionaryChoices from '../../lib/components/DictionaryChoices.svelte';
 	import ThemePicker from '../../lib/components/ThemePicker.svelte';
 	import {
@@ -12,18 +18,11 @@
 		safeStorage,
 		saveTargetLanguage
 	} from '../../lib/dictionary/language';
-	import { errorMessage } from '../../lib/format';
-	import {
-		LANGUAGES,
-		languageChoice,
-		locale,
-		setLanguage,
-		t,
-		type Locale
-	} from '../../lib/i18n/index.svelte';
+	import { LANGUAGES, locale, setLanguage, t, type Locale } from '../../lib/i18n/index.svelte';
+	import { session, signOut } from '../../lib/session.svelte';
 	import { setThemePreference, theme } from '../../lib/theme.svelte';
 
-	const before = { language: languageChoice(), appearance: theme.preference };
+	keepSetupOriginals();
 	const browser = typeof navigator === 'undefined' ? [] : navigator.languages;
 
 	let target = $state(
@@ -31,7 +30,6 @@
 	);
 	let dictionaries = $state([...(account.settings?.dictionaries ?? [])]);
 	let busy = $state(false);
-	let problem = $state<string | null>(null);
 
 	const choices = $derived(
 		[...new Set([...TARGET_LANGUAGES, target])].sort((a, b) =>
@@ -39,35 +37,31 @@
 		)
 	);
 
-	async function finish(save: () => Promise<void>) {
-		busy = true;
-		problem = null;
-		try {
-			await save();
-		} catch (e) {
-			problem = t('web.welcome.saveFailed', { why: errorMessage(e) });
-		} finally {
-			busy = false;
-		}
-	}
-
-	function submit(event: SubmitEvent) {
+	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		void finish(async () => {
-			saveTargetLanguage(safeStorage(), target);
-			await finishSetup({
-				ui_language: locale(),
-				appearance: theme.preference,
-				translation_target: target,
-				dictionaries
-			});
-		});
+		busy = true;
+		saveTargetLanguage(safeStorage(), target);
+		const choices = {
+			ui_language: locale(),
+			appearance: theme.preference,
+			translation_target: target,
+			dictionaries
+		};
+		forgetSetupOriginals();
+		await finishSetup(choices);
+		busy = false;
 	}
 
-	function skip() {
-		setLanguage(before.language);
-		setThemePreference(before.appearance);
-		void finish(() => finishSetup());
+	async function skip() {
+		busy = true;
+		restoreSetupOriginals();
+		await finishSetup();
+		busy = false;
+	}
+
+	async function leave() {
+		restoreSetupOriginals();
+		await signOut();
 	}
 
 	function pickLanguage(code: Locale) {
@@ -115,14 +109,17 @@
 
 	<DictionaryChoices selected={dictionaries} onchange={(next) => (dictionaries = next)} />
 
-	{#if problem}<p class="error" role="alert">{problem}</p>{/if}
-
 	<div class="buttons">
 		<button type="submit" class="btn" disabled={busy}>{t('common.continue')}</button>
 		<button type="button" class="btn secondary" disabled={busy} onclick={skip}>
 			{t('common.skip')}
 		</button>
+		<!-- Never disabled: the way out when the server does not answer. -->
+		<button type="button" class="btn secondary leave" onclick={leave}>
+			{t('web.nav.logOut')}
+		</button>
 	</div>
+	<p class="muted who">{t('web.settings.signedInAs')} <strong>{session.user?.username}</strong></p>
 </form>
 
 <style>
@@ -165,7 +162,11 @@
 		gap: 0.75rem;
 	}
 
-	.error {
-		color: var(--danger);
+	.leave {
+		margin-left: auto;
+	}
+
+	.who {
+		font-size: 0.8rem;
 	}
 </style>
