@@ -125,6 +125,11 @@
 - 2026-12-21: invite links merged (with review fixes); library search row holds the account button
   (no title bar). pt-BR translation agent started (shared catalog i18n/*.json). Storage management
   and "after finishing a book: ask / remove / keep" added to the downloads agent.
+- 2026-12-21 17:30: machine overloaded (load ~150, six agents compiling). Paused with WIP commits:
+  identify (t3/identify-books-for-everyone a214f1c), downloads/storage (t3/android-uidt-bulk-downloads
+  3121256, only verification left), in-app updates (t3/android-in-app-updates 12bcad7), pt-BR
+  (t3/add-web-android-i18n). Running: review fixes of dictionaries (PR #5) and title linking (PR #4).
+  Resume two at a time. v0.1.4 released; v0.1.5-rc.1 (ML Kit R8 keep rules) building on GitHub.
 - Next after pt-BR + identify merge: Journal / Diário and the three-tab layout (ADR 0023): Library
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
 - (started) full Brazilian Portuguese translation of web + Android with tests that
