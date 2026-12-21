@@ -17,6 +17,8 @@ export const CSRF_HEADERS = { 'X-Requested-With': 'moreader' } as const;
 const UNAUTHORIZED_EXEMPT: ReadonlySet<string> = new Set([
 	'/api/v1/auth/login',
 	'/api/v1/setup',
+	'/api/v1/invite/check',
+	'/api/v1/invite/redeem',
 	'/api/v1/auth/me',
 	'/api/v1/info'
 ]);

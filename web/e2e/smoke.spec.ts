@@ -4,7 +4,7 @@
 // it in /history and /stats; open /inbox; create and revoke an app password and fetch /opds with
 // it; the organisation features of ADR 0014 (hide and unhide, folders, reading lists, smart folders,
 // comic bookmarks, what a restricted user may see, no send-to-e-reader without SMTP); settings and
-// admin; log out. Every step fails on any console error (which is where Chromium reports
+// admin; an invite link that makes one account; log out. Every step fails on any console error (which is where Chromium reports
 // Content-Security-Policy violations) or uncaught exception.
 import {
 	expect,
@@ -1185,6 +1185,62 @@ test('on a phone the sections are behind the menu button and nothing scrolls sid
 	} finally {
 		if (before) await page.setViewportSize(before);
 	}
+});
+
+test('an invite link makes one account, and only one', async ({ browser }) => {
+	await page.goto('/admin');
+	const invites = page.getByTestId('invites');
+	await invites.getByRole('button', { name: 'Create invite link' }).click();
+	await invites.getByLabel('Expires after').selectOption('1');
+	await invites.getByRole('button', { name: 'Create link' }).click();
+	const link = await invites.getByLabel('Invite link', { exact: true }).inputValue();
+	const code = new URL(link).pathname.replace('/invite/', '');
+	expect(link).toBe(`${new URL(page.url()).origin}/invite/${code}`);
+	await expect(
+		invites.getByRole('list', { name: 'Open invites' }).getByRole('listitem')
+	).toHaveCount(1);
+	await invites.getByRole('button', { name: 'Done' }).click();
+
+	// Somebody without an account opens it.
+	const visitor = await browser.newContext({ baseURL });
+	const other = await visitor.newPage();
+	const seen = watchErrors(other);
+	await other.goto(link);
+	await expect(other.getByRole('heading', { name: 'Create your moreader account' })).toBeVisible();
+	await expect(other.getByRole('link', { name: 'Open in the app' })).toHaveAttribute(
+		'href',
+		`moreader://invite?server=${encodeURIComponent(new URL(link).origin)}&code=${code}`
+	);
+	await other.getByLabel('Username').fill('invited');
+	await other.getByLabel('Password', { exact: false }).first().fill('a long passphrase');
+	await other.getByLabel('Confirm password').fill('a long passphrase!');
+	await other.getByRole('button', { name: 'Create account' }).click();
+	await expect(other.getByRole('alert')).toHaveText('The two passwords are not the same.');
+	await other.getByLabel('Confirm password').fill('a long passphrase');
+	await other.getByRole('button', { name: 'Create account' }).click();
+	await expect(other).toHaveURL(/\/$/);
+	await expect(other.getByRole('heading', { name: 'Library', level: 1 })).toBeAttached();
+	await expect(other.getByTestId('cover').first()).toBeVisible();
+	expect(seen, seen.join('\n')).toEqual([]);
+	await visitor.close();
+
+	// A second time it is just a link that does not work.
+	const late = await browser.newContext({ baseURL });
+	const second = await late.newPage();
+	const errors = watchErrors(
+		second,
+		(text, url) => /status of 404/.test(text) && url.endsWith('/api/v1/invite/check')
+	);
+	await second.goto(link);
+	await expect(second.getByRole('alert')).toHaveText('This invite link is not valid any more.');
+	await expect(second.getByRole('button', { name: 'Create account' })).toHaveCount(0);
+	expect(errors, errors.join('\n')).toEqual([]);
+	await late.close();
+
+	// The admin's list no longer offers it.
+	await page.reload();
+	await expect(invites.getByRole('button', { name: 'Create invite link' })).toBeVisible();
+	await expect(invites.getByRole('list', { name: 'Open invites' })).toHaveCount(0);
 });
 
 test('admin, then log out', async () => {

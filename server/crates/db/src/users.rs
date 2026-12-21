@@ -312,6 +312,13 @@ pub async fn update(db: &Db, id: i64, patch: &UserPatch) -> Result<UpdateOutcome
         if done.rows_affected() == 0 {
             return Ok(UpdateOutcome::LastAdmin);
         }
+        // Whoever is not an admin has no invites of their own left open (ADR 0021).
+        if role != UserRole::Admin {
+            sqlx::query("DELETE FROM invites WHERE created_by = ? AND used_at IS NULL")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     if let Some(limit) = patch.limit_libraries {
         sqlx::query("UPDATE users SET library_access = ? WHERE id = ?")

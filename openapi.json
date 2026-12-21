@@ -2358,6 +2358,356 @@
         }
       }
     },
+    "/api/v1/invite/check": {
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Whether an invite code can still be used. No sign-in.",
+        "operationId": "check_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, used, expired or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts from this address (`too_many_attempts`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invite/redeem": {
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Create an account with an invite, and sign it in as `POST /api/v1/auth/login` does. The invite\nis used up; a refused name or password leaves it as it was. No sign-in.",
+        "operationId": "redeem_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The account was created and is signed in",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The `moreader_session` cookie"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid username or password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, used, expired or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The username is taken (`username_taken`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts from this address (`too_many_attempts`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "All password hashing slots are busy (`server_busy`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invites": {
+      "get": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Open, used and expired invites, newest first. Used and expired ones are deleted after 30 days.",
+        "operationId": "list_invites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InviteInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Create an invite link. The code is in this answer only: the server keeps a hash.",
+        "operationId": "create_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedInvite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not 1, 7 or 30 days, an unknown age rating or library, or libraries without `some` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invites/{id}": {
+      "delete": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Revoke an invite that has not been used.",
+        "operationId": "revoke_invite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Invite id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invite, or not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An account was already made with it (`invite_used`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}": {
       "get": {
         "tags": [
@@ -8540,6 +8890,58 @@
           }
         }
       },
+      "CreateInviteRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/invites` takes. The limits are those of `PATCH /api/v1/users/{id}`; the new\naccount is always a `user`.",
+        "required": [
+          "expires_in_days"
+        ],
+        "properties": {
+          "allow_unrated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Works without an age rating stay visible under the limit. Default false with a limit."
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1, 7 or 30.",
+            "minimum": 0
+          },
+          "library_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryAccess",
+                "description": "Defaults to `all`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "library_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The libraries of a `some` account (ids of existing libraries). Refused without\n`library_access: \"some\"`."
+          },
+          "max_age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The age limit, one of the ratings of `GET /api/v1/info`. Absent or null: none."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateLibraryRequest": {
         "type": "object",
         "required": [
@@ -8662,6 +9064,56 @@
           }
         ],
         "description": "A new app password."
+      },
+      "CreatedInvite": {
+        "type": "object",
+        "description": "A new invite. This is the only time its code is shown.",
+        "required": [
+          "id",
+          "code",
+          "path",
+          "expires_at",
+          "library_access",
+          "library_ids",
+          "allow_unrated"
+        ],
+        "properties": {
+          "allow_unrated": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_access": {
+            "$ref": "#/components/schemas/LibraryAccess"
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "max_age_rating": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "`/invite/<code>`: put the server's address in front to get the link."
+          }
+        }
       },
       "DeviceInfo": {
         "type": "object",
@@ -9016,6 +9468,111 @@
             "minimum": 0
           }
         }
+      },
+      "InviteCheckResponse": {
+        "type": "object",
+        "description": "The code can be used.",
+        "required": [
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          }
+        }
+      },
+      "InviteCodeRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/invite/check` takes.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "InviteInfo": {
+        "type": "object",
+        "description": "An invite as the admin's list shows it, without its code.",
+        "required": [
+          "id",
+          "status",
+          "created_by",
+          "created_at",
+          "expires_at",
+          "library_access",
+          "library_ids",
+          "allow_unrated"
+        ],
+        "properties": {
+          "allow_unrated": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The admin who made it."
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_access": {
+            "$ref": "#/components/schemas/LibraryAccess"
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "max_age_rating": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/InviteStatus"
+          },
+          "used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "used_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account made with it, unless it was deleted."
+          }
+        }
+      },
+      "InviteStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "used",
+          "expired"
+        ]
       },
       "ItemDetail": {
         "type": "object",
@@ -10063,6 +10620,36 @@
           "rtl",
           "webtoon"
         ]
+      },
+      "RedeemInviteRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/invite/redeem` takes.",
+        "required": [
+          "code",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown in the list of sessions. Web clients may leave it out."
+          },
+          "password": {
+            "type": "string",
+            "description": "At least 8 characters."
+          },
+          "username": {
+            "type": "string",
+            "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case."
+          }
+        },
+        "additionalProperties": false
       },
       "ResetPasswordRequest": {
         "type": "object",
@@ -11932,6 +12519,10 @@
     {
       "name": "users",
       "description": "User management (admin only)"
+    },
+    {
+      "name": "invites",
+      "description": "One-time links to create an account (ADR 0021)"
     },
     {
       "name": "libraries",

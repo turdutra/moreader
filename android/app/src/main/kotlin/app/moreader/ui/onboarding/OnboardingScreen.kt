@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -53,6 +54,7 @@ import app.moreader.data.net.ServerUrlResult
 import app.moreader.data.repo.LoadError
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.message
+import okhttp3.HttpUrl
 
 object OnboardingTags {
     const val URL_FIELD = "server-url"
@@ -62,6 +64,7 @@ object OnboardingTags {
     const val PASSWORD = "login-password"
     const val DEVICE_NAME = "login-device"
     const val SIGN_IN = "login-submit"
+    const val HAVE_INVITE = "have-invite"
 }
 
 class OnboardingActions(
@@ -75,6 +78,8 @@ class OnboardingActions(
     val onPasswordChange: (String) -> Unit,
     val onDeviceNameChange: (String) -> Unit,
     val onLogin: () -> Unit,
+    /** "I have an invite link" (ADR 0021). */
+    val onInvite: () -> Unit = {},
 )
 
 @Composable
@@ -82,6 +87,24 @@ fun OnboardingScreen(
     state: OnboardingState,
     actions: OnboardingActions,
     modifier: Modifier = Modifier,
+) {
+    OnboardingFrame(modifier) {
+        when (state.step) {
+            OnboardingStep.Server -> ServerStep(state, actions)
+            OnboardingStep.Login -> LoginStep(state, actions)
+        }
+    }
+    BackHandler(enabled = state.step == OnboardingStep.Login, onBack = actions.onBack)
+    state.confirmCleartextFor?.let { url ->
+        CleartextDialog(url, onConfirm = actions.onConfirmCleartext, onDismiss = actions.onDismissCleartext)
+    }
+}
+
+/** The page every onboarding step sits on: the logo above one narrow column. */
+@Composable
+internal fun OnboardingFrame(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -97,32 +120,35 @@ fun OnboardingScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 LogoImage(Modifier.align(Alignment.CenterHorizontally).height(96.dp))
-                when (state.step) {
-                    OnboardingStep.Server -> ServerStep(state, actions)
-                    OnboardingStep.Login -> LoginStep(state, actions)
-                }
+                content()
             }
         }
     }
-    BackHandler(enabled = state.step == OnboardingStep.Login, onBack = actions.onBack)
-    state.confirmCleartextFor?.let { url ->
-        AlertDialog(
-            onDismissRequest = actions.onDismissCleartext,
-            title = { Text(stringResource(R.string.cleartext_title)) },
-            text = {
-                Text(
-                    stringResource(R.string.cleartext_body, ServerUrl.display(url), ServerUrl.hostKey(url)),
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = actions.onConfirmCleartext) { Text(stringResource(R.string.cleartext_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = actions.onDismissCleartext) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
+}
+
+/** "Use an unencrypted connection?" for an http:// server that was not confirmed yet. */
+@Composable
+internal fun CleartextDialog(
+    url: HttpUrl,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.cleartext_title)) },
+        text = {
+            Text(
+                stringResource(R.string.cleartext_body, ServerUrl.display(url), ServerUrl.hostKey(url)),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.cleartext_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -183,6 +209,11 @@ private fun ServerStep(
                 onClick = actions.onContinue,
                 modifier = Modifier.fillMaxWidth().testTag(OnboardingTags.CONTINUE),
             ) { Text(stringResource(R.string.server_continue)) }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        TextButton(onClick = actions.onInvite, modifier = Modifier.testTag(OnboardingTags.HAVE_INVITE)) {
+            Text(stringResource(R.string.invite_have_link))
         }
     }
 }
@@ -246,26 +277,11 @@ private fun LoginStep(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth().testTag(OnboardingTags.USERNAME),
     )
-    var showPassword by rememberSaveable { mutableStateOf(false) }
-    // A secure field: no copying out of it, and screen readers do not read the password.
-    val password = rememberTextFieldState(state.password)
-    LaunchedEffect(password) {
-        snapshotFlow { password.text.toString() }.collect { actions.onPasswordChange(it) }
-    }
-    OutlinedSecureTextField(
-        state = password,
-        label = { Text(stringResource(R.string.login_password)) },
-        textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
-        trailingIcon = {
-            TextButton(onClick = { showPassword = !showPassword }) {
-                Text(
-                    stringResource(if (showPassword) R.string.login_hide_password else R.string.login_show_password),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
-        modifier = Modifier.fillMaxWidth().testTag(OnboardingTags.PASSWORD),
+    PasswordField(
+        initial = state.password,
+        onValueChange = actions.onPasswordChange,
+        label = stringResource(R.string.login_password),
+        modifier = Modifier.testTag(OnboardingTags.PASSWORD),
     )
     OutlinedTextField(
         value = state.deviceName,
@@ -296,6 +312,36 @@ private fun LoginStep(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         TextButton(onClick = actions.onBack) { Text(stringResource(R.string.login_change_server)) }
     }
+}
+
+/** A secure field: no copying out of it, and screen readers do not read the password. */
+@Composable
+internal fun PasswordField(
+    initial: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+    val password = rememberTextFieldState(initial)
+    LaunchedEffect(password) {
+        snapshotFlow { password.text.toString() }.collect { onValueChange(it) }
+    }
+    OutlinedSecureTextField(
+        state = password,
+        label = { Text(label) },
+        textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        trailingIcon = {
+            TextButton(onClick = { showPassword = !showPassword }) {
+                Text(
+                    stringResource(if (showPassword) R.string.login_hide_password else R.string.login_show_password),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
