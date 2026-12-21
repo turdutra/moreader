@@ -5,8 +5,9 @@ Writes mipmap-*/ic_launcher_foreground.png, ic_launcher_monochrome.png and drawa
 into app/src/main/res.
 The background is the Ivory colour resource (ic_launcher_background).
 
-Adaptive icons are a 108 dp canvas of which only the middle 66 dp is guaranteed visible, so the
-logo is cropped to its content and fitted into 66 dp.
+Adaptive icons are a 108 dp canvas of which only the middle 66 dp is guaranteed visible, and launchers
+often mask it to a 66 dp circle. The logo is cropped to its content and its longer side fitted into
+48 dp, so even its corners keep a margin inside the circle.
 """
 from pathlib import Path
 
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOGO = ROOT / "docs/brand/logo-transparent.png"
 RES = ROOT / "android/app/src/main/res"
 DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
-CANVAS_DP, SAFE_DP = 108, 66
+CANVAS_DP, LOGO_DP = 108, 48
 
 
 def content_box(img: Image.Image) -> tuple[int, int, int, int]:
@@ -43,7 +44,7 @@ def main() -> None:
     box = content_box(logo)
     mono = monochrome(logo)
     for name, factor in DENSITIES.items():
-        px, safe = round(CANVAS_DP * factor), round(SAFE_DP * factor)
+        px, safe = round(CANVAS_DP * factor), round(LOGO_DP * factor)
         out = RES / f"mipmap-{name}"
         out.mkdir(parents=True, exist_ok=True)
         # crop each layer with the colour logo's box so both stay aligned
