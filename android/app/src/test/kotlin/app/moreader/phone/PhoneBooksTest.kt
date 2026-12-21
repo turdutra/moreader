@@ -42,8 +42,18 @@ class PhoneBooksTest {
     private val open = OpenBooks()
     private var free = Long.MAX_VALUE / 2
     private val filesDir by lazy { folder.newFolder("files") }
+
+    /** Robolectric cannot run the platform's PdfRenderer: the first page is a stand-in. */
+    private val firstPage = PhoneFixtures.file("comic.cbz").readBytes()
     private val books by lazy {
-        PhoneBooks(filesDir, db, Media3AudioTags(context), isOpen = open::isOpen, usableSpace = { free })
+        PhoneBooks(
+            filesDir,
+            db,
+            Media3AudioTags(context),
+            isOpen = open::isOpen,
+            usableSpace = { free },
+            pdfCover = { firstPage },
+        )
     }
 
     @After fun tearDown() = db.close()
@@ -91,6 +101,7 @@ class PhoneBooksTest {
         val pdf = only(import(PhoneFixtures.source("doc.pdf")))
         assertEquals("Phone PDF – notes", pdf.title)
         assertEquals("Grace (G.) Example", pdf.author)
+        assertArrayEquals(firstPage, cover(pdf)!!.readBytes())
 
         val mobi = only(import(PhoneFixtures.source("book.mobi", called = "x.azw3")))
         assertEquals("A MOBI from the phone", mobi.title)

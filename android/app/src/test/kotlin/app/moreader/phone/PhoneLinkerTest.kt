@@ -1,16 +1,22 @@
 package app.moreader.phone
 
 import app.moreader.data.db.PhoneBookEntity
+import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadState
 import app.moreader.data.phone.ImportSource
+import app.moreader.data.phone.ImportState
 import app.moreader.data.phone.LinkResult
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
+import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,7 +46,7 @@ class PhoneLinkerTest {
     @Before fun setUp() {
         fake.start()
         a = AccountFixture(fake, folder.newFolder("files"))
-        books = PhoneBooks(a.filesDir, a.db, Media3AudioTags(a.context), isOpen = a.openBooks::isOpen)
+        books = PhoneBooks(a.filesDir, a.db, Media3AudioTags(a.context), isOpen = a.openBooks::isOpen, pdfCover = { null })
         linker =
             PhoneLinker(
                 a.api,
@@ -253,5 +259,29 @@ class PhoneLinkerTest {
             val dir: File = a.downloads.directory(41)!!
             assertTrue((0..2).all { File(dir, "p$it").length() > 0 })
             assertEquals(listOf("bookmark_create"), outboxKinds())
+        }
+
+    @Test fun `a new book is looked up only while the setting is on`() =
+        runBlocking {
+            var settings = DownloadSettings(checkPhoneBooks = false)
+            val scope = CoroutineScope(SupervisorJob())
+            val importer = PhoneImporter(scope, books, { settings }, { 0 }, { linker })
+            try {
+                importer.start { listOf(PhoneFixtures.source("book.epub")) }.join()
+                assertTrue("off: nothing is sent", fake.requests.isEmpty())
+                assertEquals(false, books.all().single().checkServer)
+
+                settings = DownloadSettings()
+                importer.start { listOf(PhoneFixtures.source("doc.pdf")) }.join()
+
+                val added = (importer.state.value as ImportState.Done).summary.added.single()
+                assertEquals(
+                    "on: the new book's fingerprint and nothing else",
+                    listOf("GET /api/v1/items/by-fingerprint/${added.fingerprints}"),
+                    fake.requests.map { "${it.method} ${it.url.encodedPath}" },
+                )
+            } finally {
+                scope.cancel()
+            }
         }
 }

@@ -172,12 +172,12 @@ class PhoneBooks(
             for (row in dao.all()) erase(PhoneIds.itemId(row.id))
         }
 
-    /** The row, the files and what was read and marked. */
+    /** What was read and marked, the files and the row: the row last, so that nothing is left that no row names. */
     suspend fun erase(itemId: Long) {
-        dao.delete(PhoneIds.rowId(itemId))
         dao.deleteProgress(PhoneIds.SERVER_ID, itemId)
         dao.deleteAnnotations(PhoneIds.SERVER_ID, itemId)
         withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
+        dao.delete(PhoneIds.rowId(itemId))
     }
 
     // ---- importing ----
