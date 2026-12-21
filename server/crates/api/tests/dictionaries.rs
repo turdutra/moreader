@@ -36,6 +36,7 @@ async fn build(app: &App) {
             .join("../../../fixtures/dictionary/en-sample.jsonl"),
         dir: app.config.path().join(dictionary::DIR),
         built_at: 1_750_000_000,
+        max_input_bytes: dictionary::MAX_INPUT_BYTES,
     };
     dictionary::build(&options, &mut |_| {}).await.unwrap();
 }

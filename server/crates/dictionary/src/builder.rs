@@ -3,20 +3,35 @@
 //! database does the rest. The new file is written beside the old one and renamed over it, so a
 //! failed build leaves the old dictionary as it was.
 
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{BufRead, BufReader, Read};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use flate2::read::MultiGzDecoder;
-use serde::{Deserialize, Serialize};
+use serde::de::{IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqliteSynchronous};
 use sqlx::{ConnectOptions, Connection};
 
 use crate::text::key;
 use crate::{ATTRIBUTION, Error, FORMAT_VERSION, LICENSE, Result, SOURCE, file, valid_lang};
 
-/// A longer line is skipped (the biggest real ones are a few MB).
-pub const MAX_LINE_BYTES: u64 = 32 * 1024 * 1024;
+/// A longer line is skipped (the biggest real ones are a few MB). A line is parsed as a whole, so
+/// this bounds the memory one record can take: the build runs inside the server.
+pub const MAX_LINE_BYTES: u64 = 8 * 1024 * 1024;
+/// The most that is read from an input, decompressed, before the build gives up (a gzip bomb). The
+/// dump of all languages is about 20 GB.
+pub const MAX_INPUT_BYTES: u64 = 64 << 30;
+// The most elements kept of each list of a record; the rest are skipped while parsing, without
+// being stored. Far above what real records have.
+const RAW_SENSES: usize = 1_000;
+const RAW_GLOSSES: usize = 100;
+const RAW_EXAMPLES: usize = 500;
+const RAW_LINKS: usize = 100;
+const RAW_FORMS: usize = 20_000;
+const RAW_TAGS: usize = 100;
+const RAW_TRANSLATIONS: usize = 20_000;
 const MAX_WORD_CHARS: usize = 100;
 const MAX_SENSES: usize = 40;
 const MAX_GLOSS_CHARS: usize = 600;
@@ -25,6 +40,12 @@ const MAX_EXAMPLE_CHARS: usize = 160;
 const MAX_TRANSLATIONS: usize = 16;
 /// The page cache while building, in KiB.
 const CACHE_KIB: u32 = 64 * 1024;
+/// How often (in lines) `progress` is called.
+pub const PROGRESS_LINES: u64 = 10_000;
+/// It is also called after this much input, so that long lines do not starve it.
+const PROGRESS_BYTES: u64 = 64 << 20;
+/// How often (in lines) a build asks whether it was cancelled.
+const CANCEL_LINES: u64 = 1_000;
 
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
@@ -38,6 +59,8 @@ pub struct BuildOptions {
     pub dir: PathBuf,
     /// Unix seconds, stored in `meta.built_at`.
     pub built_at: i64,
+    /// The most that is read from the input, decompressed ([`MAX_INPUT_BYTES`]).
+    pub max_input_bytes: u64,
 }
 
 /// What a build did.
@@ -52,6 +75,42 @@ pub struct BuildStats {
     pub translations: u64,
     /// The size of the file.
     pub bytes: u64,
+    /// The input is read; the last (uninterruptible) steps are running.
+    pub finishing: bool,
+}
+
+/// A list of which only the first `MAX` elements are kept.
+fn capped<'de, D, T, const MAX: usize>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Capped<T, const MAX: usize>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for Capped<T, MAX> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a list")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(
+            self,
+            mut list: A,
+        ) -> std::result::Result<Vec<T>, A::Error> {
+            let mut out = Vec::new();
+            while out.len() < MAX {
+                match list.next_element()? {
+                    Some(element) => out.push(element),
+                    None => return Ok(out),
+                }
+            }
+            while list.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_seq(Capped::<T, MAX>(PhantomData))
 }
 
 // The parts of a wiktextract record that are read; everything else is skipped by the parser.
@@ -60,25 +119,25 @@ struct Record {
     word: Option<String>,
     lang_code: Option<String>,
     pos: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_SENSES>")]
     senses: Vec<RawSense>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_FORMS>")]
     forms: Vec<RawForm>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_TRANSLATIONS>")]
     translations: Vec<RawTranslation>,
 }
 
 #[derive(Deserialize)]
 struct RawSense {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_GLOSSES>")]
     glosses: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_EXAMPLES>")]
     examples: Vec<RawExample>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_LINKS>")]
     form_of: Vec<Link>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_LINKS>")]
     alt_of: Vec<Link>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_TRANSLATIONS>")]
     translations: Vec<RawTranslation>,
 }
 
@@ -92,7 +151,7 @@ struct RawExample {
 #[derive(Deserialize)]
 struct RawForm {
     form: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "capped::<_, _, RAW_TAGS>")]
     tags: Vec<String>,
 }
 
@@ -124,18 +183,66 @@ fn io(what: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> Error {
     }
 }
 
-/// The input, decompressed if it starts like a gzip file.
-fn open(path: &Path) -> Result<Box<dyn BufRead + Send>> {
-    let mut file =
-        BufReader::with_capacity(1 << 20, File::open(path).map_err(io("cannot open", path))?);
-    let gzip = file
-        .fill_buf()
-        .map_err(io("cannot read", path))?
-        .starts_with(&[0x1f, 0x8b]);
+/// Does a file that starts with these bytes hold gzip?
+pub fn is_gzip(start: &[u8]) -> bool {
+    start.starts_with(&[0x1f, 0x8b])
+}
+
+/// A reader that stops when the build is cancelled, or after `left` bytes. It is asked on every
+/// read, so also in the middle of a line that does not end.
+struct Guard<'a, R> {
+    inner: R,
+    left: u64,
+    limit: u64,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl<'a, R> Guard<'a, R> {
+    fn new(inner: R, limit: u64, cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            inner,
+            left: limit,
+            limit,
+            cancelled,
+        }
+    }
+}
+
+impl<R: Read> Read for Guard<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // Not `Interrupted`: the callers would try again.
+        if (self.cancelled)() {
+            return Err(std::io::Error::other("cancelled"));
+        }
+        let read = self.inner.read(buf)?;
+        self.left = self.left.checked_sub(read as u64).ok_or_else(|| {
+            std::io::Error::other(format!(
+                "more than {} bytes uncompressed: not a dictionary file",
+                self.limit
+            ))
+        })?;
+        Ok(read)
+    }
+}
+
+/// The input, decompressed if it starts like a gzip file, at most `limit` bytes of it.
+fn open<'a>(
+    path: &Path,
+    limit: u64,
+    cancelled: &'a dyn Fn() -> bool,
+) -> Result<Box<dyn BufRead + 'a>> {
+    let file = File::open(path).map_err(io("cannot open", path))?;
+    // Guarded below the decompression too: it can read a lot without giving anything.
+    let mut file = BufReader::with_capacity(1 << 20, Guard::new(file, u64::MAX, cancelled));
+    let gzip = is_gzip(file.fill_buf().map_err(io("cannot read", path))?);
     Ok(if gzip {
-        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(file)))
+        let plain = Guard::new(MultiGzDecoder::new(file), limit, cancelled);
+        Box::new(BufReader::with_capacity(1 << 20, plain))
     } else {
-        Box::new(file)
+        Box::new(BufReader::with_capacity(
+            1 << 20,
+            Guard::new(file, limit, cancelled),
+        ))
     })
 }
 
@@ -358,17 +465,32 @@ async fn fill(
     db: &mut SqliteConnection,
     options: &BuildOptions,
     progress: &mut dyn FnMut(&BuildStats),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<BuildStats> {
-    let mut reader = open(&options.input)?;
+    // A read that the guard stopped because of a cancel is not an error of the file.
+    let read_error = |e: std::io::Error| {
+        if cancelled() {
+            Error::Cancelled
+        } else {
+            io("cannot read", &options.input)(e)
+        }
+    };
+    // Opening reads the first bytes.
+    let mut reader = open(&options.input, options.max_input_bytes, cancelled)
+        .map_err(|e| if cancelled() { Error::Cancelled } else { e })?;
     let mut stats = BuildStats::default();
+    let mut unreported: u64 = 0;
     let mut line = Vec::new();
     sqlx::raw_sql(SCHEMA).execute(&mut *db).await?;
     let mut tx = db.begin().await?;
-    while let Some(fits) =
-        next_line(&mut *reader, &mut line).map_err(io("cannot read", &options.input))?
-    {
+    while let Some(fits) = next_line(&mut *reader, &mut line).map_err(read_error)? {
         stats.lines += 1;
-        if stats.lines % 100_000 == 0 {
+        unreported += line.len() as u64;
+        if stats.lines % CANCEL_LINES == 0 && cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if stats.lines % PROGRESS_LINES == 0 || unreported >= PROGRESS_BYTES {
+            unreported = 0;
             stats.entries = count(&mut tx, "SELECT COALESCE(MAX(id), 0) FROM entries").await?;
             progress(&stats);
         }
@@ -386,6 +508,16 @@ async fn fill(
             Ok(_) => {}
             Err(_) => stats.bad_lines += 1,
         }
+    }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    stats.entries = count(&mut tx, "SELECT COALESCE(MAX(id), 0) FROM entries").await?;
+    stats.finishing = true;
+    progress(&stats);
+    // The last chance: the steps below cannot be interrupted.
+    if cancelled() {
+        return Err(Error::Cancelled);
     }
     // Lemmas of the same part of speech; failing that, any entry of the lemma. `CROSS JOIN` keeps
     // SQLite reading `raw_forms` in order and searching the index of `entries`.
@@ -456,11 +588,64 @@ impl Drop for Temporary {
     }
 }
 
+/// The lock of the builds of `lang`, held until the file is dropped; `None` if another process (or
+/// another build in this one) holds it. The lock file stays: deleting it would let two builds lock
+/// two different files.
+fn lock(dir: &Path, lang: &str) -> std::io::Result<Option<File>> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!(".{lang}.lock")))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Delete what builds that were killed left in the folder of the dictionaries. The files of a build
+/// that is running (a `moreader dict build` beside the server) stay.
+pub fn remove_leftovers(dir: &Path) -> std::io::Result<()> {
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in listing {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().and_then(|n| n.strip_prefix('.')) else {
+            continue;
+        };
+        let lang = [".sqlite.build", ".sqlite.new"]
+            .iter()
+            .find_map(|end| name.strip_suffix(end).filter(|l| valid_lang(l)));
+        if let Some(lang) = lang
+            && let Some(_lock) = lock(dir, lang)?
+        {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Build the dictionary of `options.lang` and put it in place of the old one. `progress` is called
-/// every 100,000 lines. One build per language at a time.
+/// every [`PROGRESS_LINES`] lines (or 64 MiB), and once with `finishing` set after the last line.
+/// One build per language at a time: a second one is refused.
 pub async fn build(
     options: &BuildOptions,
     progress: &mut dyn FnMut(&BuildStats),
+) -> Result<BuildStats> {
+    build_cancellable(options, progress, &|| false).await
+}
+
+/// [`build`], given up with [`Error::Cancelled`] soon after `cancelled` turns true; the old
+/// dictionary stays. The file is read with blocking calls: run this off the async workers.
+pub async fn build_cancellable(
+    options: &BuildOptions,
+    progress: &mut dyn FnMut(&BuildStats),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<BuildStats> {
     if let Some(bad) = options
         .targets
@@ -474,6 +659,15 @@ pub async fn build(
     std::fs::create_dir_all(dir).map_err(io("cannot create", dir))?;
     let out =
         file(dir, &options.lang).ok_or_else(|| Error::Invalid("not a language code".to_owned()))?;
+    // Before the temporary files are touched: they may be another build's.
+    let _lock = lock(dir, &options.lang)
+        .map_err(io("cannot lock", dir))?
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "another build of the \"{}\" dictionary is running",
+                options.lang
+            ))
+        })?;
     let temporary = Temporary([
         dir.join(format!(".{}.sqlite.build", options.lang)),
         dir.join(format!(".{}.sqlite.new", options.lang)),
@@ -490,7 +684,7 @@ pub async fn build(
         .pragma("cache_size", format!("-{CACHE_KIB}"))
         .connect()
         .await?;
-    let mut stats = fill(&mut db, options, progress).await?;
+    let mut stats = fill(&mut db, options, progress, cancelled).await?;
     // A compact copy, written beside the dictionary (not through /tmp, which may be small).
     let target = new
         .to_str()
@@ -501,6 +695,9 @@ pub async fn build(
         .await?;
     db.close().await?;
 
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     let written = File::open(new).map_err(io("cannot open", new))?;
     written.sync_all().map_err(io("cannot write", new))?;
     stats.bytes = written.metadata().map_err(io("cannot read", new))?.len();
@@ -509,4 +706,52 @@ pub async fn build(
         .and_then(|d| d.sync_all())
         .map_err(io("cannot write", dir))?;
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(element: &str, n: usize) -> String {
+        format!("[{}]", vec![element; n].join(","))
+    }
+
+    #[test]
+    fn long_lists_of_a_record_are_cut_while_parsing() {
+        let sense = format!(
+            r#"{{"glosses":{},"examples":{},"form_of":{},"alt_of":{},"translations":{}}}"#,
+            list("\"g\"", RAW_GLOSSES + 5),
+            list("{}", RAW_EXAMPLES + 5),
+            list("{}", RAW_LINKS + 5),
+            list("{}", RAW_LINKS + 5),
+            list("{}", RAW_TRANSLATIONS + 5),
+        );
+        let mut senses = vec!["{}".to_owned(); RAW_SENSES + 5];
+        senses[0] = sense;
+        let line = format!(
+            r#"{{"senses":[{}],"forms":{},"translations":{}}}"#,
+            senses.join(","),
+            list(&format!(r#"{{"tags":{}}}"#, list("\"t\"", RAW_TAGS + 5)), 2),
+            list("{}", RAW_TRANSLATIONS + 5),
+        );
+        let record: Record = serde_json::from_str(&line).unwrap();
+        assert_eq!(record.senses.len(), RAW_SENSES);
+        assert_eq!(record.forms.len(), 2);
+        assert_eq!(record.forms[0].tags.len(), RAW_TAGS);
+        assert_eq!(record.translations.len(), RAW_TRANSLATIONS);
+        let first = &record.senses[0];
+        assert_eq!(first.glosses.len(), RAW_GLOSSES);
+        assert_eq!(first.examples.len(), RAW_EXAMPLES);
+        assert_eq!(first.form_of.len(), RAW_LINKS);
+        assert_eq!(first.alt_of.len(), RAW_LINKS);
+        assert_eq!(first.translations.len(), RAW_TRANSLATIONS);
+
+        let forms = format!(r#"{{"forms":{}}}"#, list("{}", RAW_FORMS + 5));
+        let record: Record = serde_json::from_str(&forms).unwrap();
+        assert_eq!(record.forms.len(), RAW_FORMS);
+        // Still a list, and still checked to the end.
+        assert!(serde_json::from_str::<Record>(r#"{"senses":1}"#).is_err());
+        let broken = format!(r#"{{"forms":{}"#, list("{}", RAW_FORMS + 5));
+        assert!(serde_json::from_str::<Record>(&broken).is_err());
+    }
 }

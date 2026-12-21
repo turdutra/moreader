@@ -22,6 +22,7 @@ import {
 	utimesSync,
 	writeFileSync
 } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -164,6 +165,37 @@ export function tinyComic(): Buffer {
 	]);
 }
 
+/**
+ * A stand-in for kaikki.org on this machine: it serves the dictionary fixture as the English file,
+ * so that the server can "download" it without a network.
+ */
+function fakeKaikki(): Promise<{ base: string; close: () => void }> {
+	const english = readFileSync(
+		resolve(import.meta.dirname, '../../fixtures/dictionary/en-sample.jsonl')
+	);
+	const server = createHttpServer((request, response) => {
+		if (request.url !== '/dictionary/English/kaikki.org-dictionary-English.jsonl') {
+			response.writeHead(404).end();
+			return;
+		}
+		response.writeHead(200, { 'content-length': english.length }).end(english);
+	});
+	return new Promise((done, fail) => {
+		server.once('error', fail);
+		server.listen(0, '127.0.0.1', () => {
+			const address = server.address();
+			const port = typeof address === 'object' && address ? address.port : 0;
+			done({
+				base: `http://127.0.0.1:${port}/dictionary`,
+				close: () => {
+					server.closeAllConnections();
+					server.close();
+				}
+			});
+		});
+	});
+}
+
 class Fatal extends Error {}
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -230,6 +262,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	writeFileSync(comic, tinyComic());
 	utimesSync(comic, hourAgo, hourAgo);
 
+	const kaikki = await fakeKaikki();
 	const port = await freePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
 	const logFile = join(work, 'server.log');
@@ -244,6 +277,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 			await Promise.race([gone, sleep(5000)]);
 			if (server.exitCode === null && server.signalCode === null) server.kill('SIGKILL');
 		}
+		kaikki.close();
 		if (process.env.E2E_KEEP_TMP) console.log(`kept ${work}`);
 		else rmSync(work, { recursive: true, force: true });
 	};
@@ -261,6 +295,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 				MOREADER_RESCAN_MINUTES: '0',
 				// No network in tests: the Inbox page must work without metadata providers.
 				MOREADER_AUTO_MATCH: '0',
+				MOREADER_DICT_SOURCE_URL: kaikki.base,
 				RUST_LOG: 'info'
 			}
 		});
