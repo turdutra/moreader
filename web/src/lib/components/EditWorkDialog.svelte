@@ -6,6 +6,7 @@
 	import type { ComicWorkDetail } from '../api/comics';
 	import type { WorkDetail } from '../api/works';
 	import { errorMessage } from '../format';
+	import { t, type MessageKey } from '../i18n/index.svelte';
 	import {
 		FIELD_LOCKS,
 		buildEdit,
@@ -27,19 +28,24 @@
 
 	let { work, comic, onchanged, onclose }: Props = $props();
 
-	const FIELD_NAMES: Record<string, string> = {
-		title: 'Title',
-		subtitle: 'Subtitle',
-		description: 'Description',
-		series: 'Series',
-		language: 'Language',
-		isbn: 'ISBN',
-		asin: 'ASIN',
-		published_year: 'Year',
-		authors: 'Authors',
-		narrators: 'Narrators',
-		cover: 'Cover'
+	const FIELD_NAMES: Record<string, MessageKey> = {
+		title: 'common.title',
+		subtitle: 'common.subtitle',
+		description: 'common.description',
+		series: 'common.seriesOne',
+		language: 'common.language',
+		published_year: 'common.year',
+		authors: 'common.authors',
+		narrators: 'common.narrators',
+		cover: 'common.cover'
 	};
+
+	/** ISBN and ASIN are the same in every language. */
+	function fieldName(field: string): string {
+		if (field === 'isbn' || field === 'asin') return field.toUpperCase();
+		const key = FIELD_NAMES[field];
+		return key ? t(key) : field;
+	}
 
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -73,12 +79,12 @@
 			return;
 		}
 		if (!hasChanges(built.edit)) {
-			note = 'Nothing changed.';
+			note = t('web.edit.nothing');
 			return;
 		}
 		void run(async () => {
 			await editWork(work.id, built.edit);
-			onchanged('Saved. The fields you changed are locked: matching will not overwrite them.');
+			onchanged(t('web.edit.saved'));
 			onclose();
 		});
 	}
@@ -86,13 +92,13 @@
 	function upload(event: SubmitEvent) {
 		event.preventDefault();
 		if (!file) {
-			error = 'Choose an image first.';
+			error = t('web.edit.chooseImage');
 			return;
 		}
 		const chosen = file;
 		void run(async () => {
 			await uploadCover(work.id, chosen);
-			onchanged('Cover replaced and locked.');
+			onchanged(t('web.edit.coverReplaced'));
 			onclose();
 		});
 	}
@@ -100,52 +106,53 @@
 	function unlockCover() {
 		void run(async () => {
 			await editWork(work.id, { unlock: ['cover'] });
-			note = 'The cover can be replaced by matching again.';
+			note = t('web.edit.coverUnlocked');
 			onchanged(note);
 		});
 	}
 </script>
 
-<Modal title="Edit details" wide {onclose}>
+<Modal title={t('common.editDetails').replace('…', '')} wide {onclose}>
 	<form class="edit" onsubmit={save}>
-		<p class="muted hint">
-			Fields you change are locked (🔒): metadata from the providers will not overwrite them. Your
-			book files are never changed.
-		</p>
+		<p class="muted hint">{t('web.edit.intro')}</p>
 		<div class="grid">
 			{#snippet lock(field: keyof EditForm)}
-				{#if lockMark(field)}<span title="Locked">🔒</span>{/if}
+				{#if lockMark(field)}<span title={t('web.edit.locked')}>🔒</span>{/if}
 			{/snippet}
 			<label class="field wide">
-				<span>Title {@render lock('title')}</span>
+				<span>{t('common.title')} {@render lock('title')}</span>
 				<input bind:value={form.title} maxlength="500" required />
 			</label>
 			<label class="field wide">
-				<span>Subtitle {@render lock('subtitle')}</span>
+				<span>{t('common.subtitle')} {@render lock('subtitle')}</span>
 				<input bind:value={form.subtitle} maxlength="500" />
 			</label>
 			<label class="field">
-				<span>Authors (one per line) {@render lock('authors')}</span>
+				<span>{t('web.edit.authorsLines')} {@render lock('authors')}</span>
 				<textarea bind:value={form.authors} rows="3"></textarea>
 			</label>
 			<label class="field">
-				<span>Narrators (one per line) {@render lock('narrators')}</span>
+				<span>{t('web.edit.narratorsLines')} {@render lock('narrators')}</span>
 				<textarea bind:value={form.narrators} rows="3"></textarea>
 			</label>
 			<label class="field">
-				<span>Series {@render lock('seriesName')}</span>
+				<span>{t('common.seriesOne')} {@render lock('seriesName')}</span>
 				<input bind:value={form.seriesName} maxlength="300" />
 			</label>
 			<label class="field">
-				<span>Position in the series</span>
-				<input bind:value={form.seriesIndex} inputmode="decimal" placeholder="e.g. 2 or 2.5" />
+				<span>{t('web.edit.position')}</span>
+				<input
+					bind:value={form.seriesIndex}
+					inputmode="decimal"
+					placeholder={t('web.edit.positionHint')}
+				/>
 			</label>
 			<label class="field">
-				<span>Language {@render lock('language')}</span>
+				<span>{t('common.language')} {@render lock('language')}</span>
 				<input bind:value={form.language} maxlength="16" placeholder="en" />
 			</label>
 			<label class="field">
-				<span>Year {@render lock('publishedYear')}</span>
+				<span>{t('common.year')} {@render lock('publishedYear')}</span>
 				<input bind:value={form.publishedYear} inputmode="numeric" maxlength="4" />
 			</label>
 			<label class="field">
@@ -157,37 +164,37 @@
 				<input bind:value={form.asin} maxlength="10" />
 			</label>
 			<label class="field wide">
-				<span>Description {@render lock('description')}</span>
+				<span>{t('common.description')} {@render lock('description')}</span>
 				<textarea bind:value={form.description} rows="6" maxlength="20000"></textarea>
 			</label>
 		</div>
 
 		{#if work.locked_fields.length > 0}
 			<fieldset>
-				<legend>Locked fields: tick one to let matching change it again</legend>
+				<legend>{t('web.edit.lockedFields')}</legend>
 				{#each work.locked_fields as field (field)}
 					<label class="check">
 						<input type="checkbox" bind:group={unlock} value={field} />
-						{FIELD_NAMES[field] ?? field}
+						{fieldName(field)}
 					</label>
 				{/each}
 			</fieldset>
 		{/if}
 
 		<div class="row">
-			<button class="btn" type="submit" disabled={busy}>Save</button>
-			<button class="btn secondary" type="button" onclick={onclose}>Cancel</button>
+			<button class="btn" type="submit" disabled={busy}>{t('common.save')}</button>
+			<button class="btn secondary" type="button" onclick={onclose}>{t('common.cancel')}</button>
 		</div>
 	</form>
 
 	{#if comic}
 		<div class="direction">
-			<strong>Reading direction</strong>
+			<strong>{t('common.readingDirection')}</strong>
 			<ReadingDirection
 				workId={work.id}
 				value={(work as ComicWorkDetail).reading_direction}
 				canEdit
-				onchanged={() => onchanged('Reading direction saved.')}
+				onchanged={() => onchanged(t('web.edit.directionSaved'))}
 			/>
 		</div>
 	{/if}
@@ -195,8 +202,8 @@
 	<form class="edit" onsubmit={upload}>
 		<label class="field">
 			<span>
-				Cover image (JPEG, PNG, WebP or GIF, up to 8 MB)
-				{#if isLocked(work, 'cover')}<span title="Locked">🔒</span>{/if}
+				{t('web.edit.coverLabel')}
+				{#if isLocked(work, 'cover')}<span title={t('web.edit.locked')}>🔒</span>{/if}
 			</span>
 			<input
 				type="file"
@@ -204,12 +211,14 @@
 				onchange={(e) => (file = e.currentTarget.files?.[0] ?? null)}
 			/>
 		</label>
-		<p class="muted hint">An uploaded cover is locked: matching will not replace it.</p>
+		<p class="muted hint">{t('web.edit.coverNote')}</p>
 		<div class="row">
-			<button class="btn secondary" type="submit" disabled={busy || !file}>Upload cover</button>
+			<button class="btn secondary" type="submit" disabled={busy || !file}>
+				{t('web.edit.upload')}
+			</button>
 			{#if isLocked(work, 'cover')}
 				<button class="btn secondary" type="button" disabled={busy} onclick={unlockCover}>
-					Unlock the cover
+					{t('web.edit.unlock')}
 				</button>
 			{/if}
 		</div>

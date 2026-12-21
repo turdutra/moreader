@@ -3,6 +3,7 @@
 	// while it is open; closing it (or leaving the page) stops the speech.
 	import { onMount, untrack } from 'svelte';
 	import { safeStorage } from '../dictionary/language';
+	import { t } from '../i18n/index.svelte';
 	import {
 		SPEECH_RATES,
 		loadSpeechPrefs,
@@ -76,24 +77,26 @@
 	});
 </script>
 
-<div class="aloud" role="group" aria-label="Read aloud" data-testid="read-aloud">
+<div class="aloud" role="group" aria-label={t('reader.readAloud')} data-testid="read-aloud">
 	<button
 		type="button"
 		class="btn small secondary"
-		aria-label="Previous sentence"
+		aria-label={t('reader.previousSentence')}
 		onclick={() => speaker.skip(-1)}
 	>
 		⏮
 	</button>
 	{#if speech === 'playing' || speech === 'starting'}
-		<button type="button" class="btn small" onclick={() => speaker.pause()}>Pause</button>
+		<button type="button" class="btn small" onclick={() => speaker.pause()}>
+			{t('common.pause')}
+		</button>
 	{:else}
-		<button type="button" class="btn small" onclick={play}>Play</button>
+		<button type="button" class="btn small" onclick={play}>{t('common.play')}</button>
 	{/if}
 	<button
 		type="button"
 		class="btn small secondary"
-		aria-label="Next sentence"
+		aria-label={t('reader.nextSentence')}
 		onclick={() => speaker.skip(1)}
 	>
 		⏭
@@ -106,10 +109,10 @@
 			onclose();
 		}}
 	>
-		Stop
+		{t('reader.stop')}
 	</button>
 	<label>
-		<span class="visually-hidden">Speed</span>
+		<span class="visually-hidden">{t('common.speed')}</span>
 		<select value={prefs.rate} onchange={(e) => change({ rate: Number(e.currentTarget.value) })}>
 			{#each SPEECH_RATES as rate (rate)}
 				<option value={rate}>{rate}×</option>
@@ -118,7 +121,7 @@
 	</label>
 	{#if offered.length > 0}
 		<label class="voice">
-			<span class="visually-hidden">Voice</span>
+			<span class="visually-hidden">{t('reader.voice')}</span>
 			<select
 				value={voice?.voiceURI ?? ''}
 				onchange={(e) => change({ voice: e.currentTarget.value })}

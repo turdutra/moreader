@@ -1,5 +1,7 @@
 // Language codes, and the user's target language for translations (kept per browser). Pure.
 
+import { locale } from '../i18n/index.svelte';
+
 /** `en-GB`, `eng` and `EN` are all `en`; null for no, unknown or multiple languages. */
 export function baseLanguage(tag: unknown): string | null {
 	if (typeof tag !== 'string' || tag.trim() === '') return null;
@@ -74,9 +76,9 @@ export function saveTargetLanguage(storage: Pick<Storage, 'setItem'> | null, lan
 }
 
 /** "Portuguese" for `pt`; the code itself when the browser has no name for it. */
-export function languageName(code: string, locale = 'en'): string {
+export function languageName(code: string, tag: string = locale()): string {
 	try {
-		return new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code;
+		return new Intl.DisplayNames([tag], { type: 'language' }).of(code) ?? code;
 	} catch {
 		return code;
 	}

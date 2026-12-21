@@ -99,6 +99,11 @@
   linking), Room 8. Not run
   on a real device or against live providers.
 
+- 2026-12-21: English and Brazilian Portuguese everywhere (branch `t3/add-web-android-i18n`, not
+  merged): one catalog in `i18n/` for web and Android (`just i18n`, `i18n/README.md`), language
+  picker in web Settings and on the Android Languages screen (per-app language), known server error
+  codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
+  stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
 - 2026-12-21: Journal + Clippings **server API** (ADR 0023 "API", branch `t3/journal-clippings-api`, not
   merged): migration 0016 (rebuilds `reads` for month/unknown dates; `clippings`, `reading_goals`),
   clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
@@ -109,7 +114,7 @@
   **For the client PRs:** undated reads (`date_precision: "unknown"`) must sort last, under
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
-  page to link to.
+  page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
@@ -186,10 +191,13 @@
   (Books · Series · Folders), Journal (history + stats + reviews, deep links to entries), Downloads.
   Includes Clippings / Recortes (quotes, free-crop regions, pages, audiobook moments) with deep links
   back into the reader; highlights stay plain markup (ADR 0023 amendment).
-- Then: books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
+- v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
+  together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
+  Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
+- (merged into v0.1.7) books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
-- (started) full Brazilian Portuguese translation of web + Android with tests that
-  every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
+- After merging the other branches in flight: run `just i18n-check`, which names their strings that
+  are not in the catalog; add them to both JSON files, then `just i18n` (i18n/README.md).
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
   Stored per account on the server (not per device): a new device or a web login uses the saved
   language at once and offers the saved dictionaries pre-ticked; the setup shows only on the

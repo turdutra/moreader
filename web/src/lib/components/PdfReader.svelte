@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '../i18n/index.svelte';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import type { ProgressInfo } from '../api/progress';
 	import { annotationsExportUrl, type Annotation } from '../api/reader2';
@@ -450,20 +451,20 @@
 <div class="reader" data-testid="pdf-reader">
 	<header class="bar top">
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-		<a class="back" href={backHref} aria-label="Back to the book">←</a>
+		<a class="back" href={backHref} aria-label={t('web.reader.backToBook')}>←</a>
 		<h1 class="title">{title}</h1>
 
 		<form class="pager" onsubmit={submitPage}>
 			<button
 				type="button"
 				class="btn small secondary"
-				aria-label="Previous page"
+				aria-label={t('common.previousPage')}
 				disabled={page <= 1}
 				onclick={() => goTo(page - 1)}
 			>
 				‹
 			</button>
-			<label class="visually-hidden" for="pdf-page">Page</label>
+			<label class="visually-hidden" for="pdf-page">{t('common.page1')}</label>
 			<input
 				id="pdf-page"
 				class="page-input"
@@ -477,7 +478,7 @@
 			<button
 				type="button"
 				class="btn small secondary"
-				aria-label="Next page"
+				aria-label={t('common.nextPage')}
 				disabled={page >= pages}
 				onclick={() => goTo(page + 1)}
 			>
@@ -490,36 +491,38 @@
 				<button
 					class="btn small secondary"
 					aria-pressed={bookmarksHere.length > 0}
-					aria-label={bookmarksHere.length > 0 ? 'Remove the bookmark' : 'Bookmark this page'}
+					aria-label={bookmarksHere.length > 0
+						? t('web.reader.removeBookmark')
+						: t('web.reader.bookmarkPage')}
 					disabled={phase !== 'ready'}
 					onclick={() => void toggleBookmark()}
 					data-testid="bookmark-toggle"
 				>
-					Bookmark
+					{t('common.bookmark')}
 				</button>
 				<button
 					class="btn small secondary"
 					aria-expanded={panel === 'notes'}
 					onclick={() => (panel = panel === 'notes' ? 'none' : 'notes')}
 				>
-					Notes
+					{t('common.notes')}
 				</button>
 			{/if}
 			<button
 				class="btn small secondary"
 				aria-expanded={panel === 'search'}
-				aria-label="Search in this book"
+				aria-label={t('reader.searchInBook')}
 				disabled={phase !== 'ready'}
 				onclick={() => (panel === 'search' ? closeSearch() : openSearch())}
 			>
-				Search
+				{t('common.search')}
 			</button>
 		</div>
 
 		<div class="zoom">
 			<button
 				class="btn small secondary"
-				aria-label="Zoom out"
+				aria-label={t('web.reader.zoomOut')}
 				onclick={() => zoomBy(-1)}
 				disabled={phase !== 'ready'}
 			>
@@ -528,7 +531,7 @@
 			<span class="zoom-label" aria-live="off">{Math.round(scale * 100)}%</span>
 			<button
 				class="btn small secondary"
-				aria-label="Zoom in"
+				aria-label={t('web.reader.zoomIn')}
 				onclick={() => zoomBy(1)}
 				disabled={phase !== 'ready'}
 			>
@@ -540,7 +543,7 @@
 				onclick={() => setFit('width')}
 				disabled={phase !== 'ready'}
 			>
-				Fit width
+				{t('web.reader.fitWidth')}
 			</button>
 			<button
 				class="btn small secondary"
@@ -548,7 +551,7 @@
 				onclick={() => setFit('page')}
 				disabled={phase !== 'ready'}
 			>
-				Fit page
+				{t('web.reader.fitPage')}
 			</button>
 		</div>
 	</header>
@@ -571,17 +574,17 @@
 				<div class="center" role="alert">
 					<p>{failure}</p>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-					<a class="btn" href={backHref}>Back to the book</a>
+					<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 				</div>
 			{:else if phase === 'loading'}
-				<p class="center" role="status">Opening the PDF…</p>
+				<p class="center" role="status">{t('web.reader.openingPdf')}</p>
 			{:else}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div class="sheet" bind:this={sheet} onclick={onPageClick}>
 					<canvas
 						bind:this={canvas}
 						class={{ busy: rendering }}
-						aria-label={`Page ${page} of ${pages}`}
+						aria-label={t('common.pageOf', { page, total: pages })}
 					></canvas>
 					{#each boxes as b, i (i)}
 						<div
@@ -616,7 +619,7 @@
 		{/if}
 
 		{#if searching}
-			<aside class="panel" aria-label="Search" hidden={panel !== 'search'}>
+			<aside class="panel" aria-label={t('web.reader.search')} hidden={panel !== 'search'}>
 				<SearchPanel
 					bind:this={searchPanel}
 					search={(query, signal) => engine!.search(query, signal)}
@@ -627,13 +630,13 @@
 			</aside>
 		{/if}
 		{#if panel === 'notes'}
-			<aside class="panel" aria-label="Highlights and bookmarks">
+			<aside class="panel" aria-label={t('reader.highlightsBookmarks')}>
 				<AnnotationsPanel
 					list={tools.store.list}
 					loading={tools.store.loading}
 					error={tools.store.error}
 					exportHref={annotationsExportUrl(workId)}
-					empty="Nothing yet. Select words to highlight them, or bookmark a page."
+					empty={t('web.reader.emptyMarks')}
 					onjump={jumpToAnnotation}
 					onupdate={(a, patch) => void tools.store.update(a.id, patch)}
 					ondelete={(a) => void tools.store.remove(a.id)}
@@ -644,17 +647,20 @@
 
 	{#if conflict}
 		<div class="banner" role="status">
-			Another device is further along (page {pdfPageOf(parseLocator(conflict.locator), pages) ??
-				'?'}).
-			<button class="btn small" onclick={jumpToConflict}>Jump there</button>
-			<button class="btn small secondary" onclick={() => (conflict = null)}>Stay here</button>
+			{t('web.reader.behindPage', {
+				page: pdfPageOf(parseLocator(conflict.locator), pages) ?? '?'
+			})}
+			<button class="btn small" onclick={jumpToConflict}>{t('reader.jumpThere')}</button>
+			<button class="btn small secondary" onclick={() => (conflict = null)}>
+				{t('reader.stayHere')}
+			</button>
 		</div>
 	{/if}
 
 	<footer class="bar bottom">
 		<input
 			type="range"
-			aria-label="Page"
+			aria-label={t('common.page1')}
 			min="1"
 			max={Math.max(1, pages)}
 			step="1"

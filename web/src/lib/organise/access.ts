@@ -1,4 +1,5 @@
 // What an admin sets per user (ADR 0014): which libraries, and the highest age rating. Pure and tested.
+import { t } from '../i18n/index.svelte';
 import type { LibraryAccess, UpdateUser, UserAccess } from '../api/organise';
 
 export interface AccessForm {
@@ -58,24 +59,24 @@ export function sameForm(a: AccessForm, b: AccessForm): boolean {
 export function accessSummary(access: UserAccess, libraryCount: number): string {
 	const libs =
 		access.library_access === 'all'
-			? 'All libraries'
-			: `${access.library_ids.length} of ${libraryCount} ${libraryCount === 1 ? 'library' : 'libraries'}`;
+			? t('web.access.allLibraries')
+			: t('web.access.someLibraries', { shown: access.library_ids.length, count: libraryCount });
 	const age = access.max_age_rating
-		? `up to ${access.max_age_rating}${access.allow_unrated ? '' : ', no unrated'}`
-		: 'no age limit';
+		? t(access.allow_unrated ? 'web.access.upTo' : 'web.access.upToNoUnrated', {
+				rating: access.max_age_rating
+			})
+		: t('web.access.noAgeLimit');
 	return `${libs} · ${age}`;
 }
 
 /** What the user list adds after the access summary for one who may not identify (ADR 0022). */
 export function identifyNote(canIdentify: boolean): string {
-	return canIdentify ? '' : ' · cannot identify books';
+	return canIdentify ? '' : ` · ${t('web.access.cannotIdentify')}`;
 }
 
 /** A warning for a form that would leave the user with nothing, or null. */
 export function accessWarning(form: AccessForm): string | null {
-	if (form.access === 'some' && form.libraryIds.length === 0)
-		return 'No library is ticked: this user will see no books at all.';
-	if (form.maxAge !== '' && !form.allowUnrated)
-		return 'Books without an age rating are hidden from this user too.';
+	if (form.access === 'some' && form.libraryIds.length === 0) return t('web.access.nothingTicked');
+	if (form.maxAge !== '' && !form.allowUnrated) return t('web.access.unratedHidden');
 	return null;
 }

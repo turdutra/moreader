@@ -63,7 +63,7 @@ internal object ReaderWebView {
         webView.isHapticFeedbackEnabled = false
         webView.webViewClient =
             ReaderWebViewClient(loader, onExternalLink) {
-                onEvent(FoliateEvent.Failed("The reader's web view crashed. Close the book and open it again."))
+                onEvent(FoliateEvent.Failed("The reader's web view crashed.", code = FoliateEvent.Failed.CRASHED))
             }
         // Nothing else a page could ask for: no window.open, no permissions, no file chooser.
         webView.webChromeClient = android.webkit.WebChromeClient()

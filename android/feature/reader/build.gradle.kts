@@ -36,6 +36,8 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = false
+        // Every string ships in English and Portuguese (i18n/README.md).
+        error += setOf("MissingTranslation", "ExtraTranslation")
         // Dependency updates are a deliberate, reviewed change (see gradle/libs.versions.toml).
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
     }

@@ -9,6 +9,7 @@
 	import { ageRatings } from '../../lib/api/organise';
 	import FolderDialog from '../../lib/components/FolderDialog.svelte';
 	import FolderTree from '../../lib/components/FolderTree.svelte';
+	import { t } from '../../lib/i18n/index.svelte';
 	import { folders, loadFolders, organisationOn } from '../../lib/organise/folders.svelte';
 	import { session } from '../../lib/session.svelte';
 	import { goto } from '$app/navigation';
@@ -34,17 +35,17 @@
 </script>
 
 <svelte:head>
-	<title>Folders · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('common.folders') })}</title>
 </svelte:head>
 
 {#if !on}
 	<div class="card">
-		<h1>Folders</h1>
-		<p class="muted">This server does not have folders yet. Update it to use them.</p>
+		<h1>{t('common.folders')}</h1>
+		<p class="muted">{t('web.folders.unavailable')}</p>
 	</div>
 {:else}
 	<div class="shell">
-		<aside class="side" aria-label="Folders">
+		<aside class="side" aria-label={t('common.folders')}>
 			<button
 				class="btn secondary small drawer-toggle"
 				type="button"
@@ -52,17 +53,17 @@
 				aria-controls="folder-tree"
 				onclick={() => (drawerOpen = !drawerOpen)}
 			>
-				{drawerOpen ? 'Hide folders' : 'Show folders'}
+				{drawerOpen ? t('web.folders.hide') : t('web.folders.show')}
 			</button>
 			<div id="folder-tree" class={['tree-wrap', { open: drawerOpen }]}>
 				<div class="tools">
 					<button class="btn small" type="button" onclick={() => (creating = true)}>
-						New folder
+						{t('common.newFolder')}
 					</button>
 				</div>
 				{#if folders.error}<p class="alert" role="alert">{folders.error}</p>{/if}
 				{#if folders.loading && !folders.loaded}
-					<p class="muted" role="status">Loading…</p>
+					<p class="muted" role="status">{t('common.loading')}</p>
 				{:else}
 					<FolderTree folders={folders.list} {selectedId} />
 				{/if}

@@ -4,6 +4,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { moveCollection, type CollectionInfo } from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
 	import { buildTree, canMove, type TreeNode } from '../organise/tree';
 	import Modal from './Modal.svelte';
@@ -34,7 +35,7 @@
 	}
 
 	const options = $derived.by((): Option[] => {
-		const out: Option[] = [{ key: 'top', name: 'Top level', depth: 1, reason: null }];
+		const out: Option[] = [{ key: 'top', name: t('common.topLevel'), depth: 1, reason: null }];
 		const walk = (nodes: readonly TreeNode<CollectionInfo>[]) => {
 			for (const n of nodes) {
 				if (n.folder.mine) {
@@ -75,10 +76,10 @@
 	}
 </script>
 
-<Modal title="Move “{folder.name}” to…" {onclose}>
+<Modal title={t('web.move.title', { name: folder.name })} {onclose}>
 	<form onsubmit={submit}>
 		<fieldset>
-			<legend class="visually-hidden">New place</legend>
+			<legend class="visually-hidden">{t('web.move.place')}</legend>
 			{#each options as option (option.key)}
 				<label class="opt" style:padding-left="{(option.depth - 1) * 1.1}rem">
 					<input
@@ -95,8 +96,8 @@
 		</fieldset>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		<div class="row">
-			<button class="btn" type="submit" disabled={busy || unchanged}>Move</button>
-			<button class="btn secondary" type="button" onclick={onclose}>Cancel</button>
+			<button class="btn" type="submit" disabled={busy || unchanged}>{t('common.move')}</button>
+			<button class="btn secondary" type="button" onclick={onclose}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Modal>

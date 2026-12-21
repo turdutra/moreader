@@ -1,4 +1,5 @@
 // Progress, listening sessions, the Continue row, chapters and single items.
+import { t } from '../i18n/index.svelte';
 import { ApiError, CSRF_HEADERS, api, call, toApiError, type Api } from './client';
 import type { components } from './schema';
 
@@ -35,7 +36,7 @@ export async function putProgress(
 			body
 		});
 	} catch {
-		throw new ApiError(0, 'network', 'Cannot reach the server.');
+		throw new ApiError(0, 'network', t('common.error.cannotReach'));
 	}
 	if (result.response.status === 409) {
 		const conflict = result.error as { current?: ProgressInfo } | undefined;

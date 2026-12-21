@@ -1,5 +1,6 @@
 // Reordering a reading list (an `ordered` folder): move one work up, down or to a place, and say
 // what changed. Pure and tested; the page sends the resulting ids with `PUT .../order`.
+import { t } from '../i18n/index.svelte';
 
 /** A copy of `ids` with the entry at `from` moved to index `to` (both clamped to the list). */
 export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
@@ -30,5 +31,5 @@ export function sameOrder(a: readonly number[], b: readonly number[]): boolean {
 
 /** What a screen reader hears after a move: "Dune moved to position 2 of 5". */
 export function moveAnnouncement(title: string, index: number, length: number): string {
-	return `${title} moved to position ${index + 1} of ${length}`;
+	return t('web.folder.moved', { title, position: index + 1, total: length });
 }

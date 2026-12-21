@@ -6,6 +6,7 @@
 	import type { LibraryInfo, UserDetail } from '../api/admin';
 	import { updateUser, userAccessOf, type UserAccess } from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { accessWarning, formOf, patchOf, sameForm, type AccessForm } from '../organise/access';
 	import AccessFields from './AccessFields.svelte';
 
@@ -56,25 +57,31 @@
 	}
 </script>
 
-<form onsubmit={save} aria-label="Access of {user.username}" data-testid="user-access">
+<form
+	onsubmit={save}
+	aria-label={t('web.access.groupLabel', { name: user.username })}
+	data-testid="user-access"
+>
 	<AccessFields bind:form name={id} {libraries} {ageRatings} onchange={() => (done = false)} />
 
 	<fieldset>
-		<legend>Permissions</legend>
+		<legend>{t('web.access.permissions')}</legend>
 		<label class="opt">
 			<input type="checkbox" bind:checked={canIdentify} onchange={() => (done = false)} />
-			May identify books
+			{t('web.access.mayIdentify')}
 		</label>
-		<p class="muted hint">
-			Search online and apply a result to a book they can see. It changes the book for everyone.
-		</p>
+		<p class="muted hint">{t('web.access.mayIdentifyHelp')}</p>
 	</fieldset>
 
 	{#if warning}<p class="alert warning">{warning}</p>{/if}
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
-	{#if done}<p class="alert ok" role="status">Saved. It applies from their next request.</p>{/if}
+	{#if done}<p class="alert ok" role="status">{t('web.access.savedNext')}</p>{/if}
 
-	<div><button class="btn small" type="submit" disabled={busy || !dirty}>Save access</button></div>
+	<div>
+		<button class="btn small" type="submit" disabled={busy || !dirty}>
+			{t('web.access.save')}
+		</button>
+	</div>
 </form>
 
 <style>

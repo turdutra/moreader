@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '../i18n/index.svelte';
 	import { coverUrl } from '../api/works';
 	import { hueFromText } from '../format';
 
@@ -34,7 +35,7 @@
 	data-testid="cover"
 	style:--hue={hue}
 	role={showImage ? undefined : 'img'}
-	aria-label={showImage ? undefined : `${title}${by ? ` by ${by}` : ''}`}
+	aria-label={showImage ? undefined : by ? t('common.byline', { title, author: by }) : title}
 >
 	{#if showImage}
 		<img

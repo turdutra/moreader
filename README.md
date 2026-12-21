@@ -21,6 +21,7 @@ just web-check    # type-check the web client
 just test         # web client and server tests
 just lint         # formatting, lints, svelte-check, openapi.json and generated TS types up to date
 just openapi      # regenerate openapi.json and web/src/lib/api/schema.d.ts after changing the API
+just i18n         # regenerate the web messages and the Android strings.xml after changing i18n/*.json
 just rss-check    # memory budget of a release build (Linux; after `just fixtures`)
 just audit        # dependency checks as in CI (needs cargo-deny and the network)
 just fixtures     # download the public domain test library (about 10 MB)
@@ -31,6 +32,13 @@ The server embeds `web/build` when it is compiled (`server/crates/webui`). Witho
 still compiles and serves a page that says to run `just web-build`; run it, then rebuild the
 server (`just dev` does that). Release builds (Docker, CI) set `MOREADER_REQUIRE_WEB=1`, which makes
 a missing `web/build` a build error instead of embedding the placeholder.
+
+## Languages
+
+The web client and the Android app are in English and Brazilian Portuguese. The web client follows
+the browser's language (or the choice in Settings); the app follows the phone's (or the choice on its
+Languages screen). The server's own messages are English; the clients word the errors they know.
+The messages live in [`i18n/`](i18n/README.md), one file per language, and every change ships both.
 
 ## Run on TrueNAS
 
@@ -530,6 +538,7 @@ Covers live in `<config>/covers/`.
 |------|------|
 | `server/` | Rust workspace: `crates/domain` (types, no IO), `crates/db` (SQLite, migrations, queries), `crates/dictionary` (builds and reads the offline dictionaries), `crates/metadata` (providers, scoring), `crates/matcher` (matching service and background job), `crates/api` (HTTP routes), `crates/webui` (serves the embedded web client), `moreader` (the binary) |
 | `web/` | Web client: TypeScript + SvelteKit, static build (ADR 0001). `src/lib/api/schema.d.ts` is generated |
+| `i18n/` | The messages of both clients (`en.json`, `pt-BR.json`); `scripts/i18n.mjs` generates from them |
 | `openapi.json` | The API contract, generated from the server code |
 | `fixtures/` | Downloader for the test library, and a tiny hand-written dictionary input |
 | `docs/adr/` | Decision records |

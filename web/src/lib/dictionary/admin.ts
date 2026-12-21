@@ -2,6 +2,8 @@
 import type { DictionaryChoice, DictionaryJob, DictionarySetup } from '../api/dictionaries';
 import type { MenuItem } from '../bookPage';
 import { formatBytes } from '../format';
+import { intlLocale, locale, t } from '../i18n/index.svelte';
+import { languageName as ownName } from './language';
 
 /** Is the job still going (also while it is being cancelled)? */
 export function isActive(job: DictionaryJob | null | undefined): boolean {
@@ -19,37 +21,50 @@ export function defaultTargets(lang: string): string[] {
 	return hasTranslations(lang) ? ['pt'] : [];
 }
 
+/**
+ * The name of a language: the server's in English; in another language the browser's, with the
+ * capital a list entry has.
+ */
 export function languageName(setup: DictionarySetup | null, code: string): string {
 	const found =
 		setup?.languages.find((l) => l.code === code) ?? setup?.targets.find((l) => l.code === code);
-	return found?.name ?? code;
+	if (locale() === 'en') return found?.name ?? code;
+	const name = ownName(code);
+	return name === code ? (found?.name ?? code) : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 export function targetNames(setup: DictionarySetup | null, codes: string[]): string {
 	return codes.map((code) => languageName(setup, code)).join(', ');
 }
 
-/** One line about the job, running or over. */
+/** One line about the job, running or over. `job.error` is the server's own text (English). */
 export function jobText(job: DictionaryJob, name: string): string {
-	const count = (n: number) => n.toLocaleString('en');
+	const count = (n: number) => n.toLocaleString(intlLocale());
 	switch (job.state) {
 		case 'downloading': {
 			const done = formatBytes(job.downloaded_bytes);
-			const of = job.total_bytes ? ` of ${formatBytes(job.total_bytes)}` : '';
-			return `${name}: downloading, ${done}${of}`;
+			return job.total_bytes
+				? t('web.dictionaries.downloadingOf', { name, done, total: formatBytes(job.total_bytes) })
+				: t('web.dictionaries.downloading', { name, done });
 		}
 		case 'building':
-			return `${name}: building, ${count(job.lines)} lines read, ${count(job.entries)} entries`;
+			return t('web.dictionaries.building', {
+				name,
+				lines: count(job.lines),
+				entries: count(job.entries)
+			});
 		case 'finishing':
-			return `${name}: finishing, ${count(job.entries)} entries`;
+			return t('web.dictionaries.finishing', { name, entries: count(job.entries) });
 		case 'cancelling':
-			return `${name}: cancelling…`;
+			return t('web.dictionaries.cancelling', { name });
 		case 'done':
-			return `${name}: installed, ${count(job.entries)} entries.`;
+			return t('web.dictionaries.installed', { name, entries: count(job.entries) });
 		case 'cancelled':
-			return `${name}: cancelled.`;
+			return t('web.dictionaries.cancelled', { name });
 		case 'failed':
-			return `${name}: failed. ${job.error ?? ''}`.trim();
+			return job.error
+				? t('web.dictionaries.failed', { name, error: job.error })
+				: t('web.dictionaries.failedPlain', { name });
 		default:
 			return name;
 	}
@@ -64,15 +79,16 @@ export function downloadFraction(job: DictionaryJob): number | null {
 /** The actions of an installed dictionary. */
 export function installedActions(choice: DictionaryChoice | undefined, busy: boolean): MenuItem[] {
 	const items: MenuItem[] = [];
-	if (choice?.downloadable) items.push({ id: 'rebuild', label: 'Rebuild', disabled: busy });
+	if (choice?.downloadable)
+		items.push({ id: 'rebuild', label: t('web.dictionaries.rebuild'), disabled: busy });
 	if (typeof choice?.server_file_bytes === 'number') {
 		items.push({
 			id: 'rebuild-file',
-			label: 'Rebuild from the file on the server',
+			label: t('web.dictionaries.rebuildFile'),
 			detail: formatBytes(choice.server_file_bytes),
 			disabled: busy
 		});
 	}
-	items.push({ id: 'remove', label: 'Remove' });
+	items.push({ id: 'remove', label: t('common.remove') });
 	return items;
 }

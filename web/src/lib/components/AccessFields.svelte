@@ -2,6 +2,7 @@
 	// The fields for what an account may see (ADR 0014): all libraries or a checked few, and the
 	// highest age rating. Shared by the access panel of a user and by a new invite (ADR 0021).
 	import type { LibraryInfo } from '../api/admin';
+	import { t } from '../i18n/index.svelte';
 	import { withMaxAge, type AccessForm } from '../organise/access';
 
 	interface Props {
@@ -24,7 +25,7 @@
 </script>
 
 <fieldset>
-	<legend>Libraries</legend>
+	<legend>{t('common.libraries')}</legend>
 	<label class="opt">
 		<input
 			type="radio"
@@ -33,7 +34,7 @@
 			checked={form.access === 'all'}
 			onchange={() => ((form.access = 'all'), onchange?.())}
 		/>
-		All libraries
+		{t('common.allLibraries')}
 	</label>
 	<label class="opt">
 		<input
@@ -43,7 +44,7 @@
 			checked={form.access === 'some'}
 			onchange={() => ((form.access = 'some'), onchange?.())}
 		/>
-		Only these:
+		{t('web.access.onlyThese')}
 	</label>
 	{#if form.access === 'some'}
 		<ul class="libs">
@@ -59,19 +60,19 @@
 					</label>
 				</li>
 			{/each}
-			{#if libraries.length === 0}<li class="muted">There are no libraries yet.</li>{/if}
+			{#if libraries.length === 0}<li class="muted">{t('web.access.noLibraries')}</li>{/if}
 		</ul>
 	{/if}
 </fieldset>
 
 <div class="grid">
 	<label class="field">
-		Highest age rating
+		{t('web.access.highestAge')}
 		<select
 			value={form.maxAge}
 			onchange={(e) => ((form = withMaxAge(form, e.currentTarget.value)), onchange?.())}
 		>
-			<option value="">No limit</option>
+			<option value="">{t('common.noLimit')}</option>
 			{#each ageRatings as r (r)}
 				<option value={r}>{r}</option>
 			{/each}
@@ -84,7 +85,7 @@
 			disabled={form.maxAge === ''}
 			onchange={() => onchange?.()}
 		/>
-		Allow books without an age rating
+		{t('web.access.allowUnrated')}
 	</label>
 </div>
 

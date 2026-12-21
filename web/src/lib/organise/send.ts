@@ -1,35 +1,37 @@
 // What to tell the reader when "Send to e-reader" fails (ADR 0014). Pure and tested.
 import { ApiError } from '../api/client';
+import { serverErrorText, t } from '../i18n/index.svelte';
 
 /** "Wait 5 minutes" / "Wait 2 hours" for a `Retry-After` in seconds. */
 export function waitText(seconds: number | null): string {
-	if (seconds === null || seconds <= 0) return 'Try again later.';
-	if (seconds < 90) return `Try again in ${Math.max(1, Math.round(seconds))} seconds.`;
+	if (seconds === null || seconds <= 0) return t('web.send.tryLater');
+	const tryIn = (wait: string) => t('web.send.tryIn', { wait });
+	if (seconds < 90)
+		return tryIn(t('common.duration.seconds', { count: Math.max(1, Math.round(seconds)) }));
 	const minutes = Math.round(seconds / 60);
-	if (minutes < 90) return `Try again in ${minutes} minutes.`;
-	const hours = Math.round(minutes / 60);
-	return `Try again in ${hours} ${hours === 1 ? 'hour' : 'hours'}.`;
+	if (minutes < 90) return tryIn(t('common.duration.minutes', { count: minutes }));
+	return tryIn(t('common.duration.hours', { count: Math.round(minutes / 60) }));
 }
 
 export function sendFailureMessage(error: ApiError): string {
 	switch (error.status) {
 		case 429:
-			return `You have sent too many books today. ${waitText(error.retryAfter)}`;
+			return t('web.send.tooMany', { wait: waitText(error.retryAfter) });
 		case 413:
-			return 'This file is too big to send by e-mail.';
+			return t('web.send.tooBig');
 		case 400:
 			return error.code === 'unsupported_format'
-				? 'Only EPUB, PDF, MOBI and AZW3 files can be sent.'
-				: error.message;
+				? t('web.send.onlyFormats')
+				: serverErrorText(error.code, error.message);
 		case 404:
 			return error.code === 'send_disabled'
-				? 'This server cannot send mail.'
+				? t('web.send.cannotSendMail')
 				: error.code === 'file_missing'
-					? 'The file is not on the server any more.'
-					: 'That file or e-reader no longer exists.';
+					? t('web.send.fileGone')
+					: t('web.send.noLongerExists');
 		case 0:
-			return error.message;
+			return t('common.error.cannotReach');
 		default:
-			return error.message || 'Could not send the file.';
+			return serverErrorText(error.code, error.message) || t('web.send.failed');
 	}
 }

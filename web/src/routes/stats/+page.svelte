@@ -6,6 +6,7 @@
 	import type { ChartSeries } from '../../lib/charts';
 	import { monthName, monthShort } from '../../lib/dates';
 	import { errorMessage } from '../../lib/format';
+	import { intlLocale, t } from '../../lib/i18n/index.svelte';
 	import { yearChoices } from '../../lib/history';
 	import { buildQuery } from '../../lib/url';
 
@@ -43,20 +44,22 @@
 	const shown = $derived<ScopeInfo | null>(
 		stats ? (scope === 'year' ? stats.selected : stats.all_time) : null
 	);
-	const scopeName = $derived(scope === 'year' && stats ? String(stats.year) : 'all time');
+	const scopeName = $derived(
+		scope === 'year' && stats ? String(stats.year) : t('web.stats.allTimeScope')
+	);
 	const choices = $derived(stats ? yearChoices(stats.available_years, stats.year) : []);
 
 	function formatSeries(rows: { ebook: number; audiobook: number; unknown: number }[]) {
 		const series: ChartSeries[] = [
 			{
 				key: 'ebook',
-				label: 'Ebook',
+				label: t('common.ebook'),
 				color: 'var(--chart-ebook)',
 				values: rows.map((r) => r.ebook)
 			},
 			{
 				key: 'audiobook',
-				label: 'Audiobook',
+				label: t('common.audiobook'),
 				color: 'var(--chart-audiobook)',
 				values: rows.map((r) => r.audiobook)
 			}
@@ -65,7 +68,7 @@
 		if (rows.some((r) => r.unknown > 0)) {
 			series.push({
 				key: 'unknown',
-				label: 'Format not known',
+				label: t('web.stats.formatUnknown'),
 				color: 'var(--chart-other)',
 				values: rows.map((r) => r.unknown)
 			});
@@ -80,7 +83,7 @@
 			? [
 					{
 						key: 'ratings',
-						label: 'Ratings',
+						label: t('web.stats.ratingsSeries'),
 						color: 'var(--star)',
 						values: shown.rating_distribution
 					}
@@ -88,10 +91,14 @@
 			: []
 	);
 	const ratingLabels = Array.from({ length: 10 }, (_, i) => String((i + 1) / 2));
-	const ratingFullLabels = Array.from({ length: 10 }, (_, i) => {
-		const n = (i + 1) / 2;
-		return `${n} ${n === 1 ? 'star' : 'stars'}`;
-	});
+	const ratingFullLabels = $derived(
+		Array.from({ length: 10 }, (_, i) => {
+			const n = (i + 1) / 2;
+			return Number.isInteger(n)
+				? t('common.stars', { count: n })
+				: t('common.starsFraction', { value: n.toLocaleString(intlLocale()) });
+		})
+	);
 
 	function select(year: number) {
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
@@ -99,33 +106,35 @@
 	}
 
 	function number(n: number): string {
-		return n.toLocaleString('en');
+		return n.toLocaleString(intlLocale());
 	}
 
 	function hours(h: number): string {
-		return h >= 10 ? String(Math.round(h)) : h.toFixed(1);
+		return h >= 10
+			? String(Math.round(h))
+			: h.toLocaleString(intlLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 	}
 </script>
 
 <svelte:head>
-	<title>Stats · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('web.nav.stats') })}</title>
 </svelte:head>
 
-<h1>Reading stats</h1>
+<h1>{t('web.stats.heading')}</h1>
 
 {#if error}
 	<p class="alert" role="alert">{error}</p>
 {:else if loading && !stats}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if stats && shown}
 	<div class="toolbar">
 		<label class="field">
-			Year
+			{t('web.stats.year')}
 			<select value={stats.year} onchange={(e) => select(Number(e.currentTarget.value))}>
 				{#each choices as y (y)}<option value={y}>{y}</option>{/each}
 			</select>
 		</label>
-		<div class="row" role="group" aria-label="Totals for">
+		<div class="row" role="group" aria-label={t('web.stats.totalsFor')}>
 			<button
 				class={['btn small', scope !== 'year' && 'secondary']}
 				type="button"
@@ -140,53 +149,54 @@
 				aria-pressed={scope === 'all'}
 				onclick={() => (scope = 'all')}
 			>
-				All time
+				{t('web.stats.allTime')}
 			</button>
 		</div>
 	</div>
 
 	{#if stats.all_time.books_finished === 0 && stats.all_time.rating_count === 0}
 		<div class="card">
-			<h2>Nothing to count yet</h2>
-			<p class="muted">
-				Finish a book (mark it as finished on its page) and your numbers appear here.
-			</p>
+			<h2>{t('web.stats.nothingTitle')}</h2>
+			<p class="muted">{t('web.stats.nothingBody')}</p>
 		</div>
 	{/if}
 
-	<h2 class="visually-hidden">Totals for {scopeName}</h2>
+	<h2 class="visually-hidden">{t('web.stats.totalsForScope', { scope: scopeName })}</h2>
 	<dl class="totals">
 		<div class="card">
-			<dt>Books finished</dt>
+			<dt>{t('web.stats.booksFinished')}</dt>
 			<dd>{number(shown.books_finished)}</dd>
 			{#if shown.distinct_works !== shown.books_finished}
-				<dd class="sub muted">{number(shown.distinct_works)} different books</dd>
+				<dd class="sub muted">
+					{t('web.stats.different', { count: number(shown.distinct_works) })}
+				</dd>
 			{/if}
 		</div>
 		<div class="card">
-			<dt>Pages read</dt>
+			<dt>{t('common.pagesRead')}</dt>
 			<dd>{number(shown.pages_read)}</dd>
-			<dd class="sub muted">in finished ebooks</dd>
+			<dd class="sub muted">{t('web.stats.inEbooks')}</dd>
 		</div>
 		<div class="card">
-			<dt>Hours listened</dt>
+			<dt>{t('web.stats.hours')}</dt>
 			<dd>{shown.hours_listened > 0 ? hours(shown.hours_listened) : '—'}</dd>
-			{#if shown.hours_listened <= 0}<dd class="sub muted">no listening yet</dd>{/if}
+			{#if shown.hours_listened <= 0}<dd class="sub muted">{t('web.stats.noListening')}</dd>{/if}
 		</div>
 		<div class="card">
-			<dt>Average rating</dt>
-			<dd>{shown.average_rating === null ? '—' : `${shown.average_rating} ★`}</dd>
-			<dd class="sub muted">
-				{shown.rating_count}
-				{shown.rating_count === 1 ? 'rating' : 'ratings'}
+			<dt>{t('web.stats.average')}</dt>
+			<dd>
+				{shown.average_rating === null
+					? '—'
+					: `${shown.average_rating.toLocaleString(intlLocale())} ★`}
 			</dd>
+			<dd class="sub muted">{t('web.stats.ratingCount', { count: shown.rating_count })}</dd>
 		</div>
 	</dl>
 
 	<section class="card" aria-labelledby="months-h">
-		<h2 id="months-h">Books finished per month, {stats.year}</h2>
+		<h2 id="months-h">{t('web.stats.perMonth', { year: stats.year })}</h2>
 		<BarChart
-			title={`Books finished per month in ${stats.year}`}
+			title={t('web.stats.perMonthChart', { year: stats.year })}
 			labels={stats.months.map((m) => monthShort(m.month))}
 			fullLabels={stats.months.map((m) => monthName(m.month))}
 			series={monthSeries}
@@ -194,12 +204,12 @@
 	</section>
 
 	<section class="card" aria-labelledby="years-h">
-		<h2 id="years-h">Books finished per year</h2>
+		<h2 id="years-h">{t('web.stats.perYear')}</h2>
 		{#if stats.years.length === 0}
-			<p class="muted">No finished books yet.</p>
+			<p class="muted">{t('web.stats.noFinished')}</p>
 		{:else}
 			<BarChart
-				title="Books finished per year"
+				title={t('web.stats.perYear')}
 				labels={stats.years.map((y) => String(y.year))}
 				series={yearSeries}
 			/>
@@ -207,12 +217,12 @@
 	</section>
 
 	<section class="card" aria-labelledby="ratings-h">
-		<h2 id="ratings-h">Ratings, {scopeName}</h2>
+		<h2 id="ratings-h">{t('web.stats.ratingsScope', { scope: scopeName })}</h2>
 		{#if shown.rating_count === 0}
-			<p class="muted">No ratings yet.</p>
+			<p class="muted">{t('web.stats.noRatings')}</p>
 		{:else}
 			<BarChart
-				title={`Ratings given, ${scopeName}, by number of stars`}
+				title={t('web.stats.ratingsChart', { scope: scopeName })}
 				labels={ratingLabels}
 				fullLabels={ratingFullLabels}
 				series={ratingSeries}
@@ -223,9 +233,9 @@
 	</section>
 
 	<section class="card" aria-labelledby="authors-h">
-		<h2 id="authors-h">Most read authors, {scopeName}</h2>
+		<h2 id="authors-h">{t('web.stats.topAuthors', { scope: scopeName })}</h2>
 		{#if shown.top_authors.length === 0}
-			<p class="muted">No finished books yet.</p>
+			<p class="muted">{t('web.stats.noFinished')}</p>
 		{:else}
 			<ol class="authors">
 				{#each shown.top_authors as author (author.id)}

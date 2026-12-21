@@ -300,7 +300,7 @@ private fun DownloadRow(
                         }
 
                         DownloadState.FAILED -> {
-                            stringResource(R.string.download_failed, row.error.orEmpty())
+                            stringResource(R.string.download_failed, downloadErrorText(row.error))
                         }
 
                         DownloadState.RUNNING -> {

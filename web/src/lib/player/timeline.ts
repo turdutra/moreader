@@ -1,6 +1,8 @@
 // An audiobook with several files plays as ONE timeline: position 0 is the start of the first
 // file and the total is the sum of the durations. Pure math, no audio element.
 
+import { t } from '../i18n/index.svelte';
+
 export interface TrackInput {
 	id: number;
 	/** Length in seconds; null or 0 when the scanner could not read it. */
@@ -114,7 +116,10 @@ export function tracksAsChapters(timeline: Timeline, titles: string[]): Chapter[
 	const chapters: Chapter[] = [];
 	for (let i = 0; i < timeline.ids.length; i += 1) {
 		if (timeline.durations[i] > 0) {
-			chapters.push({ title: titles[i] || `Part ${i + 1}`, start_s: timeline.offsets[i] });
+			chapters.push({
+				title: titles[i] || t('web.player.part', { number: i + 1 }),
+				start_s: timeline.offsets[i]
+			});
 		}
 	}
 	return chapters;

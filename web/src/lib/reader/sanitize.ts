@@ -3,6 +3,8 @@
 // before a chapter is shown. The parts that need a DOM take it as an argument, so the rules
 // themselves are tested without one.
 
+import { t } from '../i18n/index.svelte';
+
 /**
  * Elements that run code, embed other documents or submit data: always removed, whatever their
  * attributes. Lower case; names are compared in lower case (`foreignObject` in SVG, `svg:script`
@@ -146,7 +148,7 @@ export function stripActiveContent(doc: ElementTree): void {
 
 /** What a chapter that cannot be cleaned is replaced with, in its own markup type. */
 export function placeholderFor(type: string): string {
-	const note = 'This section could not be displayed safely.';
+	const note = t('web.reader.unsafeSection');
 	if (type === 'image/svg+xml') {
 		return '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
 	}

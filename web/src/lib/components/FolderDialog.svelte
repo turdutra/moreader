@@ -11,6 +11,7 @@
 		type Visibility
 	} from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
 	import { buildTree, parentChoices } from '../organise/tree';
 	import FilterBuilder, { type BuilderState } from './FilterBuilder.svelte';
@@ -101,26 +102,32 @@
 	}
 </script>
 
-<Modal title={editing ? `Edit “${folder?.name}”` : 'New folder'} {onclose} wide={smart}>
+<Modal
+	title={editing
+		? t('web.folderDialog.editTitle', { name: folder?.name ?? '' })
+		: t('common.newFolder')}
+	{onclose}
+	wide={smart}
+>
 	<form onsubmit={submit}>
 		<label class="field">
-			Name
+			{t('common.name')}
 			<input bind:value={name} maxlength="200" required />
 		</label>
 
 		{#if !editing}
 			<label class="field">
-				Kind
+				{t('web.folderDialog.kind')}
 				<select bind:value={type}>
-					<option value="folder">Folder: books I put in it</option>
-					<option value="list">Reading list: books in an order I choose</option>
-					<option value="smart">Smart folder: books that match a filter</option>
+					<option value="folder">{t('web.folderDialog.kindFolder')}</option>
+					<option value="list">{t('web.folderDialog.kindList')}</option>
+					<option value="smart">{t('web.folderDialog.kindSmart')}</option>
 				</select>
 			</label>
 			<label class="field">
-				Inside
+				{t('web.folderDialog.inside')}
 				<select bind:value={parent}>
-					<option value="">Top level</option>
+					<option value="">{t('common.topLevel')}</option>
 					{#each choices as c (c.id)}
 						<option value={String(c.id)}>{'— '.repeat(c.depth - 1)}{c.name}</option>
 					{/each}
@@ -133,26 +140,26 @@
 					checked={type === 'list'}
 					onchange={(e) => (type = e.currentTarget.checked ? 'list' : 'folder')}
 				/>
-				Reading list (keep my order)
+				{t('web.folderDialog.readingList')}
 			</label>
 		{/if}
 
 		<label class="field">
-			Description (optional)
+			{t('common.descriptionOptional')}
 			<textarea rows="3" maxlength="5000" bind:value={description}></textarea>
 		</label>
 
 		<label class="field">
-			Who can see it
+			{t('web.folderDialog.visibility')}
 			<select bind:value={visibility}>
-				<option value="private">Only me</option>
-				<option value="shared">Every user of this server, read-only</option>
+				<option value="private">{t('web.folderDialog.private')}</option>
+				<option value="shared">{t('web.folderDialog.shared')}</option>
 			</select>
 		</label>
 
 		{#if smart}
 			<fieldset class="smart">
-				<legend>Filter</legend>
+				<legend>{t('web.folderDialog.filter')}</legend>
 				<FilterBuilder
 					initial={startFilter}
 					{libraries}
@@ -166,9 +173,9 @@
 
 		<div class="row">
 			<button class="btn" type="submit" disabled={!canSave}>
-				{editing ? 'Save' : 'Create'}
+				{editing ? t('common.save') : t('common.create')}
 			</button>
-			<button class="btn secondary" type="button" onclick={onclose}>Cancel</button>
+			<button class="btn secondary" type="button" onclick={onclose}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Modal>

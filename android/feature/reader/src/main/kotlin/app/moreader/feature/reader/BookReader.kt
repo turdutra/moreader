@@ -499,7 +499,7 @@ private fun ReadiumBookHost(
 
             is Try.Failure -> {
                 session.loading = false
-                session.error = ReaderError.Message(result.value.message)
+                session.error = ReaderError.Resource(result.value.textRes, result.value.args)
             }
         }
     }
@@ -670,6 +670,7 @@ private fun ErrorState(
         Text(
             when (error) {
                 is ReaderError.Message -> error.text
+                is ReaderError.Resource -> stringResource(error.id, *error.args.toTypedArray())
                 ReaderError.WebViewTooOld -> stringResource(R.string.reader_error_webview)
             },
             color = MaterialTheme.colorScheme.onBackground,

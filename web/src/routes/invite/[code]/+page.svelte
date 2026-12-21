@@ -10,6 +10,7 @@
 	import { appInviteLink, checkInvite } from '../../../lib/api/invites';
 	import type { Credentials } from '../../../lib/api/auth';
 	import { errorMessage } from '../../../lib/format';
+	import { t } from '../../../lib/i18n/index.svelte';
 	import { session, signOut, signUpWithInvite } from '../../../lib/session.svelte';
 
 	const code = $derived(page.params.code ?? '');
@@ -52,53 +53,51 @@
 </script>
 
 <svelte:head>
-	<title>Invitation · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('web.invite.title') })}</title>
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
 
 {#snippet openInApp()}
 	<p class="muted app">
-		On an Android phone with the moreader app?
+		{t('web.invite.onPhone')}
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the app's own scheme -->
-		<a href={appInviteLink(page.url.origin, code)}>Open in the app</a>
+		<a href={appInviteLink(page.url.origin, code)}>{t('web.invite.openInApp')}</a>
 	</p>
 {/snippet}
 
 {#if phase === 'done'}
-	<p class="muted center" role="status">Signing in…</p>
+	<p class="muted center" role="status">{t('web.invite.signingIn')}</p>
 {:else if phase === 'checking'}
-	<p class="muted center" role="status">Checking the invite…</p>
+	<p class="muted center" role="status">{t('web.invite.checking')}</p>
 {:else if phase === 'invalid'}
 	<div class="card box">
-		<h1>Invitation</h1>
-		<p role="alert" class="alert">This invite link is not valid any more.</p>
+		<h1>{t('web.invite.title')}</h1>
+		<p role="alert" class="alert">{t('web.invite.invalid')}</p>
+		<p class="muted">{t('web.invite.invalidBody')}</p>
 		<p class="muted">
-			An invite works once and for a limited time. Ask the person who sent it for a new one.
+			{t('web.invite.already')} <a href={resolve('/login')}>{t('common.signIn')}</a>.
 		</p>
-		<p class="muted">
-			Already made your account with it? <a href={resolve('/login')}>Sign in</a>.
-		</p>
-		<p><a href={resolve('/')}>Go to moreader</a></p>
+		<p><a href={resolve('/')}>{t('web.invite.goHome')}</a></p>
 	</div>
 {:else if phase === 'failed'}
 	<div class="card box">
-		<h1>Invitation</h1>
+		<h1>{t('web.invite.title')}</h1>
 		<p role="alert" class="alert">{problem}</p>
-		<button class="btn" type="button" onclick={check}>Try again</button>
+		<button class="btn" type="button" onclick={check}>{t('common.retry')}</button>
 	</div>
 {:else if session.user}
 	<div class="card box">
-		<h1>Invitation</h1>
+		<h1>{t('web.invite.title')}</h1>
 		<p>
-			You are signed in as <strong>{session.user.username}</strong>. Log out to create a new account
-			with this link.
+			{t('web.invite.signedInBefore')}
+			<strong>{session.user.username}</strong>{t('web.invite.signedInAfter')}
 		</p>
-		<button class="btn" type="button" onclick={() => signOut()}>Log out</button>
+		<button class="btn" type="button" onclick={() => signOut()}>{t('web.nav.logOut')}</button>
 	</div>
 {:else}
 	<AuthForm
-		title="Create your moreader account"
-		submitLabel="Create account"
+		title={t('web.invite.createTitle')}
+		submitLabel={t('web.auth.createAccount')}
 		newPassword
 		confirmPassword
 		footer={openInApp}

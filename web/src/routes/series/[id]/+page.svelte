@@ -13,6 +13,7 @@
 	import Cover from '../../../lib/components/Cover.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
 	import { errorMessage } from '../../../lib/format';
+	import { t } from '../../../lib/i18n/index.svelte';
 	import {
 		continueLabel,
 		finishedCount,
@@ -98,17 +99,17 @@
 </script>
 
 <svelte:head>
-	<title>{series ? `${series.name} · moreader` : 'Series · moreader'}</title>
+	<title>{t('web.pageTitle.suffix', { page: series ? series.name : t('common.series') })}</title>
 </svelte:head>
 
-<p><a href={resolve('/series')}>← Series</a></p>
+<p><a href={resolve('/series')}>{t('web.series.back')}</a></p>
 
 {#if loading}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if notFound}
 	<div class="card">
-		<h1>Series not found</h1>
-		<p class="muted">It may have been removed from the library.</p>
+		<h1>{t('web.series.notFound')}</h1>
+		<p class="muted">{t('web.series.removed')}</p>
 	</div>
 {:else if error}
 	<p class="alert" role="alert">{error}</p>
@@ -127,18 +128,17 @@
 		<div class="info">
 			<h1>{series.name}</h1>
 			<p class="muted">
-				{series.works.length}
-				{series.works.length === 1 ? 'book' : 'books'}{#if done > 0}
-					· {done} read{/if}
+				{t('common.books', { count: series.works.length })}{#if done > 0}
+					· {t('web.series.readCount', { count: done })}{/if}
 				{#if byline}· {byline}{/if}
 			</p>
 			<Chips
 				items={series.age_rating ? [series.age_rating] : []}
-				label="Age rating"
+				label={t('web.series.ageRating')}
 				tone="accent"
 			/>
-			<Chips items={series.genres ?? []} label="Genres" />
-			<Chips items={series.tags ?? []} label="Tags" />
+			<Chips items={series.genres ?? []} label={t('web.series.genres')} />
+			<Chips items={series.tags ?? []} label={t('web.series.tags')} />
 			{#if goHref}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
 				<a class="btn" href={goHref} data-testid="series-continue">

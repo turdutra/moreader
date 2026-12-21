@@ -3,6 +3,7 @@
 //
 // Pause is "stop and remember the sentence": `speechSynthesis.pause()` does not work on several
 // mobile browsers, so resuming says the current sentence again from its start.
+import { t } from '../i18n/index.svelte';
 import { chunkText } from './sentences';
 
 export interface Sentence {
@@ -122,7 +123,7 @@ export class Speaker<U extends Utterance> {
 		try {
 			sentences = await block();
 		} catch {
-			if (run === this.run) this.fail('This part of the book cannot be read aloud.');
+			if (run === this.run) this.fail(t('web.reader.speechFailed'));
 			return;
 		}
 		if (run !== this.run) return;
@@ -154,9 +155,7 @@ export class Speaker<U extends Utterance> {
 			if (run !== this.run) return;
 			if (event.error === 'interrupted' || event.error === 'canceled') return;
 			this.fail(
-				event.error === 'not-allowed'
-					? 'The browser blocked speech. Press play again.'
-					: 'The browser could not speak with this voice.'
+				event.error === 'not-allowed' ? t('web.reader.speechBlocked') : t('web.reader.speechVoice')
 			);
 		};
 		this.current = utterance;

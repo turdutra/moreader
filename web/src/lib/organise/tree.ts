@@ -1,6 +1,8 @@
 // Folders as a tree (ADR 0014): build it from the flat list the server sends, check moves, and the
 // keyboard behaviour of the tree widget. Pure and tested.
 
+import { t } from '../i18n/index.svelte';
+
 /** Folders nest at most this many levels deep (the server refuses more). */
 export const MAX_DEPTH = 8;
 
@@ -118,17 +120,15 @@ const no = (reason: string): MoveCheck => ({ ok: false, reason });
  */
 export function canMove(roots: readonly TreeNode[], id: number, target: number | null): MoveCheck {
 	const node = findNode(roots, id);
-	if (!node) return no('That folder does not exist.');
-	if (!node.folder.mine) return no('This folder is not yours to move.');
+	if (!node) return no(t('web.tree.noSuch'));
+	if (!node.folder.mine) return no(t('web.tree.notYours'));
 	if (target === null) return OK;
-	if (target === id) return no('A folder cannot go into itself.');
-	if (descendantIds(roots, id).has(target))
-		return no('A folder cannot go into one of its own subfolders.');
+	if (target === id) return no(t('web.tree.intoItself'));
+	if (descendantIds(roots, id).has(target)) return no(t('web.tree.intoChild'));
 	const dest = findNode(roots, target);
-	if (!dest || !dest.folder.mine) return no('Pick one of your own folders.');
-	if (dest.folder.kind === 'smart') return no('A smart folder cannot hold folders.');
-	if (dest.depth + height(node) > MAX_DEPTH)
-		return no(`Folders go at most ${MAX_DEPTH} levels deep.`);
+	if (!dest || !dest.folder.mine) return no(t('web.tree.pickOwn'));
+	if (dest.folder.kind === 'smart') return no(t('web.tree.smartNoChildren'));
+	if (dest.depth + height(node) > MAX_DEPTH) return no(t('web.tree.tooDeep', { max: MAX_DEPTH }));
 	return OK;
 }
 

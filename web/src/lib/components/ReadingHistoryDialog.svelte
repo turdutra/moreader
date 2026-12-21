@@ -10,6 +10,7 @@
 	} from '../api/reviews';
 	import { dateOfTimestamp, describeDates, formatDate, isValidDate } from '../dates';
 	import { STATUS_LABELS } from '../history';
+	import { t } from '../i18n/index.svelte';
 	import { readError } from '../reads';
 	import Modal from './Modal.svelte';
 
@@ -66,12 +67,11 @@
 	function formProblem(): string | null {
 		const { status, started, finished } = form;
 		if (status === 'want') return null;
-		if (started && !isValidDate(started)) return 'The start date is not a real date.';
+		if (started && !isValidDate(started)) return t('web.history.badStart');
 		if (status !== 'reading') {
-			if (status === 'finished' && !finished) return 'A finished book needs a finish date.';
-			if (finished && !isValidDate(finished)) return 'The finish date is not a real date.';
-			if (started && finished && finished < started)
-				return 'The finish date is before the start date.';
+			if (status === 'finished' && !finished) return t('web.history.needFinish');
+			if (finished && !isValidDate(finished)) return t('web.history.badFinish');
+			if (started && finished && finished < started) return t('web.history.finishBeforeStart');
 		}
 		return null;
 	}
@@ -105,23 +105,25 @@
 	}
 </script>
 
-<Modal title="Reading history" {onclose}>
+<Modal title={t('web.history.title')} {onclose}>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if reads.length === 0}
-		<p class="muted">No reads yet.</p>
+		<p class="muted">{t('web.history.noReads')}</p>
 	{:else}
-		<ul aria-label="Your reads of this book">
+		<ul aria-label={t('web.history.listLabel')}>
 			{#each reads as read (read.id)}
 				<li>
 					{#if editingId === read.id}
-						{@render readForm('Save')}
+						{@render readForm(t('common.save'))}
 					{:else}
-						<span class="status">{STATUS_LABELS[read.status]}</span>
+						<span class="status">{t(STATUS_LABELS[read.status])}</span>
 						<span class="dates">
 							{describeDates(read.started_on, read.finished_on) ||
-								`Added ${formatDate(dateOfTimestamp(read.created_at))}`}
+								t('web.history.added', { date: formatDate(dateOfTimestamp(read.created_at)) })}
 						</span>
-						{#if read.format_hint}<span class="muted">{read.format_hint}</span>{/if}
+						{#if read.format_hint}<span class="muted">
+								{t(read.format_hint === 'audiobook' ? 'common.audiobook' : 'common.ebook')}
+							</span>{/if}
 						<span class="actions">
 							<button
 								class="btn secondary small"
@@ -129,7 +131,7 @@
 								disabled={busy}
 								onclick={() => startForm(read)}
 							>
-								Edit<span class="visually-hidden"> this read</span>
+								{t('common.edit')}<span class="visually-hidden"> {t('web.history.thisRead')}</span>
 							</button>
 							<button
 								class="btn secondary small"
@@ -137,7 +139,9 @@
 								disabled={busy}
 								onclick={() => remove(read)}
 							>
-								Delete<span class="visually-hidden"> this read</span>
+								{t('common.delete')}<span class="visually-hidden">
+									{t('web.history.thisRead')}
+								</span>
 							</button>
 						</span>
 					{/if}
@@ -147,7 +151,7 @@
 	{/if}
 
 	{#if adding}
-		{@render readForm('Add read')}
+		{@render readForm(t('web.history.addRead'))}
 	{:else}
 		<div>
 			<button
@@ -156,7 +160,7 @@
 				disabled={busy}
 				onclick={() => startForm(null)}
 			>
-				Add a past read…
+				{t('web.history.addPast')}
 			</button>
 		</div>
 	{/if}
@@ -165,36 +169,38 @@
 {#snippet readForm(submitLabel: string)}
 	<form class="readform" onsubmit={submit}>
 		<label class="field">
-			Status
+			{t('common.status')}
 			<select bind:value={form.status}>
 				{#each Object.entries(STATUS_LABELS) as [value, label] (value)}
-					<option {value}>{label}</option>
+					<option {value}>{t(label)}</option>
 				{/each}
 			</select>
 		</label>
 		{#if form.status !== 'want'}
 			<label class="field">
-				Started
+				{t('common.startDate')}
 				<input type="date" bind:value={form.started} />
 			</label>
 		{/if}
 		{#if form.status === 'finished' || form.status === 'abandoned'}
 			<label class="field">
-				{form.status === 'finished' ? 'Finished' : 'Gave up on'}
+				{form.status === 'finished' ? t('common.finished') : t('common.gaveUp')}
 				<input type="date" bind:value={form.finished} />
 			</label>
 		{/if}
 		<label class="field">
-			Format
+			{t('common.format')}
 			<select bind:value={form.format}>
-				<option value="">Not said</option>
-				<option value="ebook">Ebook</option>
-				<option value="audiobook">Audiobook</option>
+				<option value="">{t('common.notSaid')}</option>
+				<option value="ebook">{t('common.ebook')}</option>
+				<option value="audiobook">{t('common.audiobook')}</option>
 			</select>
 		</label>
 		<div class="row">
 			<button class="btn small" type="submit" disabled={busy}>{submitLabel}</button>
-			<button class="btn secondary small" type="button" onclick={cancel}>Cancel</button>
+			<button class="btn secondary small" type="button" onclick={cancel}>
+				{t('common.cancel')}
+			</button>
 		</div>
 	</form>
 {/snippet}

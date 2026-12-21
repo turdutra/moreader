@@ -15,6 +15,7 @@
 	import UserAccess from './UserAccess.svelte';
 	import UserSecurity from './UserSecurity.svelte';
 	import { errorMessage, formatTimestamp } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { session } from '../session.svelte';
 
 	let users = $state<UserDetail[]>([]);
@@ -100,19 +101,23 @@
 </script>
 
 <section class="card" aria-labelledby="users-h">
-	<h2 id="users-h">Users</h2>
+	<h2 id="users-h">{t('common.users')}</h2>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else}
 		<ul class="list">
 			{#each users as user (user.id)}
 				<li>
 					<div class="what">
 						<strong>{user.username}</strong>
-						<span class="role {user.role}">{user.role}</span>
-						{#if user.id === session.user?.id}<span class="muted">(you)</span>{/if}
-						<div class="muted small">Created {formatTimestamp(user.created_at)}</div>
+						<span class="role {user.role}">
+							{t(user.role === 'admin' ? 'web.users.adminRole' : 'web.users.userRole')}
+						</span>
+						{#if user.id === session.user?.id}<span class="muted">{t('web.users.you')}</span>{/if}
+						<div class="muted small">
+							{t('common.created', { when: formatTimestamp(user.created_at) })}
+						</div>
 						{#if accessOf(user)}
 							<div class="muted small" data-testid="access-summary">
 								{accessSummary(accessOf(user)!, libraries.length)}{identifyNote(user.can_identify)}
@@ -128,7 +133,9 @@
 								aria-controls="access-panel-{user.id}"
 								onclick={() => (accessOpen = accessOpen === user.id ? null : user.id)}
 							>
-								Access<span class="visually-hidden"> of {user.username}</span>
+								{t('web.users.access')}<span class="visually-hidden">
+									{t('web.users.of', { name: user.username })}
+								</span>
 							</button>
 						{/if}
 						{#if user.id !== session.user?.id}
@@ -138,7 +145,9 @@
 								aria-expanded={security?.id === user.id && security.action === 'reset'}
 								onclick={() => (security = { id: user.id, action: 'reset' })}
 							>
-								Reset password<span class="visually-hidden"> of {user.username}</span>
+								{t('web.users.resetPassword')}<span class="visually-hidden">
+									{t('web.users.of', { name: user.username })}
+								</span>
 							</button>
 							<button
 								class="btn secondary small"
@@ -146,27 +155,33 @@
 								aria-expanded={security?.id === user.id && security.action === 'sign-out'}
 								onclick={() => (security = { id: user.id, action: 'sign-out' })}
 							>
-								Sign out all devices<span class="visually-hidden"> of {user.username}</span>
+								{t('web.users.signOutAll')}<span class="visually-hidden">
+									{t('web.users.of', { name: user.username })}
+								</span>
 							</button>
 						{/if}
 						{#if confirming === user.id}
-							<div class="row" role="group" aria-label="Confirm deleting {user.username}">
-								<span>Delete {user.username} and their sessions?</span>
+							<div
+								class="row"
+								role="group"
+								aria-label={t('web.users.confirmGroup', { name: user.username })}
+							>
+								<span>{t('web.users.confirmQuestion', { name: user.username })}</span>
 								<button class="btn danger small" disabled={deleting} onclick={() => remove(user)}>
-									Delete
+									{t('common.delete')}
 								</button>
 								<button class="btn secondary small" onclick={() => (confirming = null)}>
-									Cancel
+									{t('common.cancel')}
 								</button>
 							</div>
 						{:else}
 							<button
 								class="btn secondary small"
 								disabled={user.id === session.user?.id}
-								title={user.id === session.user?.id ? 'You cannot delete yourself' : undefined}
+								title={user.id === session.user?.id ? t('web.users.notYourself') : undefined}
 								onclick={() => (confirming = user.id)}
 							>
-								Delete<span class="visually-hidden"> {user.username}</span>
+								{t('common.delete')}<span class="visually-hidden"> {user.username}</span>
 							</button>
 						{/if}
 					</div>
@@ -197,14 +212,14 @@
 	<InvitesAdmin {libraries} ageRatings={ageRatings(session.info)} />
 
 	<form onsubmit={create}>
-		<h3>Add a user</h3>
+		<h3>{t('web.users.addHeading')}</h3>
 		<div class="fields">
 			<label class="field">
-				Username
+				{t('common.username')}
 				<input autocomplete="off" required bind:value={username} />
 			</label>
 			<label class="field">
-				Password
+				{t('common.password')}
 				<input
 					type="password"
 					autocomplete="new-password"
@@ -214,14 +229,14 @@
 				/>
 			</label>
 			<label class="field">
-				Role
+				{t('common.role')}
 				<select bind:value={role}>
-					<option value="user">User</option>
-					<option value="admin">Admin</option>
+					<option value="user">{t('common.user')}</option>
+					<option value="admin">{t('common.admin')}</option>
 				</select>
 			</label>
 		</div>
-		<div><button class="btn" type="submit" disabled={creating}>Add user</button></div>
+		<div><button class="btn" type="submit" disabled={creating}>{t('common.addUser')}</button></div>
 		{#if createError}<p class="alert" role="alert">{createError}</p>{/if}
 	</form>
 </section>

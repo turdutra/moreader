@@ -3,6 +3,7 @@
 	// (`reading_direction` on PATCH /api/v1/works/{id}, ADR 0012).
 	import { setReadingDirection, type ReadingDirection } from '../api/comics';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { readingDirectionLabel } from '../series';
 
 	interface Props {
@@ -36,7 +37,7 @@
 </script>
 
 {#if canEdit}
-	<div class="direction" role="group" aria-label="Reading direction">
+	<div class="direction" role="group" aria-label={t('common.readingDirection')}>
 		{#each OPTIONS as option (option)}
 			<button
 				class="opt"

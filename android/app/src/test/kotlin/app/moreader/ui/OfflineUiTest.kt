@@ -17,6 +17,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkItem
 import app.moreader.data.sync.Folder
+import app.moreader.data.sync.FolderException
 import app.moreader.data.sync.MyReview
 import app.moreader.support.detail
 import app.moreader.support.string
@@ -189,12 +190,15 @@ class OfflineUiTest {
         rule.setContent {
             MoreaderTheme {
                 FoldersScreen(
-                    FoldersState(treeOf(listOf(folder(1, "Fantasy"))), message = "A folder cannot move into itself."),
+                    FoldersState(
+                        treeOf(listOf(folder(1, "Fantasy"))),
+                        message = FolderException("A folder cannot move into itself.", R.string.folder_refused_into_itself),
+                    ),
                     FoldersActions({}, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { deleted += it }, {}),
                 )
             }
         }
-        rule.onNodeWithText("A folder cannot move into itself.").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.folder_refused_into_itself)).assertIsDisplayed()
         rule.onNodeWithTag(FolderTags.menu(1)).performClick()
         rule.onNodeWithText(string(R.string.folder_delete)).performClick()
         assertTrue("not before the user confirms", deleted.isEmpty())
