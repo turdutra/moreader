@@ -671,10 +671,10 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
             .collect::<Vec<_>>()
             .join(",")
     );
-    // Before the items go: the libraries of the works that are about to become gone ones.
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT OR IGNORE INTO gone_work_libraries (work_id, library_id)
-         SELECT i.work_id, i.library_id FROM items i
+    // Before the items go: the libraries and kinds of the works that are about to become gone
+    // ones (their last items, kept by somebody).
+    let becoming_gone = format!(
+        "FROM items i
          WHERE {}
            AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id AND NOT {})
            AND (EXISTS (SELECT 1 FROM reads r WHERE r.work_id = i.work_id)
@@ -682,6 +682,22 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
                 OR EXISTS (SELECT 1 FROM clippings c WHERE c.work_id = i.work_id))",
         purgeable("i"),
         purgeable("k")
+    );
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT OR IGNORE INTO gone_work_libraries (work_id, library_id)
+         SELECT i.work_id, i.library_id {becoming_gone}"
+    )))
+    .bind(cutoff)
+    .execute(&mut *tx)
+    .await?;
+    // What an earlier time of being gone left behind.
+    sqlx::query("DELETE FROM gone_work_kinds WHERE work_id IN (SELECT value FROM json_each(?))")
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT OR IGNORE INTO gone_work_kinds (work_id, kind)
+         SELECT i.work_id, i.kind {becoming_gone}"
     )))
     .bind(cutoff)
     .execute(&mut *tx)

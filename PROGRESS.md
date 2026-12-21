@@ -109,8 +109,10 @@
   clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
   Markdown export; `openapi.json` and web types regenerated (additions only). Review fixes (PR #13):
   the purge keeps works with reads, reviews or clippings as "gone" works (ADR 0014 amendment), and
-  clients hear when a clipping loses its file. A file re-added after that rejoins by ISBN/ASIN or
-  merge, not by title alone. Next: web and Android Journal.
+  clients hear when a clipping loses its file. Next: web and Android Journal.
+  Follow-ups (branch `t3/gone-works-library-ids`, not merged): deleting a library forgets its id in
+  gone works and orphaned clippings (ids are reused); a re-added file rejoins its gone work by title
+  and author too (migration 0018; 0017 is PR #15's). "Merge duplicate books" skips gone works.
   **For the client PRs:** undated reads (`date_precision: "unknown"`) must sort last, under
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book

@@ -14,11 +14,13 @@
 //! Every function that changes a folder takes the owner's `user_id` and finds nothing when the
 //! folder is someone else's, so "not yours" and "does not exist" look the same.
 
-use sqlx::FromRow;
+use std::collections::HashMap;
+
+use sqlx::{FromRow, Row};
 
 use crate::access::Access;
 use crate::filter::Filter;
-use crate::works::{Extra, Sort, SortKey, WorkFilter, WorkPage};
+use crate::works::{Extra, Sort, SortKey, WorkFilter, WorkMatch, WorkPage, push_match};
 use crate::{Db, Error, Result};
 
 /// Folders nest at most this deep (a root folder is level 1).
@@ -68,8 +70,14 @@ pub struct CollectionRow {
     pub collection: Collection,
     pub owner: String,
     /// Works in the folder that the viewer may see; `None` for a smart folder (it is evaluated
-    /// when opened).
+    /// when opened), unless [`count_matches`] filled it in.
     pub work_count: Option<i64>,
+    /// Only after [`count_matches`]: how many of those match the chips.
+    #[sqlx(default)]
+    pub matching_count: Option<i64>,
+    /// Only after [`count_matches`]: how many of them the viewer finished.
+    #[sqlx(default)]
+    pub finished_count: Option<i64>,
 }
 
 /// What [`create`] needs. A smart folder has a `filter_json` (already checked by the caller with
@@ -476,6 +484,104 @@ pub async fn list(
         .fetch_all(db.pool())
         .await?;
     Ok(rows)
+}
+
+/// The most smart folders counted by one query (three result columns each; SQLite limits those
+/// and the bound values of a statement).
+const SMART_PER_QUERY: usize = 50;
+
+/// Fill in `work_count`, `matching_count` (the works that also match `chips`) and
+/// `finished_count` of `rows`, for the viewer, with the conditions of the works list: hidden
+/// works and libraries are left out unless `include_hidden`. All normal folders take one grouped
+/// query; smart folders share one pass over the works for every [`SMART_PER_QUERY`] of them. A
+/// smart folder whose saved filter is no longer valid keeps `None`.
+pub async fn count_matches(
+    db: &Db,
+    access: &Access,
+    rows: &mut [CollectionRow],
+    chips: &WorkMatch,
+    include_hidden: bool,
+) -> Result<()> {
+    let visible = if include_hidden {
+        access.work_cond("w")
+    } else {
+        format!("{} AND {}", access.work_cond("w"), access.shown_cond("w"))
+    };
+    let finished = crate::reads::finished_sql(access.user_id, "w");
+
+    let folders: Vec<i64> = rows
+        .iter()
+        .filter(|r| !r.collection.is_smart())
+        .map(|r| r.collection.id)
+        .collect();
+    if !folders.is_empty() {
+        let ids = serde_json::to_string(&folders).unwrap_or_else(|_| "[]".to_owned());
+        let mut qb =
+            sqlx::QueryBuilder::new("SELECT cw.collection_id, COUNT(*), COUNT(*) FILTER (WHERE ");
+        push_match(&mut qb, access, chips);
+        qb.push(format!(
+            "), COUNT(*) FILTER (WHERE {finished})
+             FROM collection_works cw JOIN works w ON w.id = cw.work_id
+             WHERE cw.deleted_at IS NULL AND {visible}
+               AND cw.collection_id IN (SELECT value FROM json_each("
+        ))
+        .push_bind(ids)
+        .push(")) GROUP BY cw.collection_id");
+        let found: Vec<(i64, i64, i64, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+        let found: HashMap<i64, (i64, i64, i64)> = found
+            .into_iter()
+            .map(|(id, all, matching, done)| (id, (all, matching, done)))
+            .collect();
+        for row in rows.iter_mut().filter(|r| !r.collection.is_smart()) {
+            let (all, matching, done) = found.get(&row.collection.id).copied().unwrap_or_default();
+            row.work_count = Some(all);
+            row.matching_count = Some(matching);
+            row.finished_count = Some(done);
+        }
+    }
+
+    let smart: Vec<(usize, Filter)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.collection.is_smart())
+        .filter_map(|(at, r)| {
+            Some((
+                at,
+                Filter::parse(r.collection.filter_json.as_deref()?).ok()?,
+            ))
+        })
+        .collect();
+    for batch in smart.chunks(SMART_PER_QUERY) {
+        // The chips and "finished" once per work, each folder's filter once per work. The
+        // `LIMIT -1` keeps SQLite from folding the inner query into the counts, which would
+        // evaluate every filter three times.
+        let mut qb = sqlx::QueryBuilder::new("SELECT ");
+        for i in 0..batch.len() {
+            if i > 0 {
+                qb.push(", ");
+            }
+            qb.push(format!(
+                "COUNT(*) FILTER (WHERE m{i}), COUNT(*) FILTER (WHERE m{i} AND hit), \
+                 COUNT(*) FILTER (WHERE m{i} AND done)"
+            ));
+        }
+        qb.push(" FROM (SELECT ");
+        push_match(&mut qb, access, chips);
+        qb.push(format!(" AS hit, {finished} AS done"));
+        for (i, (_, expr)) in batch.iter().enumerate() {
+            qb.push(", (");
+            expr.push_sql(&mut qb, access);
+            qb.push(format!(") AS m{i}"));
+        }
+        qb.push(format!(" FROM works w WHERE {visible} LIMIT -1)"));
+        let counted = qb.build().fetch_one(db.pool()).await?;
+        for (i, (at, _)) in batch.iter().enumerate() {
+            rows[*at].work_count = Some(counted.try_get(3 * i)?);
+            rows[*at].matching_count = Some(counted.try_get(3 * i + 1)?);
+            rows[*at].finished_count = Some(counted.try_get(3 * i + 2)?);
+        }
+    }
+    Ok(())
 }
 
 /// One folder the viewer may read, in the shape of [`list`].

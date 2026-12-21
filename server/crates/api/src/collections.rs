@@ -12,6 +12,7 @@ use db::collections::{
     WorksOutcome,
 };
 use db::filter::{self, Filter};
+use db::works::WorkMatch;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -20,7 +21,7 @@ use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::reviews::double_option;
 use crate::session::AuthUser;
 use crate::state::{AppState, unix_now};
-use crate::works::{WorkPage, invalid_filter, parse_sort, summaries};
+use crate::works::{ItemKind, WorkPage, invalid_filter, parse_sort, summaries};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -65,7 +66,16 @@ pub struct CollectionInfo {
     /// Its place among the folders next to it.
     pub position: i64,
     /// How many works of a normal folder you can see in it; null for a smart folder (open it).
+    /// In a list with counts (see `GET /api/v1/collections`) it is set for smart folders too,
+    /// and follows `include_hidden` like the works list.
     pub work_count: Option<i64>,
+    /// Only in a list with counts: how many of those works match `kind`, `filter` and
+    /// `library_id`.
+    #[schema(required = false)]
+    pub matching_count: Option<i64>,
+    /// Only in a list with counts: how many of the works you finished.
+    #[schema(required = false)]
+    pub finished_count: Option<i64>,
     /// Who made it.
     pub owner: String,
     /// It is yours (you can change it).
@@ -105,6 +115,8 @@ impl CollectionInfo {
             cover_url: cover_work_id.map(|id| format!("/api/v1/works/{id}/cover")),
             position: c.position,
             work_count: row.work_count,
+            matching_count: row.matching_count,
+            finished_count: row.finished_count,
             owner: row.owner,
             mine,
             created_at: c.created_at,
@@ -179,6 +191,18 @@ pub struct ListCollectionsQuery {
     /// `true`: only the folders other users shared with you. `false`: only yours. Without it:
     /// yours, then the shared ones.
     shared: Option<bool>,
+    /// Fill in `work_count`, `matching_count` and `finished_count` of every folder, smart ones
+    /// included. Implied by `kind`, `filter` and `library_id`.
+    counts: Option<bool>,
+    /// As on `GET /api/v1/works`, for `matching_count`. Every folder stays listed (0 = none).
+    kind: Option<ItemKind>,
+    /// As on `GET /api/v1/works` (JSON text), for `matching_count`.
+    filter: Option<String>,
+    /// As on `GET /api/v1/works`, for `matching_count`.
+    library_id: Option<i64>,
+    /// With counts: count the works you hid too (default false, as the works list; note that
+    /// opening a normal folder shows its hidden works).
+    include_hidden: Option<bool>,
 }
 
 /// Your folders and the ones other users shared. Yours come first (tree order: by parent, then
@@ -189,7 +213,7 @@ pub struct ListCollectionsQuery {
     params(ListCollectionsQuery),
     responses(
         (status = 200, body = Vec<CollectionInfo>),
-        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 400, description = "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
     )
 )]
@@ -214,7 +238,21 @@ pub(crate) async fn list(
             ));
         }
     };
-    let rows = collections::list(&state.db, &user.access, whose, under).await?;
+    let wanted = query.counts.unwrap_or(false)
+        || query.kind.is_some()
+        || query.filter.is_some()
+        || query.library_id.is_some();
+    let chips = WorkMatch {
+        library_id: query.library_id,
+        kind: query.kind.map(Into::into),
+        expr: crate::works::parse_expr(&state, &user.access, query.filter.as_deref()).await?,
+    };
+    let mut rows = collections::list(&state.db, &user.access, whose, under).await?;
+    if wanted {
+        let include_hidden = query.include_hidden.unwrap_or(false);
+        collections::count_matches(&state.db, &user.access, &mut rows, &chips, include_hidden)
+            .await?;
+    }
     Ok(Json(infos(&state, &user, rows).await?))
 }
 
