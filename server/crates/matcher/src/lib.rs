@@ -9,6 +9,10 @@
 //! - [`Matcher::apply`]: apply the candidate a person chose.
 //! - [`job`]: the background job that matches new works one at a time, after every library scan.
 //!
+//! One provider failing does not hold a work back: it is decided with what the others said, and
+//! only deferred when nothing was learned about it. A provider that says "rate limited" is left
+//! alone for a while, for all works ([`cooldown`]).
+//!
 //! Applying a candidate ([`plan::patch_for`]) fills empty fields and overwrites unlocked ones,
 //! never a field a person locked, downloads the cover unless it is locked, and records the
 //! provider's record in `metadata_sources`. Library files are never touched.
@@ -16,12 +20,13 @@
 //! Nothing here reads the environment; the server passes the providers (`metadata::providers_from_env`)
 //! and the settings in.
 
+pub mod cooldown;
 pub mod cover;
 pub mod job;
 pub mod plan;
 pub mod ssrf;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -32,6 +37,7 @@ use db::works::WorkWithAuthors;
 pub use metadata::{Candidate, MetadataProvider};
 use metadata::{Kind, Query};
 
+use cooldown::Cooldowns;
 pub use cover::Downloaded;
 pub use ssrf::CoverGuard;
 
@@ -134,13 +140,14 @@ pub enum MatchOutcome {
         candidates: usize,
         best: Option<f32>,
     },
-    /// A provider failed; the job tries again at `retry_at` (unix seconds).
+    /// No provider could answer; the job tries again at `retry_at` (unix seconds). `attempts`
+    /// does not grow while a provider is cooling down and so was not asked.
     Deferred {
         error: String,
         retry_at: i64,
         attempts: i64,
     },
-    /// A forced run could not reach the providers; nothing was changed.
+    /// A forced run got no answer from any provider; nothing was changed.
     Failed { error: String },
     /// The work is settled (confirmed, auto matched, in the Inbox or marked "no match") and the
     /// run was not forced.
@@ -201,54 +208,40 @@ impl<V: Clone> Cache<V> {
 struct Gathered {
     /// Best first, no repeats.
     ranked: Vec<(f32, Candidate)>,
-    /// Failures that may go away (rate limit, network).
-    retryable: Vec<String>,
-    /// Failures that will not (bad key, unreadable answer).
-    permanent: Vec<String>,
-    /// Calls that were answered (including "unknown book").
-    answered: usize,
+    /// One line per failed call, and per provider left out because it is cooling down.
+    errors: Vec<String>,
+    /// Searches that were answered (including "nothing found").
+    searches_answered: usize,
+    /// Searches that failed or were not sent because of a cooldown.
+    searches_failed: usize,
+    /// ISBN/ASIN lookups that were answered (including "unknown book").
+    lookups_answered: usize,
+    /// A call was made and failed.
+    call_failed: bool,
+    /// The longest wait asked for by a rate limit met now.
     retry_after: Option<Duration>,
+    /// Providers that became rate limited during this query.
+    limited: HashSet<&'static str>,
+    /// When the first cooldown that was already running ends (unix seconds), if it made us
+    /// leave a provider out.
+    skipped_until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Lookup,
+    Search,
 }
 
 impl Gathered {
-    fn note<T>(&mut self, provider: &str, result: metadata::Result<T>, into: impl FnOnce(T)) {
-        match result {
-            Ok(value) => {
-                self.answered += 1;
-                into(value);
-            }
-            Err(metadata::Error::NotFound { .. }) => self.answered += 1,
-            // Not a failure: this provider cannot do it, or there was nothing to look up.
-            Err(metadata::Error::Unsupported { .. } | metadata::Error::InvalidInput(_)) => {}
-            Err(e) => {
-                tracing::warn!(provider, error = %e, "metadata provider failed");
-                if let metadata::Error::RateLimited {
-                    retry_after: Some(d),
-                    ..
-                } = &e
-                {
-                    self.retry_after = Some(self.retry_after.map_or(*d, |old| old.max(*d)));
-                }
-                if e.is_retryable() {
-                    self.retryable.push(e.to_string());
-                } else {
-                    self.permanent.push(e.to_string());
-                }
-            }
-        }
-    }
-
-    fn errors(&self) -> Vec<String> {
-        self.retryable
-            .iter()
-            .chain(&self.permanent)
-            .cloned()
-            .collect()
-    }
-
-    /// Should the job try again later instead of asking a person?
+    /// Is there too little to decide with, because of failures? A search that nobody answered
+    /// leaves us knowing nothing, unless an ISBN/ASIN lookup found something. A lookup that
+    /// only said "unknown" counts when no search could be made at all.
     fn should_retry(&self) -> bool {
-        !self.retryable.is_empty() || (self.answered == 0 && !self.permanent.is_empty())
+        !self.errors.is_empty()
+            && self.ranked.is_empty()
+            && self.searches_answered == 0
+            && (self.searches_failed > 0 || self.lookups_answered == 0)
     }
 }
 
@@ -257,6 +250,8 @@ pub struct Matcher {
     pub(crate) db: Db,
     config_dir: PathBuf,
     providers: Vec<Arc<dyn MetadataProvider>>,
+    /// Rate-limited providers that are left alone for a while (not kept over a restart).
+    cooldowns: Cooldowns,
     http: reqwest::Client,
     guard: CoverGuard,
     config: MatcherConfig,
@@ -290,6 +285,7 @@ impl Matcher {
             db,
             config_dir: config_dir.into(),
             providers,
+            cooldowns: Cooldowns::default(),
             http: cover::client(guard)?,
             guard,
             config,
@@ -363,9 +359,80 @@ impl Matcher {
         Ok(query)
     }
 
+    /// May `provider` be asked now? If it is cooling down, note that it was left out.
+    fn may_ask(
+        &self,
+        g: &mut Gathered,
+        provider: &'static str,
+        operation: Operation,
+        now: i64,
+    ) -> bool {
+        let Some(until) = self.cooldowns.until(provider, now) else {
+            return true;
+        };
+        if operation == Operation::Search {
+            g.searches_failed += 1;
+        }
+        // One that became limited just now already has its line in `errors`.
+        if !g.limited.contains(provider) {
+            g.skipped_until = Some(g.skipped_until.map_or(until, |old| old.min(until)));
+            let line = format!(
+                "{provider}: rate limited, not asked again for {} s",
+                until - now
+            );
+            if !g.errors.contains(&line) {
+                tracing::debug!(
+                    provider,
+                    until,
+                    "metadata provider is cooling down: skipped"
+                );
+                g.errors.push(line);
+            }
+        }
+        false
+    }
+
+    /// Record what one call gave.
+    fn note<T>(
+        &self,
+        g: &mut Gathered,
+        (provider, operation): (&'static str, Operation),
+        result: metadata::Result<T>,
+        now: i64,
+        into: impl FnOnce(T),
+    ) {
+        match result {
+            // Not a failure: this provider cannot do it, or there was nothing to look up.
+            Err(metadata::Error::Unsupported { .. } | metadata::Error::InvalidInput(_)) => {}
+            Ok(_) | Err(metadata::Error::NotFound { .. }) => {
+                self.cooldowns.answered(provider);
+                match operation {
+                    Operation::Lookup => g.lookups_answered += 1,
+                    Operation::Search => g.searches_answered += 1,
+                }
+                if let Ok(value) = result {
+                    into(value);
+                }
+            }
+            Err(e) => {
+                tracing::info!(provider, error = %e, "metadata provider failed");
+                g.call_failed = true;
+                if operation == Operation::Search {
+                    g.searches_failed += 1;
+                }
+                if let metadata::Error::RateLimited { retry_after, .. } = &e {
+                    let wait = self.cooldowns.rate_limited(provider, *retry_after, now);
+                    g.retry_after = g.retry_after.max(Some(wait));
+                    g.limited.insert(provider);
+                }
+                g.errors.push(e.to_string());
+            }
+        }
+    }
+
     /// Ask the providers. With `lookup_ids`, an ISBN or ASIN in `query` is looked up first and the
     /// search is skipped when that already gives a candidate over the threshold.
-    async fn gather(&self, query: &Query, lookup_ids: bool) -> Gathered {
+    async fn gather(&self, query: &Query, lookup_ids: bool, now: i64) -> Gathered {
         let mut g = Gathered::default();
         let mut pool: Vec<Candidate> = Vec::new();
         let good = |c: &Candidate| metadata::score(query, c) >= self.config.threshold;
@@ -373,17 +440,22 @@ impl Matcher {
         let mut settled = false;
         if lookup_ids {
             'ids: for provider in &self.providers {
-                if let Some(isbn) = &query.isbn {
+                let call = (provider.name(), Operation::Lookup);
+                if let Some(isbn) = &query.isbn
+                    && self.may_ask(&mut g, call.0, call.1, now)
+                {
                     let found = provider.lookup_isbn(isbn).await;
-                    g.note(provider.name(), found, |c| pool.extend(c));
+                    self.note(&mut g, call, found, now, |c| pool.extend(c));
                     if pool.iter().any(&good) {
                         settled = true;
                         break 'ids;
                     }
                 }
-                if let Some(asin) = &query.asin {
+                if let Some(asin) = &query.asin
+                    && self.may_ask(&mut g, call.0, call.1, now)
+                {
                     let found = provider.lookup_asin(asin).await;
-                    g.note(provider.name(), found, |c| pool.extend(c));
+                    self.note(&mut g, call, found, now, |c| pool.extend(c));
                     if pool.iter().any(&good) {
                         settled = true;
                         break 'ids;
@@ -393,12 +465,15 @@ impl Matcher {
         }
         if !settled && !query.title.trim().is_empty() {
             for provider in &self.providers {
-                let found = provider.search(query).await;
-                g.note(provider.name(), found, |list| pool.extend(list));
+                let call = (provider.name(), Operation::Search);
+                if self.may_ask(&mut g, call.0, call.1, now) {
+                    let found = provider.search(query).await;
+                    self.note(&mut g, call, found, now, |list| pool.extend(list));
+                }
             }
         }
 
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         pool.retain(|c| seen.insert((c.provider.clone(), c.external_id.clone())));
         g.ranked = metadata::rank(query, pool);
         g
@@ -408,8 +483,10 @@ impl Matcher {
     /// re-runs works that are already settled (a person asked); without it only works that are
     /// not matched yet are looked at.
     ///
-    /// A provider failure is not an error: the outcome says so, and for a normal run the work
-    /// is recorded as failed with a back-off ([`plan::backoff_secs`]) and tried again later.
+    /// A provider failure is not an error. The work is decided with what the other providers
+    /// said; only when there is nothing to go on does the outcome say so, and for a normal run
+    /// the work is recorded as failed with a back-off ([`plan::backoff_secs`]) and tried again
+    /// later.
     pub async fn match_work(&self, work_id: i64, force: bool, now: i64) -> Result<MatchOutcome> {
         let work = db::works::get(&self.db, work_id)
             .await?
@@ -428,7 +505,7 @@ impl Matcher {
         }
 
         let query = self.query_for(&work).await?;
-        let g = self.gather(&query, true).await;
+        let g = self.gather(&query, true, now).await;
 
         if let Some(i) = plan::decide(&g.ranked, self.config.threshold, self.config.margin) {
             let (score, candidate) = g.ranked[i].clone();
@@ -455,13 +532,29 @@ impl Matcher {
         }
 
         if g.should_retry() {
-            let error = g.errors().join("; ");
+            let error = g.errors.join("; ");
             if force {
                 return Ok(MatchOutcome::Failed { error });
             }
             let before = db::matching::get_match(&self.db, work_id)
                 .await?
                 .map_or(0, |m| m.attempts);
+            // A provider that was cooling down has not had its say: wait for it without
+            // counting an attempt, or works would reach the Inbox without ever being asked.
+            if let Some(until) = g.skipped_until {
+                let retry_at = if g.call_failed {
+                    until.min(now + plan::backoff_secs(before + 1, None))
+                } else {
+                    until
+                };
+                let attempts =
+                    db::matching::postpone(&self.db, work_id, &error, retry_at, now).await?;
+                return Ok(MatchOutcome::Deferred {
+                    error,
+                    retry_at,
+                    attempts,
+                });
+            }
             let wait = plan::backoff_secs(before + 1, g.retry_after);
             let attempts =
                 db::matching::record_failure(&self.db, work_id, &error, now + wait, now).await?;
@@ -538,7 +631,7 @@ impl Matcher {
             query.isbn = None;
             query.asin = None;
         }
-        let g = self.gather(&query, !typed).await;
+        let g = self.gather(&query, !typed, job::unix_now()).await;
         let candidates: Vec<ScoredCandidate> = g
             .ranked
             .iter()
@@ -551,7 +644,7 @@ impl Matcher {
         self.remember(&candidates);
         Ok(SearchResult {
             candidates,
-            errors: g.errors(),
+            errors: g.errors,
         })
     }
 
@@ -605,6 +698,10 @@ impl Matcher {
         else {
             return candidate;
         };
+        let now = job::unix_now();
+        if self.cooldowns.until(provider.name(), now).is_some() {
+            return candidate;
+        }
         let lookup = match (&candidate.asin, &candidate.isbn13) {
             (Some(asin), _) if *asin == candidate.external_id => provider.lookup_asin(asin).await,
             (_, Some(isbn)) => provider.lookup_isbn(isbn).await,
@@ -616,6 +713,10 @@ impl Matcher {
             }
             Ok(_) => candidate,
             Err(e) => {
+                if let metadata::Error::RateLimited { retry_after, .. } = &e {
+                    self.cooldowns
+                        .rate_limited(provider.name(), *retry_after, now);
+                }
                 tracing::debug!(provider = %candidate.provider, error = %e, "cannot refresh the candidate");
                 candidate
             }

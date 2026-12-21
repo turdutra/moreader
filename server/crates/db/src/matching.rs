@@ -155,6 +155,32 @@ pub async fn record_failure(
     Ok(attempts)
 }
 
+/// Like [`record_failure`] without counting a failed attempt: for a work whose providers were not
+/// (all) asked, because one of them is cooling down. Returns the attempts counted so far.
+pub async fn postpone(
+    db: &Db,
+    work_id: i64,
+    error: &str,
+    next_attempt_at: i64,
+    now: i64,
+) -> Result<i64> {
+    let (attempts,): (i64,) = sqlx::query_as(
+        "INSERT INTO work_match (work_id, state, score, attempts, last_error, next_attempt_at,
+             updated_at)
+         VALUES (?1, 'unmatched', NULL, 0, ?2, ?3, ?4)
+         ON CONFLICT (work_id) DO UPDATE
+         SET state = 'unmatched', last_error = ?2, next_attempt_at = ?3, updated_at = ?4
+         RETURNING attempts",
+    )
+    .bind(work_id)
+    .bind(error)
+    .bind(next_attempt_at)
+    .bind(now)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(attempts)
+}
+
 /// SQL: the work `w` may be looked up at the providers, that is, not all of its items are in
 /// libraries that opted out of lookups (migration 0011). A work without items may be.
 const LOOKUPS_ALLOWED: &str = "(NOT EXISTS (SELECT 1 FROM items o WHERE o.work_id = w.id)

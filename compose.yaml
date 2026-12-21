@@ -86,12 +86,12 @@ services:
       # MOREADER_PARSE_TIMEOUT_SECS: "60"
       # Score (0 to 1) a metadata match needs to be applied without asking (default 0.85).
       # MOREADER_MATCH_THRESHOLD: "0.85"
-      # "0" stops the automatic metadata lookups (they send titles and authors to Open Library,
-      # Google Books, Audnexus and Hardcover). To keep only some books private, turn lookups off for
-      # their library in the web UI instead.
+      # "0" stops the automatic metadata lookups (they send titles and authors to Open Library and
+      # Audnexus, and to Google Books and Hardcover when their keys are set below). To keep only some
+      # books private, turn lookups off for their library in the web UI instead.
       # MOREADER_AUTO_MATCH: "1"
-      # Optional keys of the metadata providers. Hardcover is off without its token; Google Books
-      # without a key is usually rate limited.
+      # Optional keys of the metadata providers. Hardcover is off without its token and Google
+      # Books without its key.
       # MOREADER_HARDCOVER_TOKEN: ""
       # MOREADER_GOOGLE_BOOKS_KEY: ""
       # Disk the cache of comic pages may use under /config, in megabytes (default 2048). It is also

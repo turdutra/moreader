@@ -49,7 +49,8 @@
 //!   recently used are deleted. It is only a cache: deleting it loses nothing. A 7z or RAR comic
 //!   that unpacks to more than this cannot be read.
 //! - `MOREADER_HARDCOVER_TOKEN`, `MOREADER_GOOGLE_BOOKS_KEY`: keys of the metadata providers
-//!   (Hardcover is off without its token). Open Library and Audnexus need no key.
+//!   (Hardcover is off without its token, Google Books without its key). Open Library and
+//!   Audnexus need no key.
 //! - `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`,
 //!   `MOREADER_SMTP_FROM`, `MOREADER_SMTP_SECURITY` (`starttls`, `tls` or `none`): the mail server
 //!   for "send to e-reader" (ADR 0014). Off without `MOREADER_SMTP_HOST`.
@@ -214,6 +215,13 @@ async fn serve() -> anyhow::Result<()> {
         threshold = match_config.threshold,
         "metadata providers ready"
     );
+    for off in metadata::disabled_from_env() {
+        tracing::info!(
+            provider = off.name,
+            "metadata provider off: {} is not set",
+            off.needs
+        );
+    }
     let matcher = Arc::new(
         matcher::Matcher::new(db.clone(), &config_dir, providers, match_config)
             .context("cannot set up metadata matching")?,
