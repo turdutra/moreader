@@ -903,7 +903,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server has stored or found in a recent search.",
+        "summary": "The cover image of a candidate, fetched by the server (never by the browser). Only for\ncandidates the server has stored or found in a recent search. Each user can have 300 covers\nthat are not cached fetched in 5 minutes.",
         "operationId": "get_candidate_cover",
         "parameters": [
           {
@@ -955,6 +955,16 @@
           },
           "404": {
             "description": "No such work (or you may not identify books), or an unknown candidate, no cover or it cannot be fetched (`no_cover`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many covers fetched (`rate_limited`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7018,7 +7028,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the stored ones or a recent search; the provider is asked for a fresh copy when it can be.\nThe library is shared, so this changes the book for everyone; who did it and when is recorded.",
+        "summary": "Apply a candidate to a work: fills empty fields and overwrites the ones a person has not\nlocked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),\ndownloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes\nfrom the stored ones or a recent search; the provider is asked for a fresh copy when it can be.\nThe library is shared, so this changes the book for everyone; who did it and when is recorded,\ntogether with the change. Each user can apply 20 candidates in 5 minutes.",
         "operationId": "apply_candidate",
         "parameters": [
           {
@@ -7085,6 +7095,16 @@
           },
           "409": {
             "description": "Online lookups are turned off for this library (`lookups_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "You applied too often (`rate_limited`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {

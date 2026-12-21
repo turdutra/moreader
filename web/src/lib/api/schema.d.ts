@@ -190,7 +190,8 @@ export interface paths {
 		};
 		/**
 		 * The cover image of a candidate, fetched by the server (never by the browser). Only for
-		 *     candidates the server has stored or found in a recent search.
+		 *     candidates the server has stored or found in a recent search. Each user can have 300 covers
+		 *     that are not cached fetched in 5 minutes.
 		 */
 		get: operations['get_candidate_cover'];
 		put?: never;
@@ -1362,7 +1363,8 @@ export interface paths {
 		 *     locked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),
 		 *     downloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes
 		 *     from the stored ones or a recent search; the provider is asked for a fresh copy when it can be.
-		 *     The library is shared, so this changes the book for everyone; who did it and when is recorded.
+		 *     The library is shared, so this changes the book for everyone; who did it and when is recorded,
+		 *     together with the change. Each user can apply 20 candidates in 5 minutes.
 		 */
 		post: operations['apply_candidate'];
 		delete?: never;
@@ -4315,6 +4317,15 @@ export interface operations {
 			};
 			/** @description No such work (or you may not identify books), or an unknown candidate, no cover or it cannot be fetched (`no_cover`) */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too many covers fetched (`rate_limited`); see `Retry-After` */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -8645,6 +8656,15 @@ export interface operations {
 			};
 			/** @description Online lookups are turned off for this library (`lookups_disabled`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You applied too often (`rate_limited`); see `Retry-After` */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};

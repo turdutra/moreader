@@ -35,16 +35,25 @@ one user change what everyone sees.
 - `GET /works/{id}/candidates` takes an `isbn` too, looked up before the title and author search.
 
 ### Who did it
-The last applied candidate is recorded on the work (`works.last_identified_by`,
+The last candidate a person applied is recorded on the work (`works.last_identified_by`,
 `last_identified_at`) and logged. Admins get `identified_by` and `identified_at` in the work
 detail and see "Identified by <user> · <date>". A deleted account leaves the date. There is no
 history of earlier identifications and no undo: an admin corrects a bad one by identifying or
-editing again. "No match" is logged but not recorded on the work, since nothing was identified.
+editing again. "No match" is logged but not recorded on the work, since nothing was identified,
+and "match again" records nobody, since no person picked the candidate.
+
+The record is written in the same transaction as the changed fields and the match state, and the
+cover is downloaded after it, in a task of its own: a dropped connection can neither leave a change
+without its record nor keep the cover from arriving.
 
 ### Provider quotas
-The providers have quotas that the whole server shares, so each user, admins included, can search
-30 times in 5 minutes (`429 rate_limited` with `Retry-After`). The existing provider cooldown is
-unchanged.
+The providers have quotas that the whole server shares. So in any 5 minutes each user, admins
+included, can make at most 30 candidate searches, apply 20 candidates and have 300 candidate
+covers fetched that are not cached (`429 rate_limited` with `Retry-After`; three separate
+budgets). The existing provider cooldown is unchanged.
+
+A provider's error can quote the start of its answer. Only admins see that; everyone else gets
+"<provider>: unavailable", and the detail is in the server log.
 
 ### Clients
 - Web and Android show "Identify…" in the book's one gear menu, in the part everyone has.

@@ -80,8 +80,12 @@ pub struct AppState {
     translator: Option<Arc<Translator>>,
     /// Limits how many dictionary lookups have a database open at once.
     dictionary_gate: Arc<Semaphore>,
-    /// Candidate searches per user: every one asks the providers, which have quotas (ADR 0022).
+    /// What one user may make the server ask the providers, which have quotas shared by
+    /// everyone (ADR 0022): candidate searches, applied candidates (each may look the candidate
+    /// up and downloads its cover) and candidate covers that are not cached.
     pub(crate) search_limiter: Arc<SendLimiter>,
+    pub(crate) apply_limiter: Arc<SendLimiter>,
+    pub(crate) cover_limiter: Arc<SendLimiter>,
     /// Installing a dictionary (one at a time).
     dictionary_jobs: DictionaryJobs,
 }
@@ -94,6 +98,11 @@ const DICTIONARY_WAIT: Duration = Duration::from_secs(5);
 /// Candidate searches one user may make in [`SEARCH_WINDOW`].
 pub const SEARCHES_PER_WINDOW: usize = 30;
 pub const SEARCH_WINDOW: Duration = Duration::from_secs(5 * 60);
+/// Candidates one user may apply in [`SEARCH_WINDOW`].
+pub const APPLIES_PER_WINDOW: usize = 20;
+/// Candidate covers one user may have fetched from the providers in [`SEARCH_WINDOW`]: a search
+/// shows up to 20.
+pub const COVER_FETCHES_PER_WINDOW: usize = 300;
 
 impl AppState {
     pub fn new(db: Db) -> Self {
@@ -122,6 +131,8 @@ impl AppState {
             translator: None,
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
             search_limiter: Arc::new(SendLimiter::new(SEARCHES_PER_WINDOW, SEARCH_WINDOW)),
+            apply_limiter: Arc::new(SendLimiter::new(APPLIES_PER_WINDOW, SEARCH_WINDOW)),
+            cover_limiter: Arc::new(SendLimiter::new(COVER_FETCHES_PER_WINDOW, SEARCH_WINDOW)),
             dictionary_jobs: DictionaryJobs::new(),
         }
     }
@@ -130,6 +141,20 @@ impl AppState {
     #[must_use]
     pub fn with_search_limit(mut self, searches: usize, window: Duration) -> Self {
         self.search_limiter = Arc::new(SendLimiter::new(searches, window));
+        self
+    }
+
+    /// Change how often one user may apply a candidate (tests).
+    #[must_use]
+    pub fn with_apply_limit(mut self, applies: usize, window: Duration) -> Self {
+        self.apply_limiter = Arc::new(SendLimiter::new(applies, window));
+        self
+    }
+
+    /// Change how many candidate covers one user may have fetched (tests).
+    #[must_use]
+    pub fn with_cover_fetch_limit(mut self, fetches: usize, window: Duration) -> Self {
+        self.cover_limiter = Arc::new(SendLimiter::new(fetches, window));
         self
     }
 

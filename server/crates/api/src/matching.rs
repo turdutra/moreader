@@ -326,9 +326,6 @@ pub(crate) async fn match_work(
         MatchOutcome::WorkGone => return Err(matcher_error(matcher::Error::NoSuchWork)),
         MatchOutcome::Skipped { .. } => (MatchResult::Failed, Some("not run".to_owned())),
     };
-    if matches!(result, MatchResult::Applied) {
-        store::record_identified(&state.db, id, admin.id, unix_now()).await?;
-    }
     Ok(Json(MatchResponse {
         result,
         message,
@@ -400,14 +397,10 @@ pub(crate) async fn candidates(
     };
     let matcher = state.matcher().ok_or_else(no_matcher)?;
     // Counted only for a search that is about to be made.
-    state.search_limiter.take(user.id).map_err(|wait| {
-        ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            format!("You searched too often. Try again in {wait} seconds."),
-        )
-        .with_retry_after(wait)
-    })?;
+    state
+        .search_limiter
+        .take(user.id)
+        .map_err(|wait| rate_limited("You searched too often.", wait))?;
     let found = matcher
         .search_with_isbn(
             id,
@@ -423,8 +416,39 @@ pub(crate) async fn candidates(
             .iter()
             .map(|c| CandidateInfo::new(id, f64::from(c.score), &c.candidate))
             .collect(),
-        errors: found.errors,
+        errors: if user.is_admin() {
+            found.errors
+        } else {
+            without_details(found.errors, &matcher.provider_names())
+        },
     }))
+}
+
+fn rate_limited(what: &str, wait: u64) -> ApiError {
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        format!("{what} Try again in {wait} seconds."),
+    )
+    .with_retry_after(wait)
+}
+
+/// A provider's error can quote the start of its answer, which is for the admin (and the log).
+/// Everyone else is told which provider is out: every line starts with `<provider>: `.
+fn without_details(errors: Vec<String>, providers: &[&str]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for error in errors {
+        let provider = error
+            .split_once(':')
+            .map(|(name, _)| name)
+            .filter(|name| providers.contains(name))
+            .unwrap_or("metadata provider");
+        let line = format!("{provider}: unavailable");
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 /// Which candidate to apply.
@@ -438,7 +462,8 @@ pub struct ApplyRequest {
 /// locked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),
 /// downloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes
 /// from the stored ones or a recent search; the provider is asked for a fresh copy when it can be.
-/// The library is shared, so this changes the book for everyone; who did it and when is recorded.
+/// The library is shared, so this changes the book for everyone; who did it and when is recorded,
+/// together with the change. Each user can apply 20 candidates in 5 minutes.
 #[utoipa::path(
     post, path = "/api/v1/works/{id}/apply", operation_id = "apply_candidate", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),
@@ -450,6 +475,7 @@ pub struct ApplyRequest {
         (status = 403, description = "CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 404, description = "No such work (or you may not identify books), or the candidate is not known any more (`candidate_gone`: search again)", body = ErrorBody),
         (status = 409, description = "Online lookups are turned off for this library (`lookups_disabled`)", body = ErrorBody),
+        (status = 429, description = "You applied too often (`rate_limited`); see `Retry-After`", body = ErrorBody),
         (status = 503, description = "Matching is not set up (`metadata_unavailable`)", body = ErrorBody),
     )
 )]
@@ -461,18 +487,19 @@ pub(crate) async fn apply(
 ) -> Result<Json<WorkDetail>, ApiError> {
     access::require_work(&state, &user.access, id).await?;
     let matcher = state.matcher().ok_or_else(no_matcher)?;
+    state
+        .apply_limiter
+        .take(user.id)
+        .map_err(|wait| rate_limited("You applied results too often.", wait))?;
+    let by = matcher::Identifier {
+        user_id: user.id,
+        username: user.username.clone(),
+    };
+    // The record is written with the change, and a dropped connection stops neither.
     matcher
-        .apply(id, &req.provider, &req.external_id, unix_now())
+        .apply_for(id, &req.provider, &req.external_id, Some(by), unix_now())
         .await
         .map_err(matcher_error)?;
-    store::record_identified(&state.db, id, user.id, unix_now()).await?;
-    tracing::info!(
-        work_id = id,
-        user_id = user.id,
-        username = %user.username,
-        provider = %req.provider,
-        "a book was identified"
-    );
     // The new metadata may carry an age rating or nothing at all; what the user may see is
     // decided again here.
     Ok(Json(load_detail(&state.db, &user.access, id).await?))
@@ -513,7 +540,8 @@ pub struct CandidateCoverQuery {
 }
 
 /// The cover image of a candidate, fetched by the server (never by the browser). Only for
-/// candidates the server has stored or found in a recent search.
+/// candidates the server has stored or found in a recent search. Each user can have 300 covers
+/// that are not cached fetched in 5 minutes.
 #[utoipa::path(
     get, path = "/api/v1/candidates/cover", operation_id = "get_candidate_cover", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),
@@ -522,6 +550,7 @@ pub struct CandidateCoverQuery {
         (status = 200, description = "The image", content_type = "image/*", body = crate::files::Binary),
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 404, description = "No such work (or you may not identify books), or an unknown candidate, no cover or it cannot be fetched (`no_cover`)", body = ErrorBody),
+        (status = 429, description = "Too many covers fetched (`rate_limited`); see `Retry-After`", body = ErrorBody),
         (status = 503, description = "Matching is not set up (`metadata_unavailable`)", body = ErrorBody),
     )
 )]
@@ -533,8 +562,11 @@ pub(crate) async fn candidate_cover(
     access::require_work(&state, &user.access, query.work_id).await?;
     let matcher = state.matcher().ok_or_else(no_matcher)?;
     let image = matcher
-        .candidate_cover(query.work_id, &query.provider, &query.external_id)
+        .candidate_cover_admitted(query.work_id, &query.provider, &query.external_id, || {
+            state.cover_limiter.take(user.id)
+        })
         .await
+        .map_err(|wait| rate_limited("Too many covers were fetched for you.", wait))?
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::NOT_FOUND,
@@ -549,4 +581,27 @@ pub(crate) async fn candidate_cover(
         HeaderValue::from_static("private, max-age=3600"),
     );
     Ok((headers, image.bytes).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_details_are_left_out_one_line_per_provider() {
+        let errors = vec![
+            "openlibrary: HTTP error 500: <html>internal".to_owned(),
+            "openlibrary: rate limited, not asked again for 30 s".to_owned(),
+            "googlebooks: not authorised (key abc)".to_owned(),
+            "secret without a provider".to_owned(),
+        ];
+        assert_eq!(
+            without_details(errors, &["openlibrary", "googlebooks"]),
+            [
+                "openlibrary: unavailable",
+                "googlebooks: unavailable",
+                "metadata provider: unavailable"
+            ]
+        );
+    }
 }

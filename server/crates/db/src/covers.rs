@@ -193,6 +193,12 @@ pub async fn store_cover_unless_locked(
         },
     )
     .await?;
+    // Clients cache covers by the work's `updated_at`: a new picture must move it.
+    sqlx::query("UPDATE works SET updated_at = updated_at + 1 WHERE id = ?")
+        .bind(work_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
     tx.commit().await.map_err(crate::Error::from)?;
     Ok(Some(cover))
 }

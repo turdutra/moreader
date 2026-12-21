@@ -110,6 +110,17 @@ pub async fn set_match(
     score: Option<f64>,
     now: i64,
 ) -> Result<()> {
+    let mut conn = db.pool().acquire().await?;
+    set_match_conn(&mut conn, work_id, state, score, now).await
+}
+
+pub(crate) async fn set_match_conn(
+    conn: &mut sqlx::SqliteConnection,
+    work_id: i64,
+    state: MatchState,
+    score: Option<f64>,
+    now: i64,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO work_match (work_id, state, score, attempts, last_error, next_attempt_at,
                                 updated_at)
@@ -122,7 +133,7 @@ pub async fn set_match(
     .bind(state.as_str())
     .bind(score)
     .bind(now)
-    .execute(db.pool())
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -313,9 +324,17 @@ pub async fn candidate(
 
 /// Forget the stored candidates of a work.
 pub async fn clear_candidates(db: &Db, work_id: i64) -> Result<()> {
+    let mut conn = db.pool().acquire().await?;
+    clear_candidates_conn(&mut conn, work_id).await
+}
+
+pub(crate) async fn clear_candidates_conn(
+    conn: &mut sqlx::SqliteConnection,
+    work_id: i64,
+) -> Result<()> {
     sqlx::query("DELETE FROM match_candidates WHERE work_id = ?")
         .bind(work_id)
-        .execute(db.pool())
+        .execute(conn)
         .await?;
     Ok(())
 }
@@ -344,6 +363,28 @@ pub async fn upsert_source(
     applied: bool,
     now: i64,
 ) -> Result<()> {
+    let mut conn = db.pool().acquire().await?;
+    upsert_source_conn(
+        &mut conn,
+        work_id,
+        provider,
+        external_id,
+        raw_json,
+        applied,
+        now,
+    )
+    .await
+}
+
+pub(crate) async fn upsert_source_conn(
+    conn: &mut sqlx::SqliteConnection,
+    work_id: i64,
+    provider: &str,
+    external_id: &str,
+    raw_json: &str,
+    applied: bool,
+    now: i64,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO metadata_sources (work_id, provider, external_id, raw_json, fetched_at,
                                        applied_at)
@@ -358,7 +399,7 @@ pub async fn upsert_source(
     .bind(raw_json)
     .bind(now)
     .bind(applied)
-    .execute(db.pool())
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -402,21 +443,6 @@ pub struct Identified {
     pub by: Option<String>,
     /// Unix seconds.
     pub at: i64,
-}
-
-/// Record that `user_id` identified the work at `now`. `updated_at` moves too: clients cache
-/// covers by it, and a candidate may change nothing but the cover.
-pub async fn record_identified(db: &Db, work_id: i64, user_id: i64, now: i64) -> Result<()> {
-    sqlx::query(
-        "UPDATE works SET last_identified_by = ?1, last_identified_at = ?2, updated_at = ?2
-         WHERE id = ?3",
-    )
-    .bind(user_id)
-    .bind(now)
-    .bind(work_id)
-    .execute(db.pool())
-    .await?;
-    Ok(())
 }
 
 /// The last identification of a work, or `None` if nobody identified it (or there is no such

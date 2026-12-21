@@ -402,8 +402,8 @@
     <string name="identify_none_body">The book keeps its details and no longer waits for review, for everyone who uses this library.</string>
     <string name="identify_none_confirm">No match</string>
     <plurals name="identify_error_rate_limited">
-        <item quantity="one">You searched too often. Try again in %1$d second.</item>
-        <item quantity="other">You searched too often. Try again in %1$d seconds.</item>
+        <item quantity="one">Too many in a short time. Try again in %1$d second.</item>
+        <item quantity="other">Too many in a short time. Try again in %1$d seconds.</item>
     </plurals>
     <string name="identify_error_lookups_disabled">Online lookups are turned off for this library.</string>
     <string name="identify_error_unavailable">The server cannot search online.</string>
