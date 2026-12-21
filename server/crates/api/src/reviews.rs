@@ -24,7 +24,7 @@ pub enum ReadStatus {
     Want,
     /// In progress (`started_on` may be set, there is no end date).
     Reading,
-    /// Finished on `finished_on` (always set).
+    /// Finished on `finished_on` (set unless the date is unknown).
     Finished,
     /// Dropped; `finished_on` is the day it was dropped, if known.
     Abandoned,
@@ -48,6 +48,38 @@ impl From<ReadStatus> for reads::ReadStatus {
             ReadStatus::Reading => Self::Reading,
             ReadStatus::Finished => Self::Finished,
             ReadStatus::Abandoned => Self::Abandoned,
+        }
+    }
+}
+
+/// How much of a read's date is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DatePrecision {
+    /// The dates are the ones given.
+    Day,
+    /// Only the month: `finished_on` is its first day.
+    Month,
+    /// Finished, no date at all (both dates are null).
+    Unknown,
+}
+
+impl From<reads::DatePrecision> for DatePrecision {
+    fn from(p: reads::DatePrecision) -> Self {
+        match p {
+            reads::DatePrecision::Day => Self::Day,
+            reads::DatePrecision::Month => Self::Month,
+            reads::DatePrecision::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<DatePrecision> for reads::DatePrecision {
+    fn from(p: DatePrecision) -> Self {
+        match p {
+            DatePrecision::Day => Self::Day,
+            DatePrecision::Month => Self::Month,
+            DatePrecision::Unknown => Self::Unknown,
         }
     }
 }
@@ -129,8 +161,11 @@ pub struct ReadInfo {
     pub status: ReadStatus,
     /// `YYYY-MM-DD`.
     pub started_on: Option<String>,
-    /// `YYYY-MM-DD`. Always set when `status` is `finished`.
+    /// `YYYY-MM-DD`. Set when `status` is `finished`, unless `date_precision` is `unknown`.
     pub finished_on: Option<String>,
+    /// Always sent; absent from older servers (means `day`).
+    #[schema(required = false)]
+    pub date_precision: DatePrecision,
     /// What it was read or listened to with. Null: not said.
     pub format_hint: Option<ReadFormat>,
     /// Unix seconds.
@@ -147,6 +182,7 @@ impl From<reads::Read> for ReadInfo {
             status: r.status.into(),
             started_on: r.started_on,
             finished_on: r.finished_on,
+            date_precision: r.date_precision.into(),
             format_hint: r.format_hint.map(Into::into),
             created_at: r.created_at,
             updated_at: r.updated_at,
@@ -181,6 +217,11 @@ pub struct UpdateReadRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<ReadFormat>)]
     pub format_hint: Option<Option<ReadFormat>>,
+    /// Left out: stays, unless the status or `finished_on` changes (then `day`). `month` keeps
+    /// only the month of `finished_on` (stored as its first day); `day` makes a month read an
+    /// exact one, also when the day sent is the stored one; `unknown` drops both dates of a
+    /// finished read.
+    pub date_precision: Option<DatePrecision>,
 }
 
 /// Tells "field absent" (`None`) from "field is null" (`Some(None)`).
@@ -192,16 +233,17 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// The work must exist and be visible to the user (ADR 0014); otherwise 404.
+/// The work must exist and be visible to the user (ADR 0014), or be a gone one they keep
+/// something on (ADR 0023); otherwise 404.
 async fn require_work(
     state: &AppState,
     access: &db::access::Access,
     id: i64,
 ) -> Result<(), ApiError> {
-    crate::access::require_work(state, access, id).await
+    crate::access::require_own_work(state, access, id).await
 }
 
-/// One of the user's reads, whose work must still be visible to them.
+/// One of the user's reads, whose work must still be visible to them (or gone).
 async fn require_read(
     state: &AppState,
     access: &db::access::Access,
@@ -210,7 +252,7 @@ async fn require_read(
     let read = reads::get(&state.db, access.user_id, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such read."))?;
-    if access.can_access_work(&state.db, read.work_id).await? {
+    if access.can_access_own_work(&state.db, read.work_id).await? {
         Ok(())
     } else {
         Err(ApiError::not_found("No such read."))
@@ -394,6 +436,7 @@ pub(crate) async fn update_read(
         started_on: req.started_on,
         finished_on: req.finished_on,
         format_hint: req.format_hint.map(|h| h.map(Into::into)),
+        date_precision: req.date_precision.map(Into::into),
     };
     reads::update(&state.db, user.id, id, &patch, unix_now())
         .await

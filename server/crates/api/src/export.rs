@@ -51,6 +51,11 @@ pub(crate) async fn export(
         .collect();
     let markdown = render(&work.work.title, &authors, &rows);
     let name = format!("{} - annotations.md", file_stem(&work.work.title));
+    markdown_attachment(markdown, &name)
+}
+
+/// A Markdown document as a download named `name`, never cached.
+pub(crate) fn markdown_attachment(markdown: String, name: &str) -> Result<Response, ApiError> {
     let mut response = markdown.into_response();
     let headers = response.headers_mut();
     headers.insert(
@@ -59,7 +64,7 @@ pub(crate) async fn export(
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&content_disposition(true, &name)).map_err(ApiError::internal)?,
+        HeaderValue::from_str(&content_disposition(true, name)).map_err(ApiError::internal)?,
     );
     headers.insert(
         header::CACHE_CONTROL,
@@ -196,7 +201,7 @@ fn page_of(kind: ItemKind, locator: &Value) -> Option<String> {
 }
 
 /// Seconds as `h:mm:ss`.
-fn clock(seconds: f64) -> String {
+pub(crate) fn clock(seconds: f64) -> String {
     // A float to integer cast saturates, and NaN is 0.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let s = seconds.max(0.0) as u64;
@@ -204,7 +209,7 @@ fn clock(seconds: f64) -> String {
 }
 
 /// Untrusted text as one line of Markdown (for headings and names).
-fn line(text: &str) -> String {
+pub(crate) fn line(text: &str) -> String {
     let joined = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|w| !w.is_empty())
@@ -216,7 +221,7 @@ fn line(text: &str) -> String {
 
 /// Untrusted text as Markdown lines: its line breaks stay, nothing else in it means anything.
 /// Leading and trailing blank lines go.
-fn block(text: &str) -> String {
+pub(crate) fn block(text: &str) -> String {
     let lines: Vec<String> = text
         .replace("\r\n", "\n")
         .split(['\n', '\r', '\u{2028}', '\u{2029}'])

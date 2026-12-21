@@ -104,6 +104,17 @@
   picker in web Settings and on the Android Languages screen (per-app language), known server error
   codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
   stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
+- 2026-12-21: Journal + Clippings **server API** (ADR 0023 "API", branch `t3/journal-clippings-api`, not
+  merged): migration 0016 (rebuilds `reads` for month/unknown dates; `clippings`, `reading_goals`),
+  clipping CRUD and resolve, journal timeline + summary + "I read this before", reading goal,
+  Markdown export; `openapi.json` and web types regenerated (additions only). Review fixes (PR #13):
+  the purge keeps works with reads, reviews or clippings as "gone" works (ADR 0014 amendment), and
+  clients hear when a clipping loses its file. A file re-added after that rejoins by ISBN/ASIN or
+  merge, not by title alone. Next: web and Android Journal.
+  **For the client PRs:** undated reads (`date_precision: "unknown"`) must sort last, under
+  "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
+  in the year the read was added); month reads show no day; an entry with `work.gone` has no book
+  page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
 
 - 2026-12-21: First-login setup and per-account settings (ADR 0025, branch `t3/account-setup-settings`,
   not merged): migration 0017 (0016 is the Journal server's, PR #13), `GET/PATCH /me/settings` and

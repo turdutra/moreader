@@ -132,7 +132,7 @@ fn finished_cte(access: &Access) -> String {
             WHERE r.user_id = ?1 AND r.status = 'finished' AND r.deleted_at IS NULL
               AND r.finished_on IS NOT NULL AND {})",
         format_sql(access),
-        access.work_cond("w")
+        access.own_work_cond("w")
     )
 }
 
@@ -274,7 +274,7 @@ async fn scope(
            AND (?2 IS NULL OR rv.work_id IN (SELECT work_id FROM finished WHERE {in_range}))
          GROUP BY 1",
         finished_cte(access),
-        access.work_cond("rw")
+        access.own_work_cond("rw")
     )))
     .bind(user_id)
     .bind(from)

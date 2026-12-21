@@ -225,9 +225,11 @@ pub(crate) async fn get(
     ApiQuery(query): ApiQuery<CoverQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    // Also a gone work the user keeps something on: its Journal entry shows the cover.
+    let visible = user.access.can_access_own_work(&state.db, work_id).await?;
     serve_cover(
         &state,
-        &user.access,
+        visible,
         work_id,
         query.size.unwrap_or_default(),
         &headers,
@@ -235,17 +237,18 @@ pub(crate) async fn get(
     .await
 }
 
-/// The cover of a work (full or thumbnail). Shared by the REST route and the OPDS cover route.
+/// The cover of a work (full or thumbnail). Shared by the REST route and the OPDS cover route,
+/// which say whether the user may see the work.
 pub(crate) async fn serve_cover(
     state: &AppState,
-    access: &db::access::Access,
+    visible: bool,
     work_id: i64,
     size: CoverSize,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let no_cover = || ApiError::new(StatusCode::NOT_FOUND, "no_cover", "This work has no cover.");
     // A work the user may not see answers exactly like a work without a cover (or none at all).
-    if !access.can_access_work(&state.db, work_id).await? {
+    if !visible {
         return Err(no_cover());
     }
     let cover = covers::get(&state.db, work_id)

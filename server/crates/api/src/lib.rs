@@ -15,6 +15,7 @@ mod appauth;
 mod auth;
 mod bookmarks;
 mod bootstrap;
+mod clippings;
 mod collections;
 mod covers;
 mod dictionaries;
@@ -26,6 +27,7 @@ mod files;
 mod hidden;
 mod invites;
 mod item;
+mod journal;
 mod koreader;
 mod libraries;
 mod limiter;
@@ -69,6 +71,10 @@ pub use auth::{
 };
 pub use bookmarks::{BookmarkInfo, CreateBookmarkRequest, UpdateBookmarkRequest};
 pub use bootstrap::{Bootstrap, BootstrapError, bootstrap_admin};
+pub use clippings::{
+    ClippingEntry, ClippingInfo, ClippingKind, ClippingPage, ClippingRect, CreateClippingRequest,
+    UpdateClippingRequest,
+};
 pub use collections::{
     AddedWorks, CollectionInfo, CollectionKind, CreateCollectionRequest, MoveRequest,
     UpdateCollectionRequest, Visibility, WorkIds,
@@ -90,6 +96,10 @@ pub use invites::{
     InviteStatus, RedeemInviteRequest,
 };
 pub use item::ItemDetail;
+pub use journal::{
+    JournalEntry, JournalPage, JournalProgress, JournalSummary, PastReadRequest, PastReadResponse,
+    ReadingGoal, ReadingGoalRequest, UnreadReview,
+};
 pub use koreader::{KoreaderProgress, partial_md5};
 pub use libraries::{
     CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, LibrarySummary, ScanAccepted,
@@ -102,9 +112,9 @@ pub use matching::{
     WorkMatchInfo,
 };
 pub use me::{
-    AnnotationChange, ChangesInfo, CollectionChange, CollectionWorkChange, HiddenChange,
-    MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo, StatsInfo,
-    TopAuthor, YearCount,
+    AnnotationChange, ChangesInfo, ClippingChange, CollectionChange, CollectionWorkChange,
+    HiddenChange, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
+    StatsInfo, TopAuthor, YearCount,
 };
 pub use pages::{DEFAULT_CACHE_BYTES, PageInfo, PagesResponse};
 pub use progress::{
@@ -112,7 +122,7 @@ pub use progress::{
     ProgressSync, PutProgressRequest,
 };
 pub use reviews::{
-    CreateReadRequest, ReadFormat, ReadInfo, ReadStatus, ReviewInfo, ReviewRequest,
+    CreateReadRequest, DatePrecision, ReadFormat, ReadInfo, ReadStatus, ReviewInfo, ReviewRequest,
     UpdateReadRequest,
 };
 pub use scan::{
@@ -285,6 +295,18 @@ impl Modify for SecurityAddon {
         annotations::delete,
         annotations::mine,
         export::export,
+        clippings::create,
+        clippings::of_work,
+        clippings::mine,
+        clippings::get,
+        clippings::update,
+        clippings::delete,
+        journal::timeline,
+        journal::summary,
+        journal::past_read,
+        journal::get_goal,
+        journal::put_goal,
+        journal::export,
         dictionaries::list,
         dictionaries::file,
         dictionaries::lookup,
@@ -368,7 +390,11 @@ impl Modify for SecurityAddon {
         TranslateRequest, TranslateResponse,
         CreateInviteRequest, CreatedInvite, InviteInfo,
         InviteStatus, InviteCodeRequest, InviteCheckResponse, RedeemInviteRequest,
-        AccountSettings, UpdateSettingsRequest, UiLanguage, Appearance
+        AccountSettings, UpdateSettingsRequest, UiLanguage, Appearance,
+        ClippingKind, ClippingRect, ClippingInfo, ClippingEntry, ClippingPage,
+        CreateClippingRequest, UpdateClippingRequest, ClippingChange, DatePrecision,
+        JournalEntry, JournalPage, JournalProgress, JournalSummary, UnreadReview,
+        PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -383,6 +409,8 @@ impl Modify for SecurityAddon {
         (name = "progress", description = "Reading and listening position, sync and the Continue row"),
         (name = "collections", description = "Your folders: virtual folders, reading lists and smart folders (ADR 0014)"),
         (name = "annotations", description = "Your highlights and bookmarks, and their Markdown export (ADR 0020)"),
+        (name = "clippings", description = "Quotes, page regions, pages and audiobook moments you keep (ADR 0023)"),
+        (name = "journal", description = "Your timeline of reads with reviews, the reading goal and the journal export (ADR 0023)"),
         (name = "dictionaries", description = "Offline dictionaries, lookups and translation (ADR 0020)"),
         (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
         (name = "metadata", description = "Metadata matching and editing works (admin only)")
@@ -491,6 +519,26 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/works/{id}/annotations/export.md",
             get(export::export),
+        )
+        .route("/api/v1/items/{id}/clippings", post(clippings::create))
+        .route("/api/v1/works/{id}/clippings", get(clippings::of_work))
+        .route("/api/v1/me/clippings", get(clippings::mine))
+        .route(
+            "/api/v1/clippings/{id}",
+            get(clippings::get)
+                .patch(clippings::update)
+                .delete(clippings::delete),
+        )
+        .route("/api/v1/me/journal", get(journal::timeline))
+        .route("/api/v1/me/journal/summary", get(journal::summary))
+        .route("/api/v1/me/journal/export.md", get(journal::export))
+        .route(
+            "/api/v1/works/{id}/journal-review",
+            post(journal::past_read),
+        )
+        .route(
+            "/api/v1/me/reading-goals/{year}",
+            get(journal::get_goal).put(journal::put_goal),
         )
         .route("/api/v1/dictionaries", get(dictionaries::list))
         .route("/api/v1/dictionaries/{lang}", delete(dictionaries::remove))
