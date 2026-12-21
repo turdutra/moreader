@@ -79,6 +79,13 @@
 				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
 					{t('reader.copy')}
 				</button>
+				<button
+					type="button"
+					class="btn small secondary"
+					onclick={() => void tools.saveAsClipping()}
+				>
+					{t('web.clippings.saveAs')}
+				</button>
 				<button type="button" class="btn small secondary" onclick={() => tools.close()}>
 					{t('common.close')}
 				</button>
@@ -108,6 +115,9 @@
 			</button>
 		{:else if tools.selection}
 			<div class="tools">
+				<button type="button" class="btn small" onclick={() => void tools.saveAsClipping()}>
+					{t('web.clippings.saveAs')}
+				</button>
 				{#if tools.enabled}
 					{@render swatches(null, (c) => void tools.highlight(c))}
 					<button

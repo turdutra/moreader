@@ -159,7 +159,8 @@
 			"unsupported_language": "This language is not supported: {detail}",
 			"job_running": "A dictionary is being installed. Wait or cancel it.",
 			"no_server_file": "There is no file for this language in dictionaries/import.",
-			"scan_running": "A scan is running. Try again when it has finished."
+			"scan_running": "A scan is running. Try again when it has finished.",
+			"read_exists": "This book is already in your Journal: write the review there."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -320,9 +321,8 @@
 		"nav": {
 			"main": "Main",
 			"menu": "Menu",
-			"history": "History",
-			"stats": "Stats",
-			"logOut": "Log out"
+			"logOut": "Log out",
+			"journal": "Journal"
 		},
 		"layout": {
 			"connecting": "Connecting…",
@@ -361,7 +361,15 @@
 				"series": "Series order",
 				"rating": "My rating",
 				"lastRead": "Last read"
-			}
+			},
+			"searchFolders": "Search folders",
+			"searchFoldersPlaceholder": "Search folders…",
+			"viewOptions": "View options",
+			"lockedRule": "A rule of this smart folder",
+			"seriesAudio": "{count} of {total} as audiobook",
+			"seriesComic": "{count} of {total} as comic",
+			"seriesEbook": "{count} of {total} as ebook",
+			"seriesMatch": "{count} of {total} match"
 		},
 		"badge": {
 			"both": "both",
@@ -408,8 +416,6 @@
 			"clearGroup": "Confirm clearing the rating",
 			"clearQuestion": "Clear your rating of {stars} out of 5?",
 			"openIt": "open it",
-			"editTitle": "Edit your review",
-			"editHidden": "(edit your review)",
 			"movedOwn": "Moved to its own book:"
 		},
 		"series": {
@@ -848,8 +854,6 @@
 			"asTable": "Show as a table"
 		},
 		"stats": {
-			"heading": "Reading stats",
-			"year": "Year",
 			"totalsFor": "Totals for",
 			"allTime": "All time",
 			"allTimeScope": "all time",
@@ -875,11 +879,8 @@
 			"ratingsSeries": "Ratings"
 		},
 		"history": {
-			"heading": "Reading history",
 			"allYears": "All years",
 			"nothing": "Nothing here yet",
-			"nothingBody": "Mark a book as reading or finished on its page and it shows up here.",
-			"undated": "Undated",
 			"badStart": "The start date is not a real date.",
 			"needFinish": "A finished book needs a finish date.",
 			"badFinish": "The finish date is not a real date.",
@@ -1024,15 +1025,7 @@
 			"unavailable": "This server does not have folders yet. Update it to use them.",
 			"hide": "Hide folders",
 			"show": "Show folders",
-			"intro": "Folders, reading lists and smart folders are only your way of sorting the library: they never change the files. Pick one on the left, or make a new one.",
-			"youHave": "{count, plural, one {You have # folder.} other {You have # folders.}}",
-			"youHaveShared": "{count, plural, one {You have # folder, and {shared} shared with you.} other {You have # folders, and {shared} shared with you.}}",
-			"folderKind": "Folder",
-			"folderKindText": ": books you put in it, sorted the way you like.",
-			"listKind": "Reading list",
-			"listKindText": ": books in an order you choose, numbered.",
-			"smartKind": "Smart folder",
-			"smartKindText": ": a saved filter. It always shows the books that match now."
+			"intro": "Folders, reading lists and smart folders are only your way of sorting the library: they never change the files. Pick one on the left, or make a new one."
 		},
 		"folder": {
 			"defaultOrder": "Default order",
@@ -1139,6 +1132,93 @@
 			"nothing": "Nothing to merge.",
 			"merged": "{count, plural, one {Merged # duplicate.} other {Merged # duplicates.}}",
 			"keptApart": "{count, plural, one {# group of look-alikes left for you to check.} other {# groups of look-alikes left for you to check.}}"
+		},
+		"journal": {
+			"statsOf": "Statistics of {year}",
+			"goalLabel": "Reading goal for {year} (books)",
+			"goalProgress": "Goal: {done} of {goal} books",
+			"setGoal": "Set a reading goal",
+			"showStats": "Show stats",
+			"hideStats": "Hide stats",
+			"editorFor": "Your review of {title}",
+			"whenRead": "When did you read it?",
+			"monthYear": "Month and year",
+			"month": "Month",
+			"dontRemember": "I don't remember",
+			"clippings": "Clippings ({count})",
+			"writeReview": "Write a review",
+			"addDate": "When did you read it?",
+			"viewLabel": "Journal view",
+			"timeline": "Timeline",
+			"searchLabel": "Search your journal",
+			"searchPlaceholder": "Search title, author or review…",
+			"anyStatus": "Finished and abandoned",
+			"withReview": "With review only",
+			"noMatches": "Nothing in your journal matches",
+			"nothingBody": "Books you finish or abandon appear here, with your reviews.",
+			"readingNow": "Reading now",
+			"loadNewer": "Show newer entries",
+			"earlier": "Earlier",
+			"dateUnknown": "Date unknown",
+			"gone": "No longer in the library",
+			"changedElsewhere": "This review changed somewhere else since you started writing. Saving replaces it with yours.",
+			"useSaved": "Use the saved version",
+			"discardQuestion": "Discard what you wrote?",
+			"discard": "Discard",
+			"keepWriting": "Keep writing",
+			"unsavedDraft": "You have an unsaved draft.",
+			"continueWriting": "Continue writing"
+		},
+		"clippings": {
+			"title": "Clippings",
+			"saved": "Saved to your Journal",
+			"view": "View",
+			"kind": {
+				"quote": "Quote",
+				"region": "Region",
+				"page": "Page",
+				"moment": "Moment"
+			},
+			"noImage": "No picture",
+			"playMoment": "Play this moment",
+			"openAt": "Open in the reader: {what}",
+			"fileGone": "The file is no longer here",
+			"actions": "Clipping actions",
+			"editNote": "Edit note",
+			"confirmDelete": "Delete this clipping?",
+			"searchLabel": "Search clippings",
+			"searchPlaceholder": "Search quotes and notes…",
+			"kindLabel": "Kind",
+			"allKinds": "All kinds",
+			"bookLabel": "Book",
+			"allBooks": "All books",
+			"count": "{count, plural, one {# clipping} other {# clippings}}",
+			"noMatches": "No clippings match",
+			"emptyTitle": "No clippings yet",
+			"emptyBody": "Select text in a book, hold a page of a comic or PDF, or save a moment of an audiobook.",
+			"cropTitle": "Clip: {page}",
+			"cropHint": "Drag over the page to choose a part of it, or save the whole page.",
+			"cropArea": "Crop frame: the arrow keys move it, Shift and the arrows resize it",
+			"savePage": "Save page",
+			"saveRegion": "Save region",
+			"saveRegionMenu": "Save region…",
+			"savePageN": "Save page {page}",
+			"saveRegionN": "Save region of page {page}…",
+			"wholePage": "Whole page",
+			"inBook": "{count, plural, one {# clipping in this book} other {# clippings in this book}}",
+			"openInJournal": "Open in the Journal",
+			"saveAs": "Save as clipping",
+			"saveMenu": "Save a clipping",
+			"newMoment": "New moment",
+			"saveMoment": "Save moment",
+			"momentAt": "Moment ending at {time}",
+			"span": "Length",
+			"lastSeconds": "Last {seconds} seconds",
+			"visiting": "Looking at a clipping. Your place is kept.",
+			"continueHere": "Continue from here",
+			"backToPlace": "Back to where I was",
+			"discardNote": "Discard your note?",
+			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it."
 		}
 	},
 	"reader": {

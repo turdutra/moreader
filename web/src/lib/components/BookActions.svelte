@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The one row of buttons of a book page (Read or Listen, Download, the stars, Status and the
-	// gear), my review under it, and the dialogs they open.
+	// gear), one line about my review under it (it lives in the Journal, ADR 0023), and the dialogs
+	// they open.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, untrack } from 'svelte';
@@ -25,7 +26,6 @@
 		formatSections,
 		formatsOf,
 		gearSections,
-		isLongReview,
 		primaryFormat,
 		primaryLabel,
 		reviewWrite,
@@ -39,7 +39,12 @@
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import { matchResultText } from '../metadata';
+	import { reviewState, sameReview } from '../journal/drafts';
+	import { draftOf, setDraft } from '../journal/drafts.svelte';
+	import { hasText, reviewReadId } from '../journal/timeline';
+	import { journalHref } from '../journal/url';
 	import { openAudio, player, togglePlay } from '../player/player.svelte';
+	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
 	import EditWorkDialog from './EditWorkDialog.svelte';
@@ -53,6 +58,7 @@
 	import SendToEreaderDialog from './SendToEreaderDialog.svelte';
 	import SplitDialog from './SplitDialog.svelte';
 	import StarRating from './StarRating.svelte';
+	import Stars from './Stars.svelte';
 	import WorkFoldersDialog from './WorkFoldersDialog.svelte';
 
 	interface Props {
@@ -96,9 +102,7 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let note = $state<{ text: string; workId?: number } | null>(null);
-	let reviewMode = $state<'prompt' | 'edit'>('edit');
 	let clearing = $state(false);
-	let expanded = $state(false);
 
 	// A reload of the work (an edit, a merge) brings fresh values.
 	$effect(() => {
@@ -136,7 +140,7 @@
 	const label = $derived(
 		primary
 			? primaryLabel(primary, {
-					itemId: player.itemId,
+					itemId: visiting(player.itemId) ? null : player.itemId,
 					ready: player.status === 'ready',
 					playing: player.playing
 				})
@@ -144,7 +148,9 @@
 	);
 
 	function listen(itemId: number) {
-		if (player.itemId === itemId && player.status === 'ready') void togglePlay();
+		// Listening to a moment of it: "Listen" here means from where I was.
+		if (player.itemId === itemId && player.status === 'ready' && !visiting(itemId))
+			void togglePlay();
 		else void openAudio(itemId, { autoplay: true });
 	}
 
@@ -205,7 +211,6 @@
 		clearing = false;
 		void run(async () => {
 			await writeReview(halfStars, review?.body ?? '');
-			reviewMode = 'prompt';
 			dialog = 'review';
 		});
 	}
@@ -220,14 +225,27 @@
 	function saveReview(body: string) {
 		void run(async () => {
 			await writeReview(review?.rating_half_stars ?? null, body);
+			setDraft(work.id, null);
 			dialog = null;
 		});
 	}
 
+	/** The same draft the Journal keeps. */
+	function draftReview(body: string) {
+		const saved = reviewState(review);
+		const next = { rating: saved?.rating ?? null, body };
+		setDraft(work.id, sameReview(next, saved) ? null : { ...next, base: saved });
+	}
+
+	/** The Journal entry of this book, with the editor when asked (ADR 0023). */
+	function journalLink(edit: boolean): string {
+		const read = reviewReadId(reads ?? []);
+		return journalHref(read === null ? { book: work.id, edit } : { read, edit });
+	}
+
 	function editReview() {
-		reviewMode = 'edit';
-		error = null;
-		dialog = 'review';
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
+		void goto(journalLink(true));
 	}
 
 	// --- status ---
@@ -410,39 +428,31 @@
 	</p>
 {/if}
 
-{#if review && review.body !== ''}
+{#if review && reads}
 	<section class="review" aria-label={t('common.yourReview')}>
-		<button
-			class={['text', !expanded && isLongReview(review.body) && 'folded']}
-			type="button"
-			title={t('web.book.editTitle')}
-			onclick={editReview}
-		>
-			<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
-			<span class="plain">{review.body}</span>
-			<span class="visually-hidden">{t('web.book.editHidden')}</span>
-		</button>
-		{#if isLongReview(review.body)}
-			<button
-				class="more"
-				type="button"
-				aria-expanded={expanded}
-				onclick={() => (expanded = !expanded)}
-			>
-				{expanded ? t('common.showLess') : t('common.showAll')}
-			</button>
-		{/if}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
+		<a class="line" href={journalLink(!hasText(review))}>
+			{#if review.rating_half_stars}<Stars halfStars={review.rating_half_stars} />{/if}
+			<!-- Plain text only: never {@html}. -->
+			<span class="words">{hasText(review) ? review.body : t('web.journal.writeReview')}</span>
+			<span aria-hidden="true">→</span>
+		</a>
 	</section>
 {/if}
 
 {#if dialog === 'review'}
 	<ReviewDialog
-		mode={reviewMode}
-		body={review?.body ?? ''}
+		mode="prompt"
+		body={draftOf(work.id)?.body ?? review?.body ?? ''}
 		{busy}
 		{error}
 		onsave={saveReview}
-		ondelete={() => saveReview('')}
+		oninput={draftReview}
+		onskip={() => {
+			setDraft(work.id, null);
+			dialog = null;
+			error = null;
+		}}
 		onclose={() => {
 			dialog = null;
 			error = null;
@@ -540,42 +550,25 @@
 		max-width: 65ch;
 	}
 
-	.text {
-		display: block;
-		width: 100%;
+	.line {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
 		padding: var(--space-2) var(--space-3);
-		border: 0;
 		border-left: 3px solid var(--border-strong);
-		background: transparent;
 		color: var(--text);
-		text-align: left;
-		cursor: pointer;
+		text-decoration: none;
 	}
 
-	.text:hover {
+	.line:hover {
 		background: var(--accent-soft);
+		color: var(--text);
 	}
 
-	.plain {
-		display: block;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-
-	.folded .plain {
-		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
-		-webkit-box-orient: vertical;
+	.words {
+		min-width: 0;
 		overflow: hidden;
-	}
-
-	.more {
-		padding: 0 var(--space-3);
-		border: 0;
-		background: transparent;
-		color: var(--accent);
-		cursor: pointer;
-		font-size: var(--text-sm);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 </style>

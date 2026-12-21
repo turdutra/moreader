@@ -117,6 +117,18 @@
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
   page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
+- 2026-12-21: Journal + Clippings **web** (branch `t3/journal-clippings-library-web`, not merged):
+  Library · Journal menu, Library Books·Series·Folders with chips, the Journal (stats strip and
+  charts, timeline, reviews in place, deep links), Clippings wall, one-line review on the book
+  page, "Save as clipping / page / region / moment" in the readers and player, `?clipping=` opens
+  the spot. The old `/history`, `/stats`, `/series` and `/folders` pages redirect. The four points
+  above are done for the web. Not done: saving an image region inside an ebook (opening one works).
+  Not tried by a human in a browser or on a phone; touch long-press and free-crop by dragging have
+  no automated test.
+  Review of PR #16 done: visiting a clipping or a moment never moves the saved position
+  (`reader/visit.svelte.ts`; web rule, the app must match), review drafts are kept per book, and the
+  should-fix items. Also fixed: changing a setting in the EPUB reader looped (also on `main`).
+  Later: adopt the server's per-series counts in the Series view.
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
