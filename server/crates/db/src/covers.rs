@@ -228,6 +228,39 @@ async fn write_cover_files(
     Ok(relative)
 }
 
+/// Give work `to` the cover of work `from`: the image and where it came from. Best effort: a
+/// work without a cover, or a file that cannot be read, is not an error.
+pub async fn copy_cover(db: &Db, config_dir: &Path, from: i64, to: i64) -> Result<()> {
+    let Some(cover) = get(db, from).await? else {
+        return Ok(());
+    };
+    let path = config_dir.join(&cover.path);
+    let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await else {
+        return Ok(());
+    };
+    let dimensions = cover
+        .width
+        .zip(cover.height)
+        .and_then(|(w, h)| Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?)));
+    let mime = mime_for_path(&cover.path);
+    match store_cover(db, config_dir, to, &bytes, mime, &cover.source, dimensions).await {
+        Err(StoreError::Db(e)) => Err(e),
+        // The merge goes on without it.
+        Err(_) | Ok(_) => Ok(()),
+    }
+}
+
+/// Delete the cover files (image, thumbnail) of a work that is gone.
+pub async fn remove_cover_files(config_dir: &Path, work_id: i64) {
+    let dir = config_dir.join(COVERS_DIR);
+    let _ = tokio::task::spawn_blocking(move || {
+        for ext in ["jpg", "png", "webp", "gif", "thumb.jpg", "thumb.failed"] {
+            let _ = std::fs::remove_file(dir.join(format!("{work_id}.{ext}")));
+        }
+    })
+    .await;
+}
+
 /// Insert or replace the `covers` row of a work (no file is touched). [`store_cover`] is what
 /// callers normally want.
 pub async fn set(db: &Db, cover: &Cover) -> Result<Cover> {

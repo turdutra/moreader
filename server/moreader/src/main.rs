@@ -231,7 +231,10 @@ async fn serve() -> anyhow::Result<()> {
     let board = Arc::new(api::ScanBoard::new());
     let (trigger, queue) = api::ChannelScanTrigger::new(board.clone());
     let busy = Arc::new(tokio::sync::Mutex::new(()));
+    // Taken now, before any scan can: the one-off linking pass goes first.
+    let first = busy.clone().lock_owned().await;
     let mut background = vec![
+        scanning::spawn_link_pass(db.clone(), config_dir.clone(), first),
         scanning::ScanWorker {
             db: db.clone(),
             covers: ingest::FsCoverSink::new(&config_dir),

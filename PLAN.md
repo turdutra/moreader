@@ -149,8 +149,9 @@ are only a hint. A book is identified by what is inside the file.**
    (size + hash of the first and last 64 KB), not by its path. Move a file into a folder, rename it,
    tidy up later: ratings, progress and highlights stay attached. A file that disappears is marked
    "missing" for 30 days before its item is removed, in case it is moved back.
-5. **Duplicates:** same fingerprint, or same ISBN → suggested merge in the Inbox. EPUB + PDF of the
-   same book, or ebook + audiobook → linked to the same `work`.
+5. **Duplicates:** EPUB + PDF of the same book, or ebook + audiobook → linked to the same `work`,
+   by ISBN/ASIN, else by title and author when only one book fits (ADR 0006, amendment "linking by
+   title"). What a person split stays split.
 6. **Optional, later (v2): a drop folder + organiser.** A separate `/inbox` folder mounted
    read-write; after a book is matched, moreader can move it to `Author/Series/Title/`. Off by
    default. Only this folder is ever written to.

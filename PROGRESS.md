@@ -110,12 +110,11 @@
   the APKs automatically). Android signing key in deploy/android-signing/ (git-ignored) and in the
   `android-signing` environment (main + v* tags). Arthur's NAS still runs 0.1.0 (hence 404 on
   /api/v1/dictionaries in the app): he updates to 0.1.3.
+- 2026-12-21: formats are linked by title + author (branch t3/title-author-work-linking, ADR 0006
+  amendment): scan, one-off pass after migration 0015, admin "Merge duplicate books", splits
+  remembered. Not tried on Arthur's real library yet. The Android app has no button for it.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
-- Queued (starts when an agent slot frees up; RAM allows two Rust builds at once): automatic
-  linking of new items to an existing work by title + author, accent/case/punctuation-insensitive
-  ("A Cancao de Aquiles" EPUB and "A canção de Aquiles" MOBI became two works on Arthur's NAS),
-  plus a one-off pass over existing works; never re-merge works a user split.
 - Queued: "Identify" (search the providers, pick the right book, apply) in the Android app, and
   for non-admins too (Arthur, 2026-12-21): today identify/edit routes are AdminUser-only and the
   app has no identify at all. Plan: a per-user permission "may identify books" (on by default,
