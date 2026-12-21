@@ -56,6 +56,12 @@ data class SettingsChange(
         )
 }
 
+/** What was known when the server was asked: the cache, and how many choices had been made here. */
+data class SettingsSnapshot(
+    val settings: AccountSettingsDto?,
+    val saves: Int,
+)
+
 /**
  * The settings of one account, offline first (ADR 0025). A choice made here is applied to the device, cached and
  * queued on the outbox. What the server says (at sign-in and with every sync) is applied only where it differs from
@@ -74,14 +80,20 @@ class AccountSettingsRepository(
     private val userId get() = writer.userId
     private val mutex = Mutex()
 
+    /** Choices made here since this login; guarded by [mutex]. */
+    private var saves = 0
+
     /** Null until the server was asked at least once. */
     val settings: Flow<AccountSettingsDto?> = store.observe(serverId, userId)
 
     suspend fun current(): AccountSettingsDto? = store.get(serverId, userId)
 
+    /** Taken before the server is asked, and given to [receive] with its answer. */
+    suspend fun snapshot(): SettingsSnapshot = mutex.withLock { SettingsSnapshot(current(), saves) }
+
     /** Asks the server; false when it could not tell. */
     suspend fun refresh(): Boolean {
-        val before = current()
+        val before = snapshot()
         return try {
             receive(api.settings(), before)
             true
@@ -96,15 +108,15 @@ class AccountSettingsRepository(
     }
 
     /**
-     * Takes the server's settings. [before] is what was cached when they were asked for: a choice made meanwhile, or
-     * one still waiting to be sent, is newer than this answer.
+     * Takes the server's settings. A choice made since [before], or one still waiting to be sent, is newer than this
+     * answer; so is an answer that arrived meanwhile.
      */
     suspend fun receive(
         server: AccountSettingsDto,
-        before: AccountSettingsDto?,
+        before: SettingsSnapshot,
     ) = mutex.withLock {
         val known = current()
-        if (known != before || waiting()) return@withLock
+        if (saves != before.saves || known != before.settings || waiting()) return@withLock
         server.uiLanguage?.takeIf { it != known?.uiLanguage }?.let { device.language(it) }
         server.appearance?.takeIf { it != known?.appearance }?.let { device.appearance(it) }
         server.translationTarget?.takeIf { it != known?.translationTarget }?.let { device.translationTarget(it) }
@@ -125,7 +137,13 @@ class AccountSettingsRepository(
         if (next != list) saveLocked(SettingsChange(dictionaries = next))
     }
 
+    /** The choices of this device before the first-login setup previewed others; kept until [forgetOriginals]. */
+    suspend fun keepOriginals(now: SetupOriginals): SetupOriginals = store.keepOriginals(serverId, userId, now)
+
+    suspend fun forgetOriginals() = store.forgetOriginals(serverId, userId)
+
     private suspend fun saveLocked(change: SettingsChange) {
+        saves++
         current()?.let { store.put(serverId, userId, change.applyTo(it)) }
         writer.queue(OutboxKinds.SETTINGS_PATCH, SettingsPatchOp.serializer(), SettingsPatchOp(change.toJson()))
         change.uiLanguage?.let { device.language(it) }

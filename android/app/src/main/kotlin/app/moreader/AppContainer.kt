@@ -34,6 +34,8 @@ import app.moreader.data.lang.DictionaryFiles
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
 import app.moreader.data.lang.LocalDictionaries
+import app.moreader.data.lang.PendingPacks
+import app.moreader.data.lang.StoredPendingPacks
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
@@ -65,6 +67,7 @@ import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.translate.MlKitTranslator
 import app.moreader.ui.lang.LanguageServices
+import app.moreader.ui.theme.AppAppearance
 import app.moreader.ui.theme.AppearanceStore
 import app.moreader.work.SyncScheduler
 import app.moreader.work.SystemDownloadScheduler
@@ -376,6 +379,20 @@ class AppContainer(
 
     // ---- dictionaries and translation (ADR 0007) ----
 
+    /** Dictionaries and models asked for that are not there yet (they wait for Wi-Fi, or lost the network). */
+    private val pendingPacks: PendingPacks by lazy {
+        StoredPendingPacks(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("pending_packs") },
+        )
+    }
+
+    /** Starts those again: at app start and when a network returns. The downloads check the Wi-Fi rule. */
+    private suspend fun resumeLanguageDownloads() {
+        if (pendingPacks.all().isEmpty()) return
+        val account = awaitAccount() ?: return
+        languages.downloads.resume(account.api, unauthorizedHandler(account.session))
+    }
+
     val languagePrefs: LanguagePrefs by lazy {
         LanguagePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("languages") })
     }
@@ -389,6 +406,7 @@ class AppContainer(
                 appScope,
                 dictionaries,
                 translator,
+                pendingPacks,
                 networkAllowed = { networkPolicy.allows(wifiOnly = downloadSettings.current().wifiOnly) },
             )
         languagesCreated = true
@@ -432,6 +450,7 @@ class AppContainer(
                     runCatching { SyncScheduler.periodic(context) }
                     appScope.launch { syncNow() }
                     appScope.launch { runCatching { currentAccount()?.downloads?.repair() } }
+                    appScope.launch { runCatching { resumeLanguageDownloads() } }
                 } else {
                     if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
                     stopReadingAloud()
@@ -452,7 +471,10 @@ class AppContainer(
                 state is SessionState.SignedIn && networkPolicy.allows(wifiOnly = true)
             }.distinctUntilChanged()
                 .filter { it }
-                .collect { runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) } }
+                .collect {
+                    runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) }
+                    runCatching { resumeLanguageDownloads() }
+                }
         }
     }
 
@@ -465,6 +487,7 @@ class AppContainer(
                         if (sessions.state.value is SessionState.SignedIn) {
                             outboxRunner.kick(ignoreBackoff = true)
                             appScope.launch { syncNow() }
+                            appScope.launch { runCatching { resumeLanguageDownloads() } }
                         }
                     }
                 },
@@ -528,6 +551,9 @@ class AppContainer(
             accountSettings.clear()
             // The dictionaries came with this login, and the exports are its notes.
             if (languagesCreated) languages.downloads.cancelAll()
+            pendingPacks.clear()
+            // The account's light or dark must not be the next one's.
+            appearance.set(AppAppearance.System)
             dictionaries.clear()
             AnnotationExporter.clear(context.cacheDir)
         }

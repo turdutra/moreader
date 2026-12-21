@@ -1678,7 +1678,8 @@
 			"menu_appearance": "@common.appearance",
 			"appearance_title": "@common.appearance",
 			"appearance_close": "@common.close",
-			"languages_on_account": "Chosen for your account"
+			"languages_on_account": "Chosen for your account",
+			"setup_model_hint": "“Continue” also downloads the translation model of this language."
 		},
 		"reader": {
 			"reader_back": "@common.back",

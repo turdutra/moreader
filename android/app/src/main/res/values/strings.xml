@@ -501,4 +501,5 @@
     <string name="appearance_title">Appearance</string>
     <string name="appearance_close">Close</string>
     <string name="languages_on_account">Chosen for your account</string>
+    <string name="setup_model_hint">“Continue” also downloads the translation model of this language.</string>
 </resources>

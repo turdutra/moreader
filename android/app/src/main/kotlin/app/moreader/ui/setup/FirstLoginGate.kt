@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +30,8 @@ private data class Cached(
 
 /**
  * Shows [setup] to an account that has not been through it, else [content] (ADR 0025). An account known to be set up
- * goes straight in, offline too; otherwise the server is asked first, for a few seconds at most. [login] tells one
+ * goes straight in, offline too; otherwise the server is asked first, for a few seconds at most. It is decided once:
+ * after [content] was shown, a "not set up" that arrives later waits for the next start or sign-in. [login] tells one
  * sign-in from the next.
  */
 @Composable
@@ -40,24 +42,27 @@ fun FirstLoginGate(
     content: @Composable () -> Unit,
 ) {
     val cached by remember(repository) { repository.settings.map(::Cached) }.collectAsStateWithLifecycle(null)
-    // Kept across the recreation that a change of language causes.
+    // Both kept across the recreation that a change of language causes.
     var asked by rememberSaveable(login) { mutableStateOf(false) }
-    LaunchedEffect(repository) {
+    var entered by rememberSaveable(login) { mutableStateOf(false) }
+    LaunchedEffect(repository, login) {
         withTimeoutOrNull(ASK_TIMEOUT_MS) { repository.refresh() }
         asked = true
     }
     val known = cached
+    val done = known?.settings?.setupDone
     when {
-        known == null || (known.settings?.setupDone != true && !asked) -> {
+        entered || done == true || (known != null && asked && done != false) -> {
+            SideEffect { entered = true }
+            content()
+        }
+
+        known == null || !asked -> {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LogoImage(Modifier.height(120.dp)) }
         }
 
-        known.settings?.setupDone == false -> {
-            setup()
-        }
-
         else -> {
-            content()
+            setup()
         }
     }
 }

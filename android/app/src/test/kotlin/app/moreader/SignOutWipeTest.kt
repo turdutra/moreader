@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.download.DownloadLayout
 import app.moreader.data.repo.BookCache
+import app.moreader.ui.theme.AppAppearance
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,5 +61,14 @@ class SignOutWipeTest {
         runBlocking {
             container.clearLocalData()
             assertFalse(BookCache.root(context.cacheDir).exists())
+        }
+
+    @Test fun `clearing the local data goes back to the phone's light or dark`() =
+        runBlocking {
+            container.appearance.set(AppAppearance.Dark)
+
+            container.clearLocalData()
+
+            assertEquals(AppAppearance.System, container.appearance.state.value)
         }
 }

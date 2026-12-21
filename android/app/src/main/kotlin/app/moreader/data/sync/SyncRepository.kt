@@ -65,7 +65,7 @@ class SyncRepository(
             try {
                 val waiting = flushOutbox()
                 val librariesBefore = db.visibility().hiddenLibraries(serverId)
-                val settingsBefore = settings?.current()
+                val settingsBefore = settings?.snapshot()
                 var state = personal.syncState(serverId, userId) ?: SyncStateEntity(serverId, userId, 0, 0, 0)
                 var changes = api.changes(state.changesSince)
                 var resynced = false
@@ -87,7 +87,7 @@ class SyncRepository(
                     )
                     personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                 }
-                changes.settings?.let { settings?.receive(it, settingsBefore) }
+                changes.settings?.let { server -> settingsBefore?.let { settings?.receive(server, it) } }
                 if (resynced) afterResync()
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {

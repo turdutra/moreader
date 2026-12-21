@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.account.SettingsChange
+import app.moreader.data.account.SetupOriginals
 import app.moreader.data.api.DictionaryInfoDto
 import app.moreader.data.api.LANGUAGE_CODE
 import app.moreader.data.api.MoreaderApi
@@ -18,6 +19,7 @@ import app.moreader.ui.lang.languageName
 import app.moreader.ui.theme.AppAppearance
 import app.moreader.ui.theme.AppearanceStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +43,12 @@ data class SetupState(
     val dictionariesFailed: Boolean = false,
     val dictionaries: List<SetupDictionary> = emptyList(),
     val saving: Boolean = false,
-)
+    /** The languages whose translation model has to be fetched (none without a translator; English is built in). */
+    val modelLanguages: Set<String> = emptySet(),
+) {
+    /** "Continue" also downloads the translation model of [target]. */
+    val downloadsModel get() = target in modelLanguages
+}
 
 /**
  * The first-login setup (ADR 0025). The language and the appearance apply while they are picked; "Continue" saves the
@@ -56,13 +63,21 @@ class SetupViewModel(
     private val prefs: LanguagePrefs,
     private val appearanceStore: AppearanceStore,
     /** The app's language choice when the screen opens, and the language that shows then. */
-    private val originalLanguage: AppLanguage,
+    originalLanguage: AppLanguage,
     shownLanguage: AppLanguage,
     private val onUnauthorized: () -> Unit,
 ) : ViewModel() {
-    private val originalAppearance = appearanceStore.state.value
-    private val _state = MutableStateFlow(SetupState(shownLanguage, originalAppearance))
+    private val _state =
+        MutableStateFlow(
+            SetupState(shownLanguage, appearanceStore.state.value, modelLanguages = translator.supported().toSet() - "en"),
+        )
     val state: StateFlow<SetupState> = _state.asStateFlow()
+
+    /** Read before anything is previewed; what an earlier, unfinished visit kept wins. */
+    private val originals =
+        SetupOriginals(originalLanguage.tag ?: "system", appearanceStore.state.value.wire).let { now ->
+            viewModelScope.async { settings.keepOriginals(now) }
+        }
 
     init {
         viewModelScope.launch {
@@ -121,6 +136,7 @@ class SetupViewModel(
                     .map { it.language }
                     .toSet()
             for (language in checked - installed) downloads.dictionary(api, language, onUnauthorized)
+            if (chosen.downloadsModel) downloads.model(chosen.target)
             settings.save(
                 SettingsChange(
                     uiLanguage = chosen.language.tag,
@@ -131,6 +147,7 @@ class SetupViewModel(
                     setupDone = true,
                 ),
             )
+            settings.forgetOriginals()
         }
     }
 
@@ -138,8 +155,12 @@ class SetupViewModel(
     fun skip(restoreLanguage: (AppLanguage) -> Unit) {
         if (_state.value.saving) return
         _state.update { it.copy(saving = true) }
-        restoreLanguage(originalLanguage)
-        appearanceStore.set(originalAppearance)
-        viewModelScope.launch { settings.save(SettingsChange(setupDone = true)) }
+        viewModelScope.launch {
+            val before = originals.await()
+            restoreLanguage(AppLanguage.of(before.language))
+            appearanceStore.set(AppAppearance.of(before.appearance))
+            settings.save(SettingsChange(setupDone = true))
+            settings.forgetOriginals()
+        }
     }
 }

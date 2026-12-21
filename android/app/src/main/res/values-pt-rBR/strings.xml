@@ -510,4 +510,5 @@
     <string name="appearance_title">Aparência</string>
     <string name="appearance_close">Fechar</string>
     <string name="languages_on_account">Escolhido na sua conta</string>
+    <string name="setup_model_hint">“Continuar” também baixa o modelo de tradução deste idioma.</string>
 </resources>

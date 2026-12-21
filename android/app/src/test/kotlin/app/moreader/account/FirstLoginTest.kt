@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,6 +18,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.account.DeviceSettings
+import app.moreader.data.api.AccountSettingsDto
+import app.moreader.data.api.ApiJson
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
 import app.moreader.data.lang.LocalDictionaries
@@ -53,6 +56,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 private const val NEW_ACCOUNT = """{"dictionaries":[],"setup_done":false}"""
+private const val DOWN = """{"error":"internal","message":"down"}"""
 private const val SET_UP =
     """{"ui_language":"pt-BR","appearance":"dark","translation_target":"fr","dictionaries":["de"],"setup_done":true}"""
 
@@ -89,6 +93,9 @@ class FirstLoginTest {
         }
 
     private object NoTranslator : Translator {
+        /** The models it was asked to fetch. */
+        val fetched = java.util.concurrent.CopyOnWriteArrayList<String>()
+
         override val available = false
 
         override fun supported() = listOf("en", "fr", "pt")
@@ -98,7 +105,10 @@ class FirstLoginTest {
         override suspend fun download(
             language: String,
             wifiOnly: Boolean,
-        ) = false
+        ): Boolean {
+            fetched += language
+            return true
+        }
 
         override suspend fun delete(language: String) = Unit
 
@@ -223,6 +233,8 @@ class FirstLoginTest {
             LanguagePrefs(
                 PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("lang.preferences_pb").also { it.delete() } },
             )
+        NoTranslator.fetched.clear()
+        runBlocking { prefs.setTarget("pt") }
         val viewModel =
             SetupViewModel(
                 account.api,
@@ -262,6 +274,8 @@ class FirstLoginTest {
         }
         rule.await { rule.onAllNodesWithTag(SetupTags.dictionary("en")).fetchSemanticsNodes().isNotEmpty() }
 
+        // What "Continue" will fetch besides the dictionaries is said on the screen.
+        rule.onNodeWithText("translation model", substring = true).assertExists()
         rule.onNodeWithText("Português (Brasil)").performClick()
         rule.onNodeWithText("Dark").performScrollTo().performClick()
         // The preview: applied before anything is saved.
@@ -284,8 +298,9 @@ class FirstLoginTest {
         }
         // The device is told after the choice is queued.
         rule.await { "language pt-BR" in applied }
-        // The ticked dictionary is being fetched.
+        // The ticked dictionary is being fetched, and the translation model of the chosen language.
         rule.await { fake.requests.any { it.url.encodedPath == "/api/v1/dictionaries/en/file" } }
+        rule.await { NoTranslator.fetched.toList() == listOf("pt") }
 
         // The next sign-in on this device goes straight in, though the server has not heard yet.
         login = 2L
@@ -297,6 +312,8 @@ class FirstLoginTest {
         fake.json("GET", "/api/v1/me/settings", NEW_ACCOUNT)
         fake.json("GET", "/api/v1/dictionaries", "[]")
         val repository = repository()
+        // Before any view model: blocking the main thread while one is at work would hold it up.
+        runBlocking { repository.refresh() }
         val appearance = AppearanceStore(context)
         appearance.set(AppAppearance.System)
         val dictionaries = LocalDictionaries(tmp.newFolder("dictionaries"))
@@ -316,7 +333,6 @@ class FirstLoginTest {
                 shownLanguage = AppLanguage.English,
                 onUnauthorized = {},
             )
-        runBlocking { repository.refresh() }
         rule.setContent {
             MoreaderTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -342,5 +358,91 @@ class FirstLoginTest {
         assertEquals(AppLanguage.System, restored)
         assertTrue(runBlocking { repository.current()!!.setupDone })
         assertNull(runBlocking { repository.current()!!.appearance })
+    }
+
+    @Test fun `an answer asked for before a choice does not take it back`() =
+        runBlocking {
+            fake.json("PATCH", "/api/v1/me/settings", SET_UP)
+            val repository = repository()
+            // Never asked before, so nothing is cached: only the count of choices tells the two apart.
+            val asked = repository.snapshot()
+            repository.save(
+                app.moreader.data.account
+                    .SettingsChange(appearance = "light"),
+            )
+            account.drain()
+            assertEquals(0, queued().size)
+            applied.clear()
+
+            repository.receive(ApiJson.decodeFromString(AccountSettingsDto.serializer(), SET_UP), asked)
+
+            assertEquals(emptyList<String>(), applied)
+            assertNull(repository.current())
+        }
+
+    @Test fun `once the app was shown the setup waits for the next sign-in`() {
+        fake.json("GET", "/api/v1/me/settings", DOWN, code = 500)
+        val repository = repository()
+        var login by mutableStateOf(1L)
+        rule.setContent {
+            MoreaderTheme {
+                FirstLoginGate(repository, login, setup = { Text("Setup") }, content = { Text("The library") })
+            }
+        }
+        rule.await { rule.onAllNodesWithText("The library").fetchSemanticsNodes().isNotEmpty() }
+
+        // A later sync brings "not set up".
+        val late = ApiJson.decodeFromString(AccountSettingsDto.serializer(), NEW_ACCOUNT)
+        runBlocking { repository.receive(late, repository.snapshot()) }
+        rule.await { runBlocking { repository.current()?.setupDone == false } }
+        rule.waitForIdle()
+        rule.onNodeWithText("The library").assertExists()
+        rule.onNodeWithText("Setup").assertDoesNotExist()
+
+        login = 2L
+        rule.await { rule.onAllNodesWithText("Setup").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun `skipping after the app was closed during the setup still goes back to what was there before`() {
+        fake.json("GET", "/api/v1/me/settings", NEW_ACCOUNT)
+        fake.json("GET", "/api/v1/dictionaries", "[]")
+        val repository = repository()
+        val appearance = AppearanceStore(context)
+        appearance.set(AppAppearance.System)
+        val dictionaries = LocalDictionaries(tmp.newFolder("dictionaries"))
+        val prefs =
+            LanguagePrefs(
+                PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("lang.preferences_pb").also { it.delete() } },
+            )
+
+        fun visit(
+            choice: AppLanguage,
+            shown: AppLanguage,
+        ) = SetupViewModel(
+            account.api,
+            repository,
+            dictionaries,
+            LanguageDownloads(scope, dictionaries, NoTranslator) { true },
+            NoTranslator,
+            prefs,
+            appearance,
+            originalLanguage = choice,
+            shownLanguage = shown,
+            onUnauthorized = {},
+        )
+        runBlocking { repository.refresh() }
+        val first = visit(AppLanguage.System, AppLanguage.English)
+        rule.waitForIdle()
+        first.pickAppearance(AppAppearance.Dark)
+
+        // The app is closed; what was previewed is what the device now holds.
+        val second = visit(AppLanguage.Portuguese, AppLanguage.Portuguese)
+        rule.waitForIdle()
+        var restored: AppLanguage? = null
+        second.skip { restored = it }
+
+        rule.await { queued().size == 1 }
+        assertEquals(AppLanguage.System, restored)
+        assertEquals(AppAppearance.System, appearance.state.value)
     }
 }

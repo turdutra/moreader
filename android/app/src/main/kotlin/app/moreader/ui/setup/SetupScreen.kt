@@ -94,6 +94,13 @@ fun SetupScreen(
             }
 
             Target(state, actions.onTarget)
+            if (state.downloadsModel) {
+                Text(
+                    stringResource(R.string.setup_model_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Heading(stringResource(R.string.setup_dictionaries))
             Dictionaries(state, actions.onDictionary)

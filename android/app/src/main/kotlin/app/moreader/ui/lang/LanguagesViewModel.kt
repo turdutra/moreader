@@ -159,6 +159,7 @@ class LanguagesViewModel(
 
     fun deleteDictionary(language: String) {
         viewModelScope.launch {
+            downloads.forget(LanguagePack(LanguagePack.Kind.Dictionary, language))
             dictionaries.delete(language)
             account?.wantDictionary(language, false)
         }
@@ -168,6 +169,7 @@ class LanguagesViewModel(
 
     fun deleteModel(language: String) {
         viewModelScope.launch {
+            downloads.forget(LanguagePack(LanguagePack.Kind.Model, language))
             translator.delete(language)
             models.value = translator.downloaded()
         }
