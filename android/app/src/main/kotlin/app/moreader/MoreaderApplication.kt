@@ -22,5 +22,6 @@ class MoreaderApplication :
         ImageLoader
             .Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient })) }
+            .memoryCache(ImageMemory.covers(context))
             .build()
 }

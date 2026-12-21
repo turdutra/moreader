@@ -4,11 +4,14 @@ import android.content.Context
 import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.outbox.Outbox
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +37,8 @@ class PlaybackManagerTest {
     private val fake = FakeServer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var manager: PlaybackManager
+    private lateinit var db: MoreaderDatabase
+    private var unauthorizedGenerations = mutableListOf<Long>()
 
     @Before fun setUp() {
         val progress =
@@ -68,21 +73,24 @@ class PlaybackManagerTest {
         fake.start()
         val http = TestHttp(listOf(fake.baseUrl))
         val context = ApplicationProvider.getApplicationContext<Context>()
+        db = MoreaderDatabase.inMemory(context)
         manager =
             PlaybackManager(
                 context = context,
                 appScope = scope,
-                apiProvider = { http.api(fake.baseUrl) },
+                sessionProvider = { PlaybackSession(http.api(fake.baseUrl), serverId = 1, userId = 7, generation = 42) },
                 httpClient = http.client,
                 prefsStore = PlayerPrefsStore(
                     PreferenceDataStoreFactory.create(scope = scope) { folder.newFile("p.preferences_pb").also { it.delete() } },
                 ),
-                onUnauthorized = {},
+                listeningOutbox = ListeningOutbox(Outbox(db.outbox())),
+                onUnauthorized = { unauthorizedGenerations += it },
             )
     }
 
     @After fun tearDown() {
         manager.close()
+        db.close()
         fake.stop()
     }
 
@@ -154,6 +162,40 @@ class PlaybackManagerTest {
         manager.close()
         assertEquals(PlayerStatus.Idle, manager.state.value.status)
         assertEquals(null, manager.state.value.itemId)
+    }
+
+    @Test fun `listening time queued when the player closes stays in the outbox for the next try`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        // the phone is offline: nothing is sent, but the chunk is stored with its book and client id
+        val queued = manager.queueListening(ListeningChunk(60, 1_700_000_000, "offline-chunk"))
+        manager.close() // used to throw the queue away with the book's uploader
+        await { queued?.isCompleted == true }
+        val row = runBlocking { db.outbox().due(1, 7, Long.MAX_VALUE, 0, 10) }.single()
+        assertEquals(ListeningOutbox.KIND, row.kind)
+        assertTrue(row.payloadJson, """"item_id":9""" in row.payloadJson && """"client_id":"offline-chunk"""" in row.payloadJson)
+    }
+
+    @Test fun `closeAndFlush waits until the last position has been sent`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.seekTo(200.0) // paused: a save is queued
+        runBlocking { manager.closeAndFlush() }
+        assertTrue(
+            "the position went out before closeAndFlush returned",
+            fake.requests.any {
+                it.method == "PUT" &&
+                    it.url.encodedPath == "/api/v1/items/9/progress"
+            },
+        )
+        assertEquals(PlayerStatus.Idle, manager.state.value.status)
+    }
+
+    @Test fun `a 401 while loading a book reports the generation of the session that opened it`() {
+        fake.json("GET", "/api/v1/items/9/files", """{"error":"unauthorized","message":"no"}""", 401)
+        manager.open(9, play = false)
+        await { unauthorizedGenerations.isNotEmpty() }
+        assertEquals(listOf(42L), unauthorizedGenerations)
     }
 
     @Test fun `the playback service builds its session around the manager's player`() {

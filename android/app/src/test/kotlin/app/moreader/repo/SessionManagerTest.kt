@@ -41,6 +41,10 @@ class SessionManagerTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var db: MoreaderDatabase
     private var wiped = 0
+    private val order = mutableListOf<String>()
+    private var tokenDuringHook: String? = null
+    private var beforeSignOut: suspend () -> Unit = {}
+    private var generationClock = 5_000L
 
     /** A manager with its own HTTP stack, as after an app restart. */
     private fun manager(): Triple<SessionManager, AuthState, CleartextPolicy> {
@@ -48,7 +52,24 @@ class SessionManagerTest {
         val auth = AuthState()
         val client = HttpClientFactory.create(policy, auth, "test")
         return Triple(
-            SessionManager(db, tokens, auth, policy, { MoreaderApi(it, client) }, scope, onWipe = { wiped++ }, clock = { 5_000L }),
+            SessionManager(
+                db,
+                tokens,
+                auth,
+                policy,
+                { MoreaderApi(it, client) },
+                scope,
+                onWipe = {
+                    wiped++
+                    order += "wipe"
+                },
+                beforeSignOut = {
+                    tokenDuringHook = auth.credentials?.token
+                    order += "before"
+                    beforeSignOut()
+                },
+                clock = { 5_000L },
+            ),
             auth,
             policy,
         )
@@ -199,12 +220,69 @@ class SessionManagerTest {
             val (sessions, auth) = manager()
             signIn(sessions)
 
-            sessions.onUnauthorized()
+            sessions.onUnauthorized((sessions.state.value as SessionState.SignedIn).session.generation)
             val out = awaitSignedOut(sessions)
 
             assertTrue(out.sessionEnded)
             assertTrue(tokens.tokens.isEmpty())
             assertNull(auth.credentials)
+        }
+
+    @Test fun `a late 401 of an old login does not end the new session`() =
+        runTest {
+            val (sessions, auth) = manager()
+            signIn(sessions)
+            val old = (sessions.state.value as SessionState.SignedIn).session
+            sessions.signOut()
+            val info = sessions.checkServer(fake.baseUrl, true)
+            sessions.login(fake.baseUrl, info, "arthur", "pw", "Pixel 8")
+            val current = (sessions.state.value as SessionState.SignedIn).session
+            assertTrue("a new login has a new generation", current.generation != old.generation)
+
+            sessions.onUnauthorized(old.generation) // the old token's request answered late
+            withContext(Dispatchers.Default) { kotlinx.coroutines.delay(300) }
+            assertTrue("still signed in", sessions.state.value is SessionState.SignedIn)
+            assertEquals("tok-123", auth.credentials?.token)
+
+            sessions.onUnauthorized(current.generation) // the current token really was refused
+            assertTrue(awaitSignedOut(sessions).sessionEnded)
+        }
+
+    @Test fun `sign out sends the last saves while the token still works, then wipes`() =
+        runTest {
+            val (sessions, auth) = manager()
+            signIn(sessions)
+            beforeSignOut = { order += "saves-sent-with-${auth.credentials?.token}" }
+
+            sessions.signOut()
+
+            assertEquals("tok-123", tokenDuringHook)
+            assertEquals(listOf("before", "saves-sent-with-tok-123", "wipe"), order)
+            assertNull(auth.credentials)
+        }
+
+    @Test fun `a hook that fails or hangs does not keep the user signed in`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            beforeSignOut = { throw java.io.IOException("offline") }
+            assertEquals(SignOutResult.Complete, sessions.signOut())
+            assertTrue(sessions.state.value is SessionState.SignedOut)
+        }
+
+    @Test fun `sign out empties the outbox, so nothing goes out with the next account's token`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            val serverId = (sessions.state.value as SessionState.SignedIn).session.serverId
+            db.outbox().insert(
+                app.moreader.data.db
+                    .OutboxEntity(serverId = serverId, userId = 1, kind = "listening", payloadJson = "{}", createdAt = 1),
+            )
+
+            sessions.signOut()
+
+            assertEquals(0, db.outbox().countAll())
         }
 
     @Test fun `if the token cannot be stored the new server session is revoked again`() =

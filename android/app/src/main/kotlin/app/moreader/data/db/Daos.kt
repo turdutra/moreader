@@ -157,3 +157,62 @@ abstract class LibraryDao {
         deleteContinue(serverId)
     }
 }
+
+@Dao
+abstract class OutboxDao {
+    @Insert
+    abstract suspend fun insert(row: OutboxEntity): Long
+
+    /** The rows of one login to send, oldest first. [now] = Long.MAX_VALUE ignores the backoff. */
+    @Query(
+        "SELECT * FROM outbox WHERE server_id = :serverId AND user_id = :userId AND next_attempt_at <= :now " +
+            "AND id > :afterId ORDER BY id LIMIT :limit",
+    )
+    abstract suspend fun due(
+        serverId: Long,
+        userId: Long,
+        now: Long,
+        afterId: Long,
+        limit: Int,
+    ): List<OutboxEntity>
+
+    @Query("DELETE FROM outbox WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("UPDATE outbox SET attempts = :attempts, next_attempt_at = :nextAttemptAt WHERE id = :id")
+    abstract suspend fun reschedule(
+        id: Long,
+        attempts: Int,
+        nextAttemptAt: Long,
+    )
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE server_id = :serverId")
+    abstract suspend fun count(serverId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM outbox")
+    abstract suspend fun countAll(): Int
+
+    /** When the earliest waiting row of this login may be sent, or null with nothing waiting. */
+    @Query("SELECT MIN(next_attempt_at) FROM outbox WHERE server_id = :serverId AND user_id = :userId")
+    abstract suspend fun earliestAttempt(
+        serverId: Long,
+        userId: Long,
+    ): Long?
+
+    /** Keeps the newest [keep] rows of [kind] (a phone offline for weeks must not grow the table without end). */
+    @Query(
+        "DELETE FROM outbox WHERE kind = :kind AND id NOT IN " +
+            "(SELECT id FROM outbox WHERE kind = :kind ORDER BY id DESC LIMIT :keep)",
+    )
+    abstract suspend fun trim(
+        kind: String,
+        keep: Int,
+    )
+
+    @Query("DELETE FROM outbox WHERE created_at < :before")
+    abstract suspend fun deleteOlderThan(before: Long)
+
+    /** Sign-out and a revoked session: what was not sent is not sent with another account's token later. */
+    @Query("DELETE FROM outbox")
+    abstract suspend fun deleteAll()
+}

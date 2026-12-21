@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.OutboxEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -30,10 +31,13 @@ import java.io.File
 class MigrationTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private fun createVersion1(file: File) {
+    private fun createVersion(
+        file: File,
+        version: Int,
+    ) {
         val schema =
             Json
-                .parseToJsonElement(File("schemas/app.moreader.data.db.MoreaderDatabase/1.json").readText())
+                .parseToJsonElement(File("schemas/app.moreader.data.db.MoreaderDatabase/$version.json").readText())
                 .jsonObject
                 .getValue("database")
                 .jsonObject
@@ -66,9 +70,11 @@ class MigrationTest {
             "INSERT INTO work_details (serverId, workId, description, isbn, asin, language, publishedYear, cachedAt) " +
                 "VALUES (1, 5, 'A long story', NULL, NULL, 'en', 1965, 100)",
         )
-        db.version = 1
+        db.version = version
         db.close()
     }
+
+    private fun createVersion1(file: File) = createVersion(file, 1)
 
     @Test fun `version 1 migrates to the current version and keeps the cached works, with the comic fields empty`() {
         val file = folder.newFile("moreader.db").also { it.delete() }
@@ -78,7 +84,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_1_2)
+                .addMigrations(MoreaderDatabase.MIGRATION_1_2, MoreaderDatabase.MIGRATION_2_3)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -92,6 +98,43 @@ class MigrationTest {
             assertNull(detail.readingDirection)
             assertEquals("[]", detail.genresJson)
             assertEquals("[]", detail.tagsJson)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 2 migrates to the outbox version and keeps the cache, with an empty outbox that works`() {
+        val file = folder.newFile("moreader2.db").also { it.delete() }
+        createVersion(file, 2)
+        // the version-2 cache holds a work with its comic fields
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL("UPDATE works SET volumeNumber = 2.0 WHERE id = 5")
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_2_3)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            // Room checks the migrated tables against the exported version 3 schema as it opens
+            val work = runBlocking { db.library().observeWork(1, 5).first() }!!
+            assertEquals("Dune", work.title)
+            assertEquals(2.0, work.volumeNumber!!, 0.0)
+
+            assertEquals(0, runBlocking { db.outbox().countAll() })
+            val id =
+                runBlocking {
+                    db.outbox().insert(
+                        OutboxEntity(serverId = 1, userId = 7, kind = "listening", payloadJson = "{}", createdAt = 123),
+                    )
+                }
+            val row = runBlocking { db.outbox().due(1, 7, Long.MAX_VALUE, 0, 10) }.single()
+            assertEquals(id, row.id)
+            assertEquals(0, row.attempts)
+            assertEquals(0L, row.nextAttemptAt)
         } finally {
             db.close()
         }

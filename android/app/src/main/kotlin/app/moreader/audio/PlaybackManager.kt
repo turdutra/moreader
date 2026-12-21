@@ -33,9 +33,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+
+/**
+ * The signed-in session as playback needs it: the API (with the token), whose rows these are
+ * ([serverId], [userId], for the listening outbox) and [generation], which tells one login from the next
+ * (a late 401 from an old token must not end the new session).
+ */
+class PlaybackSession(
+    val api: MoreaderApi,
+    val serverId: Long,
+    val userId: Long,
+    val generation: Long,
+)
 
 /**
  * Plays one audiobook at a time and keeps the server informed. It owns the ExoPlayer; the
@@ -49,7 +62,8 @@ import okhttp3.OkHttpClient
  *   ([ConcatenatingMediaSource2]) with the durations the server knows, so the position, the duration,
  *   seeking and the system seek bar are all on the whole book, as in the web player.
  * - Position is saved every 15 s while playing and at once on pause, end and close ([ProgressSaver],
- *   409 aware); listening time goes out in chunks with a client id ([ListeningUploader]).
+ *   409 aware); listening time goes out in chunks with a client id, through the app-wide persistent
+ *   [ListeningOutbox], so a chunk survives going offline, switching books and the process dying.
  *
  * Everything here runs on the main thread, like the player.
  */
@@ -57,10 +71,12 @@ import okhttp3.OkHttpClient
 class PlaybackManager(
     private val context: Context,
     private val appScope: CoroutineScope,
-    private val apiProvider: () -> MoreaderApi?,
+    private val sessionProvider: () -> PlaybackSession?,
     httpClient: OkHttpClient,
     private val prefsStore: PlayerPrefsStore,
-    private val onUnauthorized: () -> Unit,
+    private val listeningOutbox: ListeningOutbox,
+    /** A request was answered 401: the argument is the [PlaybackSession.generation] that sent it. */
+    private val onUnauthorized: (generation: Long) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : PlaybackPort {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -72,7 +88,7 @@ class PlaybackManager(
 
     private var book: Audiobook? = null
     private var tracker = ListeningTracker()
-    private var uploader: ListeningUploader? = null
+    private var session: PlaybackSession? = null
     private var saver: ProgressSaver? = null
     private var sleep: SleepTimer? = null
     private var ticker: Job? = null
@@ -135,7 +151,7 @@ class PlaybackManager(
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
                 val unauthorized = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode == 401
-                if (unauthorized) onUnauthorized()
+                if (unauthorized) session?.let { onUnauthorized(it.generation) }
                 val load =
                     when {
                         unauthorized -> LoadError.SessionExpired
@@ -172,18 +188,20 @@ class PlaybackManager(
                         skipForwardS = prefs.skipForwardS,
                     )
                 startService()
-                val api = apiProvider()
-                if (api == null) {
+                val signedIn = sessionProvider()
+                session = signedIn
+                if (signedIn == null) {
                     fail(LoadError.SessionExpired)
                     return@launch
                 }
+                val api = signedIn.api
                 val loaded =
                     try {
                         withContext(Dispatchers.IO) { AudiobookLoader(api).load(itemId) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if ((e as? app.moreader.data.api.ApiException)?.isUnauthorized == true) onUnauthorized()
+                        if ((e as? app.moreader.data.api.ApiException)?.isUnauthorized == true) onUnauthorized(signedIn.generation)
                         fail(e.toLoadError())
                         return@launch
                     }
@@ -200,7 +218,6 @@ class PlaybackManager(
         book = loaded
         finished = false
         tracker = ListeningTracker()
-        uploader = ListeningUploader(api.listeningSink())
         saver =
             ProgressSaver(
                 scope = appScope,
@@ -377,12 +394,25 @@ class PlaybackManager(
     fun skipForwardMs() = _state.value.skipForwardS * 1000L
 
     override fun close() {
+        closeNow()
+    }
+
+    /**
+     * Like [close], and waits until the last position and the last listening time have been handed to the
+     * server and the outbox. Sign-out calls this while the token still works.
+     */
+    suspend fun closeAndFlush() {
+        withContext(Dispatchers.Main.immediate) { closeNow() }.joinAll()
+    }
+
+    private fun closeNow(): List<Job> {
         loadJob?.cancel()
-        main.launch { endSession() }
+        val pending = endSession()
         exo?.release()
         exo = null
         _state.value = PlayerUiState()
         context.stopService(Intent(context, PlaybackService::class.java))
+        return pending
     }
 
     // ---- ticking, saving, listening ----
@@ -458,42 +488,42 @@ class PlaybackManager(
         currentBody()?.let { saver?.offer(it) }
     }
 
-    private fun saveNow() {
-        val s = saver ?: return
+    private fun saveNow(): Job? {
+        val s = saver ?: return null
         currentBody()?.let { s.offer(it) }
-        appScope.launch { s.flush() }
+        return appScope.launch { s.flush() }
     }
 
-    private fun queueListening(chunk: ListeningChunk) {
-        val id = book?.itemId ?: return
-        val u = uploader ?: return
-        u.enqueue(id, chunk)
-        appScope.launch { u.drain() }
+    /** Stores a chunk of listening time in the outbox (which sends it, now or when the network is back). */
+    internal fun queueListening(chunk: ListeningChunk): Job? {
+        val id = book?.itemId ?: return null
+        val signedIn = session ?: return null
+        return appScope.launch { listeningOutbox.enqueue(signedIn.serverId, signedIn.userId, id, chunk) }
     }
 
-    private fun flushListening() {
-        tracker.flush(clock())?.let(::queueListening)
-        val u = uploader ?: return
-        if (u.pending > 0) appScope.launch { u.drain() }
-    }
+    private fun flushListening(): Job? = tracker.flush(clock())?.let(::queueListening)
 
-    /** Saves and uploads what is pending for the current book, and lets go of it. */
-    private fun endSession() {
+    /**
+     * Saves and uploads what is pending for the current book, and lets go of it. Returns the jobs that
+     * hand the last position and listening time over (a caller that must wait for them can).
+     */
+    private fun endSession(): List<Job> {
+        val pending = mutableListOf<Job>()
         if (book != null) {
             ticker?.cancel()
             ticker = null
-            flushListening()
-            saveNow()
+            flushListening()?.let(pending::add)
+            saveNow()?.let(pending::add)
         }
         // Forget the book BEFORE stopping the player: stopping makes the position jump back to 0, and the
         // listener's save would write that over the real one.
         book = null
         saver = null
-        uploader = null
         sleep = null
         finished = false
         exo?.stop()
         exo?.clearMediaItems()
+        return pending
     }
 
     private companion object {

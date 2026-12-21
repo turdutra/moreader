@@ -16,6 +16,8 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +48,11 @@ sealed interface ReaderLoad {
 /**
  * Opens one book: downloads it, reads the saved position, then saves the new ones (debounced) and
  * watches for a newer position from another device (the server's `409`).
+ *
+ * Positions are saved on [saveScope], the app-wide scope that outlives this screen (like the comic reader's):
+ * the final save when the reader closes would be cancelled with `viewModelScope` right after the back
+ * navigation. The saver runs on the main thread (its state is not thread-safe), so the scope's job is kept
+ * and its dispatcher is replaced by `Dispatchers.Main.immediate`.
  */
 class ReaderViewModel(
     private val repository: BookRepository,
@@ -53,8 +60,11 @@ class ReaderViewModel(
     private val kind: ItemKind,
     val title: String,
     private val prefsStore: ReaderPrefsStore,
+    saveScope: CoroutineScope,
     saveDelayMs: Long = ProgressSaver.DEFAULT_DELAY_MS,
 ) : ViewModel() {
+    private val saves = CoroutineScope(saveScope.coroutineContext + Dispatchers.Main.immediate)
+
     private val _load = MutableStateFlow<ReaderLoad>(ReaderLoad.Loading())
     val load: StateFlow<ReaderLoad> = _load.asStateFlow()
 
@@ -71,7 +81,7 @@ class ReaderViewModel(
     private var newerUpdatedAt = 0L
 
     private val saver =
-        ProgressSaver<BookPosition>(viewModelScope, delayMs = saveDelayMs) { position -> send(position) }
+        ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> send(position) }
 
     init {
         open()
@@ -138,7 +148,7 @@ class ReaderViewModel(
         } else {
             val position = mine ?: return
             // Keep reading here: the next save carries a time that beats the other device's.
-            viewModelScope.launch { repository.save(itemId, position, notBefore = newerUpdatedAt) }
+            saves.launch { repository.save(itemId, position, notBefore = newerUpdatedAt) }
         }
     }
 

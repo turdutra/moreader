@@ -5,6 +5,7 @@ package app.moreader.feature.reader.readium
 import android.content.Context
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.safety.MarkupSanitizer
+import app.moreader.feature.reader.safety.RemoteReferences
 import app.moreader.feature.reader.web.TocEntry
 import org.readium.adapter.pdfium.document.PdfiumDocumentFactory
 import org.readium.r2.shared.ExperimentalReadiumApi
@@ -96,10 +97,29 @@ class ReadiumBook internal constructor(
     fun close() = publication.close()
 
     companion object {
-        /** The CSP added to every EPUB page: scripts only from Readium's own assets host. */
+        /**
+         * The Content-Security-Policy `<meta>` of every (X)HTML page of an EPUB (ADR 0013, amendment).
+         *
+         * Readium serves the book from `https://readium_package/` and its own scripts, style sheets and fonts
+         * from `https://readium_assets/` (`WebViewServer.PACKAGE_HOSTNAME`, `ASSETS_HOSTNAME`, checked in the
+         * 3.4.0 binaries). The underscore makes both **invalid CSP host sources** (Chromium: "contains an invalid
+         * source ... It will be ignored", checked), so a policy that names them blocks Readium's own files. The
+         * policy therefore uses what can be written:
+         * - `'self'` is the book's origin: images and media come from the book, a `data:` URI or a `blob:`, never
+         *   from another host (this is what stops a tracking pixel, a remote background or a remote `<video>`);
+         * - scripts, style sheets and fonts may use `https:`, because Readium's assets cannot be named. What can
+         *   answer an `https:` request here is only Readium's own server: the book's script files are emptied by
+         *   [sanitizingContainer], its `<script>` elements and handlers are removed by [MarkupSanitizer], inline
+         *   scripts and `eval` stay blocked (no `'unsafe-inline'` in `script-src`), and Readium answers every other
+         *   host itself (an error response, never the network);
+         * - `style-src` needs `'unsafe-inline'` because Readium puts its CSS properties in a `style` attribute
+         *   and `<style>` elements (it adds no nonce); CSS cannot run code, and what it can load is limited by
+         *   `img-src` and `font-src` and by [RemoteReferences].
+         */
         const val PAGE_CSP =
-            "script-src https://readium_assets; connect-src 'none'; object-src 'none'; " +
-                "frame-src 'none'; base-uri 'none'; form-action 'none'"
+            "default-src 'none'; script-src https:; style-src https: 'unsafe-inline'; " +
+                "font-src https: data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; " +
+                "connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
 
         /**
          * Opens [file] with Readium. The bytes are already on the device (downloaded with the app's
@@ -171,15 +191,24 @@ class ReadiumBook internal constructor(
             return Try.success(ReadiumBook(publication, format, positions))
         }
 
-        /** The EPUB's resources, with every markup page cleaned before Readium serves it to the WebView. */
+        /**
+         * The EPUB's resources, with every markup page cleaned before Readium serves it to the WebView: markup is
+         * sanitized (and gets [PAGE_CSP] when it is an (X)HTML page), style sheets lose their references to other
+         * hosts, and script files are served empty (a book's scripts never run, so they are never needed).
+         */
         internal fun Publication.Builder.sanitizingContainer() {
             val manifest = this.manifest
             container =
                 TransformingContainer(container) { url: Url, resource: Resource ->
-                    val kind =
-                        MarkupSanitizer.kindOfMediaType(manifest.linkWithHref(url)?.mediaType?.toString())
-                            ?: MarkupSanitizer.kindOfPath(url.path.orEmpty())
-                    if (kind == null) resource else sanitizing(resource, kind)
+                    val mediaType = manifest.linkWithHref(url)?.mediaType?.toString()
+                    val path = url.path.orEmpty()
+                    val kind = MarkupSanitizer.kindOfMediaType(mediaType) ?: MarkupSanitizer.kindOfPath(path)
+                    when {
+                        kind != null -> sanitizing(resource, kind)
+                        isScript(mediaType, path) -> emptied(resource)
+                        isStyleSheet(mediaType, path) -> scrubbing(resource)
+                        else -> resource
+                    }
                 }
         }
 
@@ -188,21 +217,46 @@ class ReadiumBook internal constructor(
             kind: MarkupSanitizer.Kind,
         ): Resource =
             TransformingResource(resource) { bytes ->
-                val csp = if (kind == MarkupSanitizer.Kind.Html || bytes.looksLikeHtmlPage()) PAGE_CSP else null
                 if (bytes.size > MAX_MARKUP_BYTES) {
                     Try.failure(ReadError.Decoding("A page of this book is too large to be checked."))
                 } else {
-                    Try.success(MarkupSanitizer.sanitizeBytes(bytes, kind, csp))
+                    // The policy goes into every (X)HTML page; a standalone SVG or other XML has no head for it
+                    // (the sanitizer skips them) and gets its remote references removed instead.
+                    Try.success(MarkupSanitizer.sanitizeBytes(bytes, kind, PAGE_CSP, blockRemote = true))
                 }
             }
+
+        /** A script file of the book: served empty. Its `<script>` elements are gone anyway; this keeps `https:` honest. */
+        private fun emptied(resource: Resource): Resource = TransformingResource(resource) { Try.success(ByteArray(0)) }
+
+        /** A style sheet of the book, without `@import` and without `url()` that points outside the book. */
+        private fun scrubbing(resource: Resource): Resource =
+            TransformingResource(resource) { bytes ->
+                if (bytes.size > MAX_MARKUP_BYTES) {
+                    Try.failure(ReadError.Decoding("A style sheet of this book is too large to be checked."))
+                } else {
+                    // Latin-1 both ways keeps every byte of the file as it is; the rules only look at ASCII.
+                    Try.success(RemoteReferences.scrubCss(String(bytes, Charsets.ISO_8859_1)).toByteArray(Charsets.ISO_8859_1))
+                }
+            }
+
+        private val SCRIPT_TYPES =
+            setOf("text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript")
+
+        internal fun isScript(
+            mediaType: String?,
+            path: String,
+        ): Boolean =
+            mediaType?.substringBefore(';')?.trim()?.lowercase() in SCRIPT_TYPES ||
+                path.substringAfterLast('.', "").lowercase() in setOf("js", "mjs", "cjs")
+
+        internal fun isStyleSheet(
+            mediaType: String?,
+            path: String,
+        ): Boolean =
+            mediaType?.substringBefore(';')?.trim()?.lowercase() == "text/css" || path.substringAfterLast('.', "").lowercase() == "css"
 
         // Large pages are refused rather than shown unchecked: a real chapter is a few hundred KB.
         private const val MAX_MARKUP_BYTES = 16 * 1024 * 1024
     }
-}
-
-/** A page with an `<html` root gets the CSP; a standalone `<svg>` document has no head to hold it. */
-private fun ByteArray.looksLikeHtmlPage(): Boolean {
-    val head = String(this, 0, minOf(size, 4096), Charsets.ISO_8859_1).lowercase()
-    return "<html" in head
 }

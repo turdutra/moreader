@@ -197,6 +197,7 @@ private fun Thumbnails(env: ReaderEnv, current: Int, rtl: Boolean, onGoTo: (Int)
                     PageImage(
                         model = env.source.imageRequest(info.index, THUMBNAIL_MAX_WIDTH_PX),
                         widthPx = THUMBNAIL_MAX_WIDTH_PX,
+                        page = info,
                         imageLoader = env.imageLoader,
                         palette = env.palette,
                         contentScale = ContentScale.Crop,

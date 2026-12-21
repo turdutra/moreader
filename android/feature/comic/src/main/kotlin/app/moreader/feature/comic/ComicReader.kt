@@ -272,7 +272,7 @@ private fun ReaderBody(
         for (page in plan) {
             val width = if (webtoon) env.webtoonWidth() else env.widthFor(page, spreads.firstOrNull { page in it }?.size ?: 1)
             if (ledger.markNew(page, width)) {
-                env.imageLoader.enqueue(pageRequest(context, env.model(page, width), width))
+                env.imageLoader.enqueue(pageRequest(context, env.model(page, width), width, env.pages[page]))
             }
         }
     }

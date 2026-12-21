@@ -118,3 +118,26 @@ data class ContinueEntity(
     /** Position in the server's answer (most recently read first). */
     val ord: Int,
 )
+
+/**
+ * Work that has to reach the server and must survive the app being killed or the phone being offline
+ * (phase 7's outbox). One row is one request, described by [kind] and a JSON [payloadJson] the handler of that
+ * kind understands; today only `listening` (audiobook listening time). Rows belong to one login
+ * ([serverId], [userId]): they are sent with that login's token only, and removed when it ends.
+ */
+@Entity(
+    tableName = "outbox",
+    indices = [Index(value = ["server_id", "next_attempt_at"])],
+)
+data class OutboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "server_id") val serverId: Long,
+    @ColumnInfo(name = "user_id") val userId: Long,
+    val kind: String,
+    @ColumnInfo(name = "payload_json") val payloadJson: String,
+    /** Unix milliseconds. */
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    val attempts: Int = 0,
+    /** Unix milliseconds: not sent before this (exponential backoff after a failure). */
+    @ColumnInfo(name = "next_attempt_at") val nextAttemptAt: Long = 0,
+)

@@ -61,10 +61,10 @@ JavaScript bridge and talk to the network, so both readers stop scripts and the 
      `<link rel=preload|import|...>`, SVG `<use>` to anything but `#id`, `<animate>` of an `href` or `on*`,
      `on*` attributes, `javascript:` URLs, `formaction`, `srcdoc`). It fails closed (a page that cannot be
      parsed, or is over 16 MB, is replaced by a placeholder or refused), and writes UTF-8.
-  2. **A policy in the page.** Each (X)HTML page gets `<meta http-equiv="Content-Security-Policy"
-     content="script-src https://readium_assets; connect-src 'none'; object-src 'none'; frame-src 'none';
-     base-uri 'none'; form-action 'none'">` as the first child of `<head>`: only Readium's own injected
-     scripts run, and nothing can connect (this also closes the WebSocket gap).
+  2. **A policy in the page.** Each (X)HTML page gets a `<meta http-equiv="Content-Security-Policy">` as the
+     first child of `<head>`: only Readium's own injected scripts run, nothing can connect (this also closes the
+     WebSocket gap) and nothing is loaded from another host. **The policy as first written was wrong and is
+     replaced: see "Amendment: the EPUB page policy" at the end.**
   3. `NoNetworkHttpClient` (above), and no JavaScript interface of ours is registered.
 - A DRM-protected EPUB is refused (Readium's fallback content protection marks it restricted).
 - The sanitizer exists three times (web TypeScript, the page's JavaScript, this Kotlin). `SanitizerParityTest`
@@ -154,3 +154,55 @@ and everything about touch (taps, swipe, selection).
 - `addJavascriptInterface` for the bridge: no origin or frame information, exposed to every frame.
 - Sending the book's bytes to the page through the bridge (base64): memory and time for nothing, when the
   asset loader can stream a cache file.
+
+## Amendment (2026-12-20): the EPUB page policy
+Found in the security and memory review of the Android app; no decision above is reversed, the page policy of
+"Readium (EPUB)" 2. is corrected and extended.
+
+**What was wrong.**
+- The policy named Readium's host: `script-src https://readium_assets`. Readium 3.4.0 serves the book from
+  `https://readium_package/` and its own files (`readium/scripts/readium-reflowable.js`, ReadiumCSS, fonts) from
+  `https://readium_assets/` (`WebViewServer.PACKAGE_HOSTNAME` and `ASSETS_HOSTNAME`, read from the 3.4.0 binaries).
+  A CSP host source may not contain an underscore: Chromium answers "The source list ... contains an invalid source:
+  'https://readium_assets'. It will be ignored." and then the directive allows nothing. Checked in headless Chromium
+  with stand-ins for the two hosts: **the old policy blocked Readium's own script and style sheets**, i.e. it would
+  have broken page turning, not secured it. (No device was available; the ADR's "not verified" list had named this risk.)
+- It had no `default-src`, `img-src`, `style-src`, `font-src` or `media-src`, so a book's `<img src="http://tracker/">`,
+  `url()`, `@import` or `<video>` was not stopped by the page.
+- A standalone SVG spine item has no `<head>` and got no policy at all.
+
+**What Readium does and does not do** (3.4.0, bytecode of `WebViewServer` and `HtmlInjector`): every request of the
+EPUB WebView goes through `WebViewServer.shouldInterceptRequest`, which answers from the publication, from its assets
+(only paths in `servedAssets`) or with an error response, for every host that has a host and a path: a remote
+`<img>` is not fetched from the network by the WebView. The only gaps are requests without host or path and the
+WebSocket. The injected markup is an external `<script type="text/javascript" src="https://readium_assets/...">`
+(no inline script, no nonce), `<link rel="stylesheet">` for ReadiumCSS, inline `<style>` elements and a `style`
+attribute on `<html>` for the user's settings. I found no hook for a request policy of our own in the public API.
+
+**The policy now** (`ReadiumBook.PAGE_CSP`, on every (X)HTML page, as the first child of `<head>`):
+
+    default-src 'none'; script-src https:; style-src https: 'unsafe-inline'; font-src https: data: blob:;
+    img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none';
+    frame-src 'none'; base-uri 'none'; form-action 'none'
+
+- Images and media come from the book (`'self'` is `https://readium_package`), a `data:` URI or a `blob:`; never
+  from another host. Connections, frames, objects, base and forms: none. Inline scripts, handlers and `eval` stay
+  blocked (no `'unsafe-inline'`/`'unsafe-eval'` in `script-src`).
+- Scripts, style sheets and fonts get the scheme `https:` because Readium's assets host cannot be written as a
+  source. That is not as open as it looks, and `ReadiumBook.sanitizingContainer` makes it hold: what can answer an
+  `https:` request in that WebView is Readium's server only; the book's `<script>` elements and handlers are removed
+  (`MarkupSanitizer`), and **a book's script files are served empty**, so no book file can be loaded as a script
+  even if an element slipped through.
+- `style-src` needs `'unsafe-inline'`: Readium writes inline `<style>` and a `style` attribute and adds no nonce. CSS
+  cannot run code; what it can load is limited by `img-src`, `font-src` and the next item.
+- **No remote references in the markup either** (`RemoteReferences`, Readium path only): remote `src`, `href` (except
+  links the reader may follow), `poster`, `srcset`, `ping`, `@import` and `url()` with a remote or escaped target, and
+  `image-set()` are removed from pages, inline styles and the book's style sheets. This is what covers a standalone
+  SVG (no head for a policy): its remote `<image>`, styles and `url()` are gone before Readium serves it, and
+  Readium's own handling answers anything that remains.
+
+Tests: the policy's directives (`ReadiumBookTest`: default of nothing, no remote host in images/media/connections,
+no host name at all so no underscore), the policy on every page of a fixture EPUB (including a page whose `<html>`
+starts after 4 KB of comment, which the old "looks like html" check missed), SVG, script and style resources, and
+`RemoteReferencesTest`. The policy against a real Chromium: scripted with stand-in hosts in the review, not part of
+the build.

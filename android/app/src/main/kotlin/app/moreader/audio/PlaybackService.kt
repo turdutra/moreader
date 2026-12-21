@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -13,6 +14,8 @@ import androidx.media3.session.MediaSessionService
 import app.moreader.MainActivity
 import app.moreader.MoreaderApplication
 import app.moreader.R
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * Keeps the audiobook playing in the background and shows it on the lock screen, in the
@@ -41,6 +44,7 @@ class PlaybackService : MediaSessionService() {
         session =
             MediaSession
                 .Builder(this, player)
+                .setCallback(SessionGate(packageName))
                 .setId("moreader-audiobook")
                 .setSessionActivity(open)
                 .setBitmapLoader(manager.bitmapLoader())
@@ -83,6 +87,62 @@ class PlaybackService : MediaSessionService() {
         session = null
         super.onDestroy()
     }
+}
+
+/**
+ * Decides who may connect to the session ([ControllerPolicy]) and keeps outside controllers from changing
+ * what is playing. Controllers that may not connect are rejected; the others get the player's commands
+ * without "set media item" and "change media items" unless they are the app itself.
+ */
+@OptIn(UnstableApi::class)
+private class SessionGate(
+    private val ownPackage: String,
+) : MediaSession.Callback {
+    override fun onConnect(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): MediaSession.ConnectionResult {
+        if (!ControllerPolicy.mayConnect(controller.packageName, ownPackage, controller.isTrusted)) {
+            return MediaSession.ConnectionResult.reject()
+        }
+        val commands =
+            if (ControllerPolicy.mayChangeMedia(controller.packageName, ownPackage)) {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            } else {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                    .buildUpon()
+                    .removeAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                    .build()
+            }
+        return MediaSession.ConnectionResult
+            .AcceptedResultBuilder(session)
+            .setAvailablePlayerCommands(commands)
+            .build()
+    }
+
+    override fun onAddMediaItems(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        mediaItems: List<MediaItem>,
+    ): ListenableFuture<List<MediaItem>> =
+        if (ControllerPolicy.mayChangeMedia(controller.packageName, ownPackage)) {
+            super.onAddMediaItems(mediaSession, controller, mediaItems)
+        } else {
+            Futures.immediateFailedFuture(UnsupportedOperationException("only moreader chooses what plays"))
+        }
+
+    override fun onSetMediaItems(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        mediaItems: List<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
+        if (ControllerPolicy.mayChangeMedia(controller.packageName, ownPackage)) {
+            super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        } else {
+            Futures.immediateFailedFuture(UnsupportedOperationException("only moreader chooses what plays"))
+        }
 }
 
 /**

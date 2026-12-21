@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -33,6 +34,12 @@ data class ActiveSession(
     val deviceName: String,
     /** When this login happened: tells one sign-in from the next (screens keyed on it start fresh). */
     val signedInAt: Long = 0,
+    /**
+     * Which login of this process this is: every sign-in or restore gets the next number. A request remembers
+     * the generation it was sent with, so a late 401 of an old token ([SessionManager.onUnauthorized]) cannot
+     * end the session of a newer login.
+     */
+    val generation: Long = 0,
 )
 
 sealed interface SessionState {
@@ -76,11 +83,17 @@ class SessionManager(
     private val cleartext: CleartextPolicy,
     private val apiFactory: (HttpUrl) -> MoreaderApi,
     private val scope: CoroutineScope,
-    /** Clears caches outside Room (images) when a session ends. */
+    /** Clears what lives outside Room (images, downloaded books, the outbox) when a session ends. */
     private val onWipe: suspend () -> Unit = {},
+    /**
+     * Runs at the start of [signOut], while the token still works: stop playback and send the last position
+     * and listening time. It gets [BEFORE_SIGN_OUT_TIMEOUT_MS] and nothing it throws stops the sign-out.
+     */
+    private val beforeSignOut: suspend () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
+    private var generations = 0L
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state
 
@@ -166,6 +179,14 @@ class SessionManager(
 
     suspend fun signOut(): SignOutResult {
         val session = (_state.value as? SessionState.SignedIn)?.session ?: return SignOutResult.Complete
+        // The last saves need the token: they go out before it is revoked and wiped.
+        try {
+            withTimeoutOrNull(BEFORE_SIGN_OUT_TIMEOUT_MS) { beforeSignOut() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Whatever could not be sent is wiped below with the rest of the account's data.
+        }
         val notified =
             try {
                 apiFactory(session.baseUrl).logout()
@@ -179,11 +200,16 @@ class SessionManager(
         return if (notified) SignOutResult.Complete else SignOutResult.ServerNotNotified
     }
 
-    /** A request was answered 401: the token was revoked or expired. Back to the login screen. */
-    fun onUnauthorized() {
+    /**
+     * A request was answered 401: the token was revoked or expired. Back to the login screen. [generation] is the
+     * [ActiveSession.generation] the request was sent with: an answer to an older login's token (the user signed
+     * out and in again meanwhile) says nothing about the current one and is ignored.
+     */
+    fun onUnauthorized(generation: Long) {
         scope.launch {
             mutex.withLock {
                 val session = (_state.value as? SessionState.SignedIn)?.session ?: return@withLock
+                if (session.generation != generation) return@withLock
                 wipe(session.serverId, sessionEnded = true)
             }
         }
@@ -216,6 +242,7 @@ class SessionManager(
             user = UserInfo(stored.userId, stored.username, role),
             deviceName = stored.deviceName,
             signedInAt = stored.signedInAt,
+            generation = ++generations,
         )
     }
 
@@ -229,6 +256,8 @@ class SessionManager(
         tokens.clear(serverId)
         db.sessions().deleteAll()
         db.library().wipeServer(serverId)
+        // What was not sent is not sent with another account's token later.
+        db.outbox().deleteAll()
         onWipe()
         _state.value = SessionState.SignedOut(
             db.servers().byId(serverId)?.toRecord(),
@@ -238,5 +267,8 @@ class SessionManager(
         )
     }
 }
+
+/** How long sign-out waits for the last saves before it goes on without them. */
+const val BEFORE_SIGN_OUT_TIMEOUT_MS = 8_000L
 
 internal fun ServerEntity.toRecord() = ServerRecord(id, url, name, version, allowCleartext)

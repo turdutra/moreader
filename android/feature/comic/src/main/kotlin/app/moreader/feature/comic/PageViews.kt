@@ -68,6 +68,7 @@ internal fun PageCell(
         PageImage(
             model = env.model(page, widthPx),
             widthPx = widthPx,
+            page = info,
             imageLoader = env.imageLoader,
             palette = env.palette,
             contentScale = ContentScale.Fit,
