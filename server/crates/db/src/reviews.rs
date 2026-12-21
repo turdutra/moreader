@@ -86,6 +86,19 @@ pub async fn upsert(
     new: &NewReview,
     now: i64,
 ) -> Result<Review> {
+    let mut conn = db.pool().acquire().await?;
+    upsert_on(&mut conn, user_id, work_id, new, now).await
+}
+
+/// [`upsert`] on a connection the caller owns (so that a review and its read can be written
+/// together).
+pub(crate) async fn upsert_on(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: i64,
+    work_id: i64,
+    new: &NewReview,
+    now: i64,
+) -> Result<Review> {
     let new = normalize(new)?;
     let review = sqlx::query_as(
         "INSERT INTO reviews (user_id, work_id, rating_half_stars, body, private,
@@ -106,7 +119,7 @@ pub async fn upsert(
     .bind(new.rating_half_stars)
     .bind(&new.body)
     .bind(now)
-    .fetch_one(db.pool())
+    .fetch_one(conn)
     .await?;
     Ok(review)
 }

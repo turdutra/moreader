@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use db::reads::{ReadFilter, ReadWithWork};
 use db::stats::{self, FormatCounts, ScopeStats};
-use db::{annotations, collections, dates, hidden, hidden_libraries, reads, reviews};
+use db::{annotations, clippings, collections, dates, hidden, hidden_libraries, reads, reviews};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -74,7 +74,7 @@ pub struct HistoryQuery {
     offset: Option<i64>,
 }
 
-fn check_year(year: i32) -> Result<i32, ApiError> {
+pub(crate) fn check_year(year: i32) -> Result<i32, ApiError> {
     if (1000..=9999).contains(&year) {
         Ok(year)
     } else {
@@ -364,7 +364,8 @@ pub struct AnnotationChange {
     pub deleted: bool,
 }
 
-/// Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device.
+/// Your reviews, reads, folders, hidden works, annotations and clippings that changed, for syncing
+/// a device.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ChangesInfo {
     /// The server's clock 5 seconds back, unix seconds (the margin covers writes that were still
@@ -373,7 +374,7 @@ pub struct ChangesInfo {
     /// True when an admin changed what you may see at or after the `since` you sent (libraries,
     /// age limit, role). Entries that became forbidden are not sent as deletions, so a client must
     /// **drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden
-    /// works, annotations; and its cached works, items, covers and downloads of books it can no
+    /// works, annotations, clippings; and its cached works, items, covers and downloads of books it can no
     /// longer fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep
     /// `server_time` as usual. Always false for `since=0`.
     pub resync: bool,
@@ -383,9 +384,22 @@ pub struct ChangesInfo {
     pub collection_works: Vec<CollectionWorkChange>,
     pub hidden_works: Vec<HiddenChange>,
     pub annotations: Vec<AnnotationChange>,
+    /// Your clippings (ADR 0023). Always sent; optional in the schema because older servers do
+    /// not have it.
+    #[schema(required = false)]
+    pub clippings: Vec<ClippingChange>,
     /// The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list
     /// every time, not only changes. Books only in these are left out of lists.
     pub hidden_libraries: Vec<i64>,
+}
+
+/// A clipping in the changes feed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ClippingChange {
+    #[serde(flatten)]
+    pub clipping: crate::clippings::ClippingInfo,
+    /// True: it was deleted. The other fields are then still the last known values.
+    pub deleted: bool,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -440,6 +454,7 @@ pub(crate) async fn changes(
     let member_rows = collections::members_changed_since(&state.db, access, since).await?;
     let hidden_rows = hidden::changed_since(&state.db, access, since).await?;
     let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
+    let clipping_rows = clippings::changed_since(&state.db, access, since).await?;
     let hidden_libraries = hidden_libraries::list(&state.db, access).await?;
     Ok(Json(ChangesInfo {
         server_time,
@@ -484,6 +499,13 @@ pub(crate) async fn changes(
                 work_id: h.work_id,
                 created_at: h.created_at,
                 updated_at: h.updated_at,
+            })
+            .collect(),
+        clippings: clipping_rows
+            .into_iter()
+            .map(|c| ClippingChange {
+                deleted: c.deleted_at.is_some(),
+                clipping: c.into(),
             })
             .collect(),
         annotations: annotation_rows
