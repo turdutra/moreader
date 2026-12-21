@@ -112,6 +112,10 @@
   /api/v1/dictionaries in the app): he updates to 0.1.3.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
+- Queued (starts when an agent slot frees up; RAM allows two Rust builds at once): automatic
+  linking of new items to an existing work by title + author, accent/case/punctuation-insensitive
+  ("A Cancao de Aquiles" EPUB and "A canção de Aquiles" MOBI became two works on Arthur's NAS),
+  plus a one-off pass over existing works; never re-merge works a user split.
 - Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
