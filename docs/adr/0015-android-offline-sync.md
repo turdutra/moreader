@@ -285,6 +285,10 @@ provider searches have long timeouts. `Reachability` remembers a failure: reads 
 asked again after 2, 4, 8, 15, 30, then every 60 s, and at once on a network change, pull to refresh, "Retry" and when
 the app comes to the front. On recovery the outbox is sent, a sync runs and the open screens load again.
 
+### First-login setup and books from the phone
+The setup of ADR 0025 never appears, and nothing waits for it, while the server is unreachable. Books from the phone
+(ADR 0024) are local books like downloads: they open at once and the server is never asked about them.
+
 ### What is available
 While offline, books that are neither downloaded nor cached are dimmed and marked "Not on this phone"; tapping one says
 so at once and still offers its page.

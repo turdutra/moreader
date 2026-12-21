@@ -205,7 +205,10 @@ class PlaybackManagerTest {
         assertEquals(0, fake.requests.count { it.method == "PUT" && it.url.encodedPath.endsWith("/progress") })
     }
 
-    private fun positionPuts() = fake.requests.count { it.method == "PUT" }
+    /** Saves made while setting a test up, not counted. */
+    private var earlierPuts = 0
+
+    private fun positionPuts() = fake.requests.count { it.method == "PUT" } - earlierPuts
 
     @Test fun `a moment is a visit - nothing about the position is saved, whatever the player does`() {
         manager.open(9, play = false)
@@ -260,6 +263,13 @@ class PlaybackManagerTest {
     private fun visitMoment(play: Boolean = false) {
         manager.open(9, play = false)
         await { manager.state.value.status == PlayerStatus.Ready }
+        // Opening saves nothing by itself (the place may be older than another device's), so the listener moves
+        // about first: then the place is theirs, and it is stored before the jump.
+        manager.seekTo(170.0)
+        await { positionPuts() == 1 }
+        manager.seekTo(150.0)
+        await { positionPuts() == 2 }
+        earlierPuts = 2
         manager.open(9, play = play, startAtS = 20.0, spanS = 30.0)
         await { positionPuts() == 1 }
     }
