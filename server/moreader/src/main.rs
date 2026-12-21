@@ -26,6 +26,14 @@
 //!   every this many minutes; `0` turns the periodic rescan off (admins can still ask for a scan
 //!   through `POST /api/v1/libraries/{id}/scan`). Items that have been missing for more than 30
 //!   days are purged once a day.
+//! - `MOREADER_FULL_RESCAN` (default off): scans read only new and changed files (by size,
+//!   modification time and inode). Set to `1` to make the startup scan read every file again;
+//!   `POST /api/v1/libraries/{id}/scan?full=true` does it for one library.
+//! - `MOREADER_PARSE_TIMEOUT_SECS` (default `60`): a file whose parser takes longer is set aside
+//!   (the Inbox lists it) until an admin retries it. So is a file that was being read when the
+//!   process died.
+//! - `MOREADER_PDF_MAX_MB` (default `64`): the biggest PDF loaded into memory for its title and
+//!   page count; of a bigger one only the end is read.
 //! - `MOREADER_MATCH_THRESHOLD` (default `0.85`): the score (0 to 1) a metadata candidate needs to
 //!   be applied without asking; below it the book goes to the Inbox.
 //! - `MOREADER_AUTO_MATCH` (default on): set to `0`/`false`/`off` to stop the background job that
@@ -45,6 +53,7 @@ mod scanning;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
@@ -113,6 +122,17 @@ async fn main() -> anyhow::Result<()> {
     let rescan =
         scanning::parse_rescan_minutes(non_empty_env("MOREADER_RESCAN_MINUTES").as_deref())
             .map_err(|e| anyhow::anyhow!("MOREADER_RESCAN_MINUTES: {e}"))?;
+    // A marker left in the config folder names the file the last process died on (ADR 0017).
+    let markers = ingest::MarkerDir::new(&config_dir);
+    ingest::record_suspects(&db, &markers, true)
+        .await
+        .context("cannot record the file the scanner stopped on")?;
+    let scan_options = ingest::ScanOptions {
+        marker: Some(markers.for_library(0)),
+        parse_timeout: parse_timeout(non_empty_env("MOREADER_PARSE_TIMEOUT_SECS").as_deref())?,
+        pdf_max_bytes: pdf_max_bytes(non_empty_env("MOREADER_PDF_MAX_MB").as_deref())?,
+        ..ingest::ScanOptions::default()
+    };
     // Metadata matching: its own task, started by the scan worker after each scan.
     let threshold = non_empty_env("MOREADER_MATCH_THRESHOLD");
     let match_config = matcher::MatcherConfig::with_threshold(threshold.as_deref())
@@ -139,12 +159,17 @@ async fn main() -> anyhow::Result<()> {
             covers: ingest::FsCoverSink::new(&config_dir),
             board: board.clone(),
             trigger: trigger.clone(),
-            options: ingest::ScanOptions::default(),
+            options: scan_options,
             busy: busy.clone(),
             after_scan: auto_match.then(|| match_trigger.clone()),
         }
         .spawn(queue),
-        scanning::spawn_schedule(db.clone(), Arc::new(trigger.clone()), rescan),
+        scanning::spawn_schedule(
+            db.clone(),
+            Arc::new(trigger.clone()),
+            rescan,
+            env_flag("MOREADER_FULL_RESCAN"),
+        ),
         scanning::spawn_purge(db.clone(), busy),
     ];
     if auto_match {
@@ -199,7 +224,7 @@ async fn main() -> anyhow::Result<()> {
         webui::with_security_headers(api::router(state).merge(webui::router()))
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(shutdown_signal(markers))
     .await?;
     for task in background {
         task.abort();
@@ -252,8 +277,9 @@ async fn healthcheck() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Resolves on Ctrl+C or SIGTERM (what `docker stop` sends).
-async fn shutdown_signal() {
+/// Resolves on Ctrl+C or SIGTERM (what `docker stop` sends). The scan marker is removed at once:
+/// a file read at that moment did not stop the server.
+async fn shutdown_signal(markers: Arc<ingest::MarkerDir>) {
     let ctrl_c = async {
         tokio::signal::ctrl_c().await.ok();
     };
@@ -269,6 +295,36 @@ async fn shutdown_signal() {
         () = ctrl_c => {},
         () = sigterm => {},
     }
+    markers.close();
+}
+
+/// `MOREADER_PARSE_TIMEOUT_SECS` (default 60, at least 1).
+fn parse_timeout(text: Option<&str>) -> anyhow::Result<Duration> {
+    let Some(t) = text else {
+        return Ok(ingest::ScanOptions::default().parse_timeout);
+    };
+    t.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&s| s > 0)
+        .map(Duration::from_secs)
+        .ok_or_else(|| {
+            anyhow::anyhow!("MOREADER_PARSE_TIMEOUT_SECS must be a whole number of seconds: {t:?}")
+        })
+}
+
+/// `MOREADER_PDF_MAX_MB` as bytes (default 64 MB; `0` reads every PDF from its end only).
+fn pdf_max_bytes(text: Option<&str>) -> anyhow::Result<u64> {
+    let Some(t) = text else {
+        return Ok(ingest::ScanOptions::default().pdf_max_bytes);
+    };
+    t.trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|mb| mb.checked_mul(1024 * 1024))
+        .ok_or_else(|| {
+            anyhow::anyhow!("MOREADER_PDF_MAX_MB must be a whole number of megabytes: {t:?}")
+        })
 }
 
 /// `MOREADER_PAGE_CACHE_MB` as bytes (default 2048 MB; `0` keeps almost nothing).
@@ -287,8 +343,20 @@ fn page_cache_bytes(text: Option<&str>) -> anyhow::Result<u64> {
 }
 
 #[cfg(test)]
-mod page_cache_tests {
-    use super::page_cache_bytes;
+mod env_tests {
+    use super::{page_cache_bytes, parse_timeout, pdf_max_bytes};
+    use std::time::Duration;
+
+    #[test]
+    fn the_scan_limits_are_read_from_the_environment() {
+        assert_eq!(parse_timeout(None).unwrap(), Duration::from_secs(60));
+        assert_eq!(parse_timeout(Some(" 5 ")).unwrap(), Duration::from_secs(5));
+        assert!(parse_timeout(Some("0")).is_err());
+        assert!(parse_timeout(Some("soon")).is_err());
+        assert_eq!(pdf_max_bytes(None).unwrap(), 64 * 1024 * 1024);
+        assert_eq!(pdf_max_bytes(Some("2")).unwrap(), 2 * 1024 * 1024);
+        assert!(pdf_max_bytes(Some("-1")).is_err());
+    }
 
     #[test]
     fn the_page_cache_size_is_read_in_megabytes() {

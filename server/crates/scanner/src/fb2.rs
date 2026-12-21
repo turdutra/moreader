@@ -13,14 +13,14 @@ use base64::Engine;
 use regex::Regex;
 
 use crate::limits::{MAX_COVER_BYTES, MAX_FB2_BYTES};
-use crate::model::{Cover, CoverSource, Identifier, Metadata, Person, Series};
+use crate::model::{CoverImage, Identifier, Metadata, Person, Series};
 use crate::util::{catch_panic, classify_identifier, push_unique_identifier};
 
 /// What was read from an FB2 file.
 #[derive(Debug)]
 pub struct Fb2Info {
     pub metadata: Metadata,
-    pub cover: Option<Cover>,
+    pub cover: Option<CoverImage>,
 }
 
 /// The `<description>` block is far smaller than this in any real file.
@@ -259,7 +259,7 @@ fn read_bytes(bytes: &[u8]) -> Result<Fb2Info, String> {
 }
 
 /// The decoded `<binary id="...">` of the document, if it is an image of reasonable size.
-fn binary(text: &str, id: &str) -> Option<Cover> {
+fn binary(text: &str, id: &str) -> Option<CoverImage> {
     for tag in BINARY_RE.captures_iter(text) {
         let attrs = tag.get(1)?.as_str();
         let mut found_id = None;
@@ -294,9 +294,9 @@ fn binary(text: &str, id: &str) -> Option<Cover> {
             Some("image/webp") => "image/webp",
             _ => return None,
         };
-        return (!bytes.is_empty() && bytes.len() as u64 <= MAX_COVER_BYTES).then(|| Cover {
+        return (!bytes.is_empty() && bytes.len() as u64 <= MAX_COVER_BYTES).then(|| CoverImage {
             mime: mime.to_owned(),
-            source: CoverSource::Bytes(bytes),
+            bytes,
         });
     }
     None
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(m.identifiers[0].value, "9780306406157");
         let cover = info.cover.unwrap();
         assert_eq!(cover.mime, "image/png");
-        assert_eq!(cover.source, CoverSource::Bytes(PNG.to_vec()));
+        assert_eq!(cover.bytes, PNG);
     }
 
     #[test]

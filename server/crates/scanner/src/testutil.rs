@@ -17,6 +17,16 @@ pub const PNG: &[u8] = &[
     0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
+/// The image a cover refers to, read as ingest reads it.
+pub fn cover_bytes(cover: &crate::Cover) -> Vec<u8> {
+    match &cover.source {
+        crate::CoverSource::Embedded { path, kind } => {
+            crate::read_cover(*kind, path).unwrap().unwrap().bytes
+        }
+        crate::CoverSource::Path(path) => fs::read(path).unwrap(),
+    }
+}
+
 /// Writes a minimal EPUB 3 whose `<metadata>` body is `metadata_xml`. `with_cover` adds a
 /// manifest image with the `cover-image` property.
 pub fn write_epub(path: &Path, metadata_xml: &str, with_cover: bool) {
@@ -182,6 +192,57 @@ pub fn make_pdf(path: &Path, pages: u32, title: Option<&str>, author: Option<&st
     let info_id = doc.add_object(info);
     doc.trailer.set("Info", info_id);
     doc.save(path).unwrap();
+}
+
+/// A valid PDF of about `padding` bytes made as a **sparse** file: one unused stream object whose
+/// body is a hole, so it takes almost no disk. Catalog, page tree and Info come before it, the
+/// cross-reference table after it, as in a real scanned book.
+pub fn write_sparse_pdf(path: &Path, pages: u32, title: &str, author: &str, padding: u64) {
+    use std::io::{Seek, SeekFrom};
+    let mut file = fs::File::create(path).unwrap();
+    let mut offsets = Vec::new();
+    let mut at = 0u64;
+    let put = |file: &mut fs::File, at: &mut u64, text: String| {
+        file.write_all(text.as_bytes()).unwrap();
+        *at += text.len() as u64;
+    };
+    put(&mut file, &mut at, "%PDF-1.5\n".to_string());
+    offsets.push(at);
+    put(
+        &mut file,
+        &mut at,
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
+    );
+    offsets.push(at);
+    put(
+        &mut file,
+        &mut at,
+        format!("2 0 obj\n<< /Type /Pages /Kids [] /Count {pages} >>\nendobj\n"),
+    );
+    offsets.push(at);
+    put(
+        &mut file,
+        &mut at,
+        format!("3 0 obj\n<< /Title ({title}) /Author ({author}) >>\nendobj\n"),
+    );
+    offsets.push(at);
+    put(
+        &mut file,
+        &mut at,
+        format!("4 0 obj\n<< /Length {padding} >>\nstream\n"),
+    );
+    at += padding;
+    file.seek(SeekFrom::Start(at)).unwrap();
+    put(&mut file, &mut at, "\nendstream\nendobj\n".to_string());
+    let xref = at;
+    let mut table = String::from("xref\n0 5\n0000000000 65535 f \n");
+    for offset in &offsets {
+        table.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    table.push_str(&format!(
+        "trailer\n<< /Size 5 /Root 1 0 R /Info 3 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    put(&mut file, &mut at, table);
 }
 
 /// What [`write_mobi`] puts in the file.

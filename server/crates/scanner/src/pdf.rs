@@ -1,34 +1,98 @@
-//! PDF metadata via `lopdf`: Info dictionary title and author, page count.
-//! Cover rendering is out of scope here.
+//! PDF metadata: Info dictionary title and author, page count. `lopdf` reads ordinary files;
+//! it loads the whole file, so one above a size limit is read from its end instead
+//! (`pdf_tail`). Cover rendering is out of scope here.
 
 use crate::isbn;
+use crate::limits::DEFAULT_PDF_MAX_BYTES;
 use crate::model::{Metadata, Person};
+use crate::pdf_tail;
 use crate::util::{catch_panic, classify_identifier, push_unique_identifier};
+use std::fmt;
 use std::path::Path;
 
-/// Reads a PDF's Info dictionary and page count. A malformed file, or a panic inside lopdf, is
-/// an `Err`.
-pub fn read(path: &Path) -> Result<Metadata, String> {
-    catch_panic("PDF parser", || read_inner(path))
+#[derive(Debug)]
+pub enum Error {
+    /// The file could not be read or parsed.
+    Unreadable(String),
+    /// Above the size limit, and reading only its end did not work.
+    TooLarge(String),
 }
 
-fn read_inner(path: &Path) -> Result<Metadata, String> {
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(m) | Self::TooLarge(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Reads a PDF's Info dictionary and page count, with the default size limit
+/// ([`DEFAULT_PDF_MAX_BYTES`]). A malformed file, or a panic inside the parser, is an `Err`.
+pub fn read(path: &Path) -> Result<Metadata, Error> {
+    read_with(path, DEFAULT_PDF_MAX_BYTES)
+}
+
+/// [`read`]; a file of more than `max_bytes` is not loaded into memory.
+pub fn read_with(path: &Path, max_bytes: u64) -> Result<Metadata, Error> {
+    let len = std::fs::metadata(path)
+        .map_err(|e| Error::Unreadable(format!("cannot read PDF: {e}")))?
+        .len();
+    if len <= max_bytes {
+        return catch_panic("PDF parser", || read_whole(path)).map_err(Error::Unreadable);
+    }
+    catch_panic("PDF parser", || pdf_tail::read(path))
+        .map(|info| {
+            metadata(
+                info.title,
+                info.author,
+                info.subject,
+                info.keywords,
+                info.page_count,
+            )
+        })
+        .map_err(|e| {
+            Error::TooLarge(format!(
+                "too large to inspect: {} MiB is above the {} MiB limit, and reading its end \
+                 failed: {e}",
+                len >> 20,
+                max_bytes >> 20
+            ))
+        })
+}
+
+fn read_whole(path: &Path) -> Result<Metadata, String> {
     let info = lopdf::Document::load_metadata(path).map_err(|e| format!("cannot read PDF: {e}"))?;
+    Ok(metadata(
+        info.title,
+        info.author,
+        info.subject,
+        info.keywords,
+        info.page_count,
+    ))
+}
+
+fn metadata(
+    title: Option<String>,
+    author: Option<String>,
+    subject: Option<String>,
+    keywords: Option<String>,
+    page_count: u32,
+) -> Metadata {
     let mut m = Metadata {
-        title: clean(info.title),
-        authors: clean(info.author)
+        title: clean(title),
+        authors: clean(author)
             .map(|a| split_authors(&a))
             .unwrap_or_default()
             .into_iter()
             .map(Person::author)
             .collect(),
-        page_count: Some(info.page_count).filter(|n| *n > 0),
-        description: clean(info.subject),
+        page_count: Some(page_count).filter(|n| *n > 0),
+        description: clean(subject),
         ..Metadata::default()
     };
     // Keywords and subject sometimes carry an ISBN.
     let text = [
-        info.keywords.as_deref().unwrap_or(""),
+        keywords.as_deref().unwrap_or(""),
         m.description.as_deref().unwrap_or(""),
     ]
     .join(" ");
@@ -38,7 +102,7 @@ fn read_inner(path: &Path) -> Result<Metadata, String> {
             classify_identifier(Some("isbn"), &found),
         );
     }
-    Ok(m)
+    m
 }
 
 fn clean(s: Option<String>) -> Option<String> {
@@ -121,6 +185,28 @@ mod tests {
         let p = dir.path().join("garbage.pdf");
         std::fs::write(&p, b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 99999999 0 R >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF").unwrap();
         let _ = read(&p);
+    }
+
+    #[test]
+    fn above_the_limit_only_the_end_is_read_and_gives_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.pdf");
+        make_pdf(
+            &p,
+            7,
+            Some("Good Omens"),
+            Some("Neil Gaiman; Terry Pratchett"),
+        );
+        assert_eq!(read_with(&p, 0).unwrap(), read(&p).unwrap());
+    }
+
+    #[test]
+    fn a_big_file_that_cannot_be_followed_is_too_large_to_inspect() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.pdf");
+        std::fs::write(&p, vec![b'x'; 5000]).unwrap();
+        assert!(matches!(read_with(&p, 4000), Err(Error::TooLarge(_))));
+        assert!(matches!(read_with(&p, 6000), Err(Error::Unreadable(_))));
     }
 
     #[test]

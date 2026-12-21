@@ -89,8 +89,8 @@ pub use reviews::{
     ReviewRequest, UpdateReadRequest,
 };
 pub use scan::{
-    ChannelScanTrigger, LoggingScanTrigger, ScanBoard, ScanCounts, ScanState, ScanStatus,
-    ScanTrigger,
+    ChannelScanTrigger, LoggingScanTrigger, QuarantineReason, QuarantinedFile, ScanBoard,
+    ScanCounts, ScanState, ScanStatus, ScanTrigger,
 };
 pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
 pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
@@ -209,6 +209,7 @@ impl Modify for SecurityAddon {
         libraries::delete,
         libraries::scan,
         libraries::scan_status,
+        libraries::retry_quarantined,
         works::list,
         works::get,
         works::validate_filter,
@@ -273,7 +274,7 @@ impl Modify for SecurityAddon {
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
         SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest, LibraryKind,
         LibraryInfo, LibrarySummary, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
-        ScanCounts, ContributorRole,
+        ScanCounts, QuarantinedFile, QuarantineReason, ContributorRole,
         ItemKind, ContributorInfo, SeriesRef, WorkSummary, WorkPage, ItemInfo, WorkDetail,
         FileInfo, covers::CoverSize, ReadStatus, ReadFormat, ReviewInfo, ReviewRequest,
         PublicReviewInfo, ReadInfo, CreateReadRequest, UpdateReadRequest, ReadWork, ReadEntry,
@@ -347,6 +348,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/libraries/{id}/scan",
             get(libraries::scan_status).post(libraries::scan),
+        )
+        .route(
+            "/api/v1/quarantine/{id}/retry",
+            post(libraries::retry_quarantined),
         )
         .route("/api/v1/works", get(works::list))
         .route("/api/v1/filters/validate", post(works::validate_filter))

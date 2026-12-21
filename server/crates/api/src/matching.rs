@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
+use crate::scan::QuarantinedFile;
 use crate::session::AdminUser;
 use crate::state::{AppState, unix_now};
 use crate::works::{ContributorInfo, ItemKind, WorkDetail, load_detail};
@@ -74,6 +75,7 @@ pub struct CandidateInfo {
 }
 
 const DESCRIPTION_CHARS: usize = 1000;
+const QUARANTINE_LIMIT: i64 = 200;
 
 impl CandidateInfo {
     fn new(work_id: i64, score: f64, c: &Candidate) -> Self {
@@ -152,6 +154,9 @@ pub struct InboxPage {
     pub limit: i64,
     pub offset: i64,
     pub items: Vec<InboxEntry>,
+    /// Files no scan will read until an admin retries them, newest first (at most 200; not
+    /// paged and not counted in `total`).
+    pub quarantined: Vec<QuarantinedFile>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -210,6 +215,11 @@ pub(crate) async fn inbox(
     }
     let db = &state.db;
     let total = store::needs_review_count(db).await?;
+    let quarantined = db::quarantine::list(db, QUARANTINE_LIMIT)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect();
     let mut items = Vec::new();
     if limit > 0 {
         for m in store::needs_review(db, limit, offset).await? {
@@ -223,6 +233,7 @@ pub(crate) async fn inbox(
         limit,
         offset,
         items,
+        quarantined,
     }))
 }
 

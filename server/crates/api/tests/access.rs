@@ -1077,6 +1077,11 @@ const PROBES: &[Probe] = &[
         "/api/v1/libraries/{id}/scan",
         "/api/v1/libraries/{library_two}/scan",
     ),
+    admin(
+        "POST",
+        "/api/v1/quarantine/{id}/retry",
+        "/api/v1/quarantine/1/retry",
+    ),
     admin("GET", "/api/v1/inbox", "/api/v1/inbox"),
     admin(
         "GET",

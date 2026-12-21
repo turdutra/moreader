@@ -411,6 +411,10 @@ pub struct LibraryFile {
     pub path: String,
     pub fingerprint: String,
     pub missing_since: Option<i64>,
+    pub size: i64,
+    /// What the file system said when the file was last read, see [`record_stats`].
+    pub mtime_ns: Option<i64>,
+    pub inode: Option<i64>,
     pub item_root_path: String,
     pub item_missing_since: Option<i64>,
 }
@@ -419,8 +423,8 @@ pub struct LibraryFile {
 /// and missing mark of its item.
 pub async fn library_files(db: &Db, library_id: i64) -> Result<Vec<LibraryFile>> {
     let rows = sqlx::query_as(
-        "SELECT f.id, f.item_id, f.path, f.fingerprint, f.missing_since,
-                i.root_path AS item_root_path, i.missing_since AS item_missing_since
+        "SELECT f.id, f.item_id, f.path, f.fingerprint, f.missing_since, f.size, f.mtime_ns,
+                f.inode, i.root_path AS item_root_path, i.missing_since AS item_missing_since
          FROM item_files f JOIN items i ON i.id = f.item_id
          WHERE f.library_id = ? ORDER BY f.id",
     )
@@ -515,6 +519,61 @@ pub async fn update_file_content(
     .bind(file.duration_s)
     .bind(now)
     .bind(file_id)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// What the file system says about the file at `path`.
+#[derive(Debug, Clone)]
+pub struct FileStats {
+    /// Relative to the library root.
+    pub path: String,
+    pub size: i64,
+    pub mtime_ns: i64,
+    pub inode: i64,
+}
+
+/// Remember how files looked when they were read, so that a later scan can leave them unopened
+/// (ADR 0016). Applies to the files at these paths that are not missing, in one transaction.
+/// A change of size bumps `updated_at`; any change drops the cached KOReader hash (an MP3 that
+/// was tagged again keeps its fingerprint but not its bytes).
+pub async fn record_stats(db: &Db, library_id: i64, files: &[FileStats], now: i64) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut tx = db.pool().begin().await?;
+    for file in files {
+        sqlx::query(
+            "UPDATE item_files
+             SET koreader_md5 = CASE
+                     WHEN size <> ?1 OR (mtime_ns IS NOT NULL AND mtime_ns <> ?2) THEN NULL
+                     ELSE koreader_md5 END,
+                 updated_at = CASE WHEN size <> ?1 THEN ?4 ELSE updated_at END,
+                 size = ?1, mtime_ns = ?2, inode = ?3
+             WHERE library_id = ?5 AND path = ?6 AND missing_since IS NULL",
+        )
+        .bind(file.size)
+        .bind(file.mtime_ns)
+        .bind(file.inode)
+        .bind(now)
+        .bind(library_id)
+        .bind(&file.path)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Forget how the files at `path` (or under it, for a folder) looked: the next scan reads them.
+pub async fn forget_stats(db: &Db, library_id: i64, path: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE item_files SET mtime_ns = NULL
+         WHERE library_id = ?1 AND (path = ?2 OR substr(path, 1, length(?2) + 1) = ?2 || '/')",
+    )
+    .bind(library_id)
+    .bind(path)
     .execute(db.pool())
     .await?;
     Ok(())

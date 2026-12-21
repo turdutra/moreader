@@ -24,6 +24,12 @@ pub trait ScanTrigger: Send + Sync + 'static {
     /// startup). Requests for a library that is already queued or being scanned may be merged by
     /// the implementation.
     fn request_scan(&self, library_id: i64);
+
+    /// Like [`Self::request_scan`], but the scan reads every file again, also the unchanged
+    /// ones (ADR 0016). A trigger that cannot say so asks for an ordinary scan.
+    fn request_full_scan(&self, library_id: i64) {
+        self.request_scan(library_id);
+    }
 }
 
 /// The placeholder used until a scanner exists: logs the request and does nothing else.
@@ -79,6 +85,53 @@ pub struct ScanCounts {
     pub errors: u64,
 }
 
+/// Why a file is set aside (ADR 0017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuarantineReason {
+    /// The server died while reading it.
+    CrashedScanner,
+    /// Its parser did not finish in time.
+    TimedOut,
+}
+
+/// A file that scans skip until an admin asks for another try.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct QuarantinedFile {
+    pub id: i64,
+    pub library_id: i64,
+    pub library: String,
+    /// The file (or folder of images), relative to the library folder.
+    pub path: String,
+    pub reason: QuarantineReason,
+    /// The reason in words, for the Inbox.
+    pub message: String,
+    /// Unix seconds.
+    pub since: i64,
+}
+
+impl From<db::quarantine::Quarantined> for QuarantinedFile {
+    fn from(q: db::quarantine::Quarantined) -> Self {
+        let (reason, message) = match q.reason {
+            db::quarantine::Reason::Crashed => {
+                (QuarantineReason::CrashedScanner, "crashed the scanner")
+            }
+            db::quarantine::Reason::TimedOut => {
+                (QuarantineReason::TimedOut, "took too long to read")
+            }
+        };
+        Self {
+            id: q.id,
+            library_id: q.library_id,
+            library: q.library_name,
+            path: String::from_utf8_lossy(&q.path).into_owned(),
+            reason,
+            message: message.into(),
+            since: q.created_at,
+        }
+    }
+}
+
 /// The scan status of one library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ScanStatus {
@@ -109,6 +162,18 @@ struct Entry {
     status: ScanStatus,
     /// A scan was requested while this one ran: run once more when it ends.
     rerun: bool,
+    /// The next scan that starts reads every file.
+    full: bool,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            status: ScanStatus::IDLE,
+            rerun: false,
+            full: false,
+        }
+    }
 }
 
 /// The shared record of every library's scan. Cheap to share (`Arc`); the lock is held only for
@@ -143,10 +208,7 @@ impl ScanBoard {
     /// that what changed after the scan began is not missed).
     pub fn request(&self, library_id: i64) -> bool {
         let mut libraries = self.lock();
-        let entry = libraries.entry(library_id).or_insert(Entry {
-            status: ScanStatus::IDLE,
-            rerun: false,
-        });
+        let entry = libraries.entry(library_id).or_default();
         match entry.status.state {
             ScanState::Idle => {
                 entry.status.state = ScanState::Queued;
@@ -160,6 +222,11 @@ impl ScanBoard {
         }
     }
 
+    /// The next scan of the library to start reads every file (call before [`Self::request`]).
+    pub fn want_full(&self, library_id: i64) {
+        self.lock().entry(library_id).or_default().full = true;
+    }
+
     /// Undo [`Self::request`] when the library could not be queued.
     pub fn cancel(&self, library_id: i64) {
         if let Some(entry) = self.lock().get_mut(&library_id)
@@ -169,16 +236,15 @@ impl ScanBoard {
         }
     }
 
-    /// The scanner starts on the library at `now` (unix seconds).
-    pub fn start(&self, library_id: i64, now: i64) {
+    /// The scanner starts on the library at `now` (unix seconds). True when this scan was asked
+    /// to read every file.
+    pub fn start(&self, library_id: i64, now: i64) -> bool {
         let mut libraries = self.lock();
-        let entry = libraries.entry(library_id).or_insert(Entry {
-            status: ScanStatus::IDLE,
-            rerun: false,
-        });
+        let entry = libraries.entry(library_id).or_default();
         entry.status.state = ScanState::Running;
         entry.status.last_started = Some(now);
         entry.rerun = false;
+        std::mem::take(&mut entry.full)
     }
 
     /// The scan ended at `now`, with the counts or the reason it failed. Returns true if another
@@ -234,6 +300,11 @@ impl ScanTrigger for ChannelScanTrigger {
             self.board.cancel(library_id);
             tracing::warn!(library_id, "scan requested but the scanner has stopped");
         }
+    }
+
+    fn request_full_scan(&self, library_id: i64) {
+        self.board.want_full(library_id);
+        self.request_scan(library_id);
     }
 }
 
@@ -317,6 +388,24 @@ mod tests {
         assert_eq!(rx.try_recv(), Ok(1));
         board.start(1, 140);
         assert!(!board.finish(1, 150, Ok(counts)));
+    }
+
+    #[test]
+    fn a_full_scan_is_asked_of_the_scan_that_starts_next() {
+        let (trigger, mut rx, board) = trigger();
+        trigger.request_scan(1);
+        // Asked while one is queued: that one becomes a full scan.
+        trigger.request_full_scan(1);
+        assert_eq!(rx.try_recv(), Ok(1));
+        assert!(board.start(1, 100));
+        // Asked while it runs: the rerun is the full one.
+        trigger.request_full_scan(1);
+        assert!(board.finish(1, 101, Ok(ScanCounts::default())));
+        trigger.request_scan(1);
+        assert!(board.start(1, 102));
+        assert!(!board.finish(1, 103, Ok(ScanCounts::default())));
+        trigger.request_scan(1);
+        assert!(!board.start(1, 104), "only once");
     }
 
     #[test]

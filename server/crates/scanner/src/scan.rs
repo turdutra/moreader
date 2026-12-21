@@ -8,20 +8,22 @@ use crate::epub;
 use crate::fb2;
 use crate::fingerprint::fingerprint_sized;
 use crate::group::{AudioCandidate, group_audio, playing_order};
-use crate::limits::{MAX_DEPTH, MIN_FILE_AGE};
+use crate::isolate::{DEFAULT_PARSE_TIMEOUT, Failure, Isolation, Marker, ParseHook};
+use crate::limits::{DEFAULT_PDF_MAX_BYTES, MAX_DEPTH, MIN_FILE_AGE};
 use crate::mobi;
 use crate::model::*;
 use crate::pdf;
-use crate::util::{natural_cmp, push_unique_identifier};
+use crate::util::{catch_panic, natural_cmp, push_unique_identifier};
 use domain::MediaKind;
 use regex::Regex;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Knobs of a scan. The defaults are what the server uses; tests and tools may change them.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ScanOptions {
     /// Media files modified less than this long ago are skipped as "still being written".
     /// Default [`MIN_FILE_AGE`] (60 s). `Duration::ZERO` reads everything.
@@ -29,6 +31,24 @@ pub struct ScanOptions {
     /// Folders nested deeper than this below a library root are not entered. Default
     /// [`MAX_DEPTH`] (32).
     pub max_depth: usize,
+    /// Read every file again, even those [`Self::known`] says are unchanged.
+    pub full: bool,
+    /// What the caller knows, by path (ADR 0016). A file whose size, modification time and
+    /// inode are as known is not opened: it goes to [`ScanReport::unchanged`]. The audio files of
+    /// one book folder are skipped together or not at all, because grouping them needs all their
+    /// tags.
+    pub known: Arc<HashMap<PathBuf, KnownFile>>,
+    /// Files (or folders of images) that must not be read: they crashed or hung a parser before
+    /// (ADR 0017). Each one is reported in `errors` and `skipped`.
+    pub quarantine: Arc<HashSet<PathBuf>>,
+    /// Where to note which file is being read, so that a crash can be blamed on it.
+    pub marker: Option<Marker>,
+    /// How long one parser may take before the file is given up. Default 60 s.
+    pub parse_timeout: Duration,
+    /// A PDF bigger than this is not loaded into memory: only its end is read (ADR 0017).
+    pub pdf_max_bytes: u64,
+    /// Called on the parser thread before each parse (for tests).
+    pub before_parse: Option<ParseHook>,
 }
 
 impl Default for ScanOptions {
@@ -36,6 +56,38 @@ impl Default for ScanOptions {
         Self {
             min_file_age: MIN_FILE_AGE,
             max_depth: MAX_DEPTH,
+            full: false,
+            known: Arc::default(),
+            quarantine: Arc::default(),
+            marker: None,
+            parse_timeout: DEFAULT_PARSE_TIMEOUT,
+            pdf_max_bytes: DEFAULT_PDF_MAX_BYTES,
+            before_parse: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ScanOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScanOptions")
+            .field("min_file_age", &self.min_file_age)
+            .field("max_depth", &self.max_depth)
+            .field("full", &self.full)
+            .field("known", &self.known.len())
+            .field("quarantine", &self.quarantine.len())
+            .field("parse_timeout", &self.parse_timeout)
+            .field("pdf_max_bytes", &self.pdf_max_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ScanOptions {
+    /// How to run a parser under these options.
+    pub fn isolation(&self) -> Isolation<'_> {
+        Isolation {
+            marker: self.marker.as_ref(),
+            timeout: self.parse_timeout,
+            hook: self.before_parse.as_ref(),
         }
     }
 }
@@ -58,9 +110,21 @@ pub fn scan(roots: &[PathBuf]) -> ScanReport {
 
 /// [`scan`] with explicit options.
 pub fn scan_with(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
+    let mut known_audio: HashMap<PathBuf, usize> = HashMap::new();
+    if !options.full {
+        for path in options.known.keys() {
+            if media_kind(path) == Some(MediaKind::Audio)
+                && !options.quarantine.contains(path)
+                && let Some(parent) = path.parent()
+            {
+                *known_audio.entry(parent.to_path_buf()).or_default() += 1;
+            }
+        }
+    }
     let mut scanner = Scanner {
         options,
         report: ScanReport::default(),
+        known_audio,
     };
     for root in roots {
         match fs::metadata(root) {
@@ -76,6 +140,33 @@ pub fn scan_with(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
         }
     }
     scanner.report
+}
+
+/// Read the cover inside a file, as a [`CoverSource::Embedded`] names it. `Ok(None)` when there
+/// is none. It runs the parser of the format on a file from the library, so call it behind
+/// [`ScanOptions::isolation`].
+pub fn read_cover(kind: MediaKind, path: &Path) -> Result<Option<CoverImage>, String> {
+    match kind {
+        MediaKind::Epub => epub::read(path).map(|i| i.cover),
+        MediaKind::Mobi => mobi::read(path).map(|i| i.cover),
+        MediaKind::Fb2 => fb2::read(path).map(|i| i.cover),
+        MediaKind::Comic => catch_panic("comic parser", || {
+            comic::read_archive(path).map(|r| r.cover)
+        }),
+        MediaKind::Audio => audio::read_cover(path),
+        MediaKind::Pdf => Ok(None),
+    }
+}
+
+/// Keep where a cover is and drop its bytes.
+fn reference(image: Option<CoverImage>, path: &Path, kind: MediaKind) -> Option<Cover> {
+    image.map(|i| Cover {
+        mime: i.mime,
+        source: CoverSource::Embedded {
+            path: path.to_path_buf(),
+            kind,
+        },
+    })
 }
 
 /// Names the scanner never enters: hidden entries and NAS housekeeping folders.
@@ -127,9 +218,72 @@ fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
     natural_cmp(&name_lossy(a), &name_lossy(b))
 }
 
+/// A media file the scan looks at.
+struct Look {
+    path: PathBuf,
+    stat: FileStat,
+    /// Set when the file is as the caller knows it.
+    known: Option<KnownFile>,
+}
+
+/// What a parser made of one book file.
+struct Extracted {
+    read: Result<(Metadata, Option<CoverImage>), String>,
+    drm: bool,
+    too_large: bool,
+    /// A comic's `ComicInfo.xml` could not be read.
+    info_error: Option<String>,
+    /// A plain zip, rar, 7z or tar that is not a comic.
+    not_comic: bool,
+}
+
+/// Run the parser of an ebook or comic file (on the parser thread).
+fn parse_book(
+    kind: MediaKind,
+    path: &Path,
+    comic_name: Option<&comic::NameContext>,
+    pdf_max_bytes: u64,
+) -> Extracted {
+    let mut out = Extracted {
+        read: Ok((Metadata::default(), None)),
+        drm: false,
+        too_large: false,
+        info_error: None,
+        not_comic: false,
+    };
+    out.read = match kind {
+        MediaKind::Epub => epub::read(path).map(|i| (i.metadata, i.cover)),
+        MediaKind::Pdf => match pdf::read_with(path, pdf_max_bytes) {
+            Ok(metadata) => Ok((metadata, None)),
+            Err(e) => {
+                out.too_large = matches!(e, pdf::Error::TooLarge(_));
+                Err(e.to_string())
+            }
+        },
+        MediaKind::Mobi => mobi::read(path).map(|i| {
+            out.drm = i.drm;
+            (i.metadata, i.cover)
+        }),
+        MediaKind::Fb2 => fb2::read(path).map(|i| (i.metadata, i.cover)),
+        MediaKind::Comic => catch_panic("comic parser", || comic::read_archive(path))
+            .map(|read| {
+                out.info_error = read.info_error;
+                let metadata = comic_name.map_or_else(Metadata::default, |ctx| {
+                    comic::metadata(read.info.as_ref(), ctx, Some(read.page_count))
+                });
+                (metadata, read.cover)
+            })
+            .inspect_err(|_| out.not_comic = !says_comic(path)),
+        MediaKind::Audio => unreachable!("audio is handled by audiobook_items"),
+    };
+    out
+}
+
 struct Scanner<'a> {
     options: &'a ScanOptions,
     report: ScanReport,
+    /// How many audio files the caller knows in each folder, to notice that one is gone.
+    known_audio: HashMap<PathBuf, usize>,
 }
 
 impl Scanner<'_> {
@@ -138,6 +292,116 @@ impl Scanner<'_> {
             .errors
             .push((path.to_path_buf(), why.to_string()));
         self.report.skipped.push(path.to_path_buf());
+    }
+
+    /// True (and reported) when the file must not be read.
+    fn quarantined(&mut self, path: &Path) -> bool {
+        let quarantined = self.options.quarantine.contains(path);
+        if quarantined {
+            self.skip(
+                path,
+                "not read: it crashed the scanner or took too long before (see the Inbox)",
+            );
+        }
+        quarantined
+    }
+
+    /// What the caller knows of the file, when it is still as it was.
+    fn known(&self, path: &Path, stat: FileStat) -> Option<KnownFile> {
+        if self.options.full {
+            return None;
+        }
+        self.options
+            .known
+            .get(path)
+            .filter(|k| k.stat == stat)
+            .cloned()
+    }
+
+    fn unchanged(&mut self, path: &Path, known: KnownFile) {
+        self.report.unchanged.push(UnchangedFile {
+            path: path.to_path_buf(),
+            fingerprint: known.fingerprint,
+        });
+    }
+
+    /// Stat a media file. `None` (with an entry in the report) when it must not be read, cannot
+    /// be, or is still being written.
+    fn look(&mut self, path: &Path) -> Option<Look> {
+        if self.quarantined(path) {
+            return None;
+        }
+        let meta = match fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) => {
+                self.report
+                    .errors
+                    .push((path.to_path_buf(), format!("cannot read file: {e}")));
+                return None;
+            }
+        };
+        let stat = FileStat::of(&meta);
+        let known = self.known(path, stat);
+        if known.is_none()
+            && let Ok(modified) = meta.modified()
+            && is_too_recent(modified, self.options.min_file_age)
+        {
+            self.skip(path, "file is still being written");
+            return None;
+        }
+        Some(Look {
+            path: path.to_path_buf(),
+            stat,
+            known,
+        })
+    }
+
+    /// The file with its fingerprint. The one the caller knows is taken as it is; otherwise the
+    /// file is read (64 KB at each end), with the size [`Self::look`] found.
+    fn scanned_file(&mut self, look: &Look) -> Option<ScannedFile> {
+        let fingerprint = match &look.known {
+            Some(known) => Ok(known.fingerprint.clone()),
+            None => fingerprint_sized(&look.path, look.stat.size),
+        };
+        match fingerprint {
+            Ok(fingerprint) => Some(ScannedFile {
+                path: look.path.clone(),
+                size: look.stat.size,
+                mtime_ns: look.stat.mtime_ns,
+                inode: look.stat.inode,
+                fingerprint,
+                track: None,
+                disc: None,
+                duration: None,
+            }),
+            Err(e) => {
+                self.report
+                    .errors
+                    .push((look.path.clone(), format!("cannot fingerprint file: {e}")));
+                None
+            }
+        }
+    }
+
+    /// Run a parser on `path` behind the marker and with the deadline. `None` when it did not
+    /// answer in time: the file is reported and left alone.
+    fn parse<T: Send + 'static>(
+        &mut self,
+        path: &Path,
+        parser: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<Result<T, String>> {
+        match self.options.isolation().run(path, parser) {
+            Ok(value) => Some(Ok(value)),
+            Err(Failure::Failed(message)) => Some(Err(message)),
+            Err(Failure::TimedOut) => {
+                let why = format!(
+                    "the parser did not finish in {} seconds: set aside until an admin retries it",
+                    self.options.parse_timeout.as_secs()
+                );
+                self.skip(path, &why);
+                None
+            }
+        }
     }
 
     fn list_dir(&mut self, dir: &Path) -> Option<Listing> {
@@ -207,8 +471,8 @@ impl Scanner<'_> {
             return;
         }
 
-        let mut items = self.items_in_folder(root, dir, &listing.files);
-        self.attach_companion_if_alone(&mut items, &listing.files);
+        let (mut items, unchanged) = self.items_in_folder(root, dir, &listing.files);
+        self.attach_companion_if_alone(&mut items, unchanged.len(), &listing.files);
         self.report.items.extend(items);
 
         for sub in &listing.subdirs {
@@ -230,9 +494,17 @@ impl Scanner<'_> {
     }
 
     /// Companion files only mean something when the folder holds a single book. In a folder
-    /// full of loose books a `cover.jpg` could belong to any of them.
-    fn attach_companion_if_alone(&mut self, items: &mut [ScannedItem], files: &[PathBuf]) {
-        if let [item] = items {
+    /// full of loose books a `cover.jpg` could belong to any of them. `unchanged` is how many
+    /// more books the folder holds that were not read this time.
+    fn attach_companion_if_alone(
+        &mut self,
+        items: &mut [ScannedItem],
+        unchanged: usize,
+        files: &[PathBuf],
+    ) {
+        if let [item] = items
+            && unchanged == 0
+        {
             let (companion, errors) = companion::find(files);
             self.report.errors.extend(errors);
             attach_companion(item, companion);
@@ -271,26 +543,40 @@ impl Scanner<'_> {
         }
 
         // Ebooks beside the discs (or inside them) are ordinary items.
-        let mut items = self.items_in_folder(root, dir, &listing.files);
-        let mut audio: Vec<(PathBuf, u32)> = Vec::new();
+        let (mut items, mut unchanged) = self.items_in_folder(root, dir, &listing.files);
+        let mut audio: Vec<(Look, u32)> = Vec::new();
         for (number, path, l) in &disc_listings {
-            let (other, disc_audio): (Vec<&PathBuf>, Vec<&PathBuf>) = l
-                .files
-                .iter()
-                .partition(|f| media_kind(f) != Some(MediaKind::Audio));
-            for f in other {
-                if let Some(kind) = media_kind(f).filter(|k| *k != MediaKind::Audio)
-                    && let Some(item) = self.ebook_item(root, path, f, kind)
-                {
-                    self.report.items.push(item);
+            for f in &l.files {
+                match media_kind(f) {
+                    Some(MediaKind::Audio) => {
+                        if let Some(look) = self.look(f) {
+                            audio.push((look, *number));
+                        }
+                    }
+                    Some(kind) => {
+                        if let Some(item) =
+                            self.ebook_item(root, path, f, kind, &mut HashSet::new())
+                        {
+                            self.report.items.push(item);
+                        }
+                    }
+                    None => {}
                 }
             }
-            audio.extend(disc_audio.into_iter().map(|f| (f.clone(), *number)));
         }
-        if let Some(book) = self.disc_audiobook(root, dir, &audio) {
+        let mut folders: Vec<&Path> = disc_listings.iter().map(|(_, p, _)| p.as_path()).collect();
+        folders.push(dir);
+        if self.book_is_unchanged(&folders, audio.iter().map(|(look, _)| look)) {
+            for (look, _) in audio {
+                if let Some(known) = look.known {
+                    unchanged.insert(known.group);
+                    self.unchanged(&look.path, known);
+                }
+            }
+        } else if let Some(book) = self.disc_audiobook(root, dir, &audio) {
             items.push(book);
         }
-        self.attach_companion_if_alone(&mut items, &listing.files);
+        self.attach_companion_if_alone(&mut items, unchanged.len(), &listing.files);
         self.report.items.extend(items);
 
         // Folders inside a disc folder are not part of the book: scan them as usual.
@@ -302,61 +588,30 @@ impl Scanner<'_> {
         true
     }
 
-    /// Everything one folder contributes: one item per EPUB/PDF, one per audiobook group.
-    fn items_in_folder(&mut self, root: &Path, dir: &Path, files: &[PathBuf]) -> Vec<ScannedItem> {
+    /// Everything one folder contributes: one item per EPUB/PDF, one per audiobook group. With
+    /// it, the books (the caller's [`KnownFile::group`]) that were left unread because unchanged.
+    fn items_in_folder(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        files: &[PathBuf],
+    ) -> (Vec<ScannedItem>, HashSet<i64>) {
         let mut items = Vec::new();
+        let mut unchanged = HashSet::new();
         let mut audio_files = Vec::new();
         for path in files {
             match media_kind(path) {
                 Some(MediaKind::Audio) => audio_files.push(path.clone()),
                 Some(kind) => {
-                    if let Some(item) = self.ebook_item(root, dir, path, kind) {
+                    if let Some(item) = self.ebook_item(root, dir, path, kind, &mut unchanged) {
                         items.push(item);
                     }
                 }
                 None => {}
             }
         }
-        items.extend(self.audiobook_items(root, dir, &audio_files));
-        items
-    }
-
-    /// Size, modification time and fingerprint of one media file. `None` (with an entry in the
-    /// report) when the file cannot be read or is still being written.
-    fn scanned_file(&mut self, path: &Path) -> Option<ScannedFile> {
-        let meta = match fs::metadata(path) {
-            Ok(m) => m,
-            Err(e) => {
-                self.report
-                    .errors
-                    .push((path.to_path_buf(), format!("cannot read file: {e}")));
-                return None;
-            }
-        };
-        if let Ok(modified) = meta.modified()
-            && is_too_recent(modified, self.options.min_file_age)
-        {
-            self.skip(path, "file is still being written");
-            return None;
-        }
-        // The size is read once, here, and used for the fingerprint and for `ScannedFile::size`.
-        let size = meta.len();
-        match fingerprint_sized(path, size) {
-            Ok(fp) => Some(ScannedFile {
-                path: path.to_path_buf(),
-                size,
-                fingerprint: fp,
-                track: None,
-                disc: None,
-                duration: None,
-            }),
-            Err(e) => {
-                self.report
-                    .errors
-                    .push((path.to_path_buf(), format!("cannot fingerprint file: {e}")));
-                None
-            }
-        }
+        items.extend(self.audiobook_items(root, dir, &audio_files, &mut unchanged));
+        (items, unchanged)
     }
 
     fn ebook_item(
@@ -365,11 +620,36 @@ impl Scanner<'_> {
         dir: &Path,
         path: &Path,
         kind: MediaKind,
+        unchanged: &mut HashSet<i64>,
     ) -> Option<ScannedItem> {
-        let file = self.scanned_file(path)?;
+        let mut look = self.look(path)?;
+        if let Some(known) = look.known.take() {
+            unchanged.insert(known.group);
+            self.unchanged(path, known);
+            return None;
+        }
+        let file = self.scanned_file(&look)?;
         let mut clues = vec![clues::clue_from_file_name(&file_stem(path))];
         clues.extend(folder_clues(root, dir, false));
         sort_clues(&mut clues);
+
+        let comic_name = (kind == MediaKind::Comic)
+            .then(|| comic::name_context(&file_stem(path), &comic_folder_names(root, dir)));
+        let (parse_path, name, pdf_max) = (
+            path.to_path_buf(),
+            comic_name.clone(),
+            self.options.pdf_max_bytes,
+        );
+        self.report.files_parsed += 1;
+        let parsed = self.parse(path, move || {
+            let mut out = parse_book(kind, &parse_path, name.as_ref(), pdf_max);
+            // Only where the cover is leaves this thread.
+            let cover = match &mut out.read {
+                Ok((_, image)) => reference(image.take(), &parse_path, kind),
+                Err(_) => None,
+            };
+            (out, cover)
+        })?;
 
         let mut item = ScannedItem {
             kind,
@@ -383,65 +663,62 @@ impl Scanner<'_> {
             needs_review: false,
             review_reasons: Vec::new(),
         };
-
-        let extracted = match kind {
-            MediaKind::Epub => epub::read(path).map(|i| (i.metadata, i.cover)),
-            MediaKind::Pdf => pdf::read(path).map(|m| (m, None)),
-            MediaKind::Mobi => mobi::read(path).map(|i| {
-                if i.drm {
-                    item.needs_review = true;
-                    item.review_reasons.push(ReviewReason::DrmProtected);
-                }
-                (i.metadata, i.cover)
-            }),
-            MediaKind::Fb2 => fb2::read(path).map(|i| (i.metadata, i.cover)),
-            MediaKind::Comic => {
-                let folders = comic_folder_names(root, dir);
-                let ctx = comic::name_context(&file_stem(path), &folders);
-                match comic::read_archive(path) {
-                    Ok(read) => {
-                        if let Some(e) = read.info_error {
-                            self.report
-                                .errors
-                                .push((path.to_path_buf(), format!("ComicInfo.xml ignored: {e}")));
-                        }
-                        let metadata =
-                            comic::metadata(read.info.as_ref(), &ctx, Some(read.page_count));
-                        Ok((metadata, read.cover))
-                    }
-                    Err(e) if !says_comic(path) => {
-                        // A zip, rar, 7z or tar that is not a comic: leave it alone.
-                        self.report
-                            .errors
-                            .push((path.to_path_buf(), format!("not a comic, ignored: {e}")));
-                        return None;
-                    }
-                    Err(e) => {
-                        // A comic that cannot be read still gets an item, grouped by its name.
-                        item.metadata = comic::metadata(None, &ctx, None);
-                        Err(e)
-                    }
-                }
-            }
-            MediaKind::Audio => unreachable!("audio is handled by audiobook_items"),
+        let (extracted, cover) = match parsed {
+            Ok(done) => done,
+            Err(message) => (
+                Extracted {
+                    read: Err(message),
+                    drm: false,
+                    too_large: false,
+                    info_error: None,
+                    not_comic: false,
+                },
+                None,
+            ),
         };
-        match extracted {
-            Ok((metadata, cover)) => {
+        if let Some(e) = extracted.info_error {
+            self.report
+                .errors
+                .push((path.to_path_buf(), format!("ComicInfo.xml ignored: {e}")));
+        }
+        let flag = |item: &mut ScannedItem, reason| {
+            item.needs_review = true;
+            if !item.review_reasons.contains(&reason) {
+                item.review_reasons.push(reason);
+            }
+        };
+        if extracted.drm {
+            flag(&mut item, ReviewReason::DrmProtected);
+        }
+        match extracted.read {
+            Ok((metadata, _)) => {
                 item.metadata = metadata;
                 item.cover = cover;
             }
+            Err(e) if extracted.not_comic => {
+                // A zip, rar, 7z or tar that is not a comic: leave it alone.
+                self.report
+                    .errors
+                    .push((path.to_path_buf(), format!("not a comic, ignored: {e}")));
+                return None;
+            }
             Err(e) => {
-                self.report.errors.push((path.to_path_buf(), e));
-                item.needs_review = true;
-                if !item
-                    .review_reasons
-                    .contains(&ReviewReason::UnreadableMetadata)
-                {
-                    item.review_reasons.push(ReviewReason::UnreadableMetadata);
+                // A comic that cannot be read still gets an item, grouped by its name.
+                if let Some(ctx) = &comic_name {
+                    item.metadata = comic::metadata(None, ctx, None);
                 }
+                self.report.errors.push((path.to_path_buf(), e));
+                flag(
+                    &mut item,
+                    if extracted.too_large {
+                        ReviewReason::TooLargeToInspect
+                    } else {
+                        ReviewReason::UnreadableMetadata
+                    },
+                );
             }
         }
-        if item.review_reasons.contains(&ReviewReason::DrmProtected) {
+        if extracted.drm {
             self.report.errors.push((
                 path.to_path_buf(),
                 "DRM-protected: this file cannot be opened by any reader here".into(),
@@ -454,6 +731,9 @@ impl Scanner<'_> {
     /// fingerprint comes from the names and sizes of the pages ([`comic::folder_fingerprint`]),
     /// so renaming or moving the folder keeps the comic.
     fn image_folder_item(&mut self, root: &Path, dir: &Path) -> Option<ScannedItem> {
+        if self.quarantined(dir) {
+            return None;
+        }
         let images = match comic::list_folder_images(dir) {
             Ok(images) => images,
             Err(e) => {
@@ -466,22 +746,73 @@ impl Scanner<'_> {
         if images.len() < 2 {
             return None;
         }
-        // Still being copied? The newest page decides.
-        let newest = images
+        let info_path = ["ComicInfo.xml", "comicinfo.xml"]
             .iter()
-            .filter_map(|i| {
-                fs::metadata(dir.join(&i.name))
-                    .and_then(|m| m.modified())
-                    .ok()
-            })
-            .max();
-        if let Some(modified) = newest
-            && is_too_recent(modified, self.options.min_file_age)
-        {
+            .map(|name| dir.join(name))
+            .find(|p| p.is_file());
+        let folder = match fs::metadata(dir) {
+            Ok(m) => FileStat::of(&m),
+            Err(e) => {
+                // Reported, so that the comic is not taken for gone.
+                self.report
+                    .errors
+                    .push((dir.to_path_buf(), format!("cannot read folder: {e}")));
+                return None;
+            }
+        };
+        let newest_image = images.iter().map(|i| i.mtime_ns).max().unwrap_or(0);
+        let info_mtime = info_path
+            .as_ref()
+            .and_then(|p| fs::metadata(p).ok())
+            .map_or(0, |m| FileStat::of(&m).mtime_ns);
+        let stat = FileStat {
+            size: images.iter().map(|i| i.size).sum(),
+            // The folder's own time changes when a page is added, removed or renamed.
+            mtime_ns: folder.mtime_ns.max(newest_image).max(info_mtime),
+            inode: folder.inode,
+        };
+        if let Some(known) = self.known(dir, stat) {
+            self.unchanged(dir, known);
+            return None;
+        }
+        // Still being copied? The newest page decides.
+        let newest = UNIX_EPOCH + Duration::from_nanos(u64::try_from(newest_image).unwrap_or(0));
+        if is_too_recent(newest, self.options.min_file_age) {
             self.skip(dir, "folder of images is still being written");
             return None;
         }
-        let fingerprint = match comic::folder_fingerprint(dir, &images) {
+        let folder_path = dir.to_path_buf();
+        self.report.files_parsed += 1;
+        let parsed = self.parse(dir, move || {
+            let fingerprint = comic::folder_fingerprint(&folder_path, &images);
+            let (info, info_error) = match info_path.map(fs::File::open) {
+                Some(Ok(file)) => {
+                    use std::io::Read;
+                    let mut bytes = Vec::new();
+                    match file
+                        .take(crate::limits::MAX_COMIC_INFO_BYTES + 1)
+                        .read_to_end(&mut bytes)
+                    {
+                        Ok(_) => match crate::comicinfo::parse(&bytes) {
+                            Ok(info) => (Some(info), None),
+                            Err(e) => (None, Some(e)),
+                        },
+                        Err(e) => (None, Some(e.to_string())),
+                    }
+                }
+                _ => (None, None),
+            };
+            let cover = comic::folder_cover(&folder_path, &images);
+            (fingerprint, info, info_error, cover, images.len())
+        })?;
+        let (fingerprint, info, info_error, cover, pages) = match parsed {
+            Ok(done) => done,
+            Err(message) => {
+                self.report.errors.push((dir.to_path_buf(), message));
+                return None;
+            }
+        };
+        let fingerprint = match fingerprint {
             Ok(fp) => fp,
             Err(e) => {
                 self.report.errors.push((
@@ -491,34 +822,14 @@ impl Scanner<'_> {
                 return None;
             }
         };
-        let size: u64 = images.iter().map(|i| i.size).sum();
-        let folders = comic_folder_names(root, dir.parent().unwrap_or(root));
-        let ctx = comic::name_context(&name_lossy(dir), &folders);
-        let (info, info_error) = match std::fs::File::open(dir.join("ComicInfo.xml"))
-            .or_else(|_| std::fs::File::open(dir.join("comicinfo.xml")))
-        {
-            Ok(file) => {
-                use std::io::Read;
-                let mut bytes = Vec::new();
-                match file
-                    .take(crate::limits::MAX_COMIC_INFO_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                {
-                    Ok(_) => match crate::comicinfo::parse(&bytes) {
-                        Ok(info) => (Some(info), None),
-                        Err(e) => (None, Some(e)),
-                    },
-                    Err(e) => (None, Some(e.to_string())),
-                }
-            }
-            Err(_) => (None, None),
-        };
         if let Some(e) = info_error {
             self.report
                 .errors
                 .push((dir.to_path_buf(), format!("ComicInfo.xml ignored: {e}")));
         }
-        let page_count = u32::try_from(images.len()).ok();
+        let folders = comic_folder_names(root, dir.parent().unwrap_or(root));
+        let ctx = comic::name_context(&name_lossy(dir), &folders);
+        let page_count = u32::try_from(pages).ok();
         let mut clues = folder_clues(root, dir, true);
         sort_clues(&mut clues);
         Some(ScannedItem {
@@ -527,7 +838,9 @@ impl Scanner<'_> {
             path: dir.to_path_buf(),
             files: vec![ScannedFile {
                 path: dir.to_path_buf(),
-                size,
+                size: stat.size,
+                mtime_ns: stat.mtime_ns,
+                inode: stat.inode,
                 fingerprint,
                 track: None,
                 disc: None,
@@ -535,37 +848,60 @@ impl Scanner<'_> {
             }],
             metadata: comic::metadata(info.as_ref(), &ctx, page_count),
             clues,
-            cover: comic::folder_cover(dir, &images),
+            cover,
             companion: Companion::default(),
             needs_review: false,
             review_reasons: Vec::new(),
         })
     }
 
-    /// Reads the tags of each file. Pictures are not read here (see [`ReadAudio::cover_read`]),
-    /// except when the folder has a single audio file, which is read once, cover included.
-    fn read_audio(&mut self, audio_paths: &[PathBuf]) -> Vec<ReadAudio> {
-        let with_cover = audio_paths.len() == 1;
-        let mut read = Vec::new();
-        for path in audio_paths {
-            let Some(file) = self.scanned_file(path) else {
-                continue;
-            };
-            let info = match audio::read_with(path, with_cover) {
-                Ok(i) => Some(i),
-                Err(e) => {
-                    self.report.errors.push((path.clone(), e));
-                    None
-                }
-            };
-            read.push(ReadAudio {
-                path: path.clone(),
-                file,
-                info,
-                cover_read: with_cover,
-            });
+    /// True when every audio file of the book folders is as the caller knows it, and none of
+    /// the known ones is gone.
+    fn book_is_unchanged<'l>(
+        &self,
+        folders: &[&Path],
+        looks: impl Iterator<Item = &'l Look>,
+    ) -> bool {
+        let mut count = 0;
+        for look in looks {
+            if look.known.is_none() {
+                return false;
+            }
+            count += 1;
         }
-        read
+        let known: usize = folders
+            .iter()
+            .filter_map(|f| self.known_audio.get(*f))
+            .sum();
+        count > 0 && count == known
+    }
+
+    /// Reads the tags of one file. A picture is only looked for with `with_cover`, and only
+    /// where it is is kept.
+    fn read_audio(&mut self, look: &Look, with_cover: bool) -> Option<ReadAudio> {
+        let file = self.scanned_file(look)?;
+        let path = look.path.clone();
+        self.report.files_parsed += 1;
+        let parsed = self.parse(&look.path, move || {
+            audio::read_with(&path, with_cover).map(|mut info| {
+                let cover = reference(info.cover.take(), &path, MediaKind::Audio);
+                (info, cover)
+            })
+        })?;
+        let (info, cover) = match parsed.and_then(|r| r) {
+            Ok((info, cover)) => (Some(info), cover),
+            Err(e) => {
+                self.report.errors.push((look.path.clone(), e));
+                (None, None)
+            }
+        };
+        Some(ReadAudio {
+            path: look.path.clone(),
+            file,
+            info,
+            cover,
+            cover_read: with_cover,
+        })
     }
 
     fn audiobook_items(
@@ -573,8 +909,24 @@ impl Scanner<'_> {
         root: &Path,
         dir: &Path,
         audio_paths: &[PathBuf],
+        unchanged: &mut HashSet<i64>,
     ) -> Vec<ScannedItem> {
-        let read = self.read_audio(audio_paths);
+        let looks: Vec<Look> = audio_paths.iter().filter_map(|p| self.look(p)).collect();
+        if self.book_is_unchanged(&[dir], looks.iter()) {
+            for look in looks {
+                if let Some(known) = look.known {
+                    unchanged.insert(known.group);
+                    self.unchanged(&look.path, known);
+                }
+            }
+            return Vec::new();
+        }
+        // A folder with a single file is read once, cover included.
+        let with_cover = looks.len() == 1;
+        let read: Vec<ReadAudio> = looks
+            .iter()
+            .filter_map(|look| self.read_audio(look, with_cover))
+            .collect();
         let candidates: Vec<AudioCandidate> = read.iter().map(ReadAudio::candidate).collect();
         group_audio(&candidates)
             .into_iter()
@@ -600,15 +952,13 @@ impl Scanner<'_> {
         &mut self,
         root: &Path,
         dir: &Path,
-        audio: &[(PathBuf, u32)],
+        audio: &[(Look, u32)],
     ) -> Option<ScannedItem> {
-        let paths: Vec<PathBuf> = audio.iter().map(|(p, _)| p.clone()).collect();
         let mut read = Vec::new();
         let mut folder_discs = Vec::new();
         // Read file by file so a file that cannot be read drops out together with its disc number.
-        for (path, number) in audio {
-            let one = self.read_audio_one(path, paths.len() == 1);
-            if let Some(r) = one {
+        for (look, number) in audio {
+            if let Some(r) = self.read_audio(look, audio.len() == 1) {
                 read.push(r);
                 folder_discs.push(Some(*number));
             }
@@ -629,23 +979,6 @@ impl Scanner<'_> {
                 folder_item: true,
             },
         ))
-    }
-
-    fn read_audio_one(&mut self, path: &Path, with_cover: bool) -> Option<ReadAudio> {
-        let file = self.scanned_file(path)?;
-        let info = match audio::read_with(path, with_cover) {
-            Ok(i) => Some(i),
-            Err(e) => {
-                self.report.errors.push((path.to_path_buf(), e));
-                None
-            }
-        };
-        Some(ReadAudio {
-            path: path.to_path_buf(),
-            file,
-            info,
-            cover_read: with_cover,
-        })
     }
 
     fn build_audiobook(
@@ -692,14 +1025,21 @@ impl Scanner<'_> {
         // The cover comes from the first file of the book only.
         let first = &read[members[0]];
         let cover = match &first.info {
-            Some(info) if first.cover_read => info.cover.clone(),
-            Some(_) => match audio::read_cover(&first.path) {
-                Ok(c) => c,
-                Err(e) => {
-                    self.report.errors.push((first.path.clone(), e));
-                    None
+            Some(_) if first.cover_read => first.cover.clone(),
+            Some(_) => {
+                let path = first.path.clone();
+                let looked = self.parse(&first.path, move || {
+                    audio::read_cover(&path).map(|image| reference(image, &path, MediaKind::Audio))
+                });
+                match looked.map(|l| l.and_then(|r| r)) {
+                    Some(Ok(cover)) => cover,
+                    Some(Err(e)) => {
+                        self.report.errors.push((first.path.clone(), e));
+                        None
+                    }
+                    None => None,
                 }
-            },
+            }
             None => None,
         };
 
@@ -818,9 +1158,11 @@ fn attach_companion(item: &mut ScannedItem, companion: Companion) {
 struct ReadAudio {
     path: PathBuf,
     file: ScannedFile,
+    /// Without its picture: see `cover`.
     info: Option<AudioInfo>,
-    /// True when `info.cover` was read with the file. Otherwise the cover is read later, for the
-    /// first file of the book only.
+    cover: Option<Cover>,
+    /// True when the picture was looked for while reading. Otherwise it is looked for later,
+    /// in the first file of the book only.
     cover_read: bool,
 }
 
@@ -931,7 +1273,9 @@ fn merge_audio_metadata(into: &mut Metadata, info: &AudioInfo, multi: bool) {
 mod tests {
     use super::*;
     use crate::clues::ClueSource;
-    use crate::testutil::{make_pdf, write_epub, write_mp3, write_mp3_with_picture, write_zip};
+    use crate::testutil::{
+        cover_bytes, make_pdf, write_epub, write_mp3, write_mp3_with_picture, write_zip,
+    };
 
     /// The scan the tests use: files written a moment ago are read (the real default skips
     /// anything younger than a minute).
@@ -1087,6 +1431,35 @@ mod tests {
             book.clues
                 .iter()
                 .any(|c| c.authors == vec!["Edgar Allan Poe"])
+        );
+    }
+
+    #[test]
+    fn a_pdf_above_the_limit_is_read_from_its_end_or_flagged() {
+        let dir = tempfile::tempdir().unwrap();
+        make_pdf(&dir.path().join("fine.pdf"), 3, Some("Fine"), None);
+        fs::write(dir.path().join("Some Author - Odd.pdf"), vec![b'x'; 4096]).unwrap();
+        let options = ScanOptions {
+            pdf_max_bytes: 16,
+            ..no_age_limit()
+        };
+        let report = scan_with(&[dir.path().to_path_buf()], &options);
+
+        let fine = find(&report, "fine.pdf");
+        assert_eq!(fine.metadata.title.as_deref(), Some("Fine"));
+        assert_eq!(fine.metadata.page_count, Some(3));
+        assert!(!fine.needs_review);
+
+        let odd = find(&report, "Odd.pdf");
+        assert_eq!(odd.review_reasons, [ReviewReason::TooLargeToInspect]);
+        assert_eq!(odd.display_title().as_deref(), Some("Odd"));
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|(_, m)| m.contains("too large to inspect")),
+            "{:?}",
+            report.errors
         );
     }
 
@@ -1500,7 +1873,7 @@ mod tests {
         }
         let report = scan(&[root.to_path_buf()]);
         let cover = report.items[0].cover.as_ref().unwrap();
-        assert_eq!(cover.source, CoverSource::Bytes(b"first-cover".to_vec()));
+        assert_eq!(cover_bytes(cover), b"first-cover");
         assert_eq!(cover.mime, "image/png");
 
         // A single file is read once with its cover.
@@ -1515,8 +1888,8 @@ mod tests {
         );
         let report = scan(&[single.path().to_path_buf()]);
         assert_eq!(
-            report.items[0].cover.as_ref().unwrap().source,
-            CoverSource::Bytes(b"solo-cover".to_vec())
+            cover_bytes(report.items[0].cover.as_ref().unwrap()),
+            b"solo-cover"
         );
 
         // A picture over the cap is ignored; the book is still scanned.

@@ -17,6 +17,57 @@ pub struct ScanReport {
     /// nested deeper than [`crate::limits::MAX_DEPTH`]. Each also has an entry in `errors` saying
     /// why. Do not treat what was under them as missing: it was not looked at.
     pub skipped: Vec<PathBuf>,
+    /// Media files that have the size, modification time and inode of
+    /// [`crate::ScanOptions::known`]: they are there, and they were not opened.
+    pub unchanged: Vec<UnchangedFile>,
+    /// How many files (or folders of images) were handed to a parser.
+    pub files_parsed: usize,
+}
+
+/// A file that was found as it was when it was last read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnchangedFile {
+    pub path: PathBuf,
+    /// As it was passed in [`KnownFile::fingerprint`].
+    pub fingerprint: String,
+}
+
+/// What the file system says about a file without opening it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileStat {
+    /// For a folder of images: the sum of the sizes of the images.
+    pub size: u64,
+    /// Modification time, in nanoseconds since 1970. For a folder of images: the newest of the
+    /// folder, its images and its `ComicInfo.xml`.
+    pub mtime_ns: i64,
+    /// Catches a file replaced by one of the same size with a preserved time (rsync, `cp -p`),
+    /// and two files that swapped names.
+    pub inode: u64,
+}
+
+impl FileStat {
+    /// From the file system's metadata of one file.
+    pub fn of(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            size: meta.len(),
+            mtime_ns: meta
+                .mtime()
+                .saturating_mul(1_000_000_000)
+                .saturating_add(meta.mtime_nsec()),
+            inode: meta.ino(),
+        }
+    }
+}
+
+/// A file as the caller last saw it, see [`crate::ScanOptions::known`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownFile {
+    pub stat: FileStat,
+    pub fingerprint: String,
+    /// Which book the caller files it under (any number): the scanner counts the books of a
+    /// folder to decide whether a `cover.jpg` next to them can only mean one.
+    pub group: i64,
 }
 
 /// One candidate library item: an EPUB, a PDF, or an audiobook (one or several audio files).
@@ -54,12 +105,18 @@ pub enum ReviewReason {
     /// A MOBI/AZW file is DRM-protected: it cannot be read by any reader here (ADR 0012 does no
     /// DRM removal).
     DrmProtected,
+    /// A PDF above the size limit whose end could not be followed either: only file-name clues
+    /// are available, and there is no page count.
+    TooLargeToInspect,
 }
 
 #[derive(Debug, Clone)]
 pub struct ScannedFile {
     pub path: PathBuf,
     pub size: u64,
+    /// See [`FileStat`].
+    pub mtime_ns: i64,
+    pub inode: u64,
     pub fingerprint: String,
     /// Track and disc number from the tags (audio only).
     pub track: Option<u32>,
@@ -151,10 +208,13 @@ pub struct Chapter {
     pub start: Duration,
 }
 
+/// Where a cover is. Never the image itself: a report holds every item of a library, and the
+/// images together would not fit in memory. [`crate::read_cover`] reads one when it is needed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoverSource {
-    Bytes(Vec<u8>),
-    /// A `cover.jpg`-style file next to the book. Not read into memory.
+    /// Inside this file (the book itself, or the first file of an audiobook), of this kind.
+    Embedded { path: PathBuf, kind: MediaKind },
+    /// An image file: a `cover.jpg` next to the book, or a page of a folder of images.
     Path(PathBuf),
 }
 
@@ -162,6 +222,13 @@ pub enum CoverSource {
 pub struct Cover {
     pub mime: String,
     pub source: CoverSource,
+}
+
+/// The bytes of a cover, as a parser hands them out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverImage {
+    pub mime: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -219,4 +286,106 @@ impl ScannedItem {
             .filter(|c| pred(c))
             .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
     }
+}
+
+impl ScanReport {
+    /// Roughly how much memory the report holds on the heap. It grows with the number of items
+    /// and the length of their texts, never with the size of files or covers (a test holds it to
+    /// that). The destructuring is exhaustive on purpose: a new field must be counted here.
+    pub fn retained_bytes(&self) -> usize {
+        let Self {
+            items,
+            errors,
+            skipped,
+            unchanged,
+            files_parsed: _,
+        } = self;
+        items.iter().map(item_bytes).sum::<usize>()
+            + errors
+                .iter()
+                .map(|(p, m)| path_bytes(p) + m.len())
+                .sum::<usize>()
+            + skipped.iter().map(|p| path_bytes(p)).sum::<usize>()
+            + unchanged
+                .iter()
+                .map(|u| path_bytes(&u.path) + u.fingerprint.len())
+                .sum::<usize>()
+    }
+}
+
+fn path_bytes(path: &std::path::Path) -> usize {
+    path.as_os_str().len()
+}
+
+fn text_bytes(text: &Option<String>) -> usize {
+    text.as_ref().map_or(0, String::len)
+}
+
+fn item_bytes(item: &ScannedItem) -> usize {
+    let ScannedItem {
+        kind: _,
+        root_path,
+        path,
+        files,
+        metadata,
+        clues,
+        cover,
+        companion,
+        needs_review: _,
+        review_reasons,
+    } = item;
+    std::mem::size_of::<ScannedItem>()
+        + path_bytes(root_path)
+        + path_bytes(path)
+        + files
+            .iter()
+            .map(|f| std::mem::size_of::<ScannedFile>() + path_bytes(&f.path) + f.fingerprint.len())
+            .sum::<usize>()
+        + metadata_bytes(metadata)
+        + clues
+            .iter()
+            .map(|c| {
+                std::mem::size_of::<Clue>()
+                    + text_bytes(&c.title)
+                    + text_bytes(&c.series)
+                    + text_bytes(&c.series_index)
+                    + c.authors.iter().map(String::len).sum::<usize>()
+            })
+            .sum::<usize>()
+        + cover.as_ref().map_or(0, |Cover { mime, source }| {
+            mime.len()
+                + match source {
+                    CoverSource::Embedded { path, kind: _ } | CoverSource::Path(path) => {
+                        path_bytes(path)
+                    }
+                }
+        })
+        + companion.opf_metadata.as_ref().map_or(0, metadata_bytes)
+        + text_bytes(&companion.description)
+        + review_reasons.len()
+}
+
+fn metadata_bytes(m: &Metadata) -> usize {
+    let texts = [
+        &m.title,
+        &m.subtitle,
+        &m.language,
+        &m.description,
+        &m.publisher,
+        &m.published,
+        &m.age_rating,
+    ];
+    texts.into_iter().map(text_bytes).sum::<usize>()
+        + m.authors
+            .iter()
+            .map(|p| p.name.len() + text_bytes(&p.role))
+            .sum::<usize>()
+        + m.narrators
+            .iter()
+            .chain(&m.genres)
+            .chain(&m.tags)
+            .map(String::len)
+            .sum::<usize>()
+        + m.identifiers.iter().map(|i| i.value.len()).sum::<usize>()
+        + m.chapters.iter().map(|c| c.title.len()).sum::<usize>()
 }

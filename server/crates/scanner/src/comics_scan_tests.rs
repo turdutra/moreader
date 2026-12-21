@@ -2,7 +2,7 @@
 
 use crate::model::*;
 use crate::testutil::{
-    MobiSpec, PNG, page_bytes, write_7z, write_mobi, write_rar, write_tar, write_zip,
+    MobiSpec, PNG, cover_bytes, page_bytes, write_7z, write_mobi, write_rar, write_tar, write_zip,
 };
 use crate::{ScanOptions, scan_with};
 use domain::{MediaKind, ReadingDirection};
@@ -80,7 +80,7 @@ fn every_archive_format_becomes_a_comic_with_pages_and_a_cover() {
         assert!(item.files[0].fingerprint.starts_with("v2:"), "{name}");
         let cover = item.cover.as_ref().unwrap();
         assert_eq!(cover.mime, "image/png");
-        assert_eq!(cover.source, CoverSource::Bytes(page_bytes(1)), "{name}");
+        assert_eq!(cover_bytes(cover), page_bytes(1), "{name}");
     }
     let first = find(&report, "v01 c001.cbz");
     assert_eq!(
@@ -114,8 +114,8 @@ fn comic_info_drives_the_metadata_and_the_cover_page() {
         Some(ReadingDirection::Rtl)
     );
     assert_eq!(
-        item.cover.as_ref().unwrap().source,
-        CoverSource::Bytes(page_bytes(3)),
+        cover_bytes(item.cover.as_ref().unwrap()),
+        page_bytes(3),
         "the page ComicInfo calls the front cover"
     );
 }

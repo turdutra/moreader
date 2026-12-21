@@ -16,9 +16,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use db::libraries::{self, DeleteOutcome, Library, LibraryUpdate};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
-use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
+use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::scan::ScanStatus;
 use crate::session::{AdminUser, AuthUser};
 use crate::state::AppState;
@@ -423,15 +423,26 @@ pub(crate) async fn delete(
     }
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ScanQuery {
+    /// Read every file again, not only the new and changed ones.
+    #[serde(default)]
+    full: bool,
+}
+
 /// Ask for a scan of the library.
 ///
 /// The scan runs in the background; this only records the request (202). Scans run one at a
 /// time. A library that is already queued is not queued again, and a request made while it is
 /// being scanned makes it scan once more afterwards. Follow it with `GET .../scan`.
+///
+/// A scan reads only the files that are new or whose size or time changed; `full=true` reads
+/// every file (after a new version of the server, or a file changed without its time).
 #[utoipa::path(
     post, path = "/api/v1/libraries/{id}/scan", operation_id = "scan_library", tag = "libraries",
     security(("bearer" = []), ("cookie" = [])),
-    params(("id" = i64, Path, description = "Library id")),
+    params(("id" = i64, Path, description = "Library id"), ScanQuery),
     responses(
         (status = 202, body = ScanAccepted),
         (status = 401, description = "Not signed in", body = ErrorBody),
@@ -443,11 +454,16 @@ pub(crate) async fn scan(
     State(state): State<AppState>,
     _admin: AdminUser,
     ApiPath(id): ApiPath<i64>,
+    ApiQuery(query): ApiQuery<ScanQuery>,
 ) -> Result<(StatusCode, Json<ScanAccepted>), ApiError> {
     if libraries::get(&state.db, id).await?.is_none() {
         return Err(ApiError::not_found("No such library."));
     }
-    state.scan_trigger().request_scan(id);
+    if query.full {
+        state.scan_trigger().request_full_scan(id);
+    } else {
+        state.scan_trigger().request_scan(id);
+    }
     Ok((
         StatusCode::ACCEPTED,
         Json(ScanAccepted {
@@ -480,6 +496,43 @@ pub(crate) async fn scan_status(
         return Err(ApiError::not_found("No such library."));
     }
     Ok(Json(state.scan_board().status(id)))
+}
+
+/// Try a file that was set aside again.
+///
+/// Removes it from the list and asks for a scan of its library, which reads it.
+#[utoipa::path(
+    post, path = "/api/v1/quarantine/{id}/retry", operation_id = "retry_quarantined_file",
+    tag = "libraries",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Id of the entry, from the Inbox")),
+    responses(
+        (status = 202, body = ScanAccepted),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "No such entry", body = ErrorBody),
+    )
+)]
+pub(crate) async fn retry_quarantined(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    ApiPath(id): ApiPath<i64>,
+) -> Result<(StatusCode, Json<ScanAccepted>), ApiError> {
+    let Some(entry) = db::quarantine::get(&state.db, id).await? else {
+        return Err(ApiError::not_found("No such entry."));
+    };
+    // A file already in the library is read again, not taken as unchanged.
+    let path = String::from_utf8_lossy(&entry.path);
+    db::items::forget_stats(&state.db, entry.library_id, &path).await?;
+    db::quarantine::remove(&state.db, id).await?;
+    state.scan_trigger().request_scan(entry.library_id);
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(ScanAccepted {
+            library_id: entry.library_id,
+            status: "requested".into(),
+        }),
+    ))
 }
 
 /// A library from `MOREADER_LIBRARIES`, before its folder is checked.

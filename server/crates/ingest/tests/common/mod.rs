@@ -85,9 +85,16 @@ impl Env {
         let report = tokio::task::spawn_blocking(move || scanner::scan_with(&[root], &options))
             .await
             .unwrap();
-        ingest::ingest(&self.db, &self.library, report, &self.covers, now)
-            .await
-            .unwrap()
+        ingest::ingest(
+            &self.db,
+            &self.library,
+            report,
+            &self.covers,
+            &Default::default(),
+            now,
+        )
+        .await
+        .unwrap()
     }
 
     pub async fn files(&self) -> Vec<db::items::ItemFile> {

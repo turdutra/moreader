@@ -22,17 +22,22 @@ pub mod fb2;
 pub mod fingerprint;
 pub mod group;
 pub mod isbn;
+pub mod isolate;
 pub mod limits;
 pub mod mobi;
 pub mod model;
 pub mod pdf;
+mod pdf_tail;
 mod scan;
 pub mod util;
 
 pub use clues::{Clue, ClueSource};
 pub use fingerprint::fingerprint;
+pub use isolate::{
+    DEFAULT_PARSE_TIMEOUT, Failure, Isolation, Marker, MarkerDir, ParseHook, Suspect, SuspectReason,
+};
 pub use model::*;
-pub use scan::{ScanOptions, scan, scan_with};
+pub use scan::{ScanOptions, read_cover, scan, scan_with};
 
 /// Builders for tiny test files (comic archives of every format, MOBI, EPUB, MP3, PDF). Only with
 /// the `testing` feature, for the tests of other crates.

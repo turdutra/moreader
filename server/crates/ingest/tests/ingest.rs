@@ -146,12 +146,26 @@ async fn a_second_ingest_of_the_same_library_changes_nothing() {
     // The same report twice, not only the same folder twice.
     let report = scanner::scan_with(std::slice::from_ref(&env.root), &no_age());
     let again = scanner::scan_with(std::slice::from_ref(&env.root), &no_age());
-    ingest::ingest(&env.db, &env.library, report, &env.covers, 3_000)
-        .await
-        .unwrap();
-    let s = ingest::ingest(&env.db, &env.library, again, &env.covers, 4_000)
-        .await
-        .unwrap();
+    ingest::ingest(
+        &env.db,
+        &env.library,
+        report,
+        &env.covers,
+        &Default::default(),
+        3_000,
+    )
+    .await
+    .unwrap();
+    let s = ingest::ingest(
+        &env.db,
+        &env.library,
+        again,
+        &env.covers,
+        &Default::default(),
+        4_000,
+    )
+    .await
+    .unwrap();
     assert!(s.is_noop(), "{s}");
     assert_eq!(env.dump().await, before);
 }
@@ -692,9 +706,16 @@ async fn a_scanned_item_outside_the_library_folder_is_skipped_and_reported() {
         &no_age(),
     );
     assert_eq!(report.items.len(), 2);
-    let s = ingest::ingest(&env.db, &env.library, report, &env.covers, 1_000)
-        .await
-        .unwrap();
+    let s = ingest::ingest(
+        &env.db,
+        &env.library,
+        report,
+        &env.covers,
+        &Default::default(),
+        1_000,
+    )
+    .await
+    .unwrap();
     assert_eq!((s.new_items, s.skipped), (1, 1), "{s}");
     assert_eq!(s.errors.len(), 1);
     assert!(s.errors[0].path.ends_with("x.epub"));
@@ -722,9 +743,16 @@ async fn files_in_a_folder_the_scan_could_not_read_are_not_marked_missing() {
         env.root.join("locked"),
         "cannot read folder: timed out".into(),
     ));
-    let s = ingest::ingest(&env.db, &env.library, report, &env.covers, 2_000)
-        .await
-        .unwrap();
+    let s = ingest::ingest(
+        &env.db,
+        &env.library,
+        report,
+        &env.covers,
+        &Default::default(),
+        2_000,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         (s.missing, s.items_missing),
         (1, 1),
@@ -780,9 +808,16 @@ async fn a_cover_that_cannot_be_stored_is_reported_and_the_item_is_kept() {
     // A config folder that is a file: the cover cannot be written.
     let not_a_folder = lib.path().join("a.epub");
     let sink = ingest::FsCoverSink::new(&not_a_folder);
-    let s = ingest::ingest(&env.db, &env.library, report, &sink, 1_000)
-        .await
-        .unwrap();
+    let s = ingest::ingest(
+        &env.db,
+        &env.library,
+        report,
+        &sink,
+        &Default::default(),
+        1_000,
+    )
+    .await
+    .unwrap();
     assert_eq!((s.new_items, s.errors.len()), (1, 1), "{s}");
     assert!(s.errors[0].message.contains("cover"));
     assert_eq!(env.count("covers").await, 0);
@@ -974,6 +1009,8 @@ async fn an_audiobook_with_untagged_files_attached_is_counted_for_review() {
     let file = |name: &str, track| scanner::ScannedFile {
         path: env.root.join("Book").join(name),
         size: 1_000,
+        mtime_ns: 0,
+        inode: 0,
         fingerprint: format!("v2:mp3:1000-{name}"),
         track: Some(track),
         disc: None,
@@ -998,9 +1035,16 @@ async fn an_audiobook_with_untagged_files_attached_is_counted_for_review() {
         items: vec![item],
         ..Default::default()
     };
-    let s = ingest::ingest(&env.db, &env.library, report, &env.covers, 1_000)
-        .await
-        .unwrap();
+    let s = ingest::ingest(
+        &env.db,
+        &env.library,
+        report,
+        &env.covers,
+        &Default::default(),
+        1_000,
+    )
+    .await
+    .unwrap();
     assert_eq!((s.new_items, s.new_files, s.needs_review), (1, 2, 1), "{s}");
     assert!(s.errors.is_empty(), "{:?}", s.errors);
 }

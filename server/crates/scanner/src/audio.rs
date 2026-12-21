@@ -5,7 +5,7 @@
 
 use crate::isbn;
 use crate::limits::{AUDIO_TAG_ALLOCATION_LIMIT, MAX_COVER_BYTES};
-use crate::model::{Chapter, Cover, CoverSource, Metadata, Person, Series};
+use crate::model::{Chapter, CoverImage, Metadata, Person, Series};
 use crate::util::{catch_panic, classify_identifier, push_unique_identifier};
 use lofty::config::{GlobalOptions, ParseOptions, apply_global_options};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
@@ -28,7 +28,7 @@ pub struct AudioInfo {
     pub track: Option<u32>,
     pub disc: Option<u32>,
     pub duration: Option<Duration>,
-    pub cover: Option<Cover>,
+    pub cover: Option<CoverImage>,
     // Explicit custom tags, which beat what is guessed from the common tags.
     custom_narrators: Vec<String>,
     custom_series: Option<String>,
@@ -54,7 +54,7 @@ pub fn read_with(path: &Path, with_cover: bool) -> Result<AudioInfo, String> {
 
 /// Reads only the embedded cover of an audio file (tags without properties). `Ok(None)` when the
 /// file has no picture, or only pictures larger than [`MAX_COVER_BYTES`].
-pub fn read_cover(path: &Path) -> Result<Option<Cover>, String> {
+pub fn read_cover(path: &Path) -> Result<Option<CoverImage>, String> {
     catch_panic("audio parser", || {
         apply_limits();
         let opts = ParseOptions::new()
@@ -198,7 +198,7 @@ fn read_common_tag(tag: &Tag, info: &mut AudioInfo) {
 }
 
 /// The front cover, else the first picture, ignoring any picture over [`MAX_COVER_BYTES`].
-fn pick_cover(tag: &Tag) -> Option<Cover> {
+fn pick_cover(tag: &Tag) -> Option<CoverImage> {
     let fits = |p: &&lofty::picture::Picture| (p.data().len() as u64) <= MAX_COVER_BYTES;
     let pic = tag
         .pictures()
@@ -206,11 +206,11 @@ fn pick_cover(tag: &Tag) -> Option<Cover> {
         .filter(fits)
         .find(|p| p.pic_type() == PictureType::CoverFront)
         .or_else(|| tag.pictures().iter().find(fits))?;
-    (!pic.data().is_empty()).then(|| Cover {
+    (!pic.data().is_empty()).then(|| CoverImage {
         mime: pic
             .mime_type()
             .map_or_else(|| "image/jpeg".to_string(), |m| m.as_str().to_string()),
-        source: CoverSource::Bytes(pic.data().to_vec()),
+        bytes: pic.data().to_vec(),
     })
 }
 

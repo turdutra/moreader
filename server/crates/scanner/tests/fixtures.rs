@@ -38,7 +38,9 @@ fn item<'a>(report: &'a ScanReport, path_part: &str) -> &'a ScannedItem {
 
 fn has_cover(item: &ScannedItem) -> bool {
     match item.cover.as_ref().map(|c| &c.source) {
-        Some(CoverSource::Bytes(b)) => !b.is_empty(),
+        Some(CoverSource::Embedded { path, kind }) => {
+            scanner::read_cover(*kind, path).is_ok_and(|c| c.is_some_and(|c| !c.bytes.is_empty()))
+        }
         Some(CoverSource::Path(p)) => p.is_file(),
         None => false,
     }
