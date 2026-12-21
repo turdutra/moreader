@@ -1,9 +1,12 @@
 package app.moreader.data.sync
 
 import androidx.room.withTransaction
+import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.ApiJson
 import app.moreader.data.api.ChangesInfoDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.db.ClippingEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.SyncStateEntity
 import kotlinx.coroutines.CancellationException
@@ -32,7 +35,7 @@ sealed interface SyncResult {
 
 /**
  * Pulls the server's changes into Room (ADR 0015): `GET /me/changes?since=` (reviews, reads, folders, hidden works,
- * bookmarks, with tombstones) and `GET /progress?since=`, each with its own cursor, the `server_time` of its last
+ * bookmarks, clippings, with tombstones) and `GET /progress?since=`, each with its own cursor, the `server_time` of its last
  * answer. Rules:
  *
  * - The outbox goes first, so what this device wrote is on the server before its rows come back.
@@ -53,6 +56,8 @@ class SyncRepository(
     private val afterResync: suspend () -> Unit = {},
     private val onUnauthorized: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Where the account's settings in the feed go (ADR 0025). */
+    private val settings: AccountSettingsRepository? = null,
 ) {
     private val personal = db.personal()
     private val mutex = Mutex()
@@ -62,6 +67,7 @@ class SyncRepository(
             try {
                 val waiting = flushOutbox()
                 val librariesBefore = db.visibility().hiddenLibraries(serverId)
+                val settingsBefore = settings?.snapshot()
                 var state = personal.syncState(serverId, userId) ?: SyncStateEntity(serverId, userId, 0, 0, 0)
                 var changes = api.changes(state.changesSince)
                 var resynced = false
@@ -77,12 +83,17 @@ class SyncRepository(
                 db.withTransaction {
                     rows += apply(changes)
                     applyLibraries(changes, librariesBefore)
-                    for (p in progress.progress) if (personal.mergeProgress(p.toEntity(serverId))) rows++
+                    // A position that waits to be sent (or for the user's answer) is not replaced behind their back.
+                    val unsent = db.outbox().all(serverId, userId).mapNotNullTo(HashSet()) { it.dedupeKey }
+                    for (p in progress.progress) {
+                        if ("progress:${p.itemId}" !in unsent && personal.mergeProgress(p.toEntity(serverId))) rows++
+                    }
                     personal.upsertSyncState(
                         SyncStateEntity(serverId, userId, changes.serverTime, progress.serverTime, clock()),
                     )
                     personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                 }
+                changes.settings?.let { server -> settingsBefore?.let { settings?.receive(server, it) } }
                 if (resynced) afterResync()
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {
@@ -114,11 +125,38 @@ class SyncRepository(
     /** Drops what was cached from the server for this login: mirrors, cursors and the library cache. The outbox stays. */
     private suspend fun wipeServerData() {
         db.withTransaction {
+            val unsent = unsentClippings()
+            val positions = unsentPositions()
+            val bases = positions.mapNotNull { db.journal().cache(serverId, "base:${it.itemId}") }
             personal.wipeMirrors(serverId)
             db.library().wipeServer(serverId)
             db.visibility().wipeCache(serverId)
+            db.journal().deleteSeriesCache(serverId)
+            unsent.forEach { db.journal().upsertClipping(it) }
+            positions.forEach { personal.upsertProgress(it) }
+            bases.forEach { db.journal().upsertCache(it) }
         }
     }
+
+    /** The positions still waiting in the outbox, and the rows they were read from: a resync must not lose them. */
+    private suspend fun unsentPositions() =
+        db
+            .outbox()
+            .all(serverId, userId)
+            .filter { it.kind == OutboxKinds.PROGRESS_PUT }
+            .mapNotNull { row -> row.dedupeKey?.removePrefix("progress:")?.toLongOrNull() }
+            .mapNotNull { personal.progress(serverId, it) }
+
+    /** The clippings whose creation is still waiting in the outbox: the server cannot give them back yet. */
+    private suspend fun unsentClippings(): List<ClippingEntity> =
+        db
+            .outbox()
+            .all(serverId, userId)
+            .filter { it.kind == OutboxKinds.CLIPPING_CREATE }
+            .mapNotNull { row ->
+                val op = runCatching { ApiJson.decodeFromString(ClippingCreateOp.serializer(), row.payloadJson) }.getOrNull()
+                op?.let { db.journal().clipping(serverId, it.id) }
+            }
 
     /** Merges one answer of the changes feed; returns how many rows changed something. */
     internal suspend fun apply(changes: ChangesInfoDto): Int {
@@ -129,6 +167,7 @@ class SyncRepository(
         for (w in changes.collectionWorks) if (personal.mergeCollectionWork(w.toEntity(serverId))) n++
         for (h in changes.hiddenWorks) if (personal.mergeHidden(h.toEntity(serverId))) n++
         for (a in changes.annotations) if (personal.mergeAnnotation(a.toEntity(serverId))) n++
+        for (c in changes.clippings) if (db.journal().mergeClipping(c.toEntity(serverId))) n++
         return n
     }
 

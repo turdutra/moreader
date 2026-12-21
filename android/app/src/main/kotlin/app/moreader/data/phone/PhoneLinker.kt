@@ -11,6 +11,7 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.PageInfoDto
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.db.AnnotationEntity
+import app.moreader.data.db.ClippingEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.PhoneBookEntity
 import app.moreader.data.db.ReadEntity
@@ -21,6 +22,7 @@ import app.moreader.data.download.DownloadManifest
 import app.moreader.data.download.DownloadState
 import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.ManifestFile
+import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
@@ -28,10 +30,14 @@ import app.moreader.data.sync.AnnotationCreateOp
 import app.moreader.data.sync.AnnotationUpdateOp
 import app.moreader.data.sync.BookmarkCreateOp
 import app.moreader.data.sync.BookmarkUpdateOp
+import app.moreader.data.sync.ClippingCreateOp
+import app.moreader.data.sync.ClippingIdOp
+import app.moreader.data.sync.ClippingUpdateOp
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.ProgressPutOp
 import app.moreader.data.sync.ReadCreateOp
 import app.moreader.data.sync.SyncWriter
+import app.moreader.data.sync.rectDto
 import app.moreader.data.sync.toDto
 import app.moreader.data.sync.toEntity
 import kotlinx.coroutines.CancellationException
@@ -207,6 +213,8 @@ class PhoneLinker(
             val adopted = adopt(itemId, row, item, matches, wanted, local)
             if (adopted != AdoptResult.Adopted) return if (adopted == AdoptResult.NoSpace) LinkResult.NoSpace else LinkResult.Failed
         }
+        // From here on the server's book is the one on show; this one waits to be erased.
+        books.setLinked(itemId, writer.serverId, item.id)
         checkpoint(LinkStep.Downloaded)
 
         // Opened while the server was being asked: not moved under the reader, finished by the next try.
@@ -305,7 +313,7 @@ class PhoneLinker(
         }
 
     /**
-     * Copies the position, highlights, bookmarks and "finished" of the phone book to the server item and queues them, in
+     * Copies the position, highlights, bookmarks, clippings and "finished" of the phone book to the server item and queues them, in
      * one transaction. The phone book's own rows stay until it is erased. Running it again changes nothing that was
      * copied before, except for a mark edited on the phone book after the server item's copy.
      */
@@ -319,6 +327,7 @@ class PhoneLinker(
         db.withTransaction {
             migrateProgress(phoneId, item.id, fileIds)
             for (mark in personal.annotations(PhoneIds.SERVER_ID, phoneId)) migrateMark(mark, item.id, fileIds)
+            for (clipping in db.journal().clippingsOfItem(PhoneIds.SERVER_ID, phoneId)) migrateClipping(clipping, item)
             if (row.finished && !finishedThere) migrateFinished(row, item)
         }
         writer.wake()
@@ -343,6 +352,66 @@ class PhoneLinker(
         )
     }
 
+    /** The id a phone mark has once it is the server item's: the same on every run. */
+    private fun markId(phoneMarkId: String): String =
+        UUID.nameUUIDFromBytes("phone:${owner.serverId}:${owner.userId}:$phoneMarkId".toByteArray()).toString()
+
+    /**
+     * A clipping of the phone book becomes the server item's, with an id of its own (the same on every run), filed under
+     * the server's work, and goes out through the outbox like one made there. A quote taken from a highlight points at
+     * that highlight's new id.
+     */
+    private suspend fun migrateClipping(
+        clipping: ClippingEntity,
+        item: ItemDetailDto,
+    ) {
+        val journal = db.journal()
+        val id = UUID.nameUUIDFromBytes("phone:${owner.serverId}:${owner.userId}:clipping:${clipping.id}".toByteArray()).toString()
+        val there = journal.clipping(writer.serverId, id)
+        if (there != null) {
+            // Copied before: what was written since (the note) or removed on the phone book follows.
+            if (clipping.updatedAt > there.updatedAt && !there.deleted && (clipping.deleted || clipping.note != there.note)) {
+                journal.upsertClipping(there.copy(note = clipping.note, deleted = clipping.deleted, updatedAt = clipping.updatedAt))
+                if (clipping.deleted) {
+                    writer.queue(OutboxKinds.CLIPPING_DELETE, ClippingIdOp.serializer(), ClippingIdOp(id))
+                } else {
+                    val fields = buildJsonObject { put("note", clipping.note) }
+                    writer.queue(OutboxKinds.CLIPPING_UPDATE, ClippingUpdateOp.serializer(), ClippingUpdateOp(id, fields))
+                }
+            }
+            return
+        }
+        if (clipping.deleted) return
+        val highlight = clipping.sourceHighlightId?.let(::markId)
+        val moved =
+            clipping.copy(
+                serverId = writer.serverId,
+                id = id,
+                workId = item.workId,
+                itemId = item.id,
+                sourceHighlightId = highlight,
+            )
+        journal.upsertClipping(moved)
+        val locator = clipping.locatorJson?.let { runCatching { ApiJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        val rect = moved.rectDto()
+        writer.queue(
+            OutboxKinds.CLIPPING_CREATE,
+            ClippingCreateOp.serializer(),
+            ClippingCreateOp(
+                itemId = item.id,
+                id = id,
+                kind = ClippingKind.entries.firstOrNull { it.wire == clipping.kind } ?: return,
+                note = clipping.note,
+                locator = locator,
+                pageIndex = clipping.pageIndex,
+                rect = rect,
+                positionS = clipping.positionS,
+                spanS = clipping.spanS,
+                sourceHighlightId = highlight,
+            ),
+        )
+    }
+
     private suspend fun migrateMark(
         mark: AnnotationEntity,
         itemId: Long,
@@ -350,7 +419,7 @@ class PhoneLinker(
     ) {
         val parsed = runCatching { ApiJson.parseToJsonElement(mark.locatorJson) as? JsonObject }.getOrNull() ?: return
         // An id of its own, the same on every run: the phone's row and the server item's never stand for each other.
-        val id = UUID.nameUUIDFromBytes("phone:${owner.serverId}:${owner.userId}:${mark.id}".toByteArray()).toString()
+        val id = markId(mark.id)
         val there = personal.annotation(writer.serverId, id)
         if (there != null) {
             if (!there.deleted && mark.updatedAt > there.updatedAt) updateMark(there, mark)

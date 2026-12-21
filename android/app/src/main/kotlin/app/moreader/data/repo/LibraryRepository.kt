@@ -10,7 +10,10 @@ import app.moreader.data.api.CandidateDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.WorkDetailDto
+import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.download.DownloadManager
+import app.moreader.data.download.DownloadState
 import app.moreader.data.model.Candidate
 import app.moreader.data.model.CandidateSearch
 import app.moreader.data.model.ContinueItem
@@ -19,20 +22,29 @@ import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.model.WorkSummary
+import app.moreader.data.net.Reachability
 import app.moreader.data.sync.ProgressStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The library of the signed-in server: the API when it can be reached, otherwise what was cached.
- * Writes nothing to the server yet (ratings, progress and downloads arrive with phase 7).
+ * The library of the signed-in server, local first (ADR 0015): what is cached shows at once and the API refreshes it.
  */
 class LibraryRepository(
     private val session: ActiveSession,
@@ -43,38 +55,183 @@ class LibraryRepository(
     private val progress: ProgressStore? = null,
     json: Json = ApiJson,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether the server answers; screens load again when it is back. */
+    val reachability: Reachability? = null,
+    private val downloads: DownloadManager? = null,
+    /** Books kept from reading them online: they open without the server too. */
+    private val booksDir: File? = null,
 ) {
     private val dao = db.library()
     private val mappers = Mappers(session.serverId, api, json)
     private val _offline = MutableStateFlow(false)
+    private val loaded = ConcurrentHashMap<List<Any?>, Int>()
 
     /** True while the last page of works came from the cache because the server was unreachable. */
     val offline: StateFlow<Boolean> = _offline
 
+    /**
+     * The grid. What is stored shows at once, and the server's answer replaces it when it comes: the screen never
+     * waits for the network unless nothing is stored.
+     */
     fun works(
         query: String?,
         kind: ItemKind?,
         includeHidden: Boolean = false,
         /** Unticked libraries: their books are filtered out here too (offline, or before the server knows). */
         hiddenLibraries: Set<Long> = emptySet(),
-    ): Flow<PagingData<WorkSummary>> =
-        Pager(
-            PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = PAGE_SIZE, enablePlaceholders = false),
-        ) {
-            WorksPagingSource(
-                api,
-                dao,
-                mappers,
-                session.serverId,
-                query,
-                kind,
-                onOffline = { _offline.value = it },
-                onUnauthorized = onUnauthorized,
-                clock = clock,
-                includeHidden = includeHidden,
-                hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
-            )
-        }.flow
+    ): Flow<PagingData<WorkSummary>> {
+        // How far each list was read: a new one loads at least as far, so what is on screen stays where it is.
+        val list = listOf(query, kind, includeHidden, hiddenLibraries)
+
+        fun pager(
+            cacheOnly: Boolean = false,
+            first: WorkPageDto? = null,
+        ): Flow<PagingData<WorkSummary>> {
+            var seed = first
+            val initial = maxOf(PAGE_SIZE, if (cacheOnly) loaded[list] ?: 0 else 0)
+            return Pager(
+                PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = initial, enablePlaceholders = false),
+            ) {
+                WorksPagingSource(
+                    api,
+                    dao,
+                    mappers,
+                    session.serverId,
+                    query,
+                    kind,
+                    onOffline = { _offline.value = it },
+                    onUnauthorized = onUnauthorized,
+                    clock = clock,
+                    includeHidden = includeHidden,
+                    hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
+                    cacheOnly = cacheOnly,
+                    first = { seed.also { seed = null } },
+                    onLoaded = { loaded[list] = maxOf(loaded[list] ?: 0, it) },
+                )
+            }.flow
+        }
+
+        /** The server's list as far as the screen has read, as one page. */
+        suspend fun answerUpTo(): WorkPageDto {
+            var all = api.listWorks(PAGE_SIZE, 0, query, kind, includeHidden)
+            while (all.items.size < (loaded[list] ?: 0) && all.items.size < all.total) {
+                val next = api.listWorks(MATCH_PAGE, all.items.size, query, kind, includeHidden)
+                if (next.items.isEmpty()) break
+                all = all.copy(total = next.total, items = all.items + next.items)
+            }
+            return all
+        }
+        return channelFlow {
+            val stored = dao.rawWorks(WorkQueries.page(session.serverId, query, kind, 1, 0, includeHidden))
+            if (stored.isEmpty()) {
+                pager().collect { send(it) }
+                return@channelFlow
+            }
+            val local = launch { pager(cacheOnly = true).collect { send(it) } }
+            val answer =
+                try {
+                    answerUpTo()
+                } catch (e: ApiException) {
+                    if (e.isUnauthorized) onUnauthorized()
+                    if (e.status >= 500) _offline.value = true
+                    null
+                } catch (_: IOException) {
+                    _offline.value = true
+                    null
+                } catch (_: BadResponseException) {
+                    _offline.value = true
+                    null
+                }
+            if (answer != null) {
+                local.cancel()
+                pager(first = answer).collect { send(it) }
+            }
+        }
+    }
+
+    /**
+     * The books that can be opened without the server: downloaded ones, and ebooks still in the cache from reading
+     * them. Emits again when a download changes.
+     */
+    fun onThisPhone(): Flow<Set<Long>> =
+        (downloads?.observeAll() ?: flowOf(emptyList())).map { rows ->
+            val downloaded = rows.filter { it.state == DownloadState.COMPLETE }.map { it.workId }
+            val cached =
+                withContext(Dispatchers.IO) {
+                    booksDir
+                        ?.list()
+                        ?.filterNot { it.endsWith(".etag") || it.endsWith(".part") }
+                        ?.mapNotNull { it.substringBefore('-').toLongOrNull() }
+                        .orEmpty()
+                }
+            downloaded.toSet() + if (cached.isEmpty()) emptyList() else dao.worksOfItems(session.serverId, cached)
+        }
+
+    /**
+     * A downloaded book whose details were never cached (a "download all" of books not opened) gets them from its
+     * manifest, so its page works with no server.
+     */
+    suspend fun restoreFromDownload(workId: Long) {
+        val manager = downloads ?: return
+        if (dao.observeDetail(session.serverId, workId).first() != null) return
+        val work =
+            manager
+                .observeAll()
+                .first()
+                .filter { it.workId == workId }
+                .firstNotNullOfOrNull { manager.manifest(it.itemId)?.work }
+        if (work != null) save(work)
+    }
+
+    /**
+     * Every book of [kind], for the views that count and filter by it (series, folders): from the server, else from
+     * what is cached. Books only in unticked libraries are left out unless hidden ones are shown too.
+     */
+    fun matchingWorksLocalFirst(
+        kind: ItemKind,
+        includeHidden: Boolean = false,
+        hiddenLibraries: Set<Long> = emptySet(),
+    ): Flow<MatchingWorks> =
+        flow {
+            val stored = cachedMatching(kind, includeHidden)
+            if (stored.ids.isNotEmpty()) emit(stored)
+            emit(matchingWorks(kind, includeHidden, hiddenLibraries))
+        }
+
+    suspend fun matchingWorks(
+        kind: ItemKind,
+        includeHidden: Boolean = false,
+        hiddenLibraries: Set<Long> = emptySet(),
+    ): MatchingWorks {
+        val excluded = if (includeHidden) emptySet() else hiddenLibraries
+        return try {
+            val found = mutableListOf<Pair<Long, Long?>>()
+            var offset = 0
+            do {
+                val page = api.listWorks(MATCH_PAGE, offset, null, kind, includeHidden)
+                dao.upsertWorks(page.items.map { mappers.toEntity(it, clock()) })
+                page.items
+                    .filterNot { it.libraryIds.isNotEmpty() && excluded.containsAll(it.libraryIds) }
+                    .forEach { found += it.id to it.series?.id }
+                offset += page.items.size
+            } while (page.items.isNotEmpty() && offset < page.total)
+            MatchingWorks.of(found)
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            cachedMatching(kind, includeHidden)
+        } catch (_: IOException) {
+            cachedMatching(kind, includeHidden)
+        } catch (_: BadResponseException) {
+            cachedMatching(kind, includeHidden)
+        }
+    }
+
+    private suspend fun cachedMatching(
+        kind: ItemKind,
+        includeHidden: Boolean,
+    ) = MatchingWorks.of(
+        dao.rawWorks(WorkQueries.page(session.serverId, null, kind, Int.MAX_VALUE, 0, includeHidden)).map { it.id to it.seriesId },
+    )
 
     fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
 
@@ -226,5 +383,21 @@ class LibraryRepository(
     companion object {
         const val PAGE_SIZE = 50
         const val CONTINUE_LIMIT = 12
+        private const val MATCH_PAGE = 200
+    }
+}
+
+/** The books the chips leave, and how many of each series. */
+data class MatchingWorks(
+    val ids: Set<Long>,
+    val perSeries: Map<Long, Int>,
+) {
+    companion object {
+        /** From (work id, series id) pairs. */
+        fun of(works: List<Pair<Long, Long?>>) =
+            MatchingWorks(
+                works.mapTo(HashSet()) { it.first },
+                works.mapNotNull { it.second }.groupingBy { it }.eachCount(),
+            )
     }
 }

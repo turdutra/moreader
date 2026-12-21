@@ -44,6 +44,7 @@ pub mod quarantine;
 pub mod reads;
 pub mod reviews;
 pub mod series;
+pub mod settings;
 pub mod stats;
 pub mod users;
 pub mod works;

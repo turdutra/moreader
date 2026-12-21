@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -185,7 +186,7 @@ private class SessionGate(
  * intervals the listener chose.
  */
 @OptIn(UnstableApi::class)
-private class BookPlayer(
+internal class BookPlayer(
     player: Player,
     private val manager: PlaybackManager,
 ) : ForwardingPlayer(player) {
@@ -201,6 +202,24 @@ private class BookPlayer(
             ).build()
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    // A "play" while the player already means to play changes nothing in it, but is still the listener asking.
+    override fun play() {
+        super.play()
+        manager.playPressed()
+    }
+
+    // The system's seek bar is the listener moving by hand, like the scrubber in the app.
+    override fun seekTo(positionMs: Long) {
+        if (positionMs == C.TIME_UNSET) super.seekTo(positionMs) else manager.seekTo(positionMs / 1000.0)
+    }
+
+    override fun seekTo(
+        mediaItemIndex: Int,
+        positionMs: Long,
+    ) {
+        if (positionMs == C.TIME_UNSET) super.seekTo(mediaItemIndex, positionMs) else manager.seekTo(positionMs / 1000.0)
+    }
 
     override fun seekToNext() = manager.nextChapter()
 

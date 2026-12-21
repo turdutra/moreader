@@ -94,6 +94,8 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -132,6 +134,8 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -177,6 +181,8 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -224,6 +230,8 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -263,6 +271,8 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -307,8 +317,13 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
+                ).allowMainThreadQueries()
                 .build()
         try {
             val row = runBlocking { db.downloads().get(1, 7, 21) }!!
@@ -334,8 +349,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
+                ).allowMainThreadQueries()
                 .build()
         try {
             val kept = runBlocking { db.library().observeDetail(1, 5).first() }!!
@@ -365,6 +384,8 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -387,13 +408,84 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_8_9)
+                .addMigrations(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11)
                 .allowMainThreadQueries()
                 .build()
         try {
             assertEquals(40.0, runBlocking { db.personal().progress(1, 5) }!!.percent, 0.0)
             val id = runBlocking { db.phone().insert(PhoneBookEntity(0, "epub", "Dune", "", 10, "v2:1-a", 1)) }
             assertEquals("Dune", runBlocking { db.phone().get(id) }!!.title)
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun journalFrom(
+        version: Int,
+        migrations: Array<androidx.room.migration.Migration>,
+    ) {
+        val file = folder.newFile("moreader$version-journal.db").also { it.delete() }
+        createVersion(file, version)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL("INSERT INTO sync_state (serverId, userId, changesSince, progressSince, lastSyncAt) VALUES (1, 7, 500, 600, 1)")
+            raw.execSQL(
+                "INSERT INTO reads (serverId, id, workId, status, startedOn, finishedOn, formatHint, createdAt, updatedAt, deleted) " +
+                    "VALUES (1, 3, 5, 'finished', NULL, '2025-01-02', NULL, 1, 2, 0)",
+            )
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(*migrations)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            // Room checks the new tables against the exported version 10 schema as it opens.
+            val read = runBlocking { db.personal().read(1, 3) }!!
+            assertEquals("2025-01-02", read.finishedOn)
+            assertNull(read.datePrecision)
+            val state = runBlocking { db.personal().syncState(1, 7) }!!
+            assertEquals(0L, state.changesSince)
+            assertEquals(600L, state.progressSince)
+            assertEquals(0, runBlocking { db.journal().observeClippings(1).first() }.size)
+            assertEquals(0, runBlocking { db.journal().observeJournalWorks(1).first() }.size)
+            // Both halves are there: the books from the phone as well.
+            assertEquals(0, runBlocking { db.phone().all() }.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 9 gains the journal and clippings and pulls the changes again from the start`() {
+        journalFrom(9, arrayOf(MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11))
+    }
+
+    @Test fun `version 8 reaches the journal through the phone books`() {
+        journalFrom(8, arrayOf(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11))
+    }
+
+    @Test fun `version 10 gains the link marker of the phone books and keeps them`() {
+        val file = folder.newFile("moreader10.db").also { it.delete() }
+        createVersion(file, 10)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL(
+                "INSERT INTO phone_books (kind, title, author, bytes, fingerprints, addedAt) VALUES ('epub', 'Dune', '', 10, 'v2:1-a', 1)",
+            )
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_10_11)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val book = runBlocking { db.phone().all() }.single()
+            assertEquals("Dune", book.title)
+            assertEquals(0L, book.linkedItemId)
+            runBlocking { db.phone().setLinked(book.id, 1, 41) }
+            assertEquals(41L, runBlocking { db.phone().get(book.id) }!!.linkedItemId)
         } finally {
             db.close()
         }

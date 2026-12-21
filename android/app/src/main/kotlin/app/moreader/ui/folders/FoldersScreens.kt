@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -47,6 +52,8 @@ import app.moreader.data.sync.Folder
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.OfflineLine
+import app.moreader.ui.common.notOnPhone
 
 object FolderTags {
     const val LIST = "folders-list"
@@ -57,6 +64,8 @@ object FolderTags {
     const val DOWNLOAD_ALL = "folder-download-all"
 
     fun row(id: Long) = "folder-row-$id"
+
+    fun rules(id: Long) = "folder-rules-$id"
 
     fun menu(id: Long) = "folder-menu-$id"
 
@@ -103,12 +112,18 @@ fun FoldersScreen(
     state: FoldersState,
     actions: FoldersActions,
     modifier: Modifier = Modifier,
+    /** False where the Library draws the top of the screen itself. */
+    showTitle: Boolean = true,
+    /** The search of the Folders view: folders whose name has these words. */
+    query: String = "",
+    /** With a chip on, how many of each folder's books it leaves; a folder with none is greyed, not removed. */
+    counts: Map<Long, Int>? = null,
 ) {
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_folders)) }) },
+        topBar = { if (showTitle) TopAppBar(title = { Text(stringResource(R.string.tab_folders)) }) },
         floatingActionButton = {
             FloatingActionButton(onClick = { dialog = Dialog.Create(null) }, modifier = Modifier.testTag(FolderTags.NEW)) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.folder_new))
@@ -124,12 +139,19 @@ fun FoldersScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            val words = query.trim()
+            val rows =
+                if (words.isEmpty()) state.rows else state.rows.filter { it.folder.name.contains(words, ignoreCase = true) }
             if (state.rows.isEmpty()) {
                 MessageState(stringResource(R.string.folders_empty), stringResource(R.string.folders_empty_body))
+            } else if (rows.isEmpty()) {
+                MessageState(stringResource(R.string.library_empty_search_title), stringResource(R.string.library_empty_search_body))
             } else {
                 LazyColumn(Modifier.testTag(FolderTags.LIST)) {
-                    items(state.rows, key = { it.folder.id }) { row ->
-                        FolderItem(row, onOpen = actions.onOpen, onMenu = { kind -> dialog = kind(row.folder) })
+                    items(rows, key = { it.folder.id }) { row ->
+                        FolderItem(row, counts?.let { it[row.folder.id] ?: 0 }, onOpen = actions.onOpen, onMenu = { kind ->
+                            dialog = kind(row.folder)
+                        })
                     }
                 }
             }
@@ -222,6 +244,8 @@ fun FoldersScreen(
 @Composable
 private fun FolderItem(
     row: FolderRow,
+    /** How many books the chips leave here; null when no chip is on. */
+    matched: Int?,
     onOpen: (Long) -> Unit,
     onMenu: (((Folder) -> Dialog)) -> Unit,
 ) {
@@ -232,7 +256,8 @@ private fun FolderItem(
             .fillMaxWidth()
             .testTag(FolderTags.row(folder.id))
             .clickable { onOpen(folder.id) }
-            .padding(start = (16 + 20 * row.depth).dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = (16 + 20 * row.depth).dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+            .alpha(if (matched == 0) 0.45f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -241,7 +266,8 @@ private fun FolderItem(
                 listOfNotNull(
                     if (folder.ordered) stringResource(R.string.folder_reading_list) else null,
                     if (folder.smart) stringResource(R.string.folder_smart) else null,
-                    if (!folder.smart) pluralStringResource(R.plurals.folder_works, folder.workCount, folder.workCount) else null,
+                    matched?.let { pluralStringResource(R.plurals.folder_works, it, it) }
+                        ?: folder.workCount.takeIf { !folder.smart }?.let { pluralStringResource(R.plurals.folder_works, it, it) },
                     if (folder.pending) stringResource(R.string.folder_pending) else null,
                 )
             Text(
@@ -249,6 +275,7 @@ private fun FolderItem(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (folder.smart) LockedRules(folder)
         }
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.testTag(FolderTags.menu(folder.id))) {
@@ -274,6 +301,20 @@ private fun FolderItem(
                     onMenu { Dialog.Delete(it) }
                 })
             }
+        }
+    }
+}
+
+/** A smart folder's own rules: chips that show and cannot be switched off (the user's chips come on top). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LockedRules(folder: Folder) {
+    val context = LocalContext.current
+    val labels = remember(folder.filterJson, context) { ruleLabels(context, folder.filterJson) }
+    if (labels.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag(FolderTags.rules(folder.id))) {
+        labels.forEach { label ->
+            AssistChip(onClick = {}, enabled = false, label = { Text(label, style = MaterialTheme.typography.labelSmall) })
         }
     }
 }
@@ -354,6 +395,7 @@ fun FolderScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            OfflineLine()
             if (state.unknownWorks > 0) {
                 Text(
                     pluralStringResource(R.plurals.folder_unknown_works, state.unknownWorks, state.unknownWorks),
@@ -390,12 +432,14 @@ private fun WorkLine(
     onRemove: (Long) -> Unit,
     onMove: (Long, Int) -> Unit,
 ) {
+    val away = notOnPhone(work.id)
     Row(
         Modifier
             .fillMaxWidth()
             .testTag(
                 FolderTags.work(work.id),
             ).clickable { onOpen(work.id) }
+            .alpha(if (away) 0.4f else 1f)
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -403,7 +447,11 @@ private fun WorkLine(
         CoverImage(work.coverUrl, work.title, Modifier.width(44.dp).aspectRatio(CoverAspect))
         Column(Modifier.weight(1f)) {
             Text(work.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
-            Text(work.authorsLine, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(
+                if (away) stringResource(R.string.not_on_phone) else work.authorsLine,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+            )
         }
         if (ordered) {
             TextButton(onClick = { onMove(work.id, -1) }, modifier = Modifier.testTag(FolderTags.up(work.id))) { Text("↑") }

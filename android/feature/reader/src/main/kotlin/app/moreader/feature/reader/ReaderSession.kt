@@ -117,7 +117,11 @@ internal class ReaderSession(
     /** Reads this book aloud from where it is, when the engine can (not a PDF). */
     var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
 
+    /** The user is moving through the book themselves (not a layout change): ends a visit to a clipping. */
+    var userTurn: () -> Unit = {}
+
     fun handle(action: PageAction) {
+        if (action != PageAction.ToggleChrome) userTurn()
         when (action) {
             PageAction.Next -> if (rtl) commands?.previous() else commands?.next()
             PageAction.Previous -> if (rtl) commands?.next() else commands?.previous()

@@ -192,6 +192,8 @@ data class ReadEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val deleted: Boolean,
+    /** Database version 9: `month` or `unknown` for a read with an inexact date; null means the day is known. */
+    val datePrecision: String? = null,
 )
 
 /** The signed-in user's own review of a work (rating and text). */
@@ -333,6 +335,59 @@ data class LibraryEntity(
     val workCount: Long,
 )
 
+// ---- Database version 10: the Journal and clippings (ADR 0023). ----
+
+/** A quote, region, page or audiobook moment the user kept. The id is a UUID chosen by whoever made it. */
+@Entity(tableName = "clippings", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])
+data class ClippingEntity(
+    val serverId: Long,
+    val id: String,
+    val workId: Long,
+    /** Null once the file was purged: the text stays, with nothing to open. */
+    val itemId: Long?,
+    val itemKind: String?,
+    /** `quote`, `region`, `page` or `moment`. */
+    val kind: String,
+    val quote: String?,
+    val note: String?,
+    val locatorJson: String?,
+    /** 0 for the first page. */
+    val pageIndex: Long?,
+    val rectX: Double?,
+    val rectY: Double?,
+    val rectW: Double?,
+    val rectH: Double?,
+    val positionS: Double?,
+    val spanS: Double?,
+    val sourceHighlightId: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean,
+)
+
+/** The books the Journal names, also those never browsed on this phone (so the timeline reads offline). */
+@Entity(tableName = "journal_works", primaryKeys = ["serverId", "workId"])
+data class JournalWorkEntity(
+    val serverId: Long,
+    val workId: Long,
+    val title: String,
+    /** JSON array of the names credited. */
+    val authorsJson: String,
+    /** Server-relative cover path. */
+    val coverPath: String?,
+    /** The book's files are gone from the server: it has no book page. */
+    @ColumnInfo(defaultValue = "0") val gone: Boolean = false,
+)
+
+/** An answer of the server the Journal shows again offline: the stats strip and the charts of a year. */
+@Entity(tableName = "journal_cache", primaryKeys = ["serverId", "key"])
+data class JournalCacheEntity(
+    val serverId: Long,
+    val key: String,
+    val json: String,
+    val fetchedAt: Long,
+)
+
 // ---- Database version 9: books added from this phone (ADR 0024). ----
 
 /**
@@ -367,4 +422,10 @@ data class PhoneBookEntity(
     @ColumnInfo(defaultValue = "0") val ownerUserId: Long = 0,
     /** When the user marked it as finished (milliseconds), 0 = not finished. */
     @ColumnInfo(defaultValue = "0") val finishedAt: Long = 0,
+    /**
+     * Set when a link to the server's copy has made its download (the item of that server): until the phone book is
+     * erased the Library shows the server's book, not this one too (0 = not linked).
+     */
+    @ColumnInfo(defaultValue = "0") val linkedServerId: Long = 0,
+    @ColumnInfo(defaultValue = "0") val linkedItemId: Long = 0,
 )

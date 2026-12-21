@@ -14,10 +14,16 @@ class FakePlayback(
     override val state: StateFlow<PlayerUiState> = mutable
     val calls = mutableListOf<String>()
 
+    /** Where the last open asked to start (a moment of the Journal). */
+    var startedAt: Double? = null
+
     override fun open(
         itemId: Long,
         play: Boolean,
+        startAtS: Double?,
+        spanS: Double?,
     ) {
+        startedAt = startAtS
         calls += "open $itemId $play"
     }
 

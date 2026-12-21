@@ -186,7 +186,53 @@ class SyncRepositoryTest {
             )
         }
 
-    @Test fun `a progress row older than the local position is ignored, a newer one replaces it`() =
+    @Test fun `the resync of the first start after an update keeps everything that waits to be sent`() =
+        runBlocking {
+            // As v0.1.6 left it, offline: a position and a review queued, no base; the migration reset the cursor.
+            fake.json("PUT", "/api/v1/items/12/progress", """{"error":"offline","message":"x"}""", 503)
+            fake.json("PUT", "/api/v1/works/3/review", """{"error":"offline","message":"x"}""", 503)
+            val locator = kotlinx.serialization.json.JsonObject(emptyMap())
+            a.progress.put(
+                12,
+                app.moreader.data.api
+                    .PutProgressRequestDto(locator, 80.0, 500),
+            )
+            a.shelf.saveReview(3, 8, "Good")
+            a.db.journal().upsertCache(
+                app.moreader.data.db
+                    .JournalCacheEntity(1, "base:12", "{}", 1),
+            )
+            a.db.personal().upsertSyncState(
+                app.moreader.data.db
+                    .SyncStateEntity(1, 7, 0, 90, 0),
+            )
+            var asked = 0
+            fake.on("GET", "/api/v1/me/changes") { FakeServer.jsonResponse(changes(10, resync = asked++ == 0)) }
+            fake.json("GET", "/api/v1/progress", progress(10, progressRow(12, 20.0, 400)))
+
+            val result = a.sync.sync()
+
+            assertTrue("$result", (result as SyncResult.Done).resynced)
+            assertEquals(
+                listOf("progress_put", "review_put"),
+                a.db
+                    .outbox()
+                    .all(1, 7)
+                    .map { it.kind }
+                    .sorted(),
+            )
+            assertEquals(
+                80.0,
+                a.db
+                    .personal()
+                    .progress(1, 12)!!
+                    .percent,
+                0.0,
+            )
+            assertNotNull(a.db.journal().cache(1, "base:12"))
+        }
+
+    @Test fun `a progress row does not replace a position that waits to be sent, and replaces one that was`() =
         runBlocking {
             fake.json("PUT", "/api/v1/items/12/progress", """{"error":"offline","message":"x"}""", 503)
             a.progress.put(
@@ -206,7 +252,18 @@ class SyncRepositoryTest {
                     .percent,
                 0.0,
             )
+            // Newer, but ours is still waiting: the user is asked at the next opening, not overruled here.
             fake.json("GET", "/api/v1/progress", progress(20, progressRow(12, 70.0, 600)))
+            a.sync.sync()
+            assertEquals(
+                55.0,
+                a.db
+                    .personal()
+                    .progress(1, 12)!!
+                    .percent,
+                0.0,
+            )
+            a.db.outbox().deleteAll()
             a.sync.sync()
             assertEquals(
                 70.0,

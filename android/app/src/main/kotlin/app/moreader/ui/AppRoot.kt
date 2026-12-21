@@ -1,8 +1,10 @@
 package app.moreader.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -23,11 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,18 +44,21 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -66,10 +67,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -85,9 +89,18 @@ import app.moreader.audio.PlaybackPort
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.OpenBooks
+import app.moreader.data.journal.ClipRefusal
+import app.moreader.data.journal.ClipResult
+import app.moreader.data.journal.Clipping
+import app.moreader.data.journal.ClippingFilter
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalBook
+import app.moreader.data.journal.JournalNames
+import app.moreader.data.journal.PageRect
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
@@ -97,21 +110,39 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.SeriesCache
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.sync.MarkRefusal
 import app.moreader.data.sync.OutboxKinds
+import app.moreader.feature.comic.ComicClips
+import app.moreader.feature.comic.PageOutline
+import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.feature.reader.speech.ReadAloud
+import app.moreader.i18n.AppLanguage
+import app.moreader.i18n.AppLocales
 import app.moreader.ui.annotations.ExportDialog
 import app.moreader.ui.annotations.ExportViewModel
 import app.moreader.ui.annotations.ItemNotes
+import app.moreader.ui.clippings.ClippingPictures
+import app.moreader.ui.clippings.ClippingSavedHost
+import app.moreader.ui.clippings.CropOverlay
+import app.moreader.ui.clippings.PageImages
+import app.moreader.ui.clippings.PictureCache
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
+import app.moreader.ui.common.LocalOffline
+import app.moreader.ui.common.LocalOnPhoneOnly
+import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.OfflineLine
+import app.moreader.ui.common.label
+import app.moreader.ui.common.missingHere
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
 import app.moreader.ui.downloads.DownloadPromptDialog
@@ -135,25 +166,42 @@ import app.moreader.ui.identify.IdentifyActions
 import app.moreader.ui.identify.IdentifyScreen
 import app.moreader.ui.identify.IdentifyViewModel
 import app.moreader.ui.identify.forget
+import app.moreader.ui.journal.JournalActions
+import app.moreader.ui.journal.JournalIcons
+import app.moreader.ui.journal.JournalScreen
+import app.moreader.ui.journal.JournalTarget
+import app.moreader.ui.journal.JournalView
+import app.moreader.ui.journal.JournalViewModel
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.lang.LanguagesActions
 import app.moreader.ui.lang.LanguagesScreen
 import app.moreader.ui.lang.LanguagesViewModel
 import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
+import app.moreader.ui.library.AddBooksButton
 import app.moreader.ui.library.LibraryContent
+import app.moreader.ui.library.LibraryTop
+import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.LibraryViewModel
+import app.moreader.ui.library.LibraryViewStore
+import app.moreader.ui.library.LocalBooksContent
+import app.moreader.ui.library.OfflineBanner
+import app.moreader.ui.library.VolatileViewStore
+import app.moreader.ui.library.rememberHideOnScroll
 import app.moreader.ui.onboarding.InviteActions
 import app.moreader.ui.onboarding.InviteScreen
 import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.phone.PhoneBookRoute
 import app.moreader.ui.phone.PhoneImportHost
 import app.moreader.ui.phone.SignOutDialog
+import app.moreader.ui.phone.rememberBookPicker
 import app.moreader.ui.player.AudioBookmark
 import app.moreader.ui.player.AudioBookmarks
 import app.moreader.ui.player.MiniPlayer
+import app.moreader.ui.player.MomentActions
 import app.moreader.ui.player.PlayerActions
 import app.moreader.ui.player.PlayerScreen
 import app.moreader.ui.reader.ReaderScreen
@@ -164,11 +212,19 @@ import app.moreader.ui.series.SeriesListScreen
 import app.moreader.ui.series.SeriesListViewModel
 import app.moreader.ui.settings.LibrariesScreen
 import app.moreader.ui.settings.LibrariesViewModel
+import app.moreader.ui.setup.AppearanceDialog
+import app.moreader.ui.setup.FirstLoginGate
+import app.moreader.ui.setup.SetupActions
+import app.moreader.ui.setup.SetupScreen
+import app.moreader.ui.setup.SetupViewModel
+import app.moreader.ui.theme.AppearanceStore
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
@@ -210,20 +266,100 @@ fun AppRoot(container: AppContainer) {
                             readAloud = container.readAloud,
                             languages = container.languages,
                             openBooks = container.openBooks,
+                            viewStore = container.viewStore,
+                            pictureCache = container.pictureCache,
                             phoneImporter = container.phoneImporter,
+                            appearance = container.appearance,
                             checkForUpdates = { container.updates.checkManually() },
                         )
                     }
-                SignedInRoot(
-                    session = current.session,
-                    createRepository = { container.libraryRepository(current.session) },
-                    onSignOut = { container.sessions.signOut() },
-                    deps = deps,
-                )
+                val account = checkNotNull(deps.account)
+                FirstLoginGate(
+                    repository = account.settings,
+                    login = current.session.signedInAt,
+                    online = container.reachability.online,
+                    setup = { SetupRoute(current.session, account, container) },
+                ) {
+                    SignedInRoot(
+                        session = current.session,
+                        createRepository = { container.libraryRepository(current.session) },
+                        onSignOut = { container.sessions.signOut() },
+                        deps = deps,
+                    )
+                }
                 if (pendingInvite != null) SignedInInviteNotice(onDismiss = inviteTaken)
             }
         }
     }
+}
+
+/** The first-login setup (ADR 0025). */
+@Composable
+private fun SetupRoute(
+    session: ActiveSession,
+    account: AccountServices,
+    container: AppContainer,
+) {
+    val context = LocalContext.current
+    val languages = container.languages
+    val viewModel: SetupViewModel =
+        viewModel(
+            key = "setup-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory =
+                viewModelFactory {
+                    initializer {
+                        SetupViewModel(
+                            api = account.api,
+                            settings = account.settings,
+                            dictionaries = languages.dictionaries,
+                            downloads = languages.downloads,
+                            translator = languages.translator,
+                            prefs = languages.prefs,
+                            appearanceStore = container.appearance,
+                            originalLanguage = AppLocales.current(context),
+                            shownLanguage = shownLanguage(context),
+                            onUnauthorized = container.unauthorizedHandler(session),
+                        )
+                    }
+                },
+        )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    SetupScreen(
+        state,
+        SetupActions(
+            onLanguage = {
+                viewModel.pickLanguage(it)
+                AppLocales.set(context, it)
+            },
+            onAppearance = viewModel::pickAppearance,
+            onTarget = viewModel::pickTarget,
+            onDictionary = viewModel::toggleDictionary,
+            onContinue = viewModel::finish,
+            onSkip = { viewModel.skip { AppLocales.set(context, it) } },
+        ),
+    )
+}
+
+/** The language the screen is in: ours that matches the choice or, without one, the phone's. */
+private fun shownLanguage(context: Context): AppLanguage {
+    val choice = AppLocales.current(context)
+    if (choice != AppLanguage.System) return choice
+    val phone = context.resources.configuration.locales[0]
+    return if (AppLanguage.of(phone.toLanguageTag()) == AppLanguage.Portuguese) AppLanguage.Portuguese else AppLanguage.English
+}
+
+@Composable
+private fun NotOnPhoneDialog(
+    onDetails: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.not_on_phone)) },
+        text = { Text(stringResource(R.string.not_on_phone_body)) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
+        dismissButton = { TextButton(onClick = onDetails) { Text(stringResource(R.string.not_on_phone_details)) } },
+    )
 }
 
 /** An invite link was opened while somebody is signed in: it cannot be used now. */
@@ -357,19 +493,24 @@ fun defaultDeviceName(): String {
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
-private const val ROUTE_SERIES = "series"
-private const val ROUTE_FOLDERS = "folders"
-private const val ROUTE_FOLDER = "folder/{id}"
+private const val ROUTE_FOLDER = "folder/{id}?kind={kind}"
 private const val ROUTE_DOWNLOADS = "downloads"
-private const val ROUTE_SERIES_DETAIL = "series/{id}"
+private const val ROUTE_JOURNAL = "journal"
+
+/** The journal opened at an entry, a clipping or a book's clippings (from a book page, a reader, the snackbar). */
+private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}&clip={clip}&clippings={clippings}&book={book}"
+
+/** The "book" of a link that names none (a book from the phone has a negative id, so no small number will do). */
+private const val NO_BOOK = Long.MIN_VALUE
+private const val ROUTE_SERIES_DETAIL = "series/{id}?kind={kind}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_IDENTIFY = "identify/{id}"
 private const val ROUTE_PLAYER = "player"
 private const val ROUTE_LANGUAGES = "languages"
 private const val ROUTE_LIBRARIES = "settings/libraries"
-private const val ROUTE_READER = "reader/{itemId}"
-private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}"
+private const val ROUTE_READER = "reader/{itemId}?clip={clip}"
+private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}&clip={clip}"
 
 private fun readBookRoute(
     item: WorkItem,
@@ -400,8 +541,14 @@ class SignedInDeps(
     val languages: LanguageServices? = null,
     /** What the readers have open: its download is not removed under it. */
     val openBooks: OpenBooks? = null,
+    /** Which view of the Library comes back after a restart. */
+    val viewStore: LibraryViewStore = VolatileViewStore(),
+    /** The clipping pictures of the Journal, bounded, for the whole app. */
+    val pictureCache: PictureCache = PictureCache(),
     /** Copies books from the phone into the app (ADR 0024); null in tests that add none. */
     val phoneImporter: PhoneImporter? = null,
+    /** Light or dark; null in tests that need none. */
+    val appearance: AppearanceStore? = null,
     /** "Check for updates" in the account menu; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
 )
@@ -420,15 +567,43 @@ fun SignedInRoot(
             key = "library-${session.serverId}-${session.user.id}-${session.signedInAt}",
             factory =
                 viewModelFactory {
-                    initializer { LibraryViewModel(createRepository(), deps.account?.hidden, deps.syncNow, deps.account?.libraries) }
+                    initializer {
+                        LibraryViewModel(
+                            createRepository(),
+                            deps.account?.hidden,
+                            deps.syncNow,
+                            deps.account?.libraries,
+                            deps.viewStore,
+                            deps.account?.localBooks,
+                        )
+                    }
                 },
         )
-    val seriesRepository = remember(deps) { SeriesRepository(deps.api, deps.onUnauthorized) }
+    val reachability = libraryViewModel.repository.reachability
+    val seriesRepository =
+        remember(deps) {
+            val cache = deps.account?.let { SeriesCache(it.db.journal(), session.serverId) }
+            SeriesRepository(deps.api, cache, reachability, deps.onUnauthorized)
+        }
     val seriesListViewModel: SeriesListViewModel =
         viewModel(
             key = "series-list-${session.serverId}-${session.user.id}-${session.signedInAt}",
             factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository) } },
         )
+    val foldersViewModel: FoldersViewModel? =
+        deps.account?.let { account ->
+            viewModel(
+                key = "folders-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                factory = viewModelFactory { initializer { FoldersViewModel(account.folders) } },
+            )
+        }
+    val journalTab: JournalViewModel? =
+        deps.account?.let { account ->
+            viewModel(
+                key = "journal-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
+            )
+        }
     val windowSize = currentWindowAdaptiveInfoV2().windowSizeClass
     // List and detail side by side from 840 dp wide (large tablets, unfolded foldables).
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
@@ -437,7 +612,7 @@ fun SignedInRoot(
     val player by deps.playback.state.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_SERIES || route == ROUTE_FOLDERS || route == ROUTE_DOWNLOADS
+    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_DOWNLOADS
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = player.active && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
@@ -462,10 +637,33 @@ fun SignedInRoot(
         }
     }
 
-    fun openWork(id: Long) {
+    val offline by libraryViewModel.offline.collectAsStateWithLifecycle()
+    val onPhoneOnly by libraryViewModel.onPhoneOnly.collectAsStateWithLifecycle()
+    // Tapping a book that is not stored here says why at once, with its page one tap further.
+    var notHere by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun ifHere(
+        workId: Long,
+        open: () -> Unit,
+    ) {
+        if (missingHere(onPhoneOnly, workId)) notHere = open else open()
+    }
+    notHere?.let { details ->
+        NotOnPhoneDialog(
+            onDetails = {
+                notHere = null
+                details()
+            },
+            onDismiss = { notHere = null },
+        )
+    }
+
+    fun showWork(id: Long) {
         libraryViewModel.select(id)
         if (!twoPane) navController.navigate("work/$id") { launchSingleTop = true }
     }
+
+    fun openWork(id: Long) = ifHere(id) { showWork(id) }
 
     fun listen(itemId: Long) {
         askNotifications()
@@ -483,6 +681,43 @@ fun SignedInRoot(
         when {
             item.kind == ItemKind.Comic -> readComic(item.id)
             item.kind.toBookFormat() != null -> navController.navigate(readBookRoute(item, title)) { launchSingleTop = true }
+        }
+    }
+
+    fun openJournal(
+        workId: Long,
+        edit: Boolean,
+    ) = navController.navigate("journal-link?work=$workId&edit=$edit") { launchSingleTop = true }
+
+    fun openClippings(
+        workId: Long? = null,
+        clipping: String? = null,
+    ) = navController.navigate(
+        "journal-link?clippings=true&book=${workId ?: NO_BOOK}&clip=${clipping.orEmpty()}",
+    ) { launchSingleTop = true }
+
+    /** A clipping: the reader at the exact spot, or the moment playing. Back returns to where this was tapped. */
+    fun openClipping(
+        clipping: Clipping,
+        title: String,
+    ) {
+        val itemId = clipping.itemId ?: return
+        when (val kind = clipping.itemKind ?: return) {
+            ItemKind.Audio -> {
+                askNotifications()
+                deps.playback.open(itemId, play = true, startAtS = clipping.positionS, spanS = clipping.spanS)
+                navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
+            }
+
+            ItemKind.Comic -> {
+                navController.navigate("reader/$itemId?clip=${clipping.id}")
+            }
+
+            else -> {
+                if (kind.toBookFormat() != null) {
+                    navController.navigate("read-book/$itemId/${kind.wire}?title=${android.net.Uri.encode(title)}&clip=${clipping.id}")
+                }
+            }
         }
     }
 
@@ -533,116 +768,180 @@ fun SignedInRoot(
     }
 
     fun openVolume(volume: SeriesVolume) {
-        if (volume.isComic && volume.readable) readComic(volume.itemId!!) else navController.navigate("book/${volume.workId}")
+        if (missingHere(onPhoneOnly, volume.workId)) {
+            notHere = { navController.navigate("book/${volume.workId}") }
+        } else if (volume.isComic && volume.readable) {
+            readComic(volume.itemId!!)
+        } else {
+            navController.navigate("book/${volume.workId}")
+        }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).then(if (showMini || showTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
-            NavHost(navController, startDestination = ROUTE_LIBRARY) {
-                composable(ROUTE_LIBRARY) {
-                    LibraryScaffold(
-                        session = session,
-                        viewModel = libraryViewModel,
-                        twoPane = twoPane,
-                        onOpenWork = ::openWork,
-                        onSignOut = { signingOut = true },
-                        onOpenLanguages =
-                            if (deps.languages == null) {
-                                null
-                            } else {
-                                { navController.navigate(ROUTE_LANGUAGES) { launchSingleTop = true } }
-                            },
-                        onOpenLibraries =
-                            if (deps.account == null) {
-                                null
-                            } else {
-                                { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
-                            },
-                        onCheckUpdates = deps.checkForUpdates,
-                        onDownloadSettings =
-                            if (deps.account != null && deps.downloadSettings != null) {
-                                { downloadSettings = true }
-                            } else {
-                                null
-                            },
-                        detailPane = { id ->
-                            if (id == null) {
-                                MessageState(stringResource(R.string.select_book), null)
-                            } else {
-                                WorkDetailRoute(
-                                    session,
-                                    notificationPrompt,
-                                    deps.account,
+    val serverProblem by remember(reachability) {
+        reachability?.problem ?: MutableStateFlow(null)
+    }.collectAsStateWithLifecycle()
+    CompositionLocalProvider(
+        LocalOffline provides offline,
+        LocalOnPhoneOnly provides onPhoneOnly,
+        LocalServerProblem provides serverProblem,
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            val behindBar = showMini || showTabs
+            val insets = if (behindBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier
+            Box(Modifier.weight(1f).then(insets)) {
+                NavHost(navController, startDestination = ROUTE_LIBRARY) {
+                    composable(ROUTE_LIBRARY) {
+                        var choosingAppearance by rememberSaveable { mutableStateOf(false) }
+                        val appearance = deps.appearance
+                        if (choosingAppearance && appearance != null) {
+                            val current by appearance.state.collectAsStateWithLifecycle()
+                            AppearanceDialog(
+                                current = current,
+                                onChoose = { chosen ->
+                                    deps.saveScope.launch { deps.account?.settings?.save(SettingsChange(appearance = chosen.wire)) }
+                                },
+                                onDismiss = { choosingAppearance = false },
+                            )
+                        }
+                        // "+" in the top row of the Library: the same flow as the Downloads menu's.
+                        val addBooks = deps.phoneImporter?.let { rememberBookPicker(it) }
+                        LibraryScaffold(
+                            session = session,
+                            viewModel = libraryViewModel,
+                            onAddBooks = addBooks,
+                            twoPane = twoPane,
+                            onOpenWork = ::openWork,
+                            onSignOut = { signingOut = true },
+                            onOpenLanguages =
+                                if (deps.languages == null) {
+                                    null
+                                } else {
+                                    { navController.navigate(ROUTE_LANGUAGES) { launchSingleTop = true } }
+                                },
+                            onOpenAppearance =
+                                if (deps.account == null || deps.appearance == null) {
+                                    null
+                                } else {
+                                    { choosingAppearance = true }
+                                },
+                            onOpenLibraries =
+                                if (deps.account == null) {
+                                    null
+                                } else {
+                                    { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
+                                },
+                            seriesView = { modifier ->
+                                SeriesLibraryView(
                                     libraryViewModel,
-                                    id,
-                                    onBack = null,
-                                    onListen = ::listen,
-                                    onRead = ::read,
-                                    onOpenSeries = { navController.navigate("series/$it") },
-                                    onOpenFolder = { navController.navigate("folder/$it") },
-                                    onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
+                                    seriesListViewModel,
+                                    { navController.navigate("series/$it" + chipArgument(libraryViewModel)) },
+                                    modifier,
                                 )
-                            }
-                        },
-                    )
-                }
-                composable(ROUTE_SERIES) {
-                    val state by seriesListViewModel.state.collectAsStateWithLifecycle()
-                    Scaffold(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_series)) }) },
-                    ) { padding ->
-                        SeriesListScreen(
-                            state = state,
-                            onQueryChange = seriesListViewModel::onQueryChange,
-                            onOpen = { navController.navigate("series/$it") },
-                            onLoadMore = seriesListViewModel::loadMore,
-                            onRetry = seriesListViewModel::retry,
-                            modifier = Modifier.padding(padding),
-                        )
-                    }
-                }
-                composable(ROUTE_SERIES_DETAIL, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    val id = entry.arguments?.getLong("id") ?: return@composable
-                    val viewModel: SeriesDetailViewModel =
-                        viewModel(
-                            key = "series-${session.serverId}-${session.signedInAt}-$id",
-                            factory = viewModelFactory {
-                                initializer {
-                                    SeriesDetailViewModel(
-                                        seriesRepository,
+                            },
+                            foldersView =
+                                foldersViewModel?.let { folders ->
+                                    { modifier ->
+                                        FoldersLibraryView(
+                                            libraryViewModel,
+                                            folders,
+                                            { navController.navigate("folder/$it" + chipArgument(libraryViewModel)) },
+                                            modifier,
+                                        )
+                                    }
+                                },
+                            onCheckUpdates = deps.checkForUpdates,
+                            onDownloadSettings =
+                                if (deps.account != null && deps.downloadSettings != null) {
+                                    { downloadSettings = true }
+                                } else {
+                                    null
+                                },
+                            detailPane = { id ->
+                                if (id == null) {
+                                    MessageState(stringResource(R.string.select_book), null)
+                                } else {
+                                    WorkDetailRoute(
+                                        session,
+                                        notificationPrompt,
+                                        deps.account,
+                                        libraryViewModel,
                                         id,
-                                        deps.account?.downloads,
-                                        deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
+                                        onBack = null,
+                                        onListen = ::listen,
+                                        onRead = ::read,
+                                        onOpenSeries = { navController.navigate("series/$it") },
+                                        onOpenFolder = { navController.navigate("folder/$it") },
+                                        onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
+                                        onJournal = ::openJournal,
+                                        onOpenClipping = ::openClipping,
                                     )
                                 }
                             },
                         )
-                    val state by viewModel.state.collectAsStateWithLifecycle()
-                    val prompt by viewModel.downloadPrompt.collectAsStateWithLifecycle()
-                    SeriesDetailScreen(
-                        state = state,
-                        onBack = { navController.popBackStack() },
-                        onRetry = viewModel::refresh,
-                        onOpenVolume = ::openVolume,
-                        onDownloadAll =
-                            if (viewModel.canDownload) {
-                                { notificationPrompt.start(viewModel::downloadAll) }
-                            } else {
-                                null
-                            },
-                    )
-                    DownloadPromptDialog(prompt, onConfirm = viewModel::confirmDownload, onDismiss = viewModel::dismissDownload)
-                }
-                composable(ROUTE_WORK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    val id = entry.arguments?.getLong("id") ?: return@composable
-                    if (twoPane) {
-                        // Rotated or unfolded while a detail was open: show it in the pane of the library.
-                        LaunchedEffect(id) {
-                            libraryViewModel.select(id)
-                            navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+                    }
+                    composable(ROUTE_SERIES_DETAIL, arguments = detailArguments) { entry ->
+                        val id = entry.arguments?.getLong("id") ?: return@composable
+                        val kind = chipOf(entry.arguments)
+                        val viewModel: SeriesDetailViewModel =
+                            viewModel(
+                                key = "series-${session.serverId}-${session.signedInAt}-$id-${kind?.wire.orEmpty()}",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        SeriesDetailViewModel(
+                                            seriesRepository,
+                                            id,
+                                            deps.account?.downloads,
+                                            deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
+                                            kind,
+                                        )
+                                    }
+                                },
+                            )
+                        val state by viewModel.state.collectAsStateWithLifecycle()
+                        val prompt by viewModel.downloadPrompt.collectAsStateWithLifecycle()
+                        SeriesDetailScreen(
+                            state = state,
+                            onBack = { navController.popBackStack() },
+                            onRetry = viewModel::retry,
+                            onOpenVolume = ::openVolume,
+                            onDownloadAll =
+                                if (viewModel.canDownload) {
+                                    { notificationPrompt.start(viewModel::downloadAll) }
+                                } else {
+                                    null
+                                },
+                        )
+                        DownloadPromptDialog(prompt, onConfirm = viewModel::confirmDownload, onDismiss = viewModel::dismissDownload)
+                    }
+                    composable(ROUTE_WORK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        val id = entry.arguments?.getLong("id") ?: return@composable
+                        if (twoPane) {
+                            // Rotated or unfolded while a detail was open: show it in the pane of the library.
+                            LaunchedEffect(id) {
+                                libraryViewModel.select(id)
+                                navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+                            }
+                        } else {
+                            WorkDetailRoute(
+                                session,
+                                notificationPrompt,
+                                deps.account,
+                                libraryViewModel,
+                                id,
+                                onBack = { navController.popBackStack() },
+                                onListen = ::listen,
+                                onRead = ::read,
+                                onOpenSeries = { navController.navigate("series/$it") },
+                                onOpenFolder = { navController.navigate("folder/$it") },
+                                onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
+                                onJournal = ::openJournal,
+                                onOpenClipping = ::openClipping,
+                            )
                         }
-                    } else {
+                    }
+                    composable(ROUTE_BOOK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        // A book opened from a series: always full screen, whatever the window size.
+                        val id = entry.arguments?.getLong("id") ?: return@composable
                         WorkDetailRoute(
                             session,
                             notificationPrompt,
@@ -655,288 +954,607 @@ fun SignedInRoot(
                             onOpenSeries = { navController.navigate("series/$it") },
                             onOpenFolder = { navController.navigate("folder/$it") },
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
+                            onJournal = ::openJournal,
+                            onOpenClipping = ::openClipping,
                         )
                     }
-                }
-                composable(ROUTE_BOOK, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    // A book opened from a series: always full screen, whatever the window size.
-                    val id = entry.arguments?.getLong("id") ?: return@composable
-                    WorkDetailRoute(
-                        session,
-                        notificationPrompt,
-                        deps.account,
-                        libraryViewModel,
-                        id,
-                        onBack = { navController.popBackStack() },
-                        onListen = ::listen,
-                        onRead = ::read,
-                        onOpenSeries = { navController.navigate("series/$it") },
-                        onOpenFolder = { navController.navigate("folder/$it") },
-                        onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
-                    )
-                }
-                composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    val id = entry.arguments?.getLong("id") ?: return@composable
-                    IdentifyRoute(libraryViewModel.repository, id, onBack = { navController.popBackStack() })
-                }
-                composable(ROUTE_FOLDERS) {
-                    val account = deps.account
-                    if (account != null) {
-                        val viewModel: FoldersViewModel =
-                            viewModel(
-                                key = "folders-${session.serverId}-${session.user.id}-${session.signedInAt}",
-                                factory = viewModelFactory { initializer { FoldersViewModel(account.folders) } },
-                            )
-                        val state by viewModel.state.collectAsStateWithLifecycle()
-                        FoldersScreen(
-                            state = state,
-                            actions =
-                                FoldersActions(
-                                    onOpen = { navController.navigate("folder/$it") },
-                                    onCreate = viewModel::create,
-                                    onRename = viewModel::rename,
-                                    onMove = viewModel::move,
-                                    onDelete = viewModel::delete,
-                                    onDismissMessage = viewModel::dismissMessage,
-                                ),
-                        )
+                    composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        val id = entry.arguments?.getLong("id") ?: return@composable
+                        IdentifyRoute(libraryViewModel.repository, id, onBack = { navController.popBackStack() })
                     }
-                }
-                composable(ROUTE_FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    val id = entry.arguments?.getLong("id") ?: return@composable
-                    val account = deps.account ?: return@composable
-                    val viewModel: FolderViewModel =
-                        viewModel(
-                            key = "folder-${session.serverId}-${session.signedInAt}-$id",
-                            factory =
-                                viewModelFactory {
-                                    initializer {
-                                        FolderViewModel(
-                                            account.folders,
-                                            id,
-                                            DownloadRequester(account.downloads, deps.saveScope),
-                                        )
-                                    }
-                                },
-                        )
-                    val state by viewModel.state.collectAsStateWithLifecycle()
-                    val prompt by (
-                        viewModel.downloads?.prompt ?: kotlinx.coroutines.flow.MutableStateFlow(
-                            null,
-                        )
-                    ).collectAsStateWithLifecycle()
-                    FolderScreen(
-                        state = state,
-                        onBack = { navController.popBackStack() },
-                        onOpenWork = { navController.navigate("book/$it") },
-                        onRemove = viewModel::remove,
-                        onMove = viewModel::move,
-                        onDownloadAll = { notificationPrompt.start(viewModel::downloadAll) },
-                    )
-                    DownloadPromptDialog(
-                        prompt,
-                        onConfirm = { viewModel.downloads?.confirm() },
-                        onDismiss = { viewModel.downloads?.dismiss() },
-                    )
-                }
-                composable(ROUTE_DOWNLOADS) {
-                    val account = deps.account
-                    if (account != null && deps.downloadSettings != null) {
-                        val viewModel: DownloadsViewModel =
+                    composable(ROUTE_FOLDER, arguments = detailArguments) { entry ->
+                        val id = entry.arguments?.getLong("id") ?: return@composable
+                        val account = deps.account ?: return@composable
+                        val viewModel: FolderViewModel =
                             viewModel(
-                                key = "downloads-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                                key = "folder-${session.serverId}-${session.signedInAt}-$id",
                                 factory =
                                     viewModelFactory {
                                         initializer {
-                                            DownloadsViewModel(
-                                                account.downloads,
-                                                deps.downloadSettings!!,
-                                                account.phoneBooks,
-                                                account.finished,
-                                                account.phoneLinker,
+                                            FolderViewModel(
+                                                account.folders,
+                                                id,
+                                                DownloadRequester(account.downloads, deps.saveScope),
                                             )
                                         }
                                     },
                             )
                         val state by viewModel.state.collectAsStateWithLifecycle()
-                        Scaffold(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            topBar = {
-                                TopAppBar(
-                                    title = { Text(stringResource(R.string.tab_downloads)) },
-                                    actions = {
-                                        DownloadsTopActions(
-                                            state,
-                                            deps.phoneImporter,
-                                            onSettings = { downloadSettings = true },
-                                            onCheck = viewModel::check,
-                                            onRemoveFinished = viewModel::removeFinished,
-                                            onRemoveAll = viewModel::deleteAll,
-                                        )
-                                    },
-                                )
-                            },
-                        ) { padding ->
-                            DownloadsScreen(
-                                state = state,
-                                coverUrl = { row ->
-                                    val local =
-                                        if (PhoneIds.isPhone(row.itemId)) {
-                                            account.phoneBooks?.coverFile(row.itemId)
-                                        } else {
-                                            account.downloads.coverFile(row.itemId)
-                                        }
-                                    local?.let {
-                                        android.net.Uri
-                                            .fromFile(it)
-                                            .toString()
-                                    }
-                                        ?: row.coverPath?.let { account.api.resolve(it, mapOf("size" to "thumb")).toString() }
+                        val prompt by (
+                            viewModel.downloads?.prompt ?: kotlinx.coroutines.flow.MutableStateFlow(
+                                null,
+                            )
+                        ).collectAsStateWithLifecycle()
+                        val kind = chipOf(entry.arguments)
+                        FolderScreen(
+                            // The chip of the Folders view filters inside too.
+                            state = if (kind == null) state else state.copy(works = state.works.filter { kind in it.kinds }),
+                            onBack = { navController.popBackStack() },
+                            onOpenWork = { id -> ifHere(id) { navController.navigate("book/$id") } },
+                            onRemove = viewModel::remove,
+                            onMove = viewModel::move,
+                            onDownloadAll = { notificationPrompt.start(viewModel::downloadAll) },
+                        )
+                        DownloadPromptDialog(
+                            prompt,
+                            onConfirm = { viewModel.downloads?.confirm() },
+                            onDismiss = { viewModel.downloads?.dismiss() },
+                        )
+                    }
+                    composable(ROUTE_JOURNAL) {
+                        val account = deps.account ?: return@composable
+                        val viewModel = journalTab ?: return@composable
+                        JournalRoute(
+                            session,
+                            deps,
+                            account,
+                            viewModel,
+                            target = null,
+                            onBack = null,
+                            onOpenClipping = ::openClipping,
+                            onOpenBook = { navController.navigate("book/$it") },
+                        )
+                    }
+                    composable(
+                        ROUTE_JOURNAL_LINK,
+                        arguments =
+                            listOf(
+                                navArgument("work") {
+                                    type = NavType.LongType
+                                    defaultValue = -1L
                                 },
-                                actions =
-                                    DownloadsActions(
-                                        onDelete = viewModel::delete,
-                                        onRetry = viewModel::retry,
-                                        onOpen = {
-                                            if (PhoneIds.isPhone(it.itemId)) {
-                                                openLocal(it.itemId, it.kind, it.title)
-                                            } else {
-                                                navController.navigate("book/${it.workId}")
+                                navArgument("edit") {
+                                    type = NavType.BoolType
+                                    defaultValue = false
+                                },
+                                navArgument("clip") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument("clippings") {
+                                    type = NavType.BoolType
+                                    defaultValue = false
+                                },
+                                navArgument("book") {
+                                    type = NavType.LongType
+                                    defaultValue = NO_BOOK
+                                },
+                            ),
+                    ) { entry ->
+                        val account = deps.account ?: return@composable
+                        val args = entry.arguments ?: return@composable
+                        val viewModel: JournalViewModel =
+                            viewModel(
+                                key = "journal-link-${entry.id}",
+                                factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
+                            )
+                        val clip = args.getString("clip").orEmpty().ifEmpty { null }
+                        val clippings = args.getBoolean("clippings")
+                        val book = args.getLong("book", NO_BOOK)
+                        // Once: not again after Back or a rotation, which would undo what the user chose since.
+                        var applied by rememberSaveable { mutableStateOf(false) }
+                        LaunchedEffect(viewModel) {
+                            if (applied) return@LaunchedEffect
+                            applied = true
+                            if (clippings || clip != null) {
+                                viewModel.setView(JournalView.Clippings)
+                                if (book != NO_BOOK) viewModel.setClippingFilter(ClippingFilter(workId = book))
+                            }
+                        }
+                        JournalRoute(
+                            session,
+                            deps,
+                            account,
+                            viewModel,
+                            target =
+                                JournalTarget(
+                                    workId = args.getLong("work", -1L).takeIf { it >= 0 },
+                                    edit = args.getBoolean("edit"),
+                                    clippingId = clip,
+                                ),
+                            onBack = { navController.popBackStack() },
+                            onOpenClipping = ::openClipping,
+                            onOpenBook = { navController.navigate("book/$it") },
+                        )
+                    }
+                    composable(ROUTE_DOWNLOADS) {
+                        val account = deps.account
+                        if (account != null && deps.downloadSettings != null) {
+                            val viewModel: DownloadsViewModel =
+                                viewModel(
+                                    key = "downloads-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                                    factory =
+                                        viewModelFactory {
+                                            initializer {
+                                                DownloadsViewModel(
+                                                    account.downloads,
+                                                    deps.downloadSettings!!,
+                                                    account.phoneBooks,
+                                                    account.finished,
+                                                    account.phoneLinker,
+                                                )
                                             }
                                         },
-                                        onSort = viewModel::setSort,
-                                        onPhoneFinished = viewModel::setPhoneBookFinished,
-                                        onLookUp = viewModel::lookUp,
-                                        onDismissLinkResult = viewModel::dismissLinkResult,
-                                        onDismissCheck = viewModel::dismissCheck,
-                                        onOpenSettings = { downloadSettings = true },
-                                    ),
-                                modifier = Modifier.padding(padding),
+                                )
+                            val state by viewModel.state.collectAsStateWithLifecycle()
+                            Scaffold(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                topBar = {
+                                    TopAppBar(
+                                        title = { Text(stringResource(R.string.tab_downloads)) },
+                                        actions = {
+                                            DownloadsTopActions(
+                                                state,
+                                                deps.phoneImporter,
+                                                onSettings = { downloadSettings = true },
+                                                onCheck = viewModel::check,
+                                                onRemoveFinished = viewModel::removeFinished,
+                                                onRemoveAll = viewModel::deleteAll,
+                                            )
+                                        },
+                                    )
+                                },
+                            ) { padding ->
+                                DownloadsScreen(
+                                    state = state,
+                                    coverUrl = { row ->
+                                        val local =
+                                            if (PhoneIds.isPhone(row.itemId)) {
+                                                account.phoneBooks?.coverFile(row.itemId)
+                                            } else {
+                                                account.downloads.coverFile(row.itemId)
+                                            }
+                                        local?.let {
+                                            android.net.Uri
+                                                .fromFile(it)
+                                                .toString()
+                                        }
+                                            ?: row.coverPath?.let { account.api.resolve(it, mapOf("size" to "thumb")).toString() }
+                                    },
+                                    actions =
+                                        DownloadsActions(
+                                            onDelete = viewModel::delete,
+                                            onRetry = viewModel::retry,
+                                            onOpen = {
+                                                if (PhoneIds.isPhone(it.itemId)) {
+                                                    openLocal(it.itemId, it.kind, it.title)
+                                                } else {
+                                                    navController.navigate("book/${it.workId}")
+                                                }
+                                            },
+                                            onSort = viewModel::setSort,
+                                            onPhoneFinished = viewModel::setPhoneBookFinished,
+                                            onLookUp = viewModel::lookUp,
+                                            onDismissLinkResult = viewModel::dismissLinkResult,
+                                            onDismissCheck = viewModel::dismissCheck,
+                                            onOpenSettings = { downloadSettings = true },
+                                        ),
+                                    modifier = Modifier.padding(padding),
+                                )
+                            }
+                        }
+                    }
+                    composable(ROUTE_PLAYER) {
+                        PlayerRoute(
+                            session,
+                            deps,
+                            player,
+                            onClose = { navController.popBackStack() },
+                            onShowClippings = { openClippings(workId = it) },
+                        )
+                    }
+                    composable(ROUTE_LIBRARIES) {
+                        val account = deps.account ?: return@composable
+                        LibrariesRoute(session, deps, account, onBack = { navController.popBackStack() })
+                    }
+                    composable(ROUTE_LANGUAGES) {
+                        val languages = deps.languages ?: return@composable
+                        LanguagesRoute(session, deps, languages, onBack = { navController.popBackStack() })
+                    }
+                    composable(
+                        ROUTE_READ_BOOK,
+                        arguments =
+                            listOf(
+                                navArgument("itemId") { type = NavType.LongType },
+                                navArgument("kind") { type = NavType.StringType },
+                                navArgument("title") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument("clip") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                    ) { entry ->
+                        val itemId = entry.arguments?.getLong("itemId") ?: return@composable
+                        val kind = ItemKind.entries.firstOrNull { it.wire == entry.arguments?.getString("kind") } ?: ItemKind.Unknown
+                        val title = entry.arguments?.getString("title").orEmpty()
+                        val clip = entry.arguments?.getString("clip").orEmpty()
+                        val visit: (suspend () -> BookPosition?)? =
+                            deps.account?.takeIf { clip.isNotEmpty() }?.let { account ->
+                                { account.clippings.get(clip)?.let(::spotOf) }
+                            }
+                        val viewModel: ReaderViewModel =
+                            viewModel(
+                                key = "book-${session.serverId}-${session.signedInAt}-$itemId-$clip",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        ReaderViewModel(
+                                            deps.books,
+                                            itemId,
+                                            kind,
+                                            title,
+                                            deps.readerPrefs,
+                                            deps.saveScope,
+                                            onLeave = { key -> (deps.readAloud as? ReadAloudController)?.stopIf(key) },
+                                            visit = visit,
+                                        )
+                                    }
+                                },
+                            )
+                        TrackOpenBook(deps.openBooks, itemId)
+                        BookReaderRoute(
+                            session,
+                            deps,
+                            viewModel,
+                            itemId,
+                            kind,
+                            clip.ifEmpty { null },
+                            onExit = { navController.popBackStack() },
+                            onShowClippings = { openClippings(workId = it) },
+                        )
+                    }
+                    composable(
+                        ROUTE_READER,
+                        arguments =
+                            listOf(
+                                navArgument("itemId") { type = NavType.LongType },
+                                navArgument("clip") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                    ) { entry ->
+                        val itemId = entry.arguments?.getLong("itemId") ?: return@composable
+                        val clip = entry.arguments?.getString("clip").orEmpty()
+                        val visit: (suspend () -> Int?)? =
+                            deps.account?.takeIf { clip.isNotEmpty() }?.let { account ->
+                                {
+                                    account.clippings
+                                        .get(clip)
+                                        ?.pageIndex
+                                        ?.plus(1)
+                                }
+                            }
+                        val viewModel: ComicViewModel =
+                            viewModel(
+                                key = "comic-${session.serverId}-${session.signedInAt}-$itemId-$clip",
+                                factory =
+                                    viewModelFactory {
+                                        initializer {
+                                            ComicViewModel(
+                                                deps.api,
+                                                seriesRepository,
+                                                deps.comicSettings,
+                                                deps.saveScope,
+                                                itemId,
+                                                progress = deps.account?.progress,
+                                                downloads = deps.account?.local,
+                                                bookmarkStore = deps.account?.bookmarks,
+                                                visit = visit,
+                                            )
+                                        }
+                                    },
+                            )
+                        TrackOpenBook(deps.openBooks, itemId)
+                        val returnPage by viewModel.returnPage.collectAsStateWithLifecycle()
+                        ComicClipping(
+                            deps,
+                            itemId,
+                            clip.ifEmpty { null },
+                            onShowList = { openClippings(workId = it) },
+                            returnPage = returnPage,
+                            onReturn = viewModel::endVisit,
+                        ) { clips ->
+                            ComicRoute(
+                                viewModel = viewModel,
+                                imageLoader = deps.pageImageLoader,
+                                onExit = { navController.popBackStack() },
+                                onOpenNext = { next ->
+                                    navController.navigate("reader/${next.itemId}") { popUpTo(ROUTE_READER) { inclusive = true } }
+                                },
+                                clips = clips,
                             )
                         }
                     }
                 }
-                composable(ROUTE_PLAYER) {
-                    PlayerRoute(session, deps, player, onClose = { navController.popBackStack() })
-                }
-                composable(ROUTE_LIBRARIES) {
-                    val account = deps.account ?: return@composable
-                    LibrariesRoute(session, deps, account, onBack = { navController.popBackStack() })
-                }
-                composable(ROUTE_LANGUAGES) {
-                    val languages = deps.languages ?: return@composable
-                    LanguagesRoute(session, deps, languages, onBack = { navController.popBackStack() })
-                }
-                composable(
-                    ROUTE_READ_BOOK,
-                    arguments =
-                        listOf(
-                            navArgument("itemId") { type = NavType.LongType },
-                            navArgument("kind") { type = NavType.StringType },
-                            navArgument("title") {
-                                type = NavType.StringType
-                                defaultValue = ""
-                            },
-                        ),
-                ) { entry ->
-                    val itemId = entry.arguments?.getLong("itemId") ?: return@composable
-                    val kind = ItemKind.entries.firstOrNull { it.wire == entry.arguments?.getString("kind") } ?: ItemKind.Unknown
-                    val title = entry.arguments?.getString("title").orEmpty()
-                    val viewModel: ReaderViewModel =
-                        viewModel(
-                            key = "book-${session.serverId}-${session.signedInAt}-$itemId",
-                            factory = viewModelFactory {
-                                initializer {
-                                    ReaderViewModel(
-                                        deps.books,
-                                        itemId,
-                                        kind,
-                                        title,
-                                        deps.readerPrefs,
-                                        deps.saveScope,
-                                        onLeave = { key -> (deps.readAloud as? ReadAloudController)?.stopIf(key) },
-                                    )
-                                }
-                            },
-                        )
-                    TrackOpenBook(deps.openBooks, itemId)
-                    BookReaderRoute(session, deps, viewModel, itemId, onExit = { navController.popBackStack() })
-                }
-                composable(ROUTE_READER, arguments = listOf(navArgument("itemId") { type = NavType.LongType })) { entry ->
-                    val itemId = entry.arguments?.getLong("itemId") ?: return@composable
-                    val viewModel: ComicViewModel =
-                        viewModel(
-                            key = "comic-${session.serverId}-${session.signedInAt}-$itemId",
-                            factory =
-                                viewModelFactory {
-                                    initializer {
-                                        ComicViewModel(
-                                            deps.api,
-                                            seriesRepository,
-                                            deps.comicSettings,
-                                            deps.saveScope,
-                                            itemId,
-                                            progress = deps.account?.progress,
-                                            downloads = deps.account?.local,
-                                            bookmarkStore = deps.account?.bookmarks,
-                                        )
-                                    }
-                                },
-                        )
-                    TrackOpenBook(deps.openBooks, itemId)
-                    ComicRoute(
-                        viewModel = viewModel,
-                        imageLoader = deps.pageImageLoader,
-                        onExit = { navController.popBackStack() },
-                        onOpenNext = { next ->
-                            navController.navigate("reader/${next.itemId}") { popUpTo("reader/$itemId") { inclusive = true } }
-                        },
+                deps.account?.let {
+                    FinishedDownloadsHost(it.finished, Modifier.align(Alignment.BottomCenter))
+                    ClippingSavedHost(
+                        it.clippings.saved,
+                        onView = { id -> openClippings(clipping = id) },
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
-            deps.account?.let { FinishedDownloadsHost(it.finished, Modifier.align(Alignment.BottomCenter)) }
-        }
-        if (showMini) {
-            MiniPlayer(
-                state = player,
-                onToggle = deps.playback::toggle,
-                onOpen = { navController.navigate(ROUTE_PLAYER) { launchSingleTop = true } },
-                onClose = deps.playback::close,
-                onRetry = { player.itemId?.let { deps.playback.open(it, play = true) } },
-                modifier = if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-            )
-        }
-        if (showTabs) {
-            NavigationBar {
-                TabItem(R.string.tab_library, Icons.AutoMirrored.Filled.List, selected = route == ROUTE_LIBRARY) {
-                    navController.navigate(ROUTE_LIBRARY) {
-                        popUpTo(ROUTE_LIBRARY) { inclusive = false }
-                        launchSingleTop = true
+            if (showMini) {
+                MiniPlayer(
+                    state = player,
+                    onToggle = deps.playback::toggle,
+                    onOpen = { navController.navigate(ROUTE_PLAYER) { launchSingleTop = true } },
+                    onClose = deps.playback::close,
+                    onRetry = { player.itemId?.let { deps.playback.open(it, play = true) } },
+                    modifier = if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+                )
+            }
+            if (showTabs) {
+                NavigationBar {
+                    TabItem(R.string.tab_library, JournalIcons.Stack, selected = route == ROUTE_LIBRARY) {
+                        navController.openTab(ROUTE_LIBRARY)
                     }
-                }
-                TabItem(R.string.tab_series, Icons.Filled.Menu, selected = route == ROUTE_SERIES) {
-                    navController.navigate(ROUTE_SERIES) {
-                        popUpTo(ROUTE_LIBRARY) { inclusive = false }
-                        launchSingleTop = true
-                    }
-                }
-                if (deps.account != null) {
-                    TabItem(R.string.tab_folders, Icons.Filled.Star, selected = route == ROUTE_FOLDERS) {
-                        navController.navigate(ROUTE_FOLDERS) {
-                            popUpTo(ROUTE_LIBRARY) { inclusive = false }
-                            launchSingleTop = true
+                    if (deps.account != null) {
+                        TabItem(R.string.tab_journal, JournalIcons.Journal, selected = route == ROUTE_JOURNAL) {
+                            navController.openTab(ROUTE_JOURNAL)
                         }
-                    }
-                    TabItem(R.string.tab_downloads, Icons.Filled.Done, selected = route == ROUTE_DOWNLOADS) {
-                        navController.navigate(ROUTE_DOWNLOADS) {
-                            popUpTo(ROUTE_LIBRARY) { inclusive = false }
-                            launchSingleTop = true
+                        TabItem(R.string.tab_downloads, JournalIcons.Download, selected = route == ROUTE_DOWNLOADS) {
+                            navController.openTab(ROUTE_DOWNLOADS)
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** A series or folder, with the chip of the Library view it was opened from, which filters inside it too. */
+private val detailArguments =
+    listOf(
+        navArgument("id") { type = NavType.LongType },
+        navArgument("kind") {
+            type = NavType.StringType
+            defaultValue = ""
+        },
+    )
+
+private fun chipArgument(library: LibraryViewModel): String = library.kind.value
+    ?.let { "?kind=${it.wire}" }
+    .orEmpty()
+
+private fun chipOf(arguments: Bundle?): ItemKind? {
+    val wire = arguments?.getString("kind").orEmpty()
+    return ItemKind.entries.firstOrNull { it.wire == wire }
+}
+
+/** A tab keeps what was on it for when the user comes back. */
+private fun NavHostController.openTab(route: String) {
+    navigate(route) {
+        popUpTo(ROUTE_LIBRARY) {
+            inclusive = false
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+/** Where a clipping is in a book, for the reader to open at. */
+private fun spotOf(clipping: Clipping): BookPosition? =
+    when (clipping.itemKind) {
+        ItemKind.Pdf -> {
+            clipping.pageIndex?.let { BookPosition(href = BookPosition.PDF_HREF, type = BookPosition.PDF_TYPE, position = it + 1) }
+        }
+
+        else -> {
+            BookPosition.fromJson(clipping.locator)
+        }
+    }
+
+private fun journalViewModel(
+    deps: SignedInDeps,
+    account: AccountServices,
+    saved: SavedStateHandle,
+) = JournalViewModel(
+    saved = saved,
+    repository = account.journal,
+    shelf = account.shelf,
+    clippings = account.clippings,
+    syncNow = deps.syncNow,
+    bookOf = { id ->
+        account.db.library().work(account.session.serverId, id)?.let {
+            JournalBook(id, it.title, JournalNames.read(JournalNames.fromContributors(it.contributorsJson)))
+        }
+    },
+)
+
+@Composable
+private fun JournalRoute(
+    session: ActiveSession,
+    deps: SignedInDeps,
+    account: AccountServices,
+    viewModel: JournalViewModel,
+    target: JournalTarget?,
+    onBack: (() -> Unit)?,
+    onOpenClipping: (Clipping, title: String) -> Unit,
+    onOpenBook: (Long) -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val exporting by viewModel.export.collectAsStateWithLifecycle()
+    val unlisted by viewModel.unlisted.collectAsStateWithLifecycle()
+    val context = LocalContext.current.applicationContext
+    val pictures =
+        remember(account) {
+            ClippingPictures(
+                PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local),
+                deps.pictureCache,
+            )
+        }
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+        Column(Modifier.padding(padding)) {
+            OfflineLine()
+            JournalScreen(
+                state = state,
+                actions =
+                    JournalActions(
+                        onView = viewModel::setView,
+                        onFilter = viewModel::setFilter,
+                        onClippingFilter = viewModel::setClippingFilter,
+                        onToggle = viewModel::toggle,
+                        onExpand = viewModel::expand,
+                        onToggleStats = viewModel::toggleStats,
+                        onEdit = viewModel::edit,
+                        onCancelEdit = viewModel::cancelEdit,
+                        onSave = viewModel::save,
+                        onDeleteReview = viewModel::deleteReview,
+                        onGoal = viewModel::setGoal,
+                        onNote = viewModel::setNote,
+                        onDelete = viewModel::delete,
+                        onEditNote = viewModel::editNote,
+                        onTypeNote = viewModel::typeNote,
+                        onCloseNote = viewModel::closeNote,
+                        onDiscardNote = viewModel::discardNote,
+                        onDraft = viewModel::draft,
+                        onOpenClipping = { clipping ->
+                            onOpenClipping(
+                                clipping,
+                                state.data
+                                    ?.book(clipping.workId)
+                                    ?.title
+                                    .orEmpty(),
+                            )
+                        },
+                        onOpenBook = onOpenBook,
+                        onExport = viewModel::export,
+                    ),
+                target = target,
+                loadImage = pictures::load,
+                onBack = onBack,
+                unlistedBook = unlisted,
+            )
+        }
+    }
+    ExportDialog(exporting, viewModel::dismissExport)
+}
+
+/** The words for a refused save. */
+@Composable
+private fun refusalText(reason: ClipRefusal): String =
+    stringResource(
+        when (reason) {
+            ClipRefusal.TextTooLong -> R.string.clipping_failed_too_long
+            ClipRefusal.TooMany -> R.string.clipping_failed_too_many
+            ClipRefusal.UnknownBook -> R.string.clipping_failed
+        },
+    )
+
+/** Runs a save and says why when it was refused (a save that worked says so through the snackbar). */
+@Composable
+private fun rememberClipper(): (suspend () -> ClipResult) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tooLong = refusalText(ClipRefusal.TextTooLong)
+    val tooMany = refusalText(ClipRefusal.TooMany)
+    val failed = refusalText(ClipRefusal.UnknownBook)
+    return { save ->
+        scope.launch {
+            val result = save()
+            if (result is ClipResult.Refused) {
+                val text =
+                    when (result.reason) {
+                        ClipRefusal.TextTooLong -> tooLong
+                        ClipRefusal.TooMany -> tooMany
+                        ClipRefusal.UnknownBook -> failed
+                    }
+                Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
+/** The clippings of a comic: what its reader offers, the crop frame, and the region it was opened at. */
+@Composable
+private fun ComicClipping(
+    deps: SignedInDeps,
+    itemId: Long,
+    openedAt: String?,
+    onShowList: (workId: Long?) -> Unit,
+    returnPage: Int?,
+    onReturn: () -> Unit,
+    reader: @Composable (ComicClips?) -> Unit,
+) {
+    val account = deps.account
+    if (account == null) {
+        reader(null)
+        return
+    }
+    val mine by remember(account, itemId) { account.clippings.observeItem(itemId) }.collectAsStateWithLifecycle(emptyList())
+    var cropping by rememberSaveable { mutableStateOf<Int?>(null) }
+    val context = LocalContext.current.applicationContext
+    val images =
+        remember(account) { PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local) }
+    val clip = rememberClipper()
+    val spot = mine.firstOrNull { it.id == openedAt }
+    reader(
+        ComicClips(
+            count = mine.size,
+            onSavePage = { page -> clip { account.clippings.savePage(itemId, page) } },
+            onSaveRegion = { cropping = it },
+            onShowList = { onShowList(mine.firstOrNull()?.workId) },
+            returnPage = returnPage,
+            onReturn = onReturn,
+            outline =
+                spot?.rect?.takeIf { spot.pageIndex != null }?.let {
+                    PageOutline(spot.pageIndex!!, it.x.toFloat(), it.y.toFloat(), it.w.toFloat(), it.h.toFloat())
+                },
+        ),
+    )
+    cropping?.let { page ->
+        CropOverlay(
+            load = { images.page(itemId, ItemKind.Comic, page, CROP_WIDTH) },
+            onDismiss = { cropping = null },
+            onSave = { rect, note -> clipPage(account.clippings, itemId, page, rect, note) },
+        )
+    }
+}
+
+private const val CROP_WIDTH = 1600
+
+/** What the crop frame saves: the whole page is a page, not a region. True when it is stored. */
+private suspend fun clipPage(
+    clippings: ClippingRepository,
+    itemId: Long,
+    page: Int,
+    rect: PageRect,
+    note: String,
+): Boolean {
+    val result =
+        if (rect == PageRect.WHOLE) {
+            clippings.savePage(itemId, page, note)
+        } else {
+            clippings.saveRegion(itemId, page, rect, note)
+        }
+    return result is ClipResult.Saved
 }
 
 /** The ebook reader with its highlights, the popup over a selection, reading aloud and the export. */
@@ -946,7 +1564,11 @@ private fun BookReaderRoute(
     deps: SignedInDeps,
     viewModel: ReaderViewModel,
     itemId: Long,
+    kind: ItemKind,
+    /** The clipping the book was opened at. */
+    openedAt: String?,
     onExit: () -> Unit,
+    onShowClippings: (workId: Long?) -> Unit,
 ) {
     val account = deps.account
     val export = exportViewModel(session, account, itemId)
@@ -973,6 +1595,36 @@ private fun BookReaderRoute(
                 factory = viewModelFactory { initializer { LookupViewModel(languages) } },
             )
         }
+    val mine by
+        remember(account, itemId) { account?.clippings?.observeItem(itemId) ?: flowOf(emptyList()) }
+            .collectAsStateWithLifecycle(emptyList())
+    var cropping by rememberSaveable { mutableStateOf<Int?>(null) }
+    var shownRegion by rememberSaveable { mutableStateOf(false) }
+    val clip = rememberClipper()
+    val context = LocalContext.current.applicationContext
+    val refusals =
+        mapOf(
+            ClipRefusal.TextTooLong to refusalText(ClipRefusal.TextTooLong),
+            ClipRefusal.TooMany to refusalText(ClipRefusal.TooMany),
+            ClipRefusal.UnknownBook to refusalText(ClipRefusal.UnknownBook),
+        )
+    val latestMine by rememberUpdatedState(mine)
+    val clips =
+        remember(account, itemId) {
+            account?.let { a ->
+                ReaderClips(
+                    count = a.clippings.observeItem(itemId).map { it.size },
+                    quote = { locator, highlightId ->
+                        (a.clippings.saveQuote(itemId, locator, highlightId) as? ClipResult.Refused)?.let { refusals[it.reason] }
+                    },
+                    showList = { onShowClippings(latestMine.firstOrNull()?.workId) },
+                    savePage =
+                        if (kind == ItemKind.Pdf) ({ page -> clip { a.clippings.savePage(itemId, page) } }) else null,
+                    saveRegion = if (kind == ItemKind.Pdf) ({ page -> cropping = page }) else null,
+                )
+            }
+        }
+    val spot = mine.firstOrNull { it.id == openedAt }
     // What other devices marked since the last pull.
     LaunchedEffect(itemId) { deps.syncNow() }
     ReaderScreen(
@@ -981,8 +1633,32 @@ private fun BookReaderRoute(
         notes = notes,
         lookup = lookup?.let { model -> { text, language -> LookupPanel(model, text, language) } },
         readAloud = deps.readAloud,
+        clips = clips,
+        spot = spot?.locator,
     )
     ExportDialog(exporting, export::dismiss)
+    if (account != null) {
+        val images =
+            remember(account) { PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local) }
+        cropping?.let { page ->
+            CropOverlay(
+                load = { images.page(itemId, ItemKind.Pdf, page, CROP_WIDTH) },
+                onDismiss = { cropping = null },
+                onSave = { rect, note -> clipPage(account.clippings, itemId, page, rect, note) },
+            )
+        }
+        // A PDF's pages are drawn by Readium, which takes no outline: the region is shown over the page.
+        val region = spot?.takeIf { kind == ItemKind.Pdf }?.rect
+        val regionPage = spot?.pageIndex
+        if (region != null && regionPage != null && !shownRegion) {
+            CropOverlay(
+                load = { images.page(itemId, ItemKind.Pdf, regionPage, CROP_WIDTH) },
+                onDismiss = { shownRegion = true },
+                onSave = null,
+                initial = region,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1003,6 +1679,7 @@ private fun PlayerRoute(
     deps: SignedInDeps,
     player: PlayerUiState,
     onClose: () -> Unit,
+    onShowClippings: (workId: Long?) -> Unit,
 ) {
     val account = deps.account
     val itemId = player.itemId
@@ -1033,7 +1710,26 @@ private fun PlayerRoute(
                 onExport = { export.export(itemId) },
             )
         }
-    PlayerScreen(state = player, actions = playerActions(deps.playback, onClose), bookmarks = bookmarks)
+    val mine by
+        remember(account, itemId) {
+            if (account != null && itemId != null) account.clippings.observeItem(itemId) else flowOf(emptyList())
+        }.collectAsStateWithLifecycle(emptyList())
+    val clip = rememberClipper()
+    val moments =
+        if (account == null || itemId == null) {
+            null
+        } else {
+            MomentActions(
+                // What was just heard: the seconds that end now.
+                onSave = { span ->
+                    val now = deps.playback.state.value.positionS
+                    clip { account.clippings.saveMoment(itemId, (now - span).coerceAtLeast(0.0), minOf(span.toDouble(), now)) }
+                },
+                count = mine.size,
+                onShowList = { onShowClippings(player.workId) },
+            )
+        }
+    PlayerScreen(state = player, actions = playerActions(deps.playback, onClose), bookmarks = bookmarks, moments = moments)
     ExportDialog(exporting, export::dismiss)
 }
 
@@ -1087,6 +1783,7 @@ private fun LanguagesRoute(
                             languages.translator,
                             languages.prefs,
                             deps.onUnauthorized,
+                            deps.account?.settings,
                         )
                     }
                 },
@@ -1102,6 +1799,7 @@ private fun LanguagesRoute(
             onDeleteDictionary = viewModel::deleteDictionary,
             onDownloadModel = viewModel::downloadModel,
             onDeleteModel = viewModel::deleteModel,
+            onAppLanguage = viewModel::setAppLanguage,
         ),
     )
 }
@@ -1139,6 +1837,8 @@ private fun playerActions(
     onSkipSeconds = playback::setSkipSeconds,
     onAcceptServerPosition = playback::acceptServerPosition,
     onDismissServerPosition = playback::dismissServerPosition,
+    onReturn = playback::returnToPlace,
+    onContinueFromHere = playback::continueFromHere,
     onRetry = {
         playback.state.value.itemId
             ?.let { playback.open(it, play = true) }
@@ -1172,7 +1872,14 @@ private fun WorkDetailRoute(
     onOpenSeries: (Long) -> Unit,
     onOpenFolder: (Long) -> Unit,
     onIdentify: (Long) -> Unit,
+    onJournal: (workId: Long, edit: Boolean) -> Unit,
+    onOpenClipping: (Clipping, title: String) -> Unit,
 ) {
+    // A book from the phone (ADR 0024) has a page of its own.
+    if (PhoneIds.isPhone(workId) && account != null) {
+        PhoneBookRoute(account, session, workId, onBack, onRead, onListen, onOpenClipping)
+        return
+    }
     val viewModel: WorkDetailViewModel =
         viewModel(
             key = "work-${session.serverId}-${session.signedInAt}-$workId",
@@ -1207,7 +1914,8 @@ private fun WorkDetailRoute(
             },
         onOpenFolder = onOpenFolder,
         onIdentify = { onIdentify(workId) },
-        onRetry = viewModel::refresh,
+        onJournal = if (account == null) null else ({ edit -> onJournal(workId, edit) }),
+        onRetry = viewModel::retry,
         onBack = onBack,
         onListen = onListen,
         onRead = { item ->
@@ -1270,25 +1978,32 @@ private fun IdentifyRoute(
 private fun LibraryScaffold(
     session: ActiveSession,
     viewModel: LibraryViewModel,
+    onAddBooks: (() -> Unit)?,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onSignOut: () -> Unit,
     onOpenLanguages: (() -> Unit)?,
     onOpenLibraries: (() -> Unit)?,
+    seriesView: @Composable (Modifier) -> Unit,
+    foldersView: (@Composable (Modifier) -> Unit)?,
+    onOpenAppearance: (() -> Unit)?,
     onCheckUpdates: (() -> Unit)?,
     onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
     val continueItems by viewModel.continueItems.collectAsStateWithLifecycle()
-    val query by viewModel.query.collectAsStateWithLifecycle()
-    val kind by viewModel.kind.collectAsStateWithLifecycle()
+    val view by viewModel.view.collectAsStateWithLifecycle()
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val selected by viewModel.selectedWork.collectAsStateWithLifecycle()
-    val showHidden by viewModel.showHidden.collectAsStateWithLifecycle()
     val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
+    val onPhone by viewModel.onPhone.collectAsStateWithLifecycle()
+    val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
+    val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
+    val (scroll, chipsVisible) = rememberHideOnScroll(view)
     var menuOpen by remember { mutableStateOf(false) }
-    // No title bar: the account button sits at the end of the search row, so the grid gets that height.
+    // No title bar: the account button sits at the end of the search row, so the list gets that height.
     val accountButton: @Composable () -> Unit = {
         Box {
             IconButton(onClick = { menuOpen = true }) {
@@ -1328,6 +2043,15 @@ private fun LibraryScaffold(
                         },
                     )
                 }
+                if (onOpenAppearance != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_appearance)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenAppearance()
+                        },
+                    )
+                }
                 if (onCheckUpdates != null) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_check_updates)) },
@@ -1352,28 +2076,70 @@ private fun LibraryScaffold(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         val library: @Composable (Modifier) -> Unit = { modifier ->
-            LibraryContent(
-                works = works,
-                continueItems = continueItems,
-                query = query,
-                kind = kind,
-                offline = offline,
-                selectedWorkId = if (twoPane) selected else null,
-                onQueryChange = viewModel::onQueryChange,
-                onKindChange = viewModel::onKindChange,
-                onRefresh = {
-                    works.refresh()
-                    viewModel.refreshContinue()
-                    viewModel.sync()
-                },
-                onOpenWork = onOpenWork,
-                modifier = modifier,
-                minCellWidth = if (twoPane) 120 else 128,
-                showHidden = showHidden,
-                onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
-                hiddenIds = hiddenIds,
-                searchTrailing = accountButton,
-            )
+            Column(modifier.fillMaxSize().nestedScroll(scroll)) {
+                LibraryTop(
+                    view = view,
+                    onViewChange = viewModel::onViewChange,
+                    query = filter.query,
+                    onQueryChange = viewModel::onQueryChange,
+                    kind = filter.kind,
+                    onKindChange = viewModel::onKindChange,
+                    showHidden = filter.showHidden,
+                    onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
+                    onPhone = onPhone,
+                    onPhoneChange = if (view == LibraryView.Books && viewModel.hasLocal) viewModel::onPhoneChange else null,
+                    chipsVisible = chipsVisible,
+                    actions = {
+                        if (view == LibraryView.Books && onAddBooks != null) AddBooksButton(onAddBooks)
+                        accountButton()
+                    },
+                )
+                if (offline && !(view == LibraryView.Books && onPhone)) {
+                    val canShow = view == LibraryView.Books && viewModel.hasLocal
+                    OfflineBanner(onShowOnPhone = if (canShow) ({ viewModel.onPhoneChange(true) }) else null)
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (view) {
+                        LibraryView.Books -> {
+                            if (onPhone) {
+                                LocalBooksContent(
+                                    books = onThisPhone,
+                                    filtering = filter.query.isNotBlank() || filter.kind != null,
+                                    selectedWorkId = if (twoPane) selected else null,
+                                    onOpenWork = onOpenWork,
+                                    minCellWidth = if (twoPane) 120 else 128,
+                                    hiddenIds = hiddenIds,
+                                )
+                                return@Box
+                            }
+                            LibraryContent(
+                                works = works,
+                                continueItems = continueItems,
+                                filtering = filter.query.isNotBlank() || filter.kind != null,
+                                selectedWorkId = if (twoPane) selected else null,
+                                onRefresh = {
+                                    viewModel.sync()
+                                    works.refresh()
+                                    viewModel.refreshContinue()
+                                },
+                                onOpenWork = onOpenWork,
+                                onRetry = viewModel::retryNow,
+                                minCellWidth = if (twoPane) 120 else 128,
+                                hiddenIds = hiddenIds,
+                                phoneBooks = phoneBooks,
+                            )
+                        }
+
+                        LibraryView.Series -> {
+                            seriesView(Modifier.fillMaxSize())
+                        }
+
+                        LibraryView.Folders -> {
+                            foldersView?.invoke(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
         }
         if (twoPane) {
             Row(Modifier.padding(padding).fillMaxSize()) {
@@ -1385,6 +2151,75 @@ private fun LibraryScaffold(
             library(Modifier.padding(padding))
         }
     }
+}
+
+/** The Series view: the server's series, searched by name, the chips counted volume by volume. */
+@Composable
+private fun SeriesLibraryView(
+    library: LibraryViewModel,
+    series: SeriesListViewModel,
+    onOpen: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by series.state.collectAsStateWithLifecycle()
+    val filter by library.filter.collectAsStateWithLifecycle()
+    val matching by library.matching.collectAsStateWithLifecycle()
+    LaunchedEffect(filter.query) { series.onQueryChange(filter.query) }
+    LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
+    val kind = filter.kind
+    SeriesListScreen(
+        state = state,
+        onQueryChange = library::onQueryChange,
+        onOpen = onOpen,
+        onLoadMore = series::loadMore,
+        onRetry = series::retry,
+        modifier = modifier,
+        showSearch = false,
+        // Until the answer is in, nothing is left out.
+        matching = if (kind == null) null else matching?.perSeries,
+        matchLabel = kind?.let { kindPlural(it) }.orEmpty(),
+    )
+}
+
+@Composable
+private fun kindPlural(kind: ItemKind): String =
+    when (kind) {
+        ItemKind.Audio -> stringResource(R.string.filter_audio)
+        ItemKind.Comic -> stringResource(R.string.filter_comic)
+        else -> kind.label()
+    }
+
+/** The Folders view: every folder, with the count of what the chips leave in it. */
+@Composable
+private fun FoldersLibraryView(
+    library: LibraryViewModel,
+    folders: FoldersViewModel,
+    onOpen: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by folders.state.collectAsStateWithLifecycle()
+    val members by folders.members.collectAsStateWithLifecycle()
+    val filter by library.filter.collectAsStateWithLifecycle()
+    val matching by library.matching.collectAsStateWithLifecycle()
+    val smart = state.rows.filter { it.folder.smart }.map { it.folder.id }
+    LaunchedEffect(filter.kind, smart) { if (filter.kind != null) folders.refreshSmart(smart) }
+    val found = matching?.takeIf { filter.kind != null }
+    FoldersScreen(
+        state = state,
+        actions =
+            FoldersActions(
+                onOpen = onOpen,
+                onCreate = folders::create,
+                onRename = folders::rename,
+                onMove = folders::move,
+                onDelete = folders::delete,
+                onDismissMessage = folders::dismissMessage,
+            ),
+        modifier = modifier,
+        showTitle = false,
+        query = filter.query,
+        counts = found?.let { match -> members.mapValues { (_, ids) -> ids.count { it in match.ids } } },
+    )
 }
 
 /** The signed-in user's initial in a filled circle: the account button of the library's top bar. */

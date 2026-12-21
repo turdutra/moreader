@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -19,10 +20,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.reader.BookReader
 import app.moreader.feature.reader.ReaderBook
+import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.message
+import kotlinx.serialization.json.JsonObject
 
 object ReaderScreenTags {
     const val LOADING = "reader-loading"
@@ -37,10 +40,14 @@ fun ReaderScreen(
     notes: ReaderNotes? = null,
     lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
     readAloud: ReadAloud? = null,
+    clips: ReaderClips? = null,
+    /** The locator of the clipping the book was opened at: marked for a moment. */
+    spot: JsonObject? = null,
 ) {
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val newer by viewModel.newer.collectAsStateWithLifecycle()
+    val returnTo by viewModel.returnTo.collectAsStateWithLifecycle()
     when (val state = load) {
         is ReaderLoad.Loading -> {
             Column(
@@ -69,9 +76,14 @@ fun ReaderScreen(
         }
 
         is ReaderLoad.Ready -> {
+            val start = remember(state) { viewModel.resumeAt(state.start) }
             BookReader(
                 book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName),
-                start = state.start,
+                start = start,
+                onUserTurn = viewModel::userTurned,
+                returnTo = returnTo,
+                onReturn = viewModel::endVisit,
+                onReadAloud = viewModel::readHere,
                 prefs = prefs,
                 onPrefsChange = { next -> viewModel.updatePrefs { next } },
                 onPosition = viewModel::onPosition,
@@ -80,9 +92,12 @@ fun ReaderScreen(
                 modifier = modifier,
                 newer = newer,
                 onNewerAnswer = viewModel::answerNewer,
+                onNewerDismiss = viewModel::dismissNewer,
                 notes = notes,
                 lookup = lookup,
                 readAloud = readAloud,
+                clips = clips,
+                spot = spot,
             )
         }
     }

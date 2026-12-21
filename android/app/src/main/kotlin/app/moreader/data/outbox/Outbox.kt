@@ -12,6 +12,9 @@ enum class OutboxOutcome {
     /** The server refused it for good (a 4xx that a retry cannot change): forget it. */
     Dropped,
 
+    /** The row waits for the user (another device moved the position): kept, and it holds nothing back. */
+    Held,
+
     /** Not now (network, 5xx, 401 of a login that just ended): keep it and try again later. */
     Retry,
 }
@@ -81,6 +84,25 @@ class Outbox(
         dao.trim(kind, maxPerKind)
     }
 
+    suspend fun waiting(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    ): Boolean = dao.all(serverId, userId).any { it.dedupeKey == dedupeKey }
+
+    suspend fun drop(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    ) = dao.deleteByDedupe(serverId, userId, dedupeKey)
+
+    suspend fun dropExactly(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+        payloadJson: String,
+    ) = dao.deleteExactly(serverId, userId, dedupeKey, payloadJson)
+
     /**
      * Sends what is due for [target] (everything when [ignoreBackoff]: the network just came back).
      * Rows of other logins stay untouched.
@@ -93,14 +115,21 @@ class Outbox(
         var sent = 0
         var dropped = 0
         var blocked = false
+        var clippingsBlocked = false
         var afterId = 0L
         while (true) {
             val row = dao.rows(target.serverId, target.userId, afterId, 1).firstOrNull() ?: break
             afterId = row.id
             val ordered = row.kind !in INDEPENDENT_KINDS
-            if (ordered && blocked) continue
+            val clipping = row.kind in CLIPPING_KINDS
+            // Clippings wait for the rows before them (a quote of a highlight), but never hold back the others.
+            if (ordered && (blocked || (clipping && clippingsBlocked))) continue
             if (!ignoreBackoff && row.nextAttemptAt > clock()) {
-                if (ordered) blocked = true
+                if (clipping) {
+                    clippingsBlocked = true
+                } else if (ordered) {
+                    blocked = true
+                }
                 continue
             }
             val handler = target.handlers[row.kind]
@@ -121,10 +150,18 @@ class Outbox(
                     dropped++
                 }
 
+                OutboxOutcome.Held -> {
+                    dao.reschedule(row.id, row.attempts, clock() + MAX_BACKOFF_MS)
+                }
+
                 OutboxOutcome.Retry -> {
                     val attempts = row.attempts + 1
                     dao.reschedule(row.id, attempts, clock() + backoffMs(attempts))
-                    break
+                    if (clipping) {
+                        clippingsBlocked = true
+                    } else {
+                        break
+                    }
                 }
             }
         }
@@ -173,6 +210,12 @@ class Outbox(
 
         /** Kinds that depend on no other row: they are not held back by a row that waits. */
         val INDEPENDENT_KINDS = setOf("listening")
+
+        /**
+         * Ordered among themselves and behind the rows before them, but a clipping that cannot be sent (a server older
+         * than the Journal) does not stop positions, reviews or folders.
+         */
+        val CLIPPING_KINDS = setOf("clipping_create", "clipping_update", "clipping_delete")
 
         /** 15 s after the first failure, doubling, at most 15 minutes. */
         fun backoffMs(attempts: Int): Long {

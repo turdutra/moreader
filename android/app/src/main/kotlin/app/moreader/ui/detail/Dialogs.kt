@@ -103,6 +103,28 @@ internal fun ReviewDialog(
     )
 }
 
+/** "Write a review?" after rating; the button leads to the editor in the Journal. */
+@Composable
+internal fun ReviewPrompt(
+    onWrite: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onSkip,
+        title = { Text(stringResource(R.string.personal_review_prompt_title)) },
+        confirmButton = {
+            TextButton(onClick = onWrite, modifier = Modifier.testTag(PersonalTags.REVIEW_WRITE)) {
+                Text(stringResource(R.string.journal_write_review))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onSkip, modifier = Modifier.testTag(PersonalTags.REVIEW_SKIP)) {
+                Text(stringResource(R.string.personal_review_skip))
+            }
+        },
+    )
+}
+
 @Composable
 internal fun FoldersDialog(
     personal: WorkPersonal,

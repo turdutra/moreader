@@ -46,6 +46,9 @@ object PlayerTags {
     const val SLEEP = "player-sleep"
     const val CHAPTERS = "player-chapters"
     const val STALE = "player-stale"
+    const val RETURN = "player-return"
+    const val MOMENT = "player-moment"
+    const val MOMENT_LENGTH = "player-moment-length"
 }
 
 /** The player's bar above the navigation: cover, title, where you are, play/pause, close. Tap to open the player. */

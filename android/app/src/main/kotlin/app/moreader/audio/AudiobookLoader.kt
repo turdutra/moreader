@@ -13,7 +13,6 @@ import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /** A file of the book and where Media3 reads it from. */
@@ -36,12 +35,16 @@ data class Audiobook(
     val chapters: List<Chapter>,
     val saved: SavedPosition?,
     val savedUpdatedAt: Long?,
+    /** Opened from the download, at the stored position: the server's has not been asked for. */
+    val fromDevice: Boolean = false,
+    /** The stored row reading starts from. */
+    val startRow: ProgressInfoDto? = null,
 )
 
 /**
  * Loads an audiobook: item, files, chapters and the saved position. From the downloaded copy when the book is on the
  * device (then nothing here needs the server: the manifest has the item, the files and the chapters, and the position
- * is the one in Room, refreshed from the server only if it answers quickly), otherwise from the API.
+ * is the one in Room, without waiting for the server), otherwise from the API.
  */
 class AudiobookLoader(
     private val api: MoreaderApi,
@@ -56,7 +59,12 @@ class AudiobookLoader(
     }
 
     private suspend fun savedPosition(itemId: Long): ProgressInfoDto? =
-        if (progress != null) progress.get(itemId) else runCatching { api.progress(itemId) }.getOrNull()
+        if (progress != null) {
+            progress.get(itemId)
+            progress.startReading(itemId)
+        } else {
+            runCatching { api.progress(itemId) }.getOrNull()
+        }
 
     private suspend fun loadLocal(
         manifest: DownloadManifest,
@@ -65,13 +73,8 @@ class AudiobookLoader(
         val detail = manifest.item!!
         val files = manifest.files.map { FileDto(it.fileId, it.path, it.size, false, it.contentType, "", it.durationS, it.trackNo) }
         val byId = manifest.files.associateBy { it.fileId }
-        val row =
-            if (progress != null) {
-                withTimeoutOrNull(LOCAL_PROGRESS_WAIT_MS) { runCatching { progress.get(detail.id) }.getOrNull() }
-                    ?: progress.local(detail.id)
-            } else {
-                null
-            }
+        // All from this device: the player asks the server afterwards (PlaybackManager).
+        val row = progress?.startReading(detail.id)
         val cover = File(dir, DownloadLayout.COVER).takeIf { it.isFile }?.let { Uri.fromFile(it).toString() }
         return assemble(
             detail,
@@ -79,7 +82,7 @@ class AudiobookLoader(
             manifest.chapters.map { it.title to it.startS },
             row,
             cover,
-        ) { f -> Uri.fromFile(File(dir, byId.getValue(f.id).name)).toString() }
+        ) { f -> Uri.fromFile(File(dir, byId.getValue(f.id).name)).toString() }.copy(fromDevice = true)
     }
 
     private suspend fun loadRemote(itemId: Long): Audiobook =
@@ -133,13 +136,11 @@ class AudiobookLoader(
             chapters = real.ifEmpty { Chapters.fromTracks(timeline) },
             saved = progressRow?.let { SavedPosition(it.positionS, it.percent) },
             savedUpdatedAt = progressRow?.updatedAt,
+            startRow = progressRow,
         )
     }
 
     companion object {
-        /** How long a downloaded book waits for the server to say where the other devices left off. */
-        private const val LOCAL_PROGRESS_WAIT_MS = 2_500L
-
         /** A guess for a file the scanner could not measure: about 96 kbit/s. Only seeking is affected. */
         fun estimateSeconds(sizeBytes: Long): Double = sizeBytes.coerceAtLeast(0) / 12_000.0
 

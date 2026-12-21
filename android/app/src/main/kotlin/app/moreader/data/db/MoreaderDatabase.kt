@@ -51,8 +51,11 @@ private val MIGRATION_3_4_TABLES: List<String> =
         HiddenLibraryEntity::class,
         LibraryEntity::class,
         PhoneBookEntity::class,
+        ClippingEntity::class,
+        JournalWorkEntity::class,
+        JournalCacheEntity::class,
     ],
-    version = 9,
+    version = 11,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -71,6 +74,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
     abstract fun visibility(): VisibilityDao
 
     abstract fun phone(): PhoneDao
+
+    abstract fun journal(): JournalDao
 
     companion object {
         /** Comics (ADR 0012): volume and chapter numbers on works, reading direction, age rating, genres and tags on details. */
@@ -186,6 +191,44 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /**
+         * The Journal and clippings (ADR 0023). The changes cursor starts over: what a newer server already had (the
+         * precision of a read's date, clippings made on the web) was skipped by the app that did not know it.
+         */
+        val MIGRATION_9_10 =
+            object : Migration(9, 10) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `reads` ADD COLUMN `datePrecision` TEXT")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `clippings` (`serverId` INTEGER NOT NULL, `id` TEXT NOT NULL, " +
+                            "`workId` INTEGER NOT NULL, `itemId` INTEGER, `itemKind` TEXT, `kind` TEXT NOT NULL, `quote` TEXT, " +
+                            "`note` TEXT, `locatorJson` TEXT, `pageIndex` INTEGER, `rectX` REAL, `rectY` REAL, `rectW` REAL, " +
+                            "`rectH` REAL, `positionS` REAL, `spanS` REAL, `sourceHighlightId` TEXT, `createdAt` INTEGER NOT NULL, " +
+                            "`updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `id`))",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_clippings_serverId_workId` ON `clippings` (`serverId`, `workId`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `journal_works` (`serverId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, " +
+                            "`title` TEXT NOT NULL, `authorsJson` TEXT NOT NULL, `coverPath` TEXT, `gone` INTEGER NOT NULL DEFAULT 0, " +
+                            "PRIMARY KEY(`serverId`, `workId`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `journal_cache` (`serverId` INTEGER NOT NULL, `key` TEXT NOT NULL, " +
+                            "`json` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `key`))",
+                    )
+                    db.execSQL("UPDATE sync_state SET changesSince = 0")
+                }
+            }
+
+        /** A phone book remembers which server item its link has already made a download of (ADR 0024). */
+        val MIGRATION_10_11 =
+            object : Migration(10, 11) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `phone_books` ADD COLUMN `linkedServerId` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `phone_books` ADD COLUMN `linkedItemId` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -198,6 +241,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

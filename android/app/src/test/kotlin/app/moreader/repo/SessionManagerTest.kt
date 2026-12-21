@@ -203,6 +203,57 @@ class SessionManagerTest {
             assertFalse(out.serverNotNotified)
         }
 
+    @Test fun `sign out drops the journal's drafts and clippings of the account, and keeps the phone's`() =
+        runTest {
+            val (sessions, _) = manager()
+            signIn(sessions)
+            val serverId = (sessions.state.value as SessionState.SignedIn).session.serverId
+
+            fun clipping(
+                owner: Long,
+                id: String,
+            ) = app.moreader.data.db.ClippingEntity(
+                serverId = owner,
+                id = id,
+                workId = 1,
+                itemId = 5,
+                itemKind = "epub",
+                kind = "quote",
+                quote = "words",
+                note = null,
+                locatorJson = null,
+                pageIndex = null,
+                rectX = null,
+                rectY = null,
+                rectW = null,
+                rectH = null,
+                positionS = null,
+                spanS = null,
+                sourceHighlightId = null,
+                createdAt = 1,
+                updatedAt = 1,
+                deleted = false,
+            )
+            db.journal().upsertClipping(clipping(serverId, "mine"))
+            db.journal().upsertClipping(clipping(0, "on-the-phone"))
+            db.journal().upsertCache(
+                app.moreader.data.db
+                    .JournalCacheEntity(serverId, "draft:review:3", "{}", 1),
+            )
+            db.journal().upsertCache(
+                app.moreader.data.db
+                    .JournalCacheEntity(serverId, "summary:2026", "{}", 1),
+            )
+
+            sessions.signOut()
+
+            assertNull(db.journal().clipping(serverId, "mine"))
+            assertNull(db.journal().cache(serverId, "draft:review:3"))
+            assertNull(db.journal().cache(serverId, "summary:2026"))
+            // A book from the phone belongs to the phone, with its notes.
+            assertEquals("words", db.journal().clipping(0, "on-the-phone")!!.quote)
+        }
+
     @Test fun `sign out while offline still wipes everything and says the server was not told`() =
         runTest {
             val (sessions) = manager()

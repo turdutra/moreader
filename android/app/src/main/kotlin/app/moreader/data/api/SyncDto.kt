@@ -40,6 +40,8 @@ data class ReadInfoDto(
     @SerialName("started_on") val startedOn: String? = null,
     @SerialName("finished_on") val finishedOn: String? = null,
     @SerialName("format_hint") val formatHint: ReadFormat? = null,
+    /** `day` (also when absent), `month` (`finished_on` is the 1st) or `unknown` (finished, no dates). */
+    @SerialName("date_precision") val datePrecision: String? = null,
 )
 
 @Serializable
@@ -53,6 +55,8 @@ data class ReadChangeDto(
     @SerialName("started_on") val startedOn: String? = null,
     @SerialName("finished_on") val finishedOn: String? = null,
     @SerialName("format_hint") val formatHint: ReadFormat? = null,
+    /** `day` (also when absent), `month` (`finished_on` is the 1st) or `unknown` (finished, no dates). */
+    @SerialName("date_precision") val datePrecision: String? = null,
 )
 
 @Serializable
@@ -131,9 +135,26 @@ data class ChangesInfoDto(
     @SerialName("collection_works") val collectionWorks: List<CollectionWorkChangeDto>,
     @SerialName("hidden_works") val hiddenWorks: List<HiddenChangeDto>,
     val annotations: List<AnnotationChangeDto>,
+    /** Absent from a server older than the Journal. */
+    val clippings: List<ClippingChangeDto> = emptyList(),
     val resync: Boolean = false,
     /** The libraries the user unticked, the whole list every time; null from a server that does not send it. */
     @SerialName("hidden_libraries") val hiddenLibraries: List<Long>? = null,
+    /** The account's settings (ADR 0025), the current ones every time; null from a server that does not send them. */
+    val settings: AccountSettingsDto? = null,
+)
+
+/**
+ * The account's settings (ADR 0025): `GET /me/settings`. A null language, appearance or translation language was
+ * never chosen: the device keeps its own.
+ */
+@Serializable
+data class AccountSettingsDto(
+    val dictionaries: List<String>,
+    @SerialName("setup_done") val setupDone: Boolean,
+    @SerialName("ui_language") val uiLanguage: String? = null,
+    val appearance: String? = null,
+    @SerialName("translation_target") val translationTarget: String? = null,
 )
 
 /** A library the user may use. */
@@ -234,4 +255,6 @@ object PatchFields {
     val collection = setOf("name", "description", "ordered", "position", "cover_work_id", "visibility")
     val bookmark = setOf("color", "note")
     val annotation = setOf("color", "note")
+    val clipping = setOf("note", "rect", "position_s", "span_s")
+    val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done")
 }

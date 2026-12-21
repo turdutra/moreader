@@ -116,6 +116,7 @@ class ApiContractTest {
                 "UpdateCollectionRequest" to PatchFields.collection,
                 "UpdateBookmarkRequest" to PatchFields.bookmark,
                 "UpdateAnnotationRequest" to PatchFields.annotation,
+                "UpdateSettingsRequest" to PatchFields.settings,
             )
         val problems = mutableListOf<String>()
         for ((name, fields) in bodies) {
@@ -159,6 +160,7 @@ class ApiContractTest {
                 "update_bookmark",
                 "delete_bookmark",
                 "add_listening",
+                "update_my_settings",
                 "get_file_content",
                 "list_item_pages",
             )

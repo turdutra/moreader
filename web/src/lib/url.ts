@@ -95,6 +95,8 @@ export interface SessionView {
 	setupRequired: boolean;
 	loggedIn: boolean;
 	isAdmin: boolean;
+	/** The account has not been through the first-login setup (ADR 0025). */
+	needsSetup?: boolean;
 }
 
 const PUBLIC_PATHS = ['/login', '/setup'];
@@ -110,7 +112,7 @@ function isInvitePath(pathname: string): boolean {
  * - no users yet: only /setup;
  * - not signed in: only /login (with `?next=` to come back), and invite links;
  * - signed in: not /login or /setup; /admin only for admins. Invite links stay (the page says
- *   that one is signed in).
+ *   that one is signed in). A new account goes to /welcome first (with `?next=`), and only then.
  * `returnTo` is the full path and query of the page, used for `?next=`; `next` is the `?next=` of
  * the page itself, where a signed-in user on /login goes.
  */
@@ -123,11 +125,16 @@ export function guardRedirect(
 	if (session.setupRequired) return pathname === '/setup' ? null : '/setup';
 	if (!session.loggedIn) {
 		if (pathname === '/login' || isInvitePath(pathname)) return null;
-		if (pathname === '/setup') return '/login';
+		if (pathname === '/setup' || pathname === '/welcome') return '/login';
 		const back = safeNext(returnTo);
 		return `/login${buildQuery({ next: back === '/' ? undefined : back })}`;
 	}
-	if (PUBLIC_PATHS.includes(pathname)) return safeNext(next);
+	if (session.needsSetup) {
+		if (pathname === '/welcome' || isInvitePath(pathname)) return null;
+		const back = safeNext(PUBLIC_PATHS.includes(pathname) ? next : returnTo);
+		return `/welcome${buildQuery({ next: back === '/' ? undefined : back })}`;
+	}
+	if (pathname === '/welcome' || PUBLIC_PATHS.includes(pathname)) return safeNext(next);
 	if (ADMIN_PATHS.includes(pathname) && !session.isAdmin) return '/';
 	return null;
 }

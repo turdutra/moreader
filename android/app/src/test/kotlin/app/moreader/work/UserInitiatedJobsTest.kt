@@ -1,6 +1,5 @@
 package app.moreader.work
 
-import android.app.Application
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
@@ -17,6 +16,7 @@ import app.moreader.data.download.DownloadSettings
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeBooks
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 
 /** When a request becomes a user-initiated data transfer job, what that job asks of the system, and the manifest. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [34]) // the first Android with user-initiated jobs
+@Config(application = PlainTestApplication::class, sdk = [34]) // the first Android with user-initiated jobs
 class UserInitiatedJobsTest {
     @get:Rule val folder = TemporaryFolder()
     private val context: Context = ApplicationProvider.getApplicationContext()

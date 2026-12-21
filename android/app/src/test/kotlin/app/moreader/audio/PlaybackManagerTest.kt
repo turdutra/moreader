@@ -5,7 +5,11 @@ import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.ProgressEntity
 import app.moreader.data.outbox.Outbox
+import app.moreader.data.sync.PositionRule
+import app.moreader.data.sync.ProgressStore
+import app.moreader.data.sync.SyncWriter
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +42,11 @@ class PlaybackManagerTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var manager: PlaybackManager
     private lateinit var db: MoreaderDatabase
+    private lateinit var http: TestHttp
     private var unauthorizedGenerations = mutableListOf<Long>()
+
+    /** Positions through Room, for the tests of the question; the others send straight to the server. */
+    private var store: ProgressStore? = null
 
     @Before fun setUp() {
         val progress =
@@ -71,14 +79,16 @@ class PlaybackManagerTest {
         }
         fake.json("PUT", "/api/v1/items/9/progress", """{"item_id":9,"locator":{},"percent":1.0,"updated_at":1,"changed_at":1}""")
         fake.start()
-        val http = TestHttp(listOf(fake.baseUrl))
+        http = TestHttp(listOf(fake.baseUrl))
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = MoreaderDatabase.inMemory(context)
         manager =
             PlaybackManager(
                 context = context,
                 appScope = scope,
-                sessionProvider = { PlaybackSession(http.api(fake.baseUrl), serverId = 1, userId = 7, generation = 42) },
+                sessionProvider = {
+                    PlaybackSession(http.api(fake.baseUrl), serverId = 1, userId = 7, generation = 42, progress = store)
+                },
                 httpClient = http.client,
                 prefsStore = PlayerPrefsStore(
                     PreferenceDataStoreFactory.create(scope = scope) { folder.newFile("p.preferences_pb").also { it.delete() } },
@@ -198,6 +208,233 @@ class PlaybackManagerTest {
         assertEquals(listOf(42L), unauthorizedGenerations)
     }
 
+    private fun useStore(): ProgressStore {
+        val api = http.api(fake.baseUrl)
+        val writer = SyncWriter(Outbox(db.outbox()), 1, 7)
+        return ProgressStore(api, db.personal(), writer, PositionRule(api, db.journal(), 1)).also { store = it }
+    }
+
+    private fun elsewhere(
+        atS: Double,
+        updatedAt: Long,
+    ) = fake.json(
+        "GET",
+        "/api/v1/items/9/progress",
+        """{"item_id":9,"locator":{"file_id":2,"position_s":$atS},"percent":80.0,"updated_at":$updatedAt,""" +
+            """"changed_at":$updatedAt,"position_s":$atS,"device_id":3}""",
+    )
+
+    @Test fun `while the question about another device is up, listening is kept here and nothing is sent`() {
+        val store = useStore()
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        elsewhere(300.0, updatedAt = 20)
+        manager.seekTo(160.0)
+        await { manager.state.value.serverPositionS == 300.0 }
+        // The headset and the lock screen go on playing and moving about.
+        val system = BookPlayer(manager.player(), manager)
+        system.play()
+        system.seekTo(180_000)
+        system.pause()
+        manager.seekTo(190.0)
+        await { runBlocking { store.local(9)?.positionS } == 190.0 }
+        assertEquals(0, settledPuts())
+        // "Stay" is the answer: now it goes.
+        manager.dismissServerPosition()
+        await { savedLast(190.0) }
+    }
+
+    @Test fun `a flush while the question is up sends nothing`() {
+        useStore()
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        elsewhere(300.0, updatedAt = 20)
+        manager.seekTo(160.0)
+        await { manager.state.value.serverPositionS == 300.0 }
+        manager.seekTo(165.0)
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(0, settledPuts())
+        assertTrue(runBlocking { db.outbox().all(1, 7) }.any { it.dedupeKey == "progress:9" })
+    }
+
+    @Test fun `a visit takes another device's later place as the one to go back to`() {
+        useStore()
+        elsewhere(300.0, updatedAt = 20)
+        db.let { runBlocking { it.personal().upsertProgress(ProgressEntity(1, 9, "{}", 42.0, 150.0, 10, 11, null)) } }
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        await { manager.state.value.visitReturnS == 300.0 }
+        manager.returnToPlace()
+        assertEquals(300.0, manager.state.value.positionS, 0.5)
+    }
+
+    @Test fun `opening and closing without listening saves no position`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(0, fake.requests.count { it.method == "PUT" && it.url.encodedPath.endsWith("/progress") })
+    }
+
+    /** Saves made while setting a test up, not counted. */
+    private var earlierPuts = 0
+
+    private fun allPuts() = fake.requests.count { it.method == "PUT" }
+
+    private fun positionPuts() = allPuts() - earlierPuts
+
+    private fun savedLast(at: Double) =
+        fake.requests
+            .lastOrNull { it.method == "PUT" }
+            ?.body
+            ?.utf8()
+            ?.contains(""""position_s":$at""") == true
+
+    /**
+     * Waits until no save has arrived for a while (several may be on their way at once, so no wait looks for an exact
+     * number), and returns how many there were.
+     */
+    private fun settledPuts(): Int {
+        var seen = -1
+        while (seen != allPuts()) {
+            seen = allPuts()
+            repeat(SETTLE_STEPS) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+        }
+        return seen
+    }
+
+    @Test fun `a moment is a visit - nothing about the position is saved, whatever the player does`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        // Listened on to 170 s: the real place is stored before the jump.
+        manager.seekTo(170.0)
+        await { savedLast(170.0) }
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        assertEquals(20.0, manager.state.value.positionS, 0.5)
+        assertEquals(170.0, manager.state.value.visitReturnS!!, 0.5)
+        val before = settledPuts()
+        // Scrubbing, chapters, pausing and closing: nothing goes out.
+        manager.seekTo(40.0)
+        manager.nextChapter()
+        manager.pause()
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(before, settledPuts())
+        assertTrue(savedLast(170.0))
+    }
+
+    @Test fun `a moment opened from nothing does not save, and continue from here does`() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        assertEquals(150.0, manager.state.value.visitReturnS!!, 0.5)
+        manager.seekTo(60.0)
+        assertEquals(0, positionPuts())
+        manager.continueFromHere()
+        assertEquals(null, manager.state.value.visitReturnS)
+        await { savedLast(60.0) }
+    }
+
+    @Test fun `back to where I was ends the visit at the real place`() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.returnToPlace()
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.visitReturnS)
+    }
+
+    /** A moment from 20 s to 50 s of the loaded book, the listener's own place being 150 s. */
+    private fun visitMoment(play: Boolean = false) {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        // Opening saves nothing by itself (the place may be older than another device's), so the listener moves
+        // about first: then the place is theirs, and it is stored before the jump.
+        manager.seekTo(170.0)
+        await { savedLast(170.0) }
+        manager.seekTo(150.0)
+        await { savedLast(150.0) }
+        manager.open(9, play = play, startAtS = 20.0, spanS = 30.0)
+        earlierPuts = settledPuts()
+    }
+
+    private fun assertContinued(at: Double) {
+        assertEquals(null, manager.state.value.visitReturnS)
+        await { positionPuts() > 0 && savedLast(at) }
+    }
+
+    @Test fun `play within the moment keeps visiting, play after it ended is continue from here`() {
+        visitMoment()
+        manager.play()
+        manager.pause()
+        assertNotNull(manager.state.value.visitReturnS)
+        assertEquals(0, positionPuts())
+        // The ticker finds the end of the span: the player stops there, still visiting.
+        assertFalse(manager.stopAtMomentEnd(49.0))
+        manager.seekTo(20.0)
+        visitMomentEnd()
+        manager.toggle() // the mini player
+        assertContinued(20.0)
+    }
+
+    /** A new visit of the same moment, heard to its end. */
+    private fun visitMomentEnd() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        assertTrue(manager.stopAtMomentEnd(50.0))
+        assertNotNull(manager.state.value.visitReturnS)
+    }
+
+    @Test fun `play from the headset or lock screen after the moment ends the visit too`() {
+        visitMoment()
+        assertTrue(manager.stopAtMomentEnd(50.0))
+        // What the media session hands the system: its play goes straight to the player.
+        BookPlayer(manager.player(), manager).play()
+        assertContinued(20.0)
+    }
+
+    @Test fun `play after moving by hand ends the visit, from the app or the system seek bar`() {
+        visitMoment()
+        val system = BookPlayer(manager.player(), manager)
+        system.seekTo(60_000)
+        assertEquals(60.0, manager.state.value.positionS, 0.5)
+        assertNotNull(manager.state.value.visitReturnS)
+        assertEquals(0, positionPuts())
+        system.play()
+        assertContinued(60.0)
+    }
+
+    @Test fun `moving by hand while playing keeps visiting until play is pressed again`() {
+        visitMoment(play = true)
+        manager.seekTo(75.0)
+        assertNotNull(manager.state.value.visitReturnS)
+        assertEquals(0, positionPuts())
+        // A headset's "play" while it already plays is a press too.
+        BookPlayer(manager.player(), manager).play()
+        assertContinued(75.0)
+    }
+
+    @Test fun `continue from here keeps the place and goes on playing`() {
+        visitMoment()
+        assertTrue(manager.stopAtMomentEnd(50.0))
+        manager.continueFromHere()
+        assertTrue(manager.player().playWhenReady)
+        assertContinued(20.0)
+    }
+
+    @Test fun `a plain open returns to the saved place and ends the visit`() {
+        visitMoment()
+        manager.open(9, play = false) // "Listen" on the book page
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.visitReturnS)
+    }
+
+    @Test fun `a plain open while a moment is still loading loads the saved place`() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.visitReturnS)
+    }
+
     @Test fun `the playback service builds its session around the manager's player`() {
         // The service reads the manager from the application's container; this only checks that the
         // manifest entry, the session and the notification provider come up and go down cleanly.
@@ -207,5 +444,10 @@ class PlaybackManagerTest {
         // Registered with the service: without it Media3 shows no notification (nothing else connects to the session).
         assertEquals(1, service.sessions.size)
         controller.destroy()
+    }
+
+    private companion object {
+        /** 500 ms without a save. */
+        const val SETTLE_STEPS = 25
     }
 }

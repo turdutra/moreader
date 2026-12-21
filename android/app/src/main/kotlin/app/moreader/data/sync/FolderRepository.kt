@@ -39,6 +39,8 @@ data class Folder(
     val workCount: Int,
     /** Created on this device and not yet known to the server. */
     val pending: Boolean,
+    /** A smart folder's rules, as the server's filter JSON. */
+    val filterJson: String? = null,
 )
 
 /** What went wrong with a folder change the app can refuse on its own. */
@@ -88,6 +90,13 @@ class FolderRepository(
                     }
                 }
             }
+
+    /** The books of every folder by folder id; a smart folder's are what the server last answered. */
+    fun observeMembers(): Flow<Map<Long, Set<Long>>> =
+        combine(personal.observeAllCollectionWorks(serverId), smartWorks) { members, smart ->
+            members.groupBy({ it.collectionId }, { it.workId }).mapValues { it.value.toSet() } +
+                smart.mapValues { entry -> entry.value.mapTo(HashSet()) { it.id } }
+        }
 
     /** The ids of a folder's works, in the folder's order (cached or not). */
     fun observeWorkIds(collectionId: Long): Flow<List<Long>> =
@@ -361,6 +370,7 @@ class FolderRepository(
             smart = kind == "smart",
             workCount = personal.countCollectionWorks(serverId, id),
             pending = id < 0,
+            filterJson = filterJson.takeIf { kind == "smart" },
         )
 
     companion object {

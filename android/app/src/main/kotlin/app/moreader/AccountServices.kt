@@ -1,11 +1,15 @@
 package app.moreader
 
+import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.LocalDownloads
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalRepository
+import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.repo.ActiveSession
@@ -44,9 +48,17 @@ class AccountServices(
     val exporter: AnnotationExporter,
     /** The libraries the user chose not to see. */
     val libraries: LibraryVisibilityRepository,
+    /** The Journal: the timeline, the statistics and the reading goal (ADR 0023). */
+    val journal: JournalRepository,
+    /** Quotes, pages, regions and moments the user kept. */
+    val clippings: ClippingRepository,
     /** What the readers and the player open from the device: [downloads] and the books from the phone. */
     val local: LocalDownloads = downloads,
     /** Links books from the phone to this server's copy (ADR 0024); null in tests that need none. */
     val phoneLinker: PhoneLinker? = null,
     val phoneBooks: PhoneBooks? = null,
+    /** What is on this phone, for the Library (ADR 0024); null in tests that need none. */
+    val localBooks: LocalBooks? = null,
+    /** Language, appearance, translation language and dictionaries, the same on every device (ADR 0025). */
+    val settings: AccountSettingsRepository,
 )

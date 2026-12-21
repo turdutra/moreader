@@ -1,6 +1,5 @@
 package app.moreader.download
 
-import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.db.CollectionEntity
@@ -16,6 +15,7 @@ import app.moreader.data.repo.SeriesRepository
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeBooks
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import app.moreader.ui.downloads.DownloadPrompt
 import app.moreader.ui.downloads.DownloadRequester
 import app.moreader.ui.folders.FolderViewModel
@@ -47,7 +47,7 @@ import java.io.File
 /** A request for several items: its reading order, two at a time, asking again, and who owns each item. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class BulkDownloadTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()

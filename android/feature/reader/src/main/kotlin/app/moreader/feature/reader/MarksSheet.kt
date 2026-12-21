@@ -46,6 +46,7 @@ object MarkTags {
     const val DIALOG = "reader-mark-dialog"
     const val NOTE_FIELD = "reader-mark-note"
     const val SAVE = "reader-mark-save"
+    const val CLIP = "reader-mark-clip"
     const val DELETE = "reader-mark-delete"
 
     fun row(id: String) = "reader-mark-$id"
@@ -153,6 +154,8 @@ internal fun MarkDialog(
     onSave: (HighlightColor?, String) -> Unit,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    /** "Save as clipping" for a highlight. */
+    onClip: (() -> Unit)? = null,
 ) {
     var chosen by remember { mutableStateOf(color) }
     var text by remember { mutableStateOf(note) }
@@ -170,6 +173,11 @@ internal fun MarkDialog(
                     modifier = Modifier.fillMaxWidth().testTag(MarkTags.NOTE_FIELD),
                     maxLines = 6,
                 )
+                if (onClip != null) {
+                    TextButton(onClick = onClip, modifier = Modifier.testTag(MarkTags.CLIP)) {
+                        Text(stringResource(R.string.reader_clip))
+                    }
+                }
             }
         },
         confirmButton = {

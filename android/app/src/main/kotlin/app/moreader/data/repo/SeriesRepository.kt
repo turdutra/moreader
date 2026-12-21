@@ -1,32 +1,99 @@
 package app.moreader.data.repo
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.ApiJson
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.SeriesDetailDto
+import app.moreader.data.api.SeriesPageDto
 import app.moreader.data.api.SeriesSummaryDto
 import app.moreader.data.api.SeriesWorkDto
+import app.moreader.data.db.JournalCacheEntity
+import app.moreader.data.db.JournalDao
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesPage
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.model.SeriesVolume
+import app.moreader.data.net.Reachability
+import kotlinx.serialization.KSerializer
 
-/** Series from the server. No offline cache yet: the answer comes from the network or fails. */
+/** The cached JSON the series screens keep (the table the Journal uses for what only the server knows). */
+class SeriesCache(
+    private val dao: JournalDao,
+    private val serverId: Long,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    suspend fun <T> read(
+        key: String,
+        serializer: KSerializer<T>,
+    ): T? = dao.cache(serverId, key)?.let { runCatching { ApiJson.decodeFromString(serializer, it.json) }.getOrNull() }
+
+    suspend fun <T> write(
+        key: String,
+        serializer: KSerializer<T>,
+        value: T,
+    ) = dao.upsertCache(JournalCacheEntity(serverId, key, ApiJson.encodeToString(serializer, value), clock()))
+}
+
+/**
+ * Series from the server, kept for the next time (ADR 0015): [cachedPage] and [cachedDetail] show at once, [page]
+ * and [detail] ask the server and store what it says.
+ */
 class SeriesRepository(
     private val api: MoreaderApi,
+    private val cache: SeriesCache? = null,
+    /** Whether the server answers; lists load again when it is back. */
+    val reachability: Reachability? = null,
     private val onUnauthorized: () -> Unit,
 ) {
+    /** Every series stored from earlier visits, filtered by [query] like the server does (by name); null when none. */
+    suspend fun cachedPage(
+        query: String?,
+        includeHidden: Boolean = false,
+    ): SeriesPage? {
+        val stored = cache?.read(listKey(includeHidden), SeriesPageDto.serializer()) ?: return null
+        val found = stored.items.filter { query == null || it.name.contains(query, ignoreCase = true) }
+        return SeriesPage(found.size.toLong(), 0, found.map(::summary)).takeIf { found.isNotEmpty() }
+    }
+
+    suspend fun cachedDetail(id: Long): SeriesDetail? = cache?.read(detailKey(id), SeriesDetailDto.serializer())?.let(::detail)
+
+    /** Keeps the unfiltered list, page after page. */
+    private suspend fun store(
+        dto: SeriesPageDto,
+        includeHidden: Boolean,
+    ) {
+        val store = cache ?: return
+        val offset = dto.offset.toInt()
+        val old = store.read(listKey(includeHidden), SeriesPageDto.serializer())
+        val same =
+            offset == 0 && old != null && old.total == dto.total && old.items.take(dto.items.size).map { it.id } == dto.items.map { it.id }
+        val items = if (same) dto.items + old.items.drop(dto.items.size) else old?.items.orEmpty().take(offset) + dto.items
+        store.write(listKey(includeHidden), SeriesPageDto.serializer(), dto.copy(offset = 0, items = items))
+    }
+
+    private fun listKey(includeHidden: Boolean) = "series:list:$includeHidden"
+
+    private fun detailKey(id: Long) = "series:$id"
+
     /** @throws java.io.IOException @throws ApiException */
     suspend fun page(
         offset: Int,
         query: String?,
         limit: Int = PAGE_SIZE,
+        includeHidden: Boolean = false,
     ): SeriesPage =
         guarded {
-            val dto = api.series(limit, offset, query)
+            val dto = api.series(limit, offset, query, includeHidden)
+            if (query == null) store(dto, includeHidden)
             SeriesPage(dto.total, dto.offset.toInt(), dto.items.map(::summary))
         }
 
-    suspend fun detail(id: Long): SeriesDetail = guarded { detail(api.seriesDetail(id)) }
+    suspend fun detail(id: Long): SeriesDetail =
+        guarded {
+            val dto = api.seriesDetail(id)
+            cache?.write(detailKey(id), SeriesDetailDto.serializer(), dto)
+            detail(dto)
+        }
 
     private suspend fun <T> guarded(block: suspend () -> T): T =
         try {

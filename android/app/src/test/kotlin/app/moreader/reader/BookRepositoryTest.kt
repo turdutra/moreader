@@ -12,6 +12,9 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import app.moreader.support.expectThrows
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -287,5 +290,37 @@ class BookRepositoryTest {
             assertNull(repo.deviceName(null))
             fake.json("GET", "/api/v1/auth/devices", "{}", code = 500)
             assertNull(repo.deviceName(3))
+        }
+
+    @Test fun `two callers preparing one book take turns, and the cached file is whole`() =
+        runBlocking {
+            val repo = repo()
+            files(5, 11)
+            val atOnce = java.util.concurrent.atomic
+                .AtomicInteger()
+            val most = java.util.concurrent.atomic
+                .AtomicInteger()
+            fake.on("GET", "/api/v1/files/11/content") {
+                most.accumulateAndGet(atOnce.incrementAndGet()) { a, b -> maxOf(a, b) }
+                Thread.sleep(150)
+                atOnce.decrementAndGet()
+                MockResponse
+                    .Builder()
+                    .code(200)
+                    .body(Buffer().write(book))
+                    .build()
+            }
+            assertNull(repo.localCopy(5, ItemKind.Epub))
+            val both =
+                listOf(
+                    async(Dispatchers.Default) { repo.prepare(5, ItemKind.Epub) },
+                    async(Dispatchers.Default) { repo.prepare(5, ItemKind.Epub) },
+                ).awaitAll()
+            assertEquals(1, most.get())
+            both.forEach { assertArrayEquals(book, it.file.readBytes()) }
+            // What is on the phone is found without asking the server.
+            val asked = fake.requests.size
+            assertArrayEquals(book, repo.localCopy(5, ItemKind.Epub)!!.file.readBytes())
+            assertEquals(asked, fake.requests.size)
         }
 }

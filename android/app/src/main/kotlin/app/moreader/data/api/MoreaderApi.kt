@@ -1,6 +1,9 @@
 package app.moreader.data.api
 
 import app.moreader.data.model.ItemKind
+import app.moreader.data.net.Reachability
+import app.moreader.data.net.ServerUnreachableException
+import app.moreader.data.net.forTransfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -70,8 +73,11 @@ class MoreaderApi(
     val baseUrl: HttpUrl,
     private val client: OkHttpClient,
     private val json: Json = ApiJson,
+    /** What is known about reaching the server: while it was just unreachable, reads fail at once. */
+    private val reachability: Reachability? = null,
 ) {
-    suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer())
+    /** Also the probe of [Reachability], so it is tried even while other reads fail at once. */
+    suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer(), always = true)
 
     suspend fun login(
         username: String,
@@ -81,6 +87,7 @@ class MoreaderApi(
         send(
             Endpoints.login,
             LoginResponseDto.serializer(),
+            patient = true,
             body = json.encodeToString(LoginRequestDto.serializer(), LoginRequestDto(username, password, deviceName)),
         )
 
@@ -102,6 +109,7 @@ class MoreaderApi(
         send(
             Endpoints.redeemInvite,
             LoginResponseDto.serializer(),
+            patient = true,
             body =
                 json.encodeToString(
                     RedeemInviteRequestDto.serializer(),
@@ -152,6 +160,7 @@ class MoreaderApi(
         get(
             Endpoints.searchCandidates,
             CandidateListDto.serializer(),
+            patient = true,
             pathArgs = idArg(id),
             query =
                 buildMap {
@@ -170,6 +179,7 @@ class MoreaderApi(
         send(
             Endpoints.applyCandidate,
             WorkDetailDto.serializer(),
+            patient = true,
             body = json.encodeToString(ApplyRequestDto.serializer(), ApplyRequestDto(provider, externalId)),
             pathArgs = idArg(id),
         )
@@ -267,6 +277,7 @@ class MoreaderApi(
         limit: Int,
         offset: Int,
         query: String?,
+        includeHidden: Boolean = false,
     ): SeriesPageDto =
         get(
             Endpoints.listSeries,
@@ -276,6 +287,7 @@ class MoreaderApi(
                     put("limit", limit.toString())
                     put("offset", offset.toString())
                     if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (includeHidden) put("include_hidden", "true")
                 },
         )
 
@@ -303,8 +315,7 @@ class MoreaderApi(
      * Downloads a file into [destination] (written to a sibling `.part` file first, then renamed, so a
      * failed download never leaves a half book). With [ifNoneMatch] the server may answer
      * `304`: [FileDownload.notModified], and [destination] is left alone. Runs on the app's own client
-     * (guard, token, user agent), only without the 90 s limit of a whole call, which a large book on
-     * a slow link would hit; `newBuilder()` shares the interceptors and the connection pool.
+     * (guard, token, user agent) with the patient timeouts of [forTransfers].
      */
     suspend fun downloadFile(
         fileId: Long,
@@ -320,19 +331,22 @@ class MoreaderApi(
         ifNoneMatch: String?,
         maxBytes: Long,
         onProgress: (bytes: Long, total: Long) -> Unit,
+    ): FileDownload = downloadUrl(resolveOnBase(baseUrl, path), destination, ifNoneMatch, maxBytes, onProgress)
+
+    private suspend fun downloadUrl(
+        url: HttpUrl,
+        destination: File,
+        ifNoneMatch: String?,
+        maxBytes: Long,
+        onProgress: (bytes: Long, total: Long) -> Unit,
     ): FileDownload {
         val builder =
             Request
                 .Builder()
-                .url(resolveOnBase(baseUrl, path))
+                .url(url)
                 .header("Accept", "*/*")
         if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
-        val longClient = client
-            .newBuilder()
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-        val response = execute(builder.get().build(), longClient, accept304 = ifNoneMatch != null)
+        val response = execute(builder.get().build(), client.forTransfers(), accept304 = ifNoneMatch != null)
         return response.use {
             if (it.code == 304) return@use FileDownload(notModified = true, etag = ifNoneMatch)
             val total = it.body.contentLength()
@@ -416,13 +430,20 @@ class MoreaderApi(
 
     /** Reviews, reads, folders, hidden works and bookmarks changed at or after [since] (unix seconds). */
     suspend fun changes(since: Long): ChangesInfoDto =
-        get(Endpoints.getMyChanges, ChangesInfoDto.serializer(), query = mapOf("since" to since.toString()))
+        get(Endpoints.getMyChanges, ChangesInfoDto.serializer(), query = mapOf("since" to since.toString()), patient = true)
 
     /** The positions the server stored at or after [since]. */
     suspend fun progressSince(since: Long): ProgressSyncDto =
-        get(Endpoints.listProgress, ProgressSyncDto.serializer(), query = mapOf("since" to since.toString()))
+        get(Endpoints.listProgress, ProgressSyncDto.serializer(), query = mapOf("since" to since.toString()), patient = true)
+
+    /** The account's settings (ADR 0025). */
+    suspend fun settings(): AccountSettingsDto = get(Endpoints.getMySettings, AccountSettingsDto.serializer())
 
     // ---- the user's own data (what the outbox sends) ----
+
+    /** [fields] hold only what changes (see [PatchFields.settings]). */
+    suspend fun updateSettings(fields: JsonObject): AccountSettingsDto =
+        send(Endpoints.updateMySettings, AccountSettingsDto.serializer(), body = fields.toString())
 
     suspend fun putReview(
         workId: Long,
@@ -571,6 +592,99 @@ class MoreaderApi(
 
     suspend fun deleteBookmark(id: String) = sendNoContent(Endpoints.deleteBookmark, pathArgs = idArg(id))
 
+    // ---- the Journal and clippings (ADR 0023) ----
+
+    suspend fun createClipping(
+        itemId: Long,
+        body: CreateClippingRequestDto,
+    ): ClippingInfoDto =
+        send(
+            Endpoints.createClipping,
+            ClippingInfoDto.serializer(),
+            body = json.encodeToString(CreateClippingRequestDto.serializer(), body),
+            pathArgs = idArg(itemId),
+        )
+
+    /** [fields] hold only what changes; `JsonNull` clears the note (see [PatchFields.clipping]). */
+    suspend fun updateClipping(
+        id: String,
+        fields: JsonObject,
+    ): ClippingInfoDto = send(Endpoints.updateClipping, ClippingInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
+
+    suspend fun deleteClipping(id: String) = sendNoContent(Endpoints.deleteClipping, pathArgs = idArg(id))
+
+    suspend fun myClippings(
+        limit: Int,
+        offset: Int,
+    ): ClippingPageDto =
+        get(
+            Endpoints.listMyClippings,
+            ClippingPageDto.serializer(),
+            query = mapOf("limit" to limit.toString(), "offset" to offset.toString()),
+        )
+
+    suspend fun journal(
+        limit: Int,
+        offset: Int,
+    ): JournalPageDto =
+        get(
+            Endpoints.getMyJournal,
+            JournalPageDto.serializer(),
+            query = mapOf("limit" to limit.toString(), "offset" to offset.toString()),
+        )
+
+    suspend fun journalSummary(
+        year: Int,
+        tzOffsetMinutes: Int,
+    ): JournalSummaryDto =
+        get(
+            Endpoints.getJournalSummary,
+            JournalSummaryDto.serializer(),
+            query = mapOf("year" to year.toString(), "tz_offset_minutes" to tzOffsetMinutes.toString()),
+        )
+
+    suspend fun stats(
+        year: Int,
+        tzOffsetMinutes: Int,
+    ): StatsInfoDto =
+        get(
+            Endpoints.getMyStats,
+            StatsInfoDto.serializer(),
+            query = mapOf("year" to year.toString(), "tz_offset_minutes" to tzOffsetMinutes.toString()),
+        )
+
+    suspend fun createPastReadReview(
+        workId: Long,
+        body: PastReadRequestDto,
+    ): PastReadResponseDto =
+        send(
+            Endpoints.createPastReadReview,
+            PastReadResponseDto.serializer(),
+            body = json.encodeToString(PastReadRequestDto.serializer(), body),
+            pathArgs = idArg(workId),
+        )
+
+    suspend fun putReadingGoal(
+        year: Int,
+        books: Long?,
+    ): ReadingGoalDto =
+        send(
+            Endpoints.putReadingGoal,
+            ReadingGoalDto.serializer(),
+            body = json.encodeToString(ReadingGoalRequestDto.serializer(), ReadingGoalRequestDto(books)),
+            pathArgs = mapOf("year" to year.toString()),
+        )
+
+    /** The server's Markdown of the whole journal (or one [year]), written to [destination]. */
+    suspend fun exportJournal(
+        year: Int?,
+        destination: File,
+    ) {
+        val query = if (year != null) mapOf("year" to year.toString()) else emptyMap()
+        val path = resolveOnBase(baseUrl, Endpoints.exportMyJournal.path, query)
+        downloadUrl(path, destination, null, MAX_EXPORT_BYTES) { _, _ -> }
+    }
+
     private fun idArg(id: String) = mapOf("id" to id)
 
     /** An operation whose answer is `204` (or has no body worth reading). */
@@ -595,14 +709,21 @@ class MoreaderApi(
         serializer: kotlinx.serialization.KSerializer<T>,
         pathArgs: Map<String, String> = emptyMap(),
         query: Map<String, String> = emptyMap(),
-    ): T = decode(execute(request(endpoint, pathArgs, query)), serializer)
+        /** An answer that may take long to build (provider search, a first sync). */
+        patient: Boolean = false,
+        always: Boolean = false,
+    ): T {
+        if (!always && reachability?.failsFast() == true) throw ServerUnreachableException("The server could not be reached just now")
+        return decode(execute(request(endpoint, pathArgs, query), if (patient) client.forTransfers() else client), serializer)
+    }
 
     private suspend fun <T> send(
         endpoint: Endpoint,
         serializer: kotlinx.serialization.KSerializer<T>,
         body: String,
         pathArgs: Map<String, String> = emptyMap(),
-    ): T = decode(execute(request(endpoint, pathArgs, body = body)), serializer)
+        patient: Boolean = false,
+    ): T = decode(execute(request(endpoint, pathArgs, body = body), if (patient) client.forTransfers() else client), serializer)
 
     private fun request(
         endpoint: Endpoint,
@@ -631,11 +752,30 @@ class MoreaderApi(
             try {
                 json.decodeFromString(serializer, text)
             } catch (e: SerializationException) {
-                throw BadResponseException("Unexpected answer from the server", e)
+                throw unreadable(it, text, e)
             } catch (e: IllegalArgumentException) {
-                throw BadResponseException("Unexpected answer from the server", e)
+                throw unreadable(it, text, e)
             }
         }
+
+    /**
+     * JSON of another shape is a version mismatch. Anything that is not JSON is not our server answering, once signed
+     * in; before that it is an address that is not a moreader server, which the sign-in screens say.
+     */
+    private fun unreadable(
+        response: Response,
+        text: String,
+        cause: Exception,
+    ): Exception {
+        val start = text.trimStart()
+        val isJson = (start.startsWith("{") || start.startsWith("[")) && runCatching { json.parseToJsonElement(text) }.isSuccess
+        val signedIn = response.request.header("Authorization") != null
+        return if (isJson || !signedIn) {
+            BadResponseException("Unexpected answer from the server", cause)
+        } else {
+            ServerUnreachableException("The server cannot be reached (the answer is not its own)", cause)
+        }
+    }
 
     /** Runs the call without blocking a thread, cancelling it with the coroutine. */
     private suspend fun execute(

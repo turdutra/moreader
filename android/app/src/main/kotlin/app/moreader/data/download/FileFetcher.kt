@@ -1,6 +1,7 @@
 package app.moreader.data.download
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.net.forTransfers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -42,11 +43,7 @@ class FileFetcher(
     client: OkHttpClient,
 ) {
     private val http =
-        client
-            .newBuilder()
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
+        client.forTransfers()
 
     /**
      * @param expectedSize the size the server listed (0 = unknown, only the transfer length is checked)

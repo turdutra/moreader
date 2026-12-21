@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /** What is being downloaded or has failed: a dictionary or a translation model of a language. */
 data class LanguagePack(
@@ -33,12 +34,14 @@ data class PackDownload(
 
 /**
  * Downloads dictionaries and translation models. They go on when the Languages screen is left, and are stopped by
- * sign-out ([cancelAll]).
+ * sign-out ([cancelAll]). One that had to wait for Wi-Fi, or lost the network, is remembered and started again by
+ * [resume].
  */
 class LanguageDownloads(
     private val scope: CoroutineScope,
     private val dictionaries: LocalDictionaries,
     private val translator: Translator,
+    private val pending: PendingPacks = MemoryPendingPacks(),
     /** Whether the current network may be used for a large download. */
     private val networkAllowed: suspend () -> Boolean,
 ) {
@@ -63,12 +66,34 @@ class LanguageDownloads(
             }
         } catch (e: ApiException) {
             if (e.isUnauthorized) onUnauthorized()
+            // A server that is busy or broken for a moment: worth another try later.
+            if (e.isTemporary()) throw e
             false
         }
     }
 
     fun model(language: String) =
         start(LanguagePack(LanguagePack.Kind.Model, language)) { translator.download(language, wifiOnly = false) }
+
+    /** Starts what is still wanted: called when the app starts and when a network it may use returns. */
+    suspend fun resume(
+        api: MoreaderApi,
+        onUnauthorized: () -> Unit,
+    ) {
+        for (pack in pending.all()) {
+            when (pack.kind) {
+                LanguagePack.Kind.Dictionary -> dictionary(api, pack.language, onUnauthorized)
+                LanguagePack.Kind.Model -> model(pack.language)
+            }
+        }
+    }
+
+    /** The user deleted it: not to be fetched again. */
+    suspend fun forget(pack: LanguagePack) {
+        synchronized(jobs) { jobs.remove(pack) }?.cancelAndJoin()
+        pending.remove(pack)
+        _state.update { it - pack }
+    }
 
     private fun start(
         pack: LanguagePack,
@@ -79,11 +104,13 @@ class LanguageDownloads(
             _state.update { it + (pack to PackDownload()) }
             jobs[pack] =
                 scope.launch {
+                    pending.add(pack)
                     if (!networkAllowed()) {
                         _state.update { it + (pack to PackDownload(waitingForWifi = true)) }
                         return@launch
                     }
                     var error: String? = null
+                    var later = false
                     val done =
                         try {
                             download(pack)
@@ -92,8 +119,12 @@ class LanguageDownloads(
                         } catch (e: Exception) {
                             Log.w(TAG, "Download of $pack failed", e)
                             error = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                            // ML Kit does not say why in a type: a model is always tried again.
+                            later = pack.kind == LanguagePack.Kind.Model || e is IOException || (e as? ApiException)?.isTemporary() == true
                             false
                         }
+                    // What the server refused or does not have would only fail again.
+                    if (done || !later) pending.remove(pack)
                     _state.update { if (done) it - pack else it + (pack to PackDownload(failed = true, error = error)) }
                 }
         }
@@ -103,8 +134,11 @@ class LanguageDownloads(
     suspend fun cancelAll() {
         val running = synchronized(jobs) { jobs.values.toList().also { jobs.clear() } }
         running.forEach { it.cancelAndJoin() }
+        pending.clear()
         _state.value = emptyMap()
     }
+
+    private fun ApiException.isTemporary() = status >= 500 || status == 429
 }
 
 private const val TAG = "LanguageDownloads"

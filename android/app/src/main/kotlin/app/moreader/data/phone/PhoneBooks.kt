@@ -119,6 +119,15 @@ class PhoneBooks(
 
     fun observe(): Flow<List<PhoneBookEntity>> = dao.observeAll()
 
+    fun observe(itemId: Long): Flow<PhoneBookEntity?> = dao.observe(PhoneIds.rowId(itemId))
+
+    /** A link has made the download of [serverItemId] of [serverId] from this book: the server's book is shown, not both. */
+    suspend fun setLinked(
+        itemId: Long,
+        serverId: Long,
+        serverItemId: Long,
+    ) = dao.setLinked(PhoneIds.rowId(itemId), serverId, serverItemId)
+
     suspend fun all(): List<PhoneBookEntity> = dao.all()
 
     suspend fun get(itemId: Long): PhoneBookEntity? = if (PhoneIds.isPhone(itemId)) dao.get(PhoneIds.rowId(itemId)) else null
@@ -200,6 +209,7 @@ class PhoneBooks(
         db.withTransaction {
             dao.deleteProgress(PhoneIds.SERVER_ID, itemId)
             dao.deleteAnnotations(PhoneIds.SERVER_ID, itemId)
+            dao.deleteClippings(PhoneIds.SERVER_ID, itemId)
             dao.delete(PhoneIds.rowId(itemId))
         }
         withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }

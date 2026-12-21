@@ -1,6 +1,6 @@
 package app.moreader.update
 
-import app.moreader.data.net.forStreaming
+import app.moreader.data.net.forTransfers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +33,7 @@ class UpdateHttp(
     client: OkHttpClient,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val client = client.forStreaming()
+    private val client = client.forTransfers()
 
     /**
      * Runs [read] on the final answer of [request], on an IO thread; cancelling the coroutine aborts the transfer.

@@ -8,8 +8,12 @@ import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.ProgressPutOp
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
@@ -133,7 +137,7 @@ class OutboxOpsTest {
             assertEquals(2, a.drain(ignoreBackoff = false).sent)
         }
 
-    @Test fun `a progress 409 keeps the server's newer position and counts as sent`() =
+    @Test fun `a progress 409 from another device keeps the row waiting and our position`() =
         runBlocking {
             val locator = JsonObject(mapOf("href" to JsonPrimitive("ch1")))
             // the server is down: the position is queued
@@ -157,10 +161,72 @@ class OutboxOpsTest {
             }
             val result = a.drain()
 
-            assertEquals(1, result.sent)
-            val row = a.db.personal().progress(1, 5)!!
-            assertEquals("the server's row replaced ours", 80.0, row.percent, 0.0)
-            assertEquals(3L, row.deviceId)
+            assertEquals(0, result.sent)
+            assertEquals("held for the question", 1, result.waiting)
+            assertEquals(
+                10.0,
+                a.db
+                    .personal()
+                    .progress(1, 5)!!
+                    .percent,
+                0.0,
+            )
+        }
+
+    @Test fun `a queued position behind this device's own newer one is dropped, not sent again`() =
+        runBlocking {
+            fake.json("PUT", "/api/v1/items/5/progress", """{"error":"offline","message":"x"}""", 503)
+            val locator = JsonObject(mapOf("href" to JsonPrimitive("ch1")))
+            a.progress.put(
+                5,
+                app.moreader.data.api
+                    .PutProgressRequestDto(locator, 10.0, 100),
+            )
+            val own = """{"item_id":5,"locator":{"href":"ch9"},"percent":80.0,"updated_at":500,"changed_at":501,"device_id":8}"""
+            fake.json("GET", "/api/v1/items/5/progress", own)
+            fake.json("GET", "/api/v1/auth/devices", """[{"id":8,"name":"Phone","created_at":1,"last_seen":2,"current":true}]""")
+            var puts = 0
+            fake.on("PUT", "/api/v1/items/5/progress") {
+                puts++
+                FakeServer.jsonResponse("""{"error":"stale_progress","message":"newer","current":$own}""", 409)
+            }
+
+            a.drain()
+
+            assertEquals(1, puts)
+            assertEquals(0, a.db.outbox().countAll())
+            assertEquals(
+                80.0,
+                a.db
+                    .personal()
+                    .progress(1, 5)!!
+                    .percent,
+                0.0,
+            )
+        }
+
+    @Test fun `a position is queued before any request, so a kill in the middle loses nothing`() =
+        runBlocking {
+            fake.broken = app.moreader.support.Broken.NeverAnswers
+            val sending =
+                launch(kotlinx.coroutines.Dispatchers.Default) {
+                    a.progress.put(
+                        5,
+                        app.moreader.data.api
+                            .PutProgressRequestDto(JsonObject(emptyMap()), 10.0, 100),
+                    )
+                }
+            withTimeout(5_000) { while (fake.requests.isEmpty()) delay(10) }
+            sending.cancelAndJoin() // the process dies with the request on the way
+
+            assertEquals(
+                listOf("progress:5"),
+                a.db
+                    .outbox()
+                    .all(1, 7)
+                    .map { it.dedupeKey },
+            )
+            fake.broken = null
         }
 
     @Test fun `only the latest position of an item waits in the outbox`() =

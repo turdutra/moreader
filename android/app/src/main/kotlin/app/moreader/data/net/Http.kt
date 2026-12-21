@@ -1,5 +1,6 @@
 package app.moreader.data.net
 
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -77,6 +78,13 @@ class AuthInterceptor(
     ) = a.scheme == b.scheme && a.host == b.host && a.port == b.port
 }
 
+/** How long an interactive request may take. Downloads and uploads use [forTransfers]. */
+data class HttpTimeouts(
+    val connectMs: Long = 3_000,
+    val readMs: Long = 8_000,
+    val callMs: Long = 8_000,
+)
+
 object HttpClientFactory {
     /**
      * The one client for all network traffic (API, covers, later downloads and streaming).
@@ -87,26 +95,36 @@ object HttpClientFactory {
         policy: CleartextPolicy,
         auth: AuthState,
         userAgent: String,
+        timeouts: HttpTimeouts = HttpTimeouts(),
+        dns: okhttp3.Dns = BoundedDns(),
+        reachability: () -> Reachability? = { null },
     ): OkHttpClient =
         OkHttpClient
             .Builder()
             .followRedirects(false)
             .followSslRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(90, TimeUnit.SECONDS)
+            .connectTimeout(timeouts.connectMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeouts.readMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(timeouts.readMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeouts.callMs, TimeUnit.MILLISECONDS)
+            .dns(dns)
+            // Covers that hang must not queue the few API calls behind them.
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
             .addInterceptor(CleartextGuardInterceptor(policy))
             .addInterceptor(AuthInterceptor(auth, userAgent))
+            .addInterceptor(ServerAnswersInterceptor(auth, reachability))
             .build()
 }
 
 /**
- * The same client (guard, bearer token, connection pool) without the call timeout, for streams that
- * stay open for a long time: Media3 reads audio through this. [OkHttpClient.newBuilder] shares
- * everything but what is changed here, so the cleartext rule still applies to every request.
+ * The same client (guard, bearer token, connection pool) with patient timeouts, for downloads, streams and other
+ * transfers that take long on a slow link: no limit on the whole call. [OkHttpClient.newBuilder] shares everything
+ * but what is changed here, so the cleartext rule still applies to every request.
  */
-fun OkHttpClient.forStreaming(): OkHttpClient =
+fun OkHttpClient.forTransfers(): OkHttpClient =
     newBuilder()
         .callTimeout(0, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .build()

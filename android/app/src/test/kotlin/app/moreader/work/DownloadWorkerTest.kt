@@ -1,6 +1,5 @@
 package app.moreader.work
 
-import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.pm.ServiceInfo
@@ -25,6 +24,7 @@ import app.moreader.support.FakeNetworks.Companion.VPN_OVER_CELLULAR
 import app.moreader.support.FakeNetworks.Companion.VPN_OVER_WIFI
 import app.moreader.support.FakeNetworks.Companion.WIFI
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -52,7 +52,7 @@ import java.util.concurrent.TimeUnit
 
 /** The real [DownloadWorker] over a scripted server: the network rule, stops, failures and the foreground service. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class DownloadWorkerTest {
     @get:Rule val folder = TemporaryFolder()
     private val context: Context = ApplicationProvider.getApplicationContext()

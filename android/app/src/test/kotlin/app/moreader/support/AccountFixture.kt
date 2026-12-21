@@ -1,7 +1,12 @@
 package app.moreader.support
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.AccountServices
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.account.AccountSettingsStore
+import app.moreader.data.account.DeviceSettings
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
@@ -11,12 +16,19 @@ import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
+import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalRepository
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.net.AuthState
+import app.moreader.data.net.HttpTimeouts
+import app.moreader.data.net.Reachability
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxHandler
 import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.phone.LocalBooks
+import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
 import app.moreader.data.sync.AnnotationRepository
@@ -25,10 +37,14 @@ import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.PositionRule
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncWriter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 /** A scheduler that only remembers what it was asked. */
@@ -114,10 +130,15 @@ class AccountFixture(
     val userId: Long = 7,
     var settings: DownloadSettings = DownloadSettings(),
     var usableSpace: Long = Long.MAX_VALUE / 2,
+    val reachability: Reachability? = null,
+    timeouts: HttpTimeouts = HttpTimeouts(),
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val db: MoreaderDatabase = MoreaderDatabase.inMemory(context)
-    val http = TestHttp(listOf(fake.baseUrl)).also { it.auth.credentials = AuthState.Credentials(fake.baseUrl, "tok-123") }
+    val http = TestHttp(listOf(fake.baseUrl), timeouts, reachability).also {
+        it.auth.credentials =
+            AuthState.Credentials(fake.baseUrl, "tok-123")
+    }
     val api: MoreaderApi = http.api(fake.baseUrl)
     var now = 1_000_000L
     var seconds = 1_800_000_000L
@@ -126,7 +147,7 @@ class AccountFixture(
     val kicks = mutableListOf<Unit>()
     val writer = SyncWriter(outbox, serverId, userId) { kicks += Unit }
     val scheduler = RecordingScheduler()
-    val progress = ProgressStore(api, db.personal(), writer) { unauthorized++ }
+    val progress = ProgressStore(api, db.personal(), writer, PositionRule(api, db.journal(), serverId), reachability) { unauthorized++ }
     val openBooks = OpenBooks()
     val hidden = HiddenRepository(db.personal(), writer) { seconds }
     val bookmarks = BookmarkRepository(db.personal(), writer, { seconds }, newId = { "bm-${++ids}" })
@@ -156,6 +177,9 @@ class AccountFixture(
     val shelf = ShelfRepository(db.personal(), writer, { seconds }, finished::onFinishedChanged)
     var flushes = 0
     var afterResync = 0
+    val journal =
+        JournalRepository(db, serverId, api, mappers, writer, File(filesDir, "cache"), flush = { drain() }, clock = { now })
+    val clippings = ClippingRepository(db, writer, userId, api, { seconds }, newId = { "clip-${++ids}" })
 
     val sync =
         SyncRepository(
@@ -183,6 +207,7 @@ class AccountFixture(
             { unauthorized++ },
             { seconds },
             onLibrariesSent = libraries::onSent,
+            journal = db.journal(),
         ).all()
 
     /** Sends everything that is due (ignoring the backoff, as when the network comes back). */
@@ -193,3 +218,64 @@ class AccountFixture(
 
     fun close() = db.close()
 }
+
+/** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */
+fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
+    AccountServices(
+        session = session(),
+        api = api,
+        db = db,
+        writer = writer,
+        progress = progress,
+        shelf = shelf,
+        hidden = hidden,
+        folders = folders,
+        bookmarks = bookmarks,
+        downloads = downloads,
+        finished = finished,
+        sync = sync,
+        mappers = mappers,
+        annotations = annotations,
+        exporter = AnnotationExporter(api, context.cacheDir) { drain() },
+        libraries = libraries,
+        journal = journal,
+        clippings = clippings,
+        phoneBooks = phone,
+        localBooks =
+            phone?.let {
+                LocalBooks(
+                    db,
+                    serverId,
+                    userId,
+                    toModel = { work -> mappers.toModel(work) },
+                    coverOf = { null },
+                    phoneCoverOf = { id ->
+                        it.coverFile(id)?.let { file ->
+                            android.net.Uri
+                                .fromFile(file)
+                                .toString()
+                        }
+                    },
+                )
+            },
+        settings =
+            AccountSettingsRepository(
+                api = api,
+                store =
+                    AccountSettingsStore(
+                        PreferenceDataStoreFactory.create(scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
+                            File.createTempFile("account", ".preferences_pb").also { it.delete() }
+                        },
+                    ),
+                writer = writer,
+                device =
+                    object : DeviceSettings {
+                        override suspend fun language(value: String) = Unit
+
+                        override suspend fun appearance(value: String) = Unit
+
+                        override suspend fun translationTarget(code: String) = Unit
+                    },
+                waiting = { false },
+            ),
+    )

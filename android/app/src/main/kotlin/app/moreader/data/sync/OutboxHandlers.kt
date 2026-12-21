@@ -5,12 +5,16 @@ import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.CreateAnnotationRequestDto
 import app.moreader.data.api.CreateBookmarkRequestDto
+import app.moreader.data.api.CreateClippingRequestDto
 import app.moreader.data.api.CreateCollectionRequestDto
 import app.moreader.data.api.CreateReadRequestDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.PastReadRequestDto
+import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.data.api.ReviewRequestDto
+import app.moreader.data.db.JournalDao
 import app.moreader.data.db.PersonalDao
 import app.moreader.data.db.VisibilityDao
 import app.moreader.data.outbox.Outbox
@@ -42,7 +46,11 @@ class OutboxHandlers(
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     /** The server took (or refused) the user's library choice: lists are loaded again. */
     private val onLibrariesSent: suspend () -> Unit = {},
+    /** Clippings of the Journal (ADR 0023). */
+    private val journal: JournalDao? = null,
 ) {
+    private val rule = journal?.let { PositionRule(api, it, serverId) }
+
     fun all(): Map<String, OutboxHandler> =
         mapOf(
             OutboxKinds.PROGRESS_PUT to op(ProgressPutOp.serializer()) { putProgress(it) },
@@ -89,6 +97,8 @@ class OutboxHandlers(
                     api.setMyLibraries(it.hiddenLibraryIds)
                     onLibrariesSent()
                 },
+            // Refused: the next sync brings the server's settings back.
+            OutboxKinds.SETTINGS_PATCH to op(SettingsPatchOp.serializer()) { api.updateSettings(it.fields) },
             OutboxKinds.BOOKMARK_CREATE to
                 op(BookmarkCreateOp.serializer(), onRefused = { markAnnotationDeleted(it.id) }) { createBookmark(it) },
             OutboxKinds.BOOKMARK_UPDATE to op(BookmarkUpdateOp.serializer()) { api.updateBookmark(it.id, it.fields) },
@@ -98,6 +108,18 @@ class OutboxHandlers(
             OutboxKinds.ANNOTATION_UPDATE to
                 op(AnnotationUpdateOp.serializer()) { personal.mergeAnnotation(api.updateAnnotation(it.id, it.fields).toEntity(serverId)) },
             OutboxKinds.ANNOTATION_DELETE to op(AnnotationIdOp.serializer(), missingIsDone = true) { api.deleteAnnotation(it.id) },
+            OutboxKinds.CLIPPING_CREATE to
+                op(ClippingCreateOp.serializer(), onRefused = { markClippingDeleted(it.id) }) { createClipping(it) },
+            OutboxKinds.CLIPPING_UPDATE to
+                op(ClippingUpdateOp.serializer(), missingIsDone = true) {
+                    val saved = api.updateClipping(it.id, it.fields)
+                    journal?.mergeClipping(saved.toEntity(serverId))
+                },
+            OutboxKinds.CLIPPING_DELETE to op(ClippingIdOp.serializer(), missingIsDone = true) { api.deleteClipping(it.id) },
+            OutboxKinds.JOURNAL_REVIEW to
+                op(JournalReviewOp.serializer(), onRefused = { markReadDeleted(it.readId) }) { createPastRead(it) },
+            OutboxKinds.READING_GOAL_PUT to
+                op(ReadingGoalOp.serializer(), missingIsDone = true) { api.putReadingGoal(it.year, it.books) },
         )
 
     private fun <T> op(
@@ -122,6 +144,8 @@ class OutboxHandlers(
         try {
             block(payload)
             OutboxOutcome.Sent
+        } catch (_: HeldForTheUser) {
+            OutboxOutcome.Held
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -155,15 +179,36 @@ class OutboxHandlers(
 
     // ---- the kinds that need more than one call ----
 
+    /** Waits, with the app closed too, when another device moved the position: the next opening asks. */
     private suspend fun putProgress(op: ProgressPutOp) {
-        val body = PutProgressRequestDto(op.locator, op.percent, op.updatedAt, op.positionS)
-        when (val result = api.putProgress(op.itemId, body)) {
-            is PutProgressResult.Saved -> personal.mergeProgress(result.info.toEntity(serverId))
+        val rule = rule ?: return
+        var body = PutProgressRequestDto(op.locator, op.percent, op.updatedAt, op.positionS)
+        val mine = ProgressInfoDto(op.itemId, op.locator, op.percent, op.updatedAt, 0, null, op.positionS)
+        if (rule.movedBy(rule.serverRow(op.itemId), mine) != null) throw HeldForTheUser()
+        var result = api.putProgress(op.itemId, body)
+        if (result is PutProgressResult.Stale && rule.writtenHere(result.current)) {
+            // This device saved a later one meanwhile: the queued one is old news.
+            personal.mergeProgress(result.current.toEntity(serverId))
+            rule.setBase(op.itemId, result.current)
+            return
+        }
+        if (result is PutProgressResult.Stale && rule.movedBy(result.current, mine) == null) {
+            body = body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt))
+            result = api.putProgress(op.itemId, body)
+        }
+        when (result) {
+            is PutProgressResult.Saved -> {
+                personal.mergeProgress(result.info.toEntity(serverId))
+                rule.setBase(op.itemId, result.info)
+            }
 
-            // The server holds a newer position (another device): it replaces ours.
-            is PutProgressResult.Stale -> personal.upsertProgress(result.current.toEntity(serverId))
+            is PutProgressResult.Stale -> {
+                throw HeldForTheUser()
+            }
         }
     }
+
+    private class HeldForTheUser : Exception()
 
     private suspend fun putReview(op: ReviewPutOp) {
         val saved = api.putReview(op.workId, ReviewRequestDto(op.body, op.ratingHalfStars))
@@ -213,6 +258,79 @@ class OutboxHandlers(
     private suspend fun createAnnotation(op: AnnotationCreateOp) {
         val made = api.createAnnotation(op.itemId, CreateAnnotationRequestDto(op.id, op.kind, op.locator, op.color, op.note))
         personal.mergeAnnotation(made.toEntity(serverId))
+    }
+
+    private suspend fun createClipping(op: ClippingCreateOp) {
+        var body =
+            CreateClippingRequestDto(
+                kind = op.kind,
+                id = op.id,
+                note = op.note,
+                locator = op.locator,
+                pageIndex = op.pageIndex,
+                rect = op.rect,
+                positionS = op.positionS,
+                spanS = op.spanS,
+                sourceHighlightId = op.sourceHighlightId,
+            )
+        val made =
+            try {
+                api.createClipping(op.itemId, body)
+            } catch (e: ApiException) {
+                when {
+                    // The highlight it was copied from never reached the server: the quote stands on its own.
+                    e.status == 400 && body.sourceHighlightId != null -> {
+                        body = body.copy(sourceHighlightId = null)
+                        api.createClipping(op.itemId, body)
+                    }
+
+                    // The item is there but the route is not: a server older than the Journal. Keep it for later.
+                    e.status == 404 && exists { api.item(op.itemId) } -> {
+                        throw IOException("the server has no clippings yet", e)
+                    }
+
+                    else -> {
+                        throw e
+                    }
+                }
+            }
+        journal?.mergeClipping(made.toEntity(serverId))
+    }
+
+    private suspend fun createPastRead(op: JournalReviewOp) {
+        val made =
+            try {
+                api.createPastReadReview(
+                    op.workId,
+                    PastReadRequestDto(op.body, op.ratingHalfStars, op.year, op.month),
+                )
+            } catch (e: ApiException) {
+                // A read appeared meanwhile (`409 read_exists`), or the server is older than the Journal: the review
+                // itself is what the user wrote, and it goes by the route both know. The local read is dropped; the
+                // server's own comes with the next pull.
+                if (e.status == 409 || (e.status == 404 && exists { api.work(op.workId) })) {
+                    personal.mergeReview(api.putReview(op.workId, ReviewRequestDto(op.body, op.ratingHalfStars)).toEntity(serverId))
+                    personal.deleteRead(serverId, op.readId)
+                    return
+                }
+                throw e
+            }
+        personal.remapRead(serverId, op.readId, made.read.toEntity(serverId))
+        outbox.remap(serverId, userId, OutboxKinds.READ_ID_FIELDS, op.readId, made.read.id)
+        personal.mergeReview(made.review.toEntity(serverId))
+    }
+
+    private suspend fun exists(call: suspend () -> Any?): Boolean =
+        try {
+            call()
+            true
+        } catch (_: ApiException) {
+            false
+        }
+
+    private suspend fun markClippingDeleted(id: String) {
+        val dao = journal ?: return
+        dao.clipping(serverId, id)?.let { dao.upsertClipping(it.copy(deleted = true, updatedAt = clock())) }
     }
 
     // ---- taking back what the server refused ----

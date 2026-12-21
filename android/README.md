@@ -36,8 +36,10 @@ What works now:
   the screen on). The position is saved to the server 5 s after you stop turning pages and when the screen
   pauses, in the same Readium Locator format the web client writes, so a book continues where you left it on the
   other device. If another device saved a newer position meanwhile, the app asks whether to jump to it.
-- Offline browsing: everything that was loaded is cached in Room. With the server unreachable the library
-  can still be browsed, searched and filtered from the cache, and a banner says so.
+- Local first (ADR 0015, amendment 3): what is stored shows at once and the server refreshes it afterwards; downloaded
+  and cached books open without any request. "Offline" means the server cannot be reached properly (no route, DNS,
+  timeout, TLS, captive portal, gateway error), not what the phone says about its network. Then a small line says so,
+  books that are not on the phone are dimmed and marked, and the app comes back by itself.
 
 - **Audio player** (6b-2): see "Audio player" below. A mini player sits above the navigation on every screen
   while a book is loaded; tap it for the full player (cover, scrubber over the whole book, chapters, speed, sleep
@@ -66,15 +68,44 @@ What works now:
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
+## Journal, clippings and three tabs (ADR 0023)
+
+- **Tabs:** Library, Journal, Downloads. The Library switches between Books, Series and Folders; each view keeps its
+  own search and chips while the app runs, and the last view comes back after a restart. The chips hide on the way down.
+  A series or folder opened from a filtered view shows only the matching books.
+- **Journal:** the timeline is built on the phone (`data/journal/Timeline.kt`, the same rules as the server's) from
+  the synced reads, reviews, clippings and positions, so it reads offline. The server is asked for what Room cannot
+  know: the titles of books never browsed here (`journal_works`) and the statistics (`journal_cache`, shown again
+  offline). A book whose files are gone (`work.gone`) has no book page.
+- **Clippings:** quotes from selected text or a highlight (EPUB, MOBI, FB2; Readium offers no selection in a PDF),
+  pages and regions of comics and PDFs (long press on a comic page, else the scissors menu), audiobook moments from
+  the player. Written to Room with a client UUID and queued; they are their own lane of the outbox, so a server older
+  than the Journal keeps them waiting without holding back positions or reviews. Images are cut on the phone from the
+  page (`ui/clippings/`; PDF pages are drawn with `PdfRenderer`), card sized, in a bounded cache, two at a time. A PDF
+  that is not on the phone shows "Load" instead of downloading a whole book for a thumbnail.
+- **Visits:** opening a clipping never moves the saved place. A reader saves again only after the user turns a page
+  themselves (taps, a drag, the slider, the contents) or starts read aloud. In the player a moment is a visit that
+  stops at the end of its span; the next Play press after that, or after moving by hand (also from the headset, the
+  notification and the lock screen), is "Continue from here". "Listen" on the book page goes back to the saved place.
+  Both offer "Back to where I was".
+- **Drafts:** a review or note is written to Room as it is typed; the editor closes once the text is stored, and
+  "Cancel" asks first. Drafts survive a resync and go at sign-out.
+
+**Not tested without a device:** swipe detection over the Readium and foliate views (what ends a visit), the quote
+being scrolled to and marked for a moment, the crop frame under a real finger, long press against the pinch and swipe
+gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, chips hiding while scrolling.
+
 ## Books from the phone (ADR 0024)
 
-- **Add:** Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
+- **Add:** the "+" of the Library, Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
   another app. The file is copied into `filesDir/phone/<n>/`; the copy shows progress, can be cancelled and counts
   against the storage limit. "Check new phone books against my server" is in Download settings.
 - **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
   album, folder or name pattern make one book). Not CB7, CBT or folders of images.
-- **Where:** listed on the Downloads tab (remove, mark as finished, look up on the server). Signing out keeps them
-  unless you tick "Also remove them".
+- **Where:** in the Library among the server's books by title, with a phone badge, and under the "On this phone" chip
+  (that list also has the server's downloaded books and is read from Room alone, so it works with the server away); on the
+  Downloads tab (remove, mark as finished, look up on the server). A tap opens the book's own page. Signing out keeps
+  them unless you tick "Also remove them".
 - **Server:** see the amendment of ADR 0024 for what is sent (only fingerprints) and how a match becomes a download.
 
 Code: `data/phone/` (`PhoneBooks` import and catalogue, `Fingerprint`, `Metadata`, `ComicArchive`, `PhoneLinker`),
@@ -316,7 +347,8 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room (version 9): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/journal/          the Journal: timeline rules, clippings (Room + outbox), what is fetched and cached, crop math
+  data/db/               Room (version 10): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
                          sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
@@ -351,8 +383,9 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
   Keystore, bound to its server id as associated data, and kept in a DataStore file. Never in plaintext, and
   excluded from backups (`allowBackup=false` and data extraction rules). If the key is lost the app just treats
   the session as ended.
-- **Offline cache:** every page of works and every detail that arrives is written to Room. When a request
-  fails with an I/O error the same page is served from the cache (same title order, same words-must-all-match
+- **Offline cache:** every page of works and every detail that arrives is written to Room. The stored page shows
+  first and the server's replaces it; when the server is unreachable (`data/net/ServerAnswers.kt`, the one definition;
+  `Reachability` remembers it and probes) the stored page stays (same title order, same words-must-all-match
   search, same format filter). With an empty cache the error is shown instead of an empty library. Items that
   were deleted on the server stay in the cache until you sign out (no sync yet, phase 7).
 - **Sign out** first stops the player and sends the last position and listening time, and whatever the outbox
@@ -440,7 +473,7 @@ separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a 
   and a `ProgressSaver` on the app scope, so the last page is saved even when the reader closes at once. A `409`
   leaves the server's newer position alone. The start page is the saved one (the first one for a finished comic).
 - "Next" at the end of a volume is the next work of the series, in server order, that has an item on disk
-  (`SeriesOrder.nextAfter`). Series and series detail are network only for now (no offline cache).
+  (`SeriesOrder.nextAfter`). Series and series detail are kept from the last answer (JSON in `journal_cache`).
 - Database version 2 adds `volumeNumber`/`chapterNumber` to works and `readingDirection`, `ageRating`, `genres`, `tags` to
   the cached details (`MIGRATION_1_2`, tested against the exported schemas). Version 3 adds the `outbox` table
   (`MIGRATION_2_3`, tested the same way).

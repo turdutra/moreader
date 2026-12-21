@@ -1,5 +1,7 @@
 package app.moreader.data.sync
 
+import app.moreader.data.api.ClippingRectDto
+import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
 import kotlinx.serialization.SerialName
@@ -37,8 +39,20 @@ object OutboxKinds {
     const val ANNOTATION_UPDATE = "annotation_update"
     const val ANNOTATION_DELETE = "annotation_delete"
 
+    // The Journal (ADR 0023). Clippings are their own lane of the queue ([Outbox.CLIPPING_KINDS]).
+    const val CLIPPING_CREATE = "clipping_create"
+    const val CLIPPING_UPDATE = "clipping_update"
+    const val CLIPPING_DELETE = "clipping_delete"
+
+    /** "I read this before": the read of a month (or of unknown date) and its review. */
+    const val JOURNAL_REVIEW = "journal_review"
+    const val READING_GOAL_PUT = "reading_goal_put"
+
     /** The libraries the user unticked: the whole list, so only the latest row counts. */
     const val LIBRARIES_PUT = "libraries_put"
+
+    /** A change of the account's settings (ADR 0025); sent in the order made. */
+    const val SETTINGS_PATCH = "settings_patch"
 
     /** The payload fields that hold a folder id, and the one that holds a read id (what a temporary id is replaced in). */
     val COLLECTION_ID_FIELDS = setOf("collection_id", "parent_id")
@@ -172,7 +186,55 @@ data class AnnotationIdOp(
     val id: String,
 )
 
+/** The fields of a `PATCH /me/settings`. */
+@Serializable
+data class SettingsPatchOp(
+    val fields: JsonObject,
+)
+
 @Serializable
 data class LibrariesPutOp(
     @SerialName("hidden_library_ids") val hiddenLibraryIds: List<Long>,
+)
+
+@Serializable
+data class ClippingCreateOp(
+    @SerialName("item_id") val itemId: Long,
+    val id: String,
+    val kind: ClippingKind,
+    val note: String? = null,
+    val locator: JsonObject? = null,
+    @SerialName("page_index") val pageIndex: Long? = null,
+    val rect: ClippingRectDto? = null,
+    @SerialName("position_s") val positionS: Double? = null,
+    @SerialName("span_s") val spanS: Double? = null,
+    @SerialName("source_highlight_id") val sourceHighlightId: String? = null,
+)
+
+@Serializable
+data class ClippingUpdateOp(
+    val id: String,
+    val fields: JsonObject,
+)
+
+@Serializable
+data class ClippingIdOp(
+    val id: String,
+)
+
+@Serializable
+data class JournalReviewOp(
+    /** The temporary (negative) id of the local read. */
+    @SerialName("read_id") val readId: Long,
+    @SerialName("work_id") val workId: Long,
+    val body: String = "",
+    @SerialName("rating_half_stars") val ratingHalfStars: Long? = null,
+    val year: Long? = null,
+    val month: Long? = null,
+)
+
+@Serializable
+data class ReadingGoalOp(
+    val year: Int,
+    val books: Long? = null,
 )

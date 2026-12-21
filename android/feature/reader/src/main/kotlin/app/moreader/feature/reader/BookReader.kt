@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,12 +31,16 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,13 +53,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +75,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.HighlightColor
+import app.moreader.feature.reader.marks.ReaderClips
+import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.bookmarkAt
@@ -76,9 +88,11 @@ import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import org.readium.r2.shared.util.Try
 import java.io.File
 
@@ -113,6 +127,11 @@ object ReaderTags {
     const val NEWER_DIALOG = "reader-newer-dialog"
     const val EXTERNAL_DIALOG = "reader-external-dialog"
     const val BOOKMARK = "reader-bookmark"
+    const val CLIPS = "reader-clips"
+    const val SAVE_PAGE = "reader-save-page"
+    const val SAVE_REGION = "reader-save-region"
+    const val CLIP_LIST = "reader-clip-list"
+    const val RETURN = "reader-return"
     const val SEARCH = "reader-search-button"
     const val MARKS = "reader-marks-button"
     const val READ_ALOUD = "reader-read-aloud"
@@ -128,6 +147,7 @@ object ReaderTags {
  *
  * Highlights and bookmarks show when [notes] is given (a PDF takes bookmarks only), the dictionary and translation
  * of a selection when [lookup] is, and "read aloud" when [readAloud] is and the engine can (not for a PDF).
+ * Clippings are offered when [clips] is given; [spot] is where a clipping was taken, gone to and marked for a moment.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,13 +162,26 @@ fun BookReader(
     modifier: Modifier = Modifier,
     newer: NewerPosition? = null,
     onNewerAnswer: (accept: Boolean) -> Unit = {},
+    /** The question was waved away (back, a tap outside): no answer. */
+    onNewerDismiss: () -> Unit = {},
     notes: ReaderNotes? = null,
     lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
     readAloud: ReadAloud? = null,
+    clips: ReaderClips? = null,
+    spot: JsonObject? = null,
+    /** Called whenever the user turns or moves through the book themselves (taps, swipes, slider, contents). */
+    onUserTurn: () -> Unit = {},
+    /** Visiting a clipping: where the user really is, offered as "Back to where I was". */
+    returnTo: BookPosition? = null,
+    onReturn: () -> Unit = {},
+    /** Read aloud was started on this book. */
+    onReadAloud: () -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
     val session = remember(book) { ReaderSession(book.format, book.title) }
+    val latestTurn by rememberUpdatedState(onUserTurn)
+    session.userTurn = { latestTurn() }
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -163,6 +196,10 @@ fun BookReader(
     val aloudState by remember(readAloud) { readAloud?.state ?: MutableStateFlow(ReadAloudState()) }
         .collectAsStateWithLifecycle()
     val aloud = aloudState.takeIf { it.bookKey == book.key }
+    val clipCount by remember(clips) { clips?.count ?: emptyFlow() }.collectAsStateWithLifecycle(0)
+    var flashing by remember(spot) {
+        mutableStateOf(spot?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
+    }
 
     fun save(add: suspend (ReaderNotes) -> String?) {
         val target = notes ?: return
@@ -176,11 +213,22 @@ fun BookReader(
 
     fun showHit(index: Int) {
         val hit = session.search.hits.getOrNull(index) ?: return
+        session.userTurn()
         hitIndex = index
         session.commands?.showHit(hit)
     }
 
-    LaunchedEffect(session.commands, marks) { session.commands?.showMarks(marks) }
+    LaunchedEffect(session.commands, marks, flashing) { session.commands?.showMarks(marks + listOfNotNull(flashing)) }
+    LaunchedEffect(session.commands != null, session.loading, spot) {
+        val mark = flashing ?: return@LaunchedEffect
+        val commands = session.commands ?: return@LaunchedEffect
+        if (session.loading) return@LaunchedEffect
+        delay(SPOT_SETTLE_MS)
+        commands.goToMark(mark)
+        session.chromeVisible = false
+        delay(SPOT_FLASH_MS)
+        flashing = null
+    }
     LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
     LaunchedEffect(session.tappedMark) {
         session.tappedMark?.let {
@@ -220,7 +268,25 @@ fun BookReader(
     )
 
     MaterialTheme(colorScheme = chromeColorScheme(colors)) {
-        Box(modifier.fillMaxSize().background(Color(colors.background)).testTag(ReaderTags.ROOT)) {
+        Box(
+            modifier
+                .fillMaxSize()
+                .background(Color(colors.background))
+                .testTag(ReaderTags.ROOT)
+                // Swipes happen inside the engines' views: a drag over the page is seen here on its way down to them.
+                .pointerInput(session) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val finger = event.changes.firstOrNull { it.id == down.id }
+                            if (finger != null && (finger.position - down.position).getDistance() > viewConfiguration.touchSlop * 2) {
+                                session.userTurn()
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                },
+        ) {
             when (book.format.engine) {
                 ReaderEngine.Readium -> ReadiumBookHost(book, start, prefs, session, onPosition)
                 ReaderEngine.Foliate -> FoliateReaderHost(book.file, book.format, book.sourceName, start, prefs, session, onPosition)
@@ -237,6 +303,21 @@ fun BookReader(
                 }
             }
             session.error?.let { error -> ErrorState(error, onExit, Modifier.align(Alignment.Center)) }
+            if (returnTo != null && !session.loading) {
+                OutlinedButton(
+                    onClick = {
+                        session.commands?.goTo(returnTo)
+                        onReturn()
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 64.dp)
+                            .testTag(ReaderTags.RETURN),
+                ) { Text(stringResource(R.string.reader_return_place)) }
+            }
 
             AnimatedVisibility(
                 visible = session.chromeVisible || session.error != null,
@@ -265,6 +346,9 @@ fun BookReader(
                     onBack = onExit,
                     onContents = { showContents = true },
                     onSettings = { showSettings = true },
+                    clips = clips?.takeIf { clipCount > 0 || it.savePage != null },
+                    clipCount = clipCount,
+                    page = session.position?.position?.let { it - 1 },
                 )
             }
             val selection = session.selection
@@ -318,7 +402,10 @@ fun BookReader(
                                             } else {
                                                 speech
                                             }
-                                        if (create != null) readAloud.start(book.key, create)
+                                        if (create != null) {
+                                            onReadAloud()
+                                            readAloud.start(book.key, create)
+                                        }
                                     }
                                 } else {
                                     null
@@ -341,6 +428,13 @@ fun BookReader(
                             }
                         },
                     onNote = if (notes == null) null else ({ noteFor = selection }),
+                    onClip =
+                        clips?.let { c ->
+                            {
+                                scope.launch { refused = c.quote(selection.locator, null) }
+                                session.commands?.clearSelection()
+                            }
+                        },
                     onClose = { session.commands?.clearSelection() },
                     modifier =
                         Modifier
@@ -354,6 +448,7 @@ fun BookReader(
         if (showContents) {
             ModalBottomSheet(onDismissRequest = { showContents = false }) {
                 ContentsList(session.toc) { entry ->
+                    session.userTurn()
                     session.commands?.goTo(entry)
                     showContents = false
                     session.chromeVisible = false
@@ -388,6 +483,7 @@ fun BookReader(
                     onOpen = {
                         showMarks = false
                         session.chromeVisible = false
+                        session.userTurn()
                         session.commands?.goToMark(it)
                     },
                     onEdit = { editing = it.id },
@@ -429,6 +525,13 @@ fun BookReader(
                     editing = null
                     scope.launch { notes?.remove(mark.id) }
                 },
+                onClip =
+                    clips?.takeIf { mark.highlight }?.let { c ->
+                        {
+                            editing = null
+                            scope.launch { refused = c.quote(mark.locator, mark.id) }
+                        }
+                    },
             )
         }
         refused?.let { message ->
@@ -458,7 +561,7 @@ fun BookReader(
             val percent = offer.position.percent.toInt()
             AlertDialog(
                 modifier = Modifier.testTag(ReaderTags.NEWER_DIALOG),
-                onDismissRequest = { onNewerAnswer(false) },
+                onDismissRequest = onNewerDismiss,
                 title = { Text(stringResource(R.string.reader_newer_title)) },
                 text = {
                     Text(
@@ -519,6 +622,10 @@ private fun TopBar(
     onBack: () -> Unit,
     onContents: () -> Unit,
     onSettings: () -> Unit,
+    clips: ReaderClips?,
+    clipCount: Int,
+    /** The page on screen (0-based), for a PDF. */
+    page: Int?,
 ) {
     Surface(
         Modifier.fillMaxWidth().testTag(ReaderTags.TOP_BAR),
@@ -548,6 +655,7 @@ private fun TopBar(
                     )
                 }
             }
+            if (clips != null) ClipsMenu(clips, clipCount, page)
             if (hasContents) {
                 IconButton(onClick = onContents, modifier = Modifier.testTag(ReaderTags.CONTENTS)) {
                     Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.reader_contents))
@@ -559,6 +667,58 @@ private fun TopBar(
         }
     }
 }
+
+@Composable
+private fun ClipsMenu(
+    clips: ReaderClips,
+    count: Int,
+    page: Int?,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(ReaderTags.CLIPS)) {
+            Icon(ReaderIcons.Clip, contentDescription = stringResource(R.string.reader_clippings))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val savePage = clips.savePage
+            if (savePage != null && page != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.reader_save_page)) },
+                    onClick = {
+                        open = false
+                        savePage(page)
+                    },
+                    modifier = Modifier.testTag(ReaderTags.SAVE_PAGE),
+                )
+            }
+            val saveRegion = clips.saveRegion
+            if (saveRegion != null && page != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.reader_save_region)) },
+                    onClick = {
+                        open = false
+                        saveRegion(page)
+                    },
+                    modifier = Modifier.testTag(ReaderTags.SAVE_REGION),
+                )
+            }
+            if (count > 0) {
+                DropdownMenuItem(
+                    text = { Text(pluralStringResource(R.plurals.reader_clippings_count, count, count)) },
+                    onClick = {
+                        open = false
+                        clips.showList()
+                    },
+                    modifier = Modifier.testTag(ReaderTags.CLIP_LIST),
+                )
+            }
+        }
+    }
+}
+
+private const val SPOT_ID = "clipping-spot"
+private const val SPOT_SETTLE_MS = 400L
+private const val SPOT_FLASH_MS = 3_000L
 
 @Composable
 private fun BottomBar(
@@ -593,7 +753,10 @@ private fun BottomBar(
                 value = value,
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
-                    dragging?.let { session.commands?.goToFraction(it) }
+                    dragging?.let {
+                        session.userTurn()
+                        session.commands?.goToFraction(it)
+                    }
                     dragging = null
                 },
                 modifier = Modifier.testTag(ReaderTags.SLIDER).semantics { contentDescription = description },

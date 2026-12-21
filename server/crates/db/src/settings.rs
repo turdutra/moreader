@@ -1,0 +1,114 @@
+//! The settings of an account (ADR 0025): language, appearance, translation language, wanted
+//! dictionaries and whether the first-login setup is done. A user without a row has the defaults
+//! (nothing chosen, setup not done). The values are checked by the caller (`api`); the table only
+//! refuses values outside its fixed sets.
+
+use sqlx::FromRow;
+
+use crate::{Db, Result};
+
+/// The settings of one account. `None` means "never chosen".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub ui_language: Option<String>,
+    pub appearance: Option<String>,
+    pub translation_target: Option<String>,
+    /// Dictionary language codes, in the order they were given.
+    pub dictionaries: Vec<String>,
+    pub setup_done: bool,
+}
+
+/// What to change: `None` leaves a value as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Patch {
+    pub ui_language: Option<String>,
+    pub appearance: Option<String>,
+    /// `Some(None)` forgets the choice.
+    pub translation_target: Option<Option<String>>,
+    pub dictionaries: Option<Vec<String>>,
+    pub setup_done: Option<bool>,
+}
+
+#[derive(FromRow)]
+struct Row {
+    ui_language: Option<String>,
+    appearance: Option<String>,
+    translation_target: Option<String>,
+    dictionaries: String,
+    setup_done: bool,
+}
+
+impl From<Row> for Settings {
+    fn from(r: Row) -> Self {
+        Self {
+            ui_language: r.ui_language,
+            appearance: r.appearance,
+            translation_target: r.translation_target,
+            // Only this module writes the column; an unreadable value counts as an empty list.
+            dictionaries: serde_json::from_str(&r.dictionaries).unwrap_or_default(),
+            setup_done: r.setup_done,
+        }
+    }
+}
+
+const SELECT: &str = "SELECT ui_language, appearance, translation_target, dictionaries, setup_done
+     FROM user_settings WHERE user_id = ?";
+
+/// The settings of a user.
+pub async fn get(db: &Db, user_id: i64) -> Result<Settings> {
+    let row: Option<Row> = sqlx::query_as(SELECT)
+        .bind(user_id)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(row.map(Settings::from).unwrap_or_default())
+}
+
+/// Change some settings of a user and return all of them.
+pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Settings> {
+    // IMMEDIATE: two devices saving different values at once must not overwrite each other.
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let row: Option<Row> = sqlx::query_as(SELECT)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let mut s = row.map(Settings::from).unwrap_or_default();
+    if let Some(v) = patch.ui_language {
+        s.ui_language = Some(v);
+    }
+    if let Some(v) = patch.appearance {
+        s.appearance = Some(v);
+    }
+    if let Some(v) = patch.translation_target {
+        s.translation_target = v;
+    }
+    if let Some(v) = patch.dictionaries {
+        s.dictionaries = v;
+    }
+    if let Some(v) = patch.setup_done {
+        s.setup_done = v;
+    }
+    let dictionaries = serde_json::to_string(&s.dictionaries).unwrap_or_else(|_| "[]".to_owned());
+    sqlx::query(
+        "INSERT INTO user_settings (user_id, ui_language, appearance, translation_target,
+             dictionaries, setup_done, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET
+             ui_language = excluded.ui_language,
+             appearance = excluded.appearance,
+             translation_target = excluded.translation_target,
+             dictionaries = excluded.dictionaries,
+             setup_done = excluded.setup_done,
+             updated_at = excluded.updated_at",
+    )
+    .bind(user_id)
+    .bind(&s.ui_language)
+    .bind(&s.appearance)
+    .bind(&s.translation_target)
+    .bind(dictionaries)
+    .bind(s.setup_done)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(s)
+}

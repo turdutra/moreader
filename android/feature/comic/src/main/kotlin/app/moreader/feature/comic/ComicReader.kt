@@ -1,6 +1,11 @@
 package app.moreader.feature.comic
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -99,6 +104,8 @@ fun ComicReader(
     title: String = "",
     /** The bookmarks of this comic and how to change them; null hides the bookmark buttons. */
     bookmarks: ComicBookmarks? = null,
+    /** Saving pages and regions; null offers none. */
+    clips: ComicClips? = null,
 ) {
     val palette = settings.theme.palette()
     MaterialTheme(colorScheme = palette.colorScheme()) {
@@ -142,6 +149,7 @@ fun ComicReader(
                             title = title,
                             palette = palette,
                             bookmarks = bookmarks,
+                            clips = clips,
                         )
                     }
             }
@@ -183,6 +191,7 @@ private fun ReaderScaffold(
     title: String,
     palette: ComicPalette,
     bookmarks: ComicBookmarks?,
+    clips: ComicClips?,
 ) {
     val count = pages.size
     // The page the reader is on (0-based). Survives rotation and a change of mode.
@@ -214,8 +223,8 @@ private fun ReaderScaffold(
         val mode = effectiveMode(settings, widthDp, heightDp)
         val rtl = settings.direction == ReadingDirection.RTL
         val env =
-            remember(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural) {
-                ReaderEnv(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural)
+            remember(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline) {
+                ReaderEnv(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline)
             }
         // A new pager (or list) per mode, direction and pairing, opened on the page the reader is on.
         key(mode, rtl, settings.coverAlone) {
@@ -242,6 +251,7 @@ private fun ReaderScaffold(
                     if (it) showBookmarks = false
                 },
                 bookmarks = bookmarks,
+                clips = clips,
                 showBookmarks = showBookmarks,
                 onShowBookmarks = {
                     showBookmarks = it
@@ -271,6 +281,7 @@ private fun ReaderBody(
     onSettingsChanged: (ComicSettings) -> Unit,
     onExit: () -> Unit,
     bookmarks: ComicBookmarks?,
+    clips: ComicClips?,
     showBookmarks: Boolean,
     onShowBookmarks: (Boolean) -> Unit,
 ) {
@@ -349,6 +360,7 @@ private fun ReaderBody(
                     endCard = end,
                     onMoved = onMoved,
                     onTap = { onChromeChange(!chrome) },
+                    onLongPress = clips?.let { c -> { c.onSaveRegion(env.pages[current].index) } },
                 )
             } else {
                 PagedReader(
@@ -367,8 +379,27 @@ private fun ReaderBody(
                             TapAction.TOGGLE_CHROME -> onChromeChange(!chrome)
                         }
                     },
+                    onLongPress = clips?.let { c -> { page: Int -> c.onSaveRegion(env.pages[page].index) } },
                 )
             }
+        }
+
+        val returnPage = clips?.returnPage
+        if (returnPage != null) {
+            OutlinedButton(
+                onClick = {
+                    // The visit ends first, so that the move back is saved like any other.
+                    clips.onReturn()
+                    nav.goTo(returnPage - 1)
+                },
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = palette.chrome),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 64.dp)
+                        .testTag(TAG_RETURN),
+            ) { Text(stringResource(R.string.comic_return_place), color = palette.onBackground) }
         }
 
         val enter = if (reducedMotion) EnterTransition.None else fadeIn()
@@ -379,6 +410,7 @@ private fun ReaderBody(
                 palette,
                 onBack = onExit,
                 onSettings = { onShowSettings(!showSettings) },
+                actions = { clips?.let { ClipButton(it, env.pages[current].index) } },
                 bookmark =
                     bookmarks?.let {
                         BookmarkButton(

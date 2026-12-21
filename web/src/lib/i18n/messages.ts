@@ -304,8 +304,21 @@ export const en = {
 	'common.identifiedBy': 'Identified by {name} · {date}',
 	'common.deletedUser': 'a deleted user',
 	'common.isbnOptional': 'ISBN (optional)',
+	'common.journal': 'Journal',
+	'common.clippings': 'Clippings',
+	'common.writeAReview': 'Write a review',
+	'common.saveAsClipping': 'Save as clipping',
+	'common.savePage': 'Save page',
+	'common.saveRegion': 'Save region…',
+	'common.clippingsInBook': '{count, plural, one {# clipping in this book} other {# clippings in this book}}',
+	'common.backToMyPlace': 'Back to where I was',
+	'common.setup.title': 'Welcome to moreader',
+	'common.setup.intro': 'A few choices for your account. You can change them later in Settings.',
+	'common.appLanguage': 'App language',
+	'common.appearance': 'Appearance',
+	'common.dictionaries': 'Dictionaries',
 	'web.language.auto': 'Automatic (browser)',
-	'web.language.help': 'The language of this website, on this browser.',
+	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
 	'web.nav.menu': 'Menu',
 	'web.nav.logOut': 'Log out',
@@ -701,7 +714,7 @@ export const en = {
 	'web.invite.createTitle': 'Create your moreader account',
 	'web.settings.signedInAs': 'Signed in as',
 	'web.settings.appearance': 'Appearance',
-	'web.settings.appearanceHelp': 'Light, dark, or follow the system. Saved on this device only.',
+	'web.settings.appearanceHelp': 'Light, dark, or follow the system. Saved with your account.',
 	'web.settings.changePassword': 'Change password',
 	'web.settings.passwordHelp': 'At least 8 characters. Your other devices are signed out; app passwords keep working.',
 	'web.settings.repeatPassword': 'Repeat the new password',
@@ -719,7 +732,7 @@ export const en = {
 	'web.settings.signOutOthers': 'Sign out other devices',
 	'web.settings.signOutEverywhere': 'Sign out everywhere',
 	'web.settings.colourTheme': 'Colour theme',
-	'web.settings.translateHelp': 'Used when you select words in a book. Your browser\'s language is the default. Saved on this device only.',
+	'web.settings.translateHelp': 'Used when you select words in a book. Your browser\'s language is the default. Saved with your account.',
 	'web.hidden.heading': 'Hidden books',
 	'web.hidden.intro': 'Books you hid from your library. Nobody else is affected and no file is touched. To see them in the library, turn on “Show hidden” there.',
 	'web.hidden.none': 'You have not hidden any book.',
@@ -1086,6 +1099,9 @@ export const en = {
 	'web.clippings.backToPlace': 'Back to where I was',
 	'web.clippings.discardNote': 'Discard your note?',
 	'web.clippings.noteChanged': 'The note changed somewhere else: “{note}”. Saving again replaces it.',
+	'web.welcome.dictionariesHint': 'The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.',
+	'web.welcome.noDictionaries': 'The server has no dictionaries yet.',
+	'web.welcome.notInstalled': '{language} (not on the server)',
 	'reader.highlightIn': 'Highlight in {color}',
 	'reader.highlightColor': 'Highlight {color}',
 	'reader.colour': 'Colour',
@@ -1440,8 +1456,21 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.identifiedBy': 'Identificado por {name} · {date}',
 	'common.deletedUser': 'um usuário excluído',
 	'common.isbnOptional': 'ISBN (opcional)',
+	'common.journal': 'Diário',
+	'common.clippings': 'Recortes',
+	'common.writeAReview': 'Escrever uma resenha',
+	'common.saveAsClipping': 'Salvar como recorte',
+	'common.savePage': 'Salvar página',
+	'common.saveRegion': 'Salvar trecho da página…',
+	'common.clippingsInBook': '{count, plural, one {# recorte neste livro} other {# recortes neste livro}}',
+	'common.backToMyPlace': 'Voltar para onde eu estava',
+	'common.setup.title': 'Boas-vindas ao moreader',
+	'common.setup.intro': 'Algumas escolhas para a sua conta. Você pode mudá-las depois nas configurações.',
+	'common.appLanguage': 'Idioma do app',
+	'common.appearance': 'Aparência',
+	'common.dictionaries': 'Dicionários',
 	'web.language.auto': 'Automático (navegador)',
-	'web.language.help': 'O idioma deste site, neste navegador.',
+	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
 	'web.nav.menu': 'Menu',
 	'web.nav.logOut': 'Sair',
@@ -1837,7 +1866,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.invite.createTitle': 'Crie sua conta no moreader',
 	'web.settings.signedInAs': 'Conectado como',
 	'web.settings.appearance': 'Aparência',
-	'web.settings.appearanceHelp': 'Claro, escuro ou igual ao sistema. Salvo apenas neste aparelho.',
+	'web.settings.appearanceHelp': 'Claro, escuro ou igual ao sistema. Salvo na sua conta.',
 	'web.settings.changePassword': 'Alterar senha',
 	'web.settings.passwordHelp': 'No mínimo 8 caracteres. Seus outros aparelhos serão desconectados; as senhas de aplicativo continuam funcionando.',
 	'web.settings.repeatPassword': 'Repita a nova senha',
@@ -1855,7 +1884,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.settings.signOutOthers': 'Desconectar os outros aparelhos',
 	'web.settings.signOutEverywhere': 'Sair de todos os aparelhos',
 	'web.settings.colourTheme': 'Tema de cores',
-	'web.settings.translateHelp': 'Usado quando você seleciona palavras em um livro. O padrão é o idioma do navegador. Salvo apenas neste aparelho.',
+	'web.settings.translateHelp': 'Usado quando você seleciona palavras em um livro. O padrão é o idioma do navegador. Salvo na sua conta.',
 	'web.hidden.heading': 'Livros ocultos',
 	'web.hidden.intro': 'Livros que você ocultou da sua biblioteca. Ninguém mais é afetado e nenhum arquivo é alterado. Para vê-los na biblioteca, ative “Mostrar ocultos”.',
 	'web.hidden.none': 'Você não ocultou nenhum livro.',
@@ -2222,6 +2251,9 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.clippings.backToPlace': 'Voltar para onde eu estava',
 	'web.clippings.discardNote': 'Descartar sua nota?',
 	'web.clippings.noteChanged': 'A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui.',
+	'web.welcome.dictionariesHint': 'Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.',
+	'web.welcome.noDictionaries': 'O servidor ainda não tem dicionários.',
+	'web.welcome.notInstalled': '{language} (não está no servidor)',
 	'reader.highlightIn': 'Destacar em {color}',
 	'reader.highlightColor': 'Destacar em {color}',
 	'reader.colour': 'Cor',
@@ -2309,6 +2341,7 @@ export interface MessageArgs {
 	'common.pageOf': 'page' | 'total';
 	'common.pageN': 'page';
 	'common.identifiedBy': 'name' | 'date';
+	'common.clippingsInBook': 'count';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';
@@ -2493,6 +2526,7 @@ export interface MessageArgs {
 	'web.clippings.momentAt': 'time';
 	'web.clippings.lastSeconds': 'seconds';
 	'web.clippings.noteChanged': 'note';
+	'web.welcome.notInstalled': 'language';
 	'reader.highlightIn': 'color';
 	'reader.highlightColor': 'color';
 	'reader.searchingFound': 'percent' | 'found';

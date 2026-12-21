@@ -22,8 +22,9 @@ import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.download.LocalDownloads
-import app.moreader.data.net.forStreaming
+import app.moreader.data.net.forTransfers
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
@@ -65,7 +66,7 @@ class PlaybackSession(
  * headset buttons) and the UI talks to this class through [PlaybackPort].
  *
  * - **Authenticated streaming:** ExoPlayer reads `/api/v1/files/{id}/content` through an
- *   [OkHttpDataSource] built from the app's one OkHttpClient (derived with [forStreaming]: same
+ *   [OkHttpDataSource] built from the app's one OkHttpClient (derived with [forTransfers]: same
  *   interceptors, so the bearer token and the cleartext guard apply, only the call timeout is off).
  * - **One timeline:** the files are concatenated into a single media item
  *   ([ConcatenatingMediaSource2]) with the durations the server knows, so the position, the duration,
@@ -94,7 +95,7 @@ class PlaybackManager(
     private val _state = MutableStateFlow(PlayerUiState())
     override val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient.forStreaming())
+    private val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient.forTransfers())
 
     /**
      * What the player reads from: `file:` URIs (a downloaded book) from the disk, everything else over the app's HTTP
@@ -107,6 +108,28 @@ class PlaybackManager(
     private var tracker = ListeningTracker()
     private var session: PlaybackSession? = null
     private var saver: ProgressSaver? = null
+
+    /**
+     * Set while a moment of the Journal is visited (ADR 0023): nothing about the position is saved, whatever happens
+     * to the player (ticks, pause, stop, the end, the service going down), until the listener chooses.
+     */
+    private var visit: Visit? = null
+
+    /** The book being loaded is loaded for a moment. */
+    private var loadingMoment = false
+
+    private class Visit(
+        /** Where the listener really is. */
+        var returnS: Double,
+        /** The end of the moment, where playing stops once. */
+        var stopAtS: Double?,
+        /**
+         * The moment was heard to its end, or the listener moved by hand: the next press of Play means "Continue from
+         * here" and ends the visit (also from the headset, the notification or the lock screen).
+         */
+        var over: Boolean = false,
+    )
+
     private var sleep: SleepTimer? = null
     private var ticker: Job? = null
     private var loadJob: Job? = null
@@ -141,6 +164,14 @@ class PlaybackManager(
 
     private val listener =
         object : Player.Listener {
+            override fun onPlayWhenReadyChanged(
+                playWhenReady: Boolean,
+                reason: Int,
+            ) {
+                // Every "play": the app's buttons and the system's media controls, which talk to the player directly.
+                if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) playPressed()
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     tracker.reset()
@@ -156,6 +187,7 @@ class PlaybackManager(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 _state.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING) }
                 if (playbackState == Player.STATE_ENDED && book != null) {
+                    visit?.over = true
                     finished = true
                     sleep = null
                     exo?.volume = 1f
@@ -184,13 +216,30 @@ class PlaybackManager(
     override fun open(
         itemId: Long,
         play: Boolean,
+        startAtS: Double?,
+        spanS: Double?,
     ) {
         val current = _state.value
+        val span = spanS ?: DEFAULT_MOMENT_S
         if (current.itemId == itemId && current.status == PlayerStatus.Ready) {
+            if (startAtS != null) {
+                // The real place is stored before the jump; visiting one moment from another keeps the first.
+                val was = visit?.returnS ?: positionNow()
+                if (visit == null) saveNow()
+                visit = Visit(was, null)
+                jumpTo(startAtS)
+                visit = Visit(was, startAtS + span)
+                _state.update { it.copy(visitReturnS = was) }
+            } else {
+                // "Listen" without a moment: back to the listener's own place.
+                returnToPlace()
+            }
             if (play) play()
             return
         }
-        if (current.itemId == itemId && current.status == PlayerStatus.Loading) return
+        // Already on its way as asked. A moment on its way is not: a plain open drops it and loads the saved place.
+        if (current.itemId == itemId && current.status == PlayerStatus.Loading && startAtS == null && !loadingMoment) return
+        loadingMoment = startAtS != null
         loadJob?.cancel()
         loadJob =
             main.launch {
@@ -222,9 +271,18 @@ class PlaybackManager(
                         fail(e.toLoadError())
                         return@launch
                     }
-                begin(api, signedIn.progress, loaded, prefs, play)
+                loadingMoment = false
+                begin(api, signedIn.progress, loaded, prefs, play, startAtS, span)
             }
     }
+
+    /** Where the loaded book opened; see [currentBody]. */
+    private var openedAtS = 0.0
+    private var movedFromOpening = false
+    private var watching: Job? = null
+
+    /** Another device's row the listener is being asked about. */
+    private var offered: ProgressInfoDto? = null
 
     private fun begin(
         api: MoreaderApi,
@@ -232,6 +290,8 @@ class PlaybackManager(
         loaded: Audiobook,
         prefs: PlayerPrefs,
         play: Boolean,
+        startAtS: Double? = null,
+        spanS: Double = DEFAULT_MOMENT_S,
     ) {
         book = loaded
         finished = false
@@ -240,10 +300,21 @@ class PlaybackManager(
             ProgressSaver(
                 scope = appScope,
                 sink = { body -> progressStore?.put(loaded.itemId, body) ?: api.putProgress(loaded.itemId, body) },
-                onStale = { current -> _state.update { it.copy(serverPositionS = current.positionS) } },
+                // Another device is further: the place is on the phone, the send waits for the answer.
+                onStale = { current ->
+                    offered = current
+                    _state.update { it.copy(serverPositionS = current.positionS) }
+                },
                 clock = clock,
             )
-        val start = loaded.timeline.resumePosition(loaded.saved)
+        val resume = loaded.timeline.resumePosition(loaded.saved)
+        openedAtS = resume
+        movedFromOpening = false
+        offered = null
+        if (progressStore != null) watchServer(loaded, progressStore, resume)
+        val start = startAtS?.let(loaded.timeline::clamp) ?: resume
+        // Before the player is set up: nothing it reports may be saved.
+        visit = startAtS?.let { Visit(resume, start + spanS) }
         val player = player()
         val metadata =
             MediaMetadata
@@ -293,8 +364,38 @@ class PlaybackManager(
                 positionS = start,
                 chapters = loaded.chapters,
                 chapterIndex = Chapters.indexAt(loaded.chapters, start),
+                visitReturnS = visit?.returnS,
             )
         }
+    }
+
+    /**
+     * Another device's later position, when the server can be asked: offered, or during a visit to a clipping taken
+     * as the place to go back to.
+     */
+    private fun watchServer(
+        loaded: Audiobook,
+        progressStore: ProgressStore,
+        resumeS: Double,
+    ) {
+        watching?.cancel()
+        watching =
+            main.launch {
+                val theirs = progressStore.movedElsewhere(loaded.itemId, loaded.startRow) ?: return@launch
+                val at = theirs.positionS ?: return@launch
+                if (book !== loaded || kotlin.math.abs(at - resumeS) < NEWER_THRESHOLD_S) return@launch
+                val visiting = visit
+                if (visiting != null && !progressStore.unsent(loaded.itemId)) {
+                    progressStore.answer(theirs, jump = true)
+                    visiting.returnS = at
+                    openedAtS = at
+                    movedFromOpening = false
+                    _state.update { it.copy(visitReturnS = at) }
+                } else {
+                    offered = theirs
+                    _state.update { it.copy(serverPositionS = at) }
+                }
+            }
     }
 
     private fun fail(error: LoadError) {
@@ -323,6 +424,8 @@ class PlaybackManager(
         if (player.playerError != null) player.prepare()
         player.volume = 1f
         player.play()
+        // Also when the player already meant to play (after a seek, or at the end of the book): no event tells of it.
+        playPressed()
         _state.update { it.copy(error = null) }
     }
 
@@ -334,7 +437,17 @@ class PlaybackManager(
         if (_state.value.playing) pause() else play()
     }
 
+    /** The listener moving by hand: the scrubber, the chapters, the skip buttons, the system's seek bar. */
     override fun seekTo(positionS: Double) {
+        visit?.let {
+            it.over = true
+            // Moving about by hand: the moment no longer stops the player at its end.
+            it.stopAtS = null
+        }
+        jumpTo(positionS)
+    }
+
+    private fun jumpTo(positionS: Double) {
         val player = exo ?: return
         val b = book ?: return
         val target = b.timeline.clamp(positionS)
@@ -344,6 +457,29 @@ class PlaybackManager(
         snapshot()
         // Playing: the next 15 s save picks it up. Paused: nothing else would send it, so send it now.
         if (_state.value.playing) saveSoon() else saveNow()
+    }
+
+    /** Stops once at the end of the visited moment; true when it did. Asked by the ticker. */
+    internal fun stopAtMomentEnd(position: Double): Boolean {
+        val visiting = visit ?: return false
+        val stopAt = visiting.stopAtS ?: return false
+        if (position < stopAt) return false
+        visiting.stopAtS = null
+        visiting.over = true
+        exo?.pause()
+        snapshot()
+        return true
+    }
+
+    /** Play was pressed, here or on a system control: after a visit that was over, this is "Continue from here". */
+    internal fun playPressed() {
+        if (visit?.over == true) keepThisPlace()
+    }
+
+    /** Ends the visit where the player is: from now on that is the listener's place. */
+    private fun keepThisPlace() {
+        endVisit()
+        saveNow()
     }
 
     override fun skipBack() = seekTo(positionNow() - _state.value.skipBackS)
@@ -395,12 +531,45 @@ class PlaybackManager(
 
     override fun acceptServerPosition() {
         val target = _state.value.serverPositionS ?: return
+        val theirs = offered
+        val store = session?.progress
+        offered = null
         _state.update { it.copy(serverPositionS = null) }
-        seekTo(target)
+        main.launch {
+            if (theirs != null) store?.answer(theirs, jump = true)
+            seekTo(target)
+        }
     }
 
+    override fun returnToPlace() {
+        val at = visit?.returnS ?: return
+        endVisit()
+        jumpTo(at)
+    }
+
+    override fun continueFromHere() {
+        if (visit == null) return
+        keepThisPlace()
+        play()
+    }
+
+    private fun endVisit() {
+        visit = null
+        _state.update { it.copy(visitReturnS = null) }
+    }
+
+    /** "Stay": an answer. What is here is sent only if the listener moved from where the book opened. */
     override fun dismissServerPosition() {
+        val theirs = offered
+        val store = session?.progress
+        offered = null
         _state.update { it.copy(serverPositionS = null) }
+        if (theirs != null && store != null) {
+            main.launch {
+                store.answer(theirs, jump = false)
+                saveNow()
+            }
+        }
     }
 
     override fun fileIdAt(positionS: Double): Long? {
@@ -467,6 +636,7 @@ class PlaybackManager(
         val position = snapshot()
         if (player.isPlaying) {
             tracker.tick(clock())?.let(::queueListening)
+            if (stopAtMomentEnd(position)) return
             val timer = sleep.tick(clock(), position, _state.value.speed)
             if (timer.fire) {
                 sleep = null
@@ -497,7 +667,11 @@ class PlaybackManager(
 
     private fun currentBody(): app.moreader.data.api.PutProgressRequestDto? {
         val b = book ?: return null
+        if (visit != null) return null
         val position = if (finished) b.timeline.totalS else b.timeline.clamp(positionNow())
+        // Opening is not listening: the place it opened at is not saved back over what another device may have.
+        if (!movedFromOpening && kotlin.math.abs(position - openedAtS) < 1.0) return null
+        movedFromOpening = true
         val at = b.timeline.locate(position)
         return ProgressBodies.audio(
             fileId = b.tracks
@@ -538,6 +712,7 @@ class PlaybackManager(
      * hand the last position and listening time over (a caller that must wait for them can).
      */
     private fun endSession(): List<Job> {
+        watching?.cancel()
         val pending = mutableListOf<Job>()
         if (book != null) {
             ticker?.cancel()
@@ -549,6 +724,7 @@ class PlaybackManager(
         // listener's save would write that over the real one.
         book = null
         saver = null
+        visit = null
         sleep = null
         finished = false
         exo?.stop()
@@ -559,6 +735,13 @@ class PlaybackManager(
     private companion object {
         const val TAG = "PlaybackManager"
         const val TICK_MS = 500L
+
+        /** A difference smaller than this from another device is not worth asking about. */
+        const val NEWER_THRESHOLD_S = 10.0
+
+        /** A moment without a length of its own. */
+        const val DEFAULT_MOMENT_S = 30.0
+
         val NETWORK_ERRORS =
             setOf(
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

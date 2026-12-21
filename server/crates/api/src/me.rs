@@ -4,13 +4,16 @@ use axum::Json;
 use axum::extract::State;
 use db::reads::{ReadFilter, ReadWithWork};
 use db::stats::{self, FormatCounts, ScopeStats};
-use db::{annotations, clippings, collections, dates, hidden, hidden_libraries, reads, reviews};
+use db::{
+    annotations, clippings, collections, dates, hidden, hidden_libraries, reads, reviews, settings,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiQuery, ErrorBody};
 use crate::reviews::{ReadInfo, ReadStatus, ReviewInfo};
 use crate::session::AuthUser;
+use crate::settings::AccountSettings;
 use crate::state::{AppState, sync_time, unix_now};
 use crate::works::ContributorInfo;
 
@@ -369,8 +372,8 @@ pub struct AnnotationChange {
     pub deleted: bool,
 }
 
-/// Your reviews, reads, folders, hidden works, annotations and clippings that changed, for syncing
-/// a device.
+/// Your reviews, reads, folders, hidden works, annotations and clippings that changed, and your
+/// settings, for syncing a device.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ChangesInfo {
     /// The server's clock 5 seconds back, unix seconds (the margin covers writes that were still
@@ -396,6 +399,8 @@ pub struct ChangesInfo {
     /// The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list
     /// every time, not only changes. Books only in these are left out of lists.
     pub hidden_libraries: Vec<i64>,
+    /// Your account's settings (`GET /api/v1/me/settings`): the current ones every time.
+    pub settings: AccountSettings,
 }
 
 /// A clipping in the changes feed.
@@ -461,10 +466,12 @@ pub(crate) async fn changes(
     let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
     let clipping_rows = clippings::changed_since(&state.db, access, since).await?;
     let hidden_libraries = hidden_libraries::list(&state.db, access).await?;
+    let settings = settings::get(&state.db, user.id).await?.into();
     Ok(Json(ChangesInfo {
         server_time,
         resync,
         hidden_libraries,
+        settings,
         collections: collection_rows
             .into_iter()
             .map(|c| CollectionChange {

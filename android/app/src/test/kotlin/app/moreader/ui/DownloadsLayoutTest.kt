@@ -1,6 +1,5 @@
 package app.moreader.ui
 
-import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +14,7 @@ import app.moreader.data.download.AfterFinish
 import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadSort
 import app.moreader.data.download.DownloadState
+import app.moreader.support.PlainTestApplication
 import app.moreader.support.string
 import app.moreader.ui.downloads.BackgroundDownloadsCard
 import app.moreader.ui.downloads.BackgroundState
@@ -43,7 +43,7 @@ private const val GB = 1_000_000_000L
 
 /** The Downloads tab opens on the books; its settings have a screen of their own, on a small phone. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, qualifiers = "w320dp-h480dp")
+@Config(application = PlainTestApplication::class, qualifiers = "w320dp-h480dp")
 class DownloadsLayoutTest {
     @Suppress("DEPRECATION")
     @get:Rule

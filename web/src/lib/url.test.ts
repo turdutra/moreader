@@ -162,3 +162,31 @@ describe('guardRedirect', () => {
 		expect(guardRedirect('/admin', admin)).toBeNull();
 	});
 });
+
+describe('guardRedirect and the first-login setup (ADR 0025)', () => {
+	const fresh = { setupRequired: false, loggedIn: true, isAdmin: false, needsSetup: true };
+	const done = { ...fresh, needsSetup: false };
+
+	it('sends a new account to /welcome and remembers where it was going', () => {
+		expect(guardRedirect('/', fresh)).toBe('/welcome');
+		expect(guardRedirect('/settings', fresh)).toBe('/welcome?next=%2Fsettings');
+		expect(guardRedirect('/login', fresh, '/login?next=%2Fstats', '/stats')).toBe(
+			'/welcome?next=%2Fstats'
+		);
+		expect(guardRedirect('/welcome', fresh)).toBeNull();
+		// An invite link is finished before anything else.
+		expect(guardRedirect('/invite/abc', fresh)).toBeNull();
+	});
+
+	it('leaves /welcome once the setup is done, and never shows it again', () => {
+		expect(guardRedirect('/welcome', done)).toBe('/');
+		expect(guardRedirect('/welcome', done, '/welcome?next=%2Fstats', '/stats')).toBe('/stats');
+		expect(guardRedirect('/welcome', done, '/welcome', '//evil.example')).toBe('/');
+		expect(guardRedirect('/', done)).toBeNull();
+	});
+
+	it('asks a visitor without a session to sign in first', () => {
+		const out = { setupRequired: false, loggedIn: false, isAdmin: false };
+		expect(guardRedirect('/welcome', out)).toBe('/login');
+	});
+});

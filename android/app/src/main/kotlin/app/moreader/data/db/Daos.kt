@@ -97,11 +97,29 @@ abstract class LibraryDao {
         workId: Long,
     ): Flow<WorkDetailEntity?>
 
+    @Query("SELECT DISTINCT workId FROM items WHERE serverId = :serverId AND id IN (:itemIds)")
+    abstract suspend fun worksOfItems(
+        serverId: Long,
+        itemIds: List<Long>,
+    ): List<Long>
+
     @Query("SELECT * FROM items WHERE serverId = :serverId AND workId = :workId ORDER BY id")
     abstract fun observeItems(
         serverId: Long,
         workId: Long,
     ): Flow<List<ItemEntity>>
+
+    @Query("SELECT * FROM works WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun work(
+        serverId: Long,
+        id: Long,
+    ): WorkEntity?
+
+    @Query("SELECT * FROM items WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun item(
+        serverId: Long,
+        id: Long,
+    ): ItemEntity?
 
     @Query("SELECT * FROM works WHERE serverId = :serverId AND id IN (:ids)")
     abstract fun observeWorksByIds(
@@ -251,7 +269,19 @@ abstract class OutboxDao {
         keep: Int,
     )
 
-    @Query("DELETE FROM outbox WHERE created_at < :before")
+    @Query(
+        "DELETE FROM outbox WHERE server_id = :serverId AND user_id = :userId AND dedupe_key = :dedupeKey " +
+            "AND payload_json = :payloadJson",
+    )
+    abstract suspend fun deleteExactly(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+        payloadJson: String,
+    )
+
+    // 4: a position waits as long as it takes (it may be held for the user's answer); the rest is given up.
+    @Query("DELETE FROM outbox WHERE created_at < :before AND kind != 'progress_put'")
     abstract suspend fun deleteOlderThan(before: Long)
 
     /** Sign-out and a revoked session: what was not sent is not sent with another account's token later. */
@@ -439,6 +469,10 @@ abstract class PersonalDao {
         collectionId: Long,
     ): List<CollectionWorkEntity>
 
+    /** Every membership (the Library's Folders view counts what its chips leave in each folder). */
+    @Query("SELECT * FROM collection_works WHERE serverId = :serverId AND deleted = 0")
+    abstract fun observeAllCollectionWorks(serverId: Long): Flow<List<CollectionWorkEntity>>
+
     @Query("SELECT collectionId FROM collection_works WHERE serverId = :serverId AND workId = :workId AND deleted = 0")
     abstract fun observeCollectionsOfWork(
         serverId: Long,
@@ -618,6 +652,9 @@ abstract class PersonalDao {
         deleteCollections(serverId)
         deleteCollectionWorksOf(serverId)
         deleteAnnotations(serverId)
+        deleteClippings(serverId)
+        deleteJournalWorks(serverId)
+        deleteJournalCache(serverId)
         deleteSyncState(serverId)
     }
 
@@ -630,7 +667,22 @@ abstract class PersonalDao {
         purgeCollections(before)
         purgeCollectionWorks(before)
         purgeAnnotations(before)
+        purgeClippings(before)
     }
+
+    // ---- wiping what the Journal keeps (its queries are in [JournalDao]) ----
+    @Query("DELETE FROM clippings WHERE serverId = :serverId")
+    abstract suspend fun deleteClippings(serverId: Long)
+
+    @Query("DELETE FROM journal_works WHERE serverId = :serverId")
+    abstract suspend fun deleteJournalWorks(serverId: Long)
+
+    /** What was cached from the server; what the user is typing (the drafts) stays. */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%'")
+    abstract suspend fun deleteJournalCache(serverId: Long)
+
+    @Query("DELETE FROM clippings WHERE deleted = 1 AND updatedAt < :before")
+    abstract suspend fun purgeClippings(before: Long)
 
     @Query("DELETE FROM reads WHERE deleted = 1 AND updatedAt < :before")
     abstract suspend fun purgeReads(before: Long)
@@ -935,6 +987,128 @@ abstract class VisibilityDao {
     }
 }
 
+/** Clippings and the Journal's caches (database version 10). */
+@Dao
+abstract class JournalDao {
+    @Query("SELECT * FROM clippings WHERE serverId = :serverId AND deleted = 0 ORDER BY createdAt DESC, id")
+    abstract fun observeClippings(serverId: Long): Flow<List<ClippingEntity>>
+
+    @Query("SELECT * FROM clippings WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0 ORDER BY createdAt, id")
+    abstract fun observeItemClippings(
+        serverId: Long,
+        itemId: Long,
+    ): Flow<List<ClippingEntity>>
+
+    @Query("SELECT * FROM clippings WHERE serverId = :serverId AND id = :id")
+    abstract suspend fun clipping(
+        serverId: Long,
+        id: String,
+    ): ClippingEntity?
+
+    @Query(
+        "SELECT * FROM clippings WHERE serverId = :serverId AND itemId = :itemId AND sourceHighlightId = :highlightId " +
+            "AND deleted = 0 LIMIT 1",
+    )
+    abstract suspend fun clippingOfHighlight(
+        serverId: Long,
+        itemId: Long,
+        highlightId: String,
+    ): ClippingEntity?
+
+    @Query("SELECT * FROM clippings WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun clippingsOfItem(
+        serverId: Long,
+        itemId: Long,
+    ): List<ClippingEntity>
+
+    @Query("SELECT COUNT(*) FROM clippings WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0")
+    abstract suspend fun countItemClippings(
+        serverId: Long,
+        itemId: Long,
+    ): Int
+
+    @Upsert
+    abstract suspend fun upsertClipping(row: ClippingEntity)
+
+    /** A row from the server: kept unless the local one is newer (a change not sent yet). */
+    @Transaction
+    open suspend fun mergeClipping(row: ClippingEntity): Boolean {
+        val current = clipping(row.serverId, row.id)
+        if (current != null && current.updatedAt > row.updatedAt) return false
+        upsertClipping(row)
+        return true
+    }
+
+    @Query("SELECT * FROM journal_works WHERE serverId = :serverId")
+    abstract fun observeJournalWorks(serverId: Long): Flow<List<JournalWorkEntity>>
+
+    @Upsert
+    abstract suspend fun upsertJournalWorks(rows: List<JournalWorkEntity>)
+
+    /** The books the Journal mentions that are in the library cache (their titles and covers, offline). */
+    @Query(
+        "SELECT * FROM works WHERE serverId = :serverId AND id IN " +
+            "(SELECT workId FROM reads WHERE serverId = :serverId AND deleted = 0 " +
+            "UNION SELECT workId FROM reviews WHERE serverId = :serverId AND deleted = 0 " +
+            "UNION SELECT workId FROM clippings WHERE serverId = :serverId AND deleted = 0)",
+    )
+    abstract fun observeCachedJournalWorks(serverId: Long): Flow<List<WorkEntity>>
+
+    /** Every review of the user (the timeline joins them to the reads). */
+    @Query("SELECT * FROM reviews WHERE serverId = :serverId AND deleted = 0")
+    abstract fun observeReviews(serverId: Long): Flow<List<ReviewEntity>>
+
+    /** Every position of the server's signed-in user, with the item it belongs to (for "Reading now"). */
+    @Query(
+        "SELECT p.*, i.workId AS workId, i.kind AS itemKind FROM progress p " +
+            "JOIN items i ON i.serverId = p.serverId AND i.id = p.itemId WHERE p.serverId = :serverId",
+    )
+    abstract fun observeWorkProgress(serverId: Long): Flow<List<WorkProgressRow>>
+
+    @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
+    abstract fun observeCache(
+        serverId: Long,
+        key: String,
+    ): Flow<JournalCacheEntity?>
+
+    @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
+    abstract suspend fun cache(
+        serverId: Long,
+        key: String,
+    ): JournalCacheEntity?
+
+    @Upsert
+    abstract suspend fun upsertCache(row: JournalCacheEntity)
+
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
+    abstract suspend fun deleteCache(
+        serverId: Long,
+        key: String,
+    )
+
+    /** A resync: the series lists and pages are fetched again (the user may see less than before). */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` LIKE 'series:%'")
+    abstract suspend fun deleteSeriesCache(serverId: Long)
+
+    /** Sign-out: nothing typed stays for the next user. */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId")
+    abstract suspend fun deleteAllCache(serverId: Long)
+}
+
+/** A saved position with the book it belongs to. */
+data class WorkProgressRow(
+    val serverId: Long,
+    val itemId: Long,
+    val locatorJson: String,
+    val percent: Double,
+    val positionS: Double?,
+    val updatedAt: Long,
+    val changedAt: Long,
+    val deviceId: Long?,
+    val workId: Long,
+    val itemKind: String,
+)
+
 @Dao
 abstract class PhoneDao {
     @Query("SELECT * FROM phone_books ORDER BY addedAt DESC, id DESC")
@@ -945,6 +1119,26 @@ abstract class PhoneDao {
 
     @Query("SELECT * FROM phone_books WHERE id = :id")
     abstract suspend fun get(id: Long): PhoneBookEntity?
+
+    @Query("SELECT * FROM phone_books WHERE id = :id")
+    abstract fun observe(id: Long): Flow<PhoneBookEntity?>
+
+    @Query("UPDATE phone_books SET linkedServerId = :serverId, linkedItemId = :itemId WHERE id = :id")
+    abstract suspend fun setLinked(
+        id: Long,
+        serverId: Long,
+        itemId: Long,
+    )
+
+    /** The works of this account's complete downloads, as cached: the Library's "On this phone" reads them. */
+    @Query(
+        "SELECT * FROM works WHERE serverId = :serverId AND id IN " +
+            "(SELECT workId FROM downloads WHERE serverId = :serverId AND userId = :userId AND state = 'complete')",
+    )
+    abstract fun observeDownloadedWorks(
+        serverId: Long,
+        userId: Long,
+    ): Flow<List<WorkEntity>>
 
     @Query("SELECT COALESCE(SUM(bytes), 0) FROM phone_books")
     abstract suspend fun usedBytes(): Long
@@ -990,6 +1184,12 @@ abstract class PhoneDao {
 
     @Query("DELETE FROM annotations WHERE serverId = :serverId AND itemId = :itemId")
     abstract suspend fun deleteAnnotations(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("DELETE FROM clippings WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteClippings(
         serverId: Long,
         itemId: Long,
     )

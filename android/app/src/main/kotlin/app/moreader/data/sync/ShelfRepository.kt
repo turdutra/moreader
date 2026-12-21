@@ -167,6 +167,7 @@ class ShelfRepository(
                     startedOn = if (status == ReadStatus.Want) null else startedOn,
                     finishedOn = finishedOn,
                     updatedAt = now,
+                    datePrecision = null,
                 ),
             )
             writer.queue(OutboxKinds.READ_UPDATE, ReadUpdateOp.serializer(), ReadUpdateOp(open.id, JsonObject(fields)))
@@ -220,6 +221,50 @@ class ShelfRepository(
             }
         }
 
+    /**
+     * "I read this before" (ADR 0023): a finished read of [month] of [year], or of unknown date when both are null,
+     * and the review with it. The server makes both in one request (`journal-review`).
+     */
+    suspend fun addPastRead(
+        workId: Long,
+        halfStars: Int?,
+        body: String,
+        year: Int?,
+        month: Int?,
+    ) {
+        require(halfStars != null || body.isNotBlank()) { "a review needs a rating or some text" }
+        require((year == null) == (month == null)) { "a year and a month go together" }
+        readLock.withLock {
+            val now = clock()
+            val id = minOf(-1L, (personal.minReadId(serverId) ?: 0L) - 1)
+            val finishedOn = if (year != null && month != null) "%04d-%02d-01".format(java.util.Locale.ROOT, year, month) else null
+            personal.upsertRead(
+                ReadEntity(
+                    serverId,
+                    id,
+                    workId,
+                    ReadStatus.Finished.wire,
+                    null,
+                    finishedOn,
+                    null,
+                    now,
+                    now,
+                    deleted = false,
+                    datePrecision = if (finishedOn == null) "unknown" else "month",
+                ),
+            )
+            val current = personal.review(serverId, workId)
+            personal.upsertReview(
+                ReviewEntity(serverId, workId, halfStars, body, true, current?.createdAt ?: now, now, deleted = false),
+            )
+            writer.queue(
+                OutboxKinds.JOURNAL_REVIEW,
+                JournalReviewOp.serializer(),
+                JournalReviewOp(id, workId, body, halfStars?.toLong(), year?.toLong(), month?.toLong()),
+            )
+        }
+    }
+
     /** Replaces the status, dates and format of a read. Returns false for a second open read. */
     suspend fun updateRead(
         readId: Long,
@@ -243,6 +288,9 @@ class ShelfRepository(
                     finishedOn = draft.finishedOn,
                     formatHint = draft.formatHint?.wire,
                     updatedAt = clock(),
+                    // A status or date typed here is exact (the server says the same).
+                    datePrecision =
+                        row.datePrecision.takeIf { row.status == draft.status.wire && row.finishedOn == draft.finishedOn },
                 ),
             )
 
@@ -275,7 +323,7 @@ class ShelfRepository(
     /** Clears a date of a read (a `null` in the PATCH). */
     suspend fun clearFinishedOn(readId: Long) {
         val row = personal.read(serverId, readId) ?: return
-        personal.upsertRead(row.copy(finishedOn = null, updatedAt = clock()))
+        personal.upsertRead(row.copy(finishedOn = null, updatedAt = clock(), datePrecision = null))
         writer.queue(
             OutboxKinds.READ_UPDATE,
             ReadUpdateOp.serializer(),
@@ -290,7 +338,12 @@ internal fun List<ReadStatus>.byWire(wire: String): ReadStatus = firstOrNull { i
 internal fun List<ReadEntity>.newestFirst(): List<ReadEntity> =
     sortedWith(
         compareByDescending<ReadEntity> {
-            it.finishedOn ?: it.startedOn ?: LocalDate.ofEpochDay(it.createdAt / 86_400).toString()
+            // A read of unknown date counts as the oldest.
+            if (it.datePrecision == "unknown") {
+                ""
+            } else {
+                it.finishedOn ?: it.startedOn ?: LocalDate.ofEpochDay(it.createdAt / 86_400).toString()
+            }
         }.thenByDescending { if (it.id < 0) Long.MAX_VALUE / 2 - it.id else it.id },
     )
 

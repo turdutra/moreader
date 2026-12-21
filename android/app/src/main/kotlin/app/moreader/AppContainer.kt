@@ -3,6 +3,7 @@ package app.moreader
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -16,6 +17,8 @@ import app.moreader.audio.ReadAloudController
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.auth.AndroidKeystoreCipher
 import app.moreader.data.auth.EncryptedTokenStore
@@ -30,19 +33,27 @@ import app.moreader.data.download.OpenBooks
 import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.export.PhoneNotes
+import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.JournalRepository
 import app.moreader.data.lang.DictionaryFiles
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
 import app.moreader.data.lang.LocalDictionaries
+import app.moreader.data.lang.PendingPacks
+import app.moreader.data.lang.StoredPendingPacks
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
+import app.moreader.data.net.BoundedDns
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.net.NetworkPolicy
+import app.moreader.data.net.Reachability
+import app.moreader.data.net.forTransfers
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
 import app.moreader.data.phone.DownloadsAndPhoneBooks
+import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
@@ -62,6 +73,8 @@ import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.OutboxKinds
+import app.moreader.data.sync.PositionRule
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -70,7 +83,12 @@ import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.translate.MlKitTranslator
+import app.moreader.ui.clippings.PictureCache
 import app.moreader.ui.lang.LanguageServices
+import app.moreader.ui.library.LibraryViewStore
+import app.moreader.ui.library.PreferencesViewStore
+import app.moreader.ui.theme.AppAppearance
+import app.moreader.ui.theme.AppearanceStore
 import app.moreader.update.AndroidPackageInfos
 import app.moreader.update.ApkDownloader
 import app.moreader.update.PackageInstallerApkInstaller
@@ -118,12 +136,28 @@ class AppContainer(
 
     val cleartextPolicy = CleartextPolicy()
     val authState = AuthState()
+
+    /** Whether the server answers, as the requests themselves found out (ADR 0015). */
+    val reachability = Reachability(appScope, probe = ::probeServer, otherNamesResolve = ::otherNamesResolve)
+
+    /** Only for the wording of an unknown server name; github.com is where the app looks for its updates anyway. */
+    private suspend fun otherNamesResolve(): Boolean =
+        withContext(Dispatchers.IO) { runCatching { BoundedDns().lookup("github.com") }.isSuccess }
+
     val httpClient: OkHttpClient =
         HttpClientFactory.create(
             cleartextPolicy,
             authState,
             userAgent = "moreader-android/${BuildConfig.VERSION_NAME}",
+            reachability = { reachability },
         )
+
+    private suspend fun probeServer(): Boolean {
+        val account = currentAccount() ?: return false
+        account.api.info()
+        return true
+    }
+
     val database: MoreaderDatabase by lazy { MoreaderDatabase.create(context) }
     private val tokens: TokenStore by lazy {
         EncryptedTokenStore(
@@ -188,6 +222,7 @@ class AppContainer(
             session.user.id,
             unauthorizedHandler(session),
             onLibrariesSent = { libraries.onSent() },
+            journal = db.journal(),
         ).all()
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
@@ -201,6 +236,20 @@ class AppContainer(
 
     private val downloadScheduler by lazy {
         SystemDownloadScheduler(WorkDownloadScheduler(context), UserInitiatedJobs(context, appVisible = ::isAppVisible))
+    }
+
+    /** The clipping pictures of the Journal; cleared with the other images at sign-out. */
+    val pictureCache = PictureCache()
+
+    /** Which view of the Library comes back after a restart. */
+    val viewStore: LibraryViewStore by lazy { PreferencesViewStore(context) }
+
+    /** Light or dark on this device; the account's choice lands here (ADR 0025). */
+    val appearance by lazy { AppearanceStore(context) }
+    private val accountSettings by lazy {
+        AccountSettingsStore(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("account_settings") },
+        )
     }
 
     /** What the readers and the player have open: its download is not removed under it. */
@@ -245,7 +294,7 @@ class AppContainer(
     }
 
     private fun buildAccount(session: ActiveSession): AccountServices {
-        val api = MoreaderApi(session.baseUrl, httpClient)
+        val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
         val writer = SyncWriter(outbox, session.serverId, session.user.id) { outboxRunner.kick() }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
@@ -271,6 +320,17 @@ class AppContainer(
                 phone = phoneBooks,
             )
         val libraries = LibraryVisibilityRepository(database.visibility(), writer, api)
+        val settings =
+            AccountSettingsRepository(
+                api = api,
+                store = accountSettings,
+                writer = writer,
+                device = AndroidDeviceSettings(context, appearance) { languagePrefs },
+                waiting = {
+                    database.outbox().all(session.serverId, session.user.id).any { it.kind == OutboxKinds.SETTINGS_PATCH }
+                },
+                onUnauthorized = onUnauthorized,
+            )
         val sync =
             SyncRepository(
                 api = api,
@@ -283,6 +343,7 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 onUnauthorized = onUnauthorized,
+                settings = settings,
             )
         val phoneLinker =
             PhoneLinker(
@@ -302,7 +363,15 @@ class AppContainer(
             api = api,
             db = database,
             writer = writer,
-            progress = ProgressStore(api, database.personal(), writer, onUnauthorized),
+            progress =
+                ProgressStore(
+                    api,
+                    database.personal(),
+                    writer,
+                    PositionRule(api, database.journal(), session.serverId),
+                    reachability,
+                    onUnauthorized,
+                ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
@@ -325,9 +394,43 @@ class AppContainer(
                     },
                 ),
             libraries = libraries,
+            journal =
+                JournalRepository(
+                    database,
+                    session.serverId,
+                    api,
+                    mappers,
+                    writer,
+                    context.cacheDir,
+                    flush = { outboxRunner.drainNow(ignoreBackoff = true) },
+                    onUnauthorized = onUnauthorized,
+                ),
+            clippings = ClippingRepository(database, writer, session.user.id, api),
             local = DownloadsAndPhoneBooks(downloads, phoneBooks),
             phoneLinker = phoneLinker,
             phoneBooks = phoneBooks,
+            localBooks =
+                LocalBooks(
+                    database,
+                    session.serverId,
+                    session.user.id,
+                    toModel = { mappers.toModel(it) },
+                    coverOf = { id ->
+                        downloads.coverFile(id)?.let {
+                            android.net.Uri
+                                .fromFile(it)
+                                .toString()
+                        }
+                    },
+                    phoneCoverOf = { id ->
+                        phoneBooks.coverFile(id)?.let {
+                            android.net.Uri
+                                .fromFile(it)
+                                .toString()
+                        }
+                    },
+                ),
+            settings = settings,
         )
     }
 
@@ -420,6 +523,20 @@ class AppContainer(
 
     // ---- dictionaries and translation (ADR 0007) ----
 
+    /** Dictionaries and models asked for that are not there yet (they wait for Wi-Fi, or lost the network). */
+    private val pendingPacks: PendingPacks by lazy {
+        StoredPendingPacks(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("pending_packs") },
+        )
+    }
+
+    /** Starts those again: at app start and when a network returns. The downloads check the Wi-Fi rule. */
+    private suspend fun resumeLanguageDownloads() {
+        if (pendingPacks.all().isEmpty()) return
+        val account = awaitAccount() ?: return
+        languages.downloads.resume(account.api, unauthorizedHandler(account.session))
+    }
+
     val languagePrefs: LanguagePrefs by lazy {
         LanguagePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("languages") })
     }
@@ -433,6 +550,7 @@ class AppContainer(
                 appScope,
                 dictionaries,
                 translator,
+                pendingPacks,
                 networkAllowed = { networkPolicy.allows(wifiOnly = downloadSettings.current().wifiOnly) },
             )
         languagesCreated = true
@@ -451,9 +569,10 @@ class AppContainer(
      * long read does not push the covers out of the shared one.
      */
     val pageImageLoader: ImageLoader by lazy {
+        val pageClient = httpClient.forTransfers() // a large page on a slow link takes longer than a list
         ImageLoader
             .Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { httpClient })) }
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { pageClient })) }
             .memoryCache(ImageMemory.pages(context))
             .diskCache {
                 DiskCache
@@ -492,7 +611,9 @@ class AppContainer(
                     runCatching { SyncScheduler.periodic(context) }
                     appScope.launch { syncNow() }
                     appScope.launch { runCatching { currentAccount()?.downloads?.repair() } }
+                    appScope.launch { runCatching { resumeLanguageDownloads() } }
                 } else {
+                    reachability.reset()
                     if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
                     stopReadingAloud()
                     if (playbackCreated) withContext(Dispatchers.Main) { playback.close() }
@@ -501,6 +622,13 @@ class AppContainer(
         }
         watchNetwork()
         watchWifi()
+        // Back again: what waits goes out and what changed comes in.
+        appScope.launch {
+            reachability.recoveries.filter { it > 0 }.collect {
+                outboxRunner.kick(ignoreBackoff = true)
+                syncNow()
+            }
+        }
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
         appScope.launch { openBooks.follow { currentAccount()?.downloads } }
         appScope.launch { followPhoneBooks() }
@@ -523,7 +651,10 @@ class AppContainer(
                 state is SessionState.SignedIn && networkPolicy.allows(wifiOnly = true)
             }.distinctUntilChanged()
                 .filter { it }
-                .collect { runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) } }
+                .collect {
+                    runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) }
+                    runCatching { resumeLanguageDownloads() }
+                }
         }
     }
 
@@ -532,10 +663,18 @@ class AppContainer(
         try {
             context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    override fun onLinkPropertiesChanged(
+                        network: Network,
+                        linkProperties: LinkProperties,
+                    ) = reachability.retryNow() // new DNS servers or routes: try again
+
                     override fun onAvailable(network: Network) {
+                        // The system's flags decide nothing: they are only a reason to ask the server again.
+                        reachability.retryNow()
                         if (sessions.state.value is SessionState.SignedIn) {
                             outboxRunner.kick(ignoreBackoff = true)
                             appScope.launch { syncNow() }
+                            appScope.launch { runCatching { resumeLanguageDownloads() } }
                         }
                     }
                 },
@@ -572,6 +711,9 @@ class AppContainer(
             db = database,
             onUnauthorized = unauthorizedHandler(session),
             progress = account.progress,
+            reachability = reachability,
+            downloads = account.downloads,
+            booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
         )
     }
 
@@ -587,6 +729,7 @@ class AppContainer(
             val loader = SingletonImageLoader.get(context)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()
+            pictureCache.clear()
             pageImageLoader.memoryCache?.clear()
             pageImageLoader.diskCache?.clear()
             BookCache.clear(context.cacheDir)
@@ -596,8 +739,12 @@ class AppContainer(
             synchronized(accountLock) { cachedAccount }?.downloads?.close()
             DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
+            accountSettings.clear()
             // The dictionaries came with this login, and the exports are its notes.
             if (languagesCreated) languages.downloads.cancelAll()
+            pendingPacks.clear()
+            // The account's light or dark must not be the next one's.
+            appearance.set(AppAppearance.System)
             dictionaries.clear()
             AnnotationExporter.clear(context.cacheDir)
         }

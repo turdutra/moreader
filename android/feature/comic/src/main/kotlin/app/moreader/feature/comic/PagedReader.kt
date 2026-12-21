@@ -51,6 +51,7 @@ internal fun PagedReader(
     endCard: EndCardData?,
     onMoved: (page: Int) -> Unit,
     onTap: (TapAction) -> Unit,
+    onLongPress: ((page: Int) -> Unit)? = null,
 ) {
     val total = spreads.size + if (endCard != null) 1 else 0
     val pagerState = rememberPagerState(initialPage = startSpread.coerceIn(0, total - 1)) { total }
@@ -93,6 +94,7 @@ internal fun PagedReader(
                 isCurrent = pagerState.settledPage == index,
                 onZoomed = { zoomedPages[index] = it },
                 onTap = onTap,
+                onLongPress = onLongPress,
             )
         } else if (endCard != null) {
             EndCardPage(endCard.label, endCard.onNext, env.palette)
@@ -108,6 +110,7 @@ private fun SpreadPage(
     isCurrent: Boolean,
     onZoomed: (Boolean) -> Unit,
     onTap: (TapAction) -> Unit,
+    onLongPress: ((page: Int) -> Unit)?,
 ) {
     val zoom = remember { ZoomState() }
     val latestZoomed by rememberUpdatedState(onZoomed)
@@ -120,7 +123,17 @@ private fun SpreadPage(
             .fillMaxSize()
             .clipToBounds()
             .testTag(TAG_PAGE)
-            .zoomGestures(zoom, singleFingerPan = true) { x, width -> onTap(tapAction(x, width, rtl)) },
+            .zoomGestures(
+                zoom,
+                singleFingerPan = true,
+                onLongPress =
+                    onLongPress?.let { press ->
+                        { x, width ->
+                            val ordered = screenOrder(spread, rtl)
+                            press(ordered[((x / width) * ordered.size).toInt().coerceIn(0, ordered.size - 1)])
+                        }
+                    },
+            ) { x, width -> onTap(tapAction(x, width, rtl)) },
     ) {
         Box(Modifier.fillMaxSize().zoomLayer(zoom)) {
             PageSurface(env, screenOrder(spread, rtl), scrollEnabled = !zoom.zoomed)
@@ -142,6 +155,7 @@ internal fun WebtoonReader(
     endCard: EndCardData?,
     onMoved: (page: Int) -> Unit,
     onTap: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val count = env.pages.size
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = startPage.coerceIn(0, count - 1))
@@ -185,7 +199,9 @@ internal fun WebtoonReader(
         Modifier
             .fillMaxSize()
             .clipToBounds()
-            .zoomGestures(zoom, singleFingerPan = false) { _, _ -> onTap() },
+            .zoomGestures(zoom, singleFingerPan = false, onLongPress = onLongPress?.let { press -> { _, _ -> press() } }) { _, _ ->
+                onTap()
+            },
     ) {
         LazyColumn(
             state = listState,

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,15 +12,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
@@ -43,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,7 +84,20 @@ data class PlayerActions(
     val onAcceptServerPosition: () -> Unit,
     val onDismissServerPosition: () -> Unit,
     val onRetry: () -> Unit,
+    val onReturn: () -> Unit = {},
+    val onContinueFromHere: () -> Unit = {},
 )
+
+/** Keeping what was just heard as a clipping (ADR 0023). */
+data class MomentActions(
+    /** The moment is the last [spanS] seconds before now. */
+    val onSave: (spanS: Int) -> Unit,
+    /** How many clippings the book has. */
+    val count: Int = 0,
+    val onShowList: () -> Unit = {},
+)
+
+private val MOMENT_LENGTHS = listOf(15, 30, 60, 120)
 
 private enum class PlayerDialog { Speed, Sleep, Skip }
 
@@ -91,6 +110,8 @@ fun PlayerScreen(
     modifier: Modifier = Modifier,
     /** Null where there are none to keep (a test of the transport alone). */
     bookmarks: AudioBookmarks? = null,
+    /** Null where moments cannot be kept. */
+    moments: MomentActions? = null,
 ) {
     var dialog by remember { mutableStateOf<PlayerDialog?>(null) }
     // The time is taken when the dialog opens: the book goes on playing while the note is typed.
@@ -131,6 +152,7 @@ fun PlayerScreen(
                         actions,
                         onDialog = { dialog = it },
                         bookmarks = bookmarks,
+                        moments = moments,
                         onNewBookmark = { newBookmarkAt = state.positionS },
                         onEditBookmark = { editing = it },
                     )
@@ -174,6 +196,7 @@ private fun PlayerBody(
     actions: PlayerActions,
     onDialog: (PlayerDialog) -> Unit,
     bookmarks: AudioBookmarks?,
+    moments: MomentActions?,
     onNewBookmark: () -> Unit,
     onEditBookmark: (AudioBookmark) -> Unit,
 ) {
@@ -207,6 +230,20 @@ private fun PlayerBody(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+        state.visitReturnS?.let { was ->
+            item {
+                Column(Modifier.fillMaxWidth().testTag(PlayerTags.RETURN), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        stringResource(R.string.player_return, formatClock(was)),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = actions.onReturn) { Text(stringResource(R.string.player_return_go)) }
+                        TextButton(onClick = actions.onContinueFromHere) { Text(stringResource(R.string.player_return_stay)) }
+                    }
                 }
             }
         }
@@ -273,6 +310,9 @@ private fun PlayerBody(
                 TextButton(onClick = { onDialog(PlayerDialog.Skip) }) { Text(stringResource(R.string.player_skip_settings)) }
             }
         }
+        if (moments != null) {
+            item { MomentButtons(moments) }
+        }
         if (bookmarks != null) {
             item {
                 OutlinedButton(onClick = onNewBookmark, modifier = Modifier.testTag(BookmarkTags.ADD)) {
@@ -330,6 +370,45 @@ private fun PlayerBody(
         }
     }
 }
+
+/** "Save moment" (30 seconds) with its length behind the arrow, and the book's clippings. */
+@Composable
+private fun MomentButtons(moments: MomentActions) {
+    var open by remember { mutableStateOf(false) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            Button(onClick = { moments.onSave(DEFAULT_MOMENT_S) }, modifier = Modifier.testTag(PlayerTags.MOMENT)) {
+                Text(stringResource(R.string.player_save_moment))
+            }
+            Box {
+                val spoken = stringResource(R.string.player_moment_length)
+                Button(
+                    onClick = { open = true },
+                    modifier = Modifier.width(48.dp).testTag(PlayerTags.MOMENT_LENGTH).semantics { contentDescription = spoken },
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                ) { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    MOMENT_LENGTHS.forEach { seconds ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.player_moment_seconds, seconds)) },
+                            onClick = {
+                                open = false
+                                moments.onSave(seconds)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if (moments.count > 0) {
+            TextButton(onClick = moments.onShowList) {
+                Text(pluralStringResource(R.plurals.moments_in_book, moments.count, moments.count))
+            }
+        }
+    }
+}
+
+private const val DEFAULT_MOMENT_S = 30
 
 @Composable
 private fun Scrubber(

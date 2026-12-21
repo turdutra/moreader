@@ -117,6 +117,28 @@
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
   page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
+- 2026-12-21: Books from the phone, Android core (ADR 0024, see its amendment): import from the file picker and "Open
+  with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
+  (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
+  badge and "+" (after the three-tabs Library is merged). Not yet tried on a phone.
+- 2026-12-21: Review fixes on the same branch (linking keeps the phone copy until the server item has everything; a
+  pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
+  Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
+  Room version 9: whichever merges second renumbers its migration.
+- 2026-12-21: Books from the phone in the Library (ADR 0024, "in the Library"): the "On this phone" chip (Room only),
+  phone books mixed into the Books view with a badge, "+" in the top row, the book's page; Room 11 (`linkedItemId`).
+
+- 2026-12-21: Journal, Clippings and three tabs, **Android** (branch `t3/android-journal-clippings-tabs`, not merged):
+  Library · Journal · Downloads, Books/Series/Folders in the Library, the Journal (timeline built from Room, stats,
+  goal, filters, export), capture of quotes, pages, regions and moments, offline through the outbox, visits that never
+  move the saved place, review and note drafts kept in Room. Room 10 (phone books are 9; resets the changes cursor once). Clippings of a phone book stay on the phone and move with the notes when the book is linked. Not run on a
+  device; the list of what only a phone can show is in `android/README.md`. Left out: quotes from text PDFs (Readium
+  has no selection there), capturing an image inside an EPUB.
+- 2026-12-21: Android offline always works (branch `t3/android-local-first`, on top of PR #19; ADR 0015 amendment 3):
+  local first on every screen with stored data, one definition of "server unreachable" (also captive portals, DNS,
+  TLS, gateway errors), short timeouts for interactive reads, probe with backoff, books not on the phone marked while
+  offline, readers open at the stored place and never save the opening position back.
+
 - 2026-12-21: Journal + Clippings **web** (branch `t3/journal-clippings-library-web`, not merged):
   Library · Journal menu, Library Books·Series·Folders with chips, the Journal (stats strip and
   charts, timeline, reviews in place, deep links), Clippings wall, one-line review on the book
@@ -129,6 +151,12 @@
   (`reader/visit.svelte.ts`; web rule, the app must match), review drafts are kept per book, and the
   should-fix items. Also fixed: changing a setting in the EPUB reader looped (also on `main`).
   Later: adopt the server's per-series counts in the Series view.
+
+- 2026-12-21: First-login setup and per-account settings (ADR 0025, branch `t3/account-setup-settings`,
+  not merged): migration 0017 (0016 is the Journal server's, PR #13), `GET/PATCH /me/settings` and
+  the settings in `/me/changes`; web `/welcome` screen, settings saved with the account; Android
+  setup screen, Appearance (System / Light / Dark) in the account menu, settings applied at sign-in
+  and sync. Not tried on a real device or browser; the new browser step runs in CI only.
 - 2026-12-21: Books from the phone, Android core (ADR 0024, see its amendment): import from the file picker and "Open
   with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
   (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
@@ -138,8 +166,12 @@
   Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
   Room version 9: whichever merges second renumbers its migration.
   The Series and Folders views use the server's counts (`matching_count`, `finished_count`).
+- 2026-12-21: Review fixes of PR #22: no position replaces another device's without asking (readers, player, outbox),
+  one odd endpoint no longer flips the app offline, the list keeps its scroll position, certificate and unknown-host
+  messages. #19 and #23 land through #22 (v0.1.7 release candidate).
 
 ## Next
+- Try the offline behaviour on a phone: captive portal, broken Private DNS, Tailscale switched off, AdGuard.
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
   (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the
@@ -239,13 +271,6 @@
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
 - After merging the other branches in flight: run `just i18n-check`, which names their strings that
   are not in the catalog; add them to both JSON files, then `just i18n` (i18n/README.md).
-- Then: first-login setup (web + app): app language, translation language, dictionaries to download.
-  Stored per account on the server (not per device): a new device or a web login uses the saved
-  language at once and offers the saved dictionaries pre-ticked; the setup shows only on the
-  account's first login.
-  Also an Appearance choice (System / Light / Dark), asked in the same first-login setup next to the
-  languages and saved with these account settings
-  (the app only follows the phone today; the web has its own switch).
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,

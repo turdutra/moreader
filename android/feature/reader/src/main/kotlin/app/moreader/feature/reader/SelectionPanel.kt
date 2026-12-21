@@ -47,6 +47,7 @@ object SelectionTags {
     const val PANEL = "reader-selection-panel"
     const val COPY = "reader-selection-copy"
     const val NOTE = "reader-selection-note"
+    const val CLIP = "reader-selection-clip"
     const val LOOKUP = "reader-selection-lookup"
     const val CLOSE = "reader-selection-close"
 
@@ -114,6 +115,8 @@ internal fun SelectionPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
+    /** "Save as clipping". */
+    onClip: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showLookup by remember { mutableStateOf(true) }
@@ -134,6 +137,11 @@ internal fun SelectionPanel(
                 }
                 IconButton(onClick = onClose, modifier = Modifier.testTag(SelectionTags.CLOSE)) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.reader_select_close))
+                }
+            }
+            if (onClip != null) {
+                TextButton(onClick = onClip, modifier = Modifier.testTag(SelectionTags.CLIP)) {
+                    Text(stringResource(R.string.reader_clip))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

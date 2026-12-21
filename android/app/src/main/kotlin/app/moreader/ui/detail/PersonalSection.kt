@@ -63,10 +63,13 @@ object PersonalTags {
     const val REVIEW_TEXT = "personal-review-text"
     const val REVIEW_SAVE = "personal-review-save"
     const val REVIEW_SKIP = "personal-review-skip"
+    const val REVIEW_WRITE = "personal-review-write"
     const val REVIEW_DELETE = "personal-review-delete"
     const val FOLDERS = "personal-folders"
     const val STATUS = "personal-status"
     const val HISTORY = "personal-history"
+    const val JOURNAL = "personal-journal"
+    const val OPEN_JOURNAL = "personal-open-journal"
     const val NOTES = "personal-notes"
 
     fun status(status: ReadStatus) = "personal-status-${status.wire}"

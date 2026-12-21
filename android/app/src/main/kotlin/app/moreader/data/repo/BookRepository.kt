@@ -1,6 +1,7 @@
 package app.moreader.data.repo
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
@@ -13,10 +14,14 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** The ebook formats the reader opens (`ItemKind` as the reader's [BookFormat]); null for audio and the rest. */
 fun ItemKind.toBookFormat(): BookFormat? =
@@ -72,6 +77,11 @@ class BookRepository(
     /** Positions, offline first: read and written through Room and the outbox. */
     private val progress: ProgressStore? = null,
 ) {
+    private companion object {
+        /** By cache folder and item: shared by every repository, as they share the files. */
+        val preparing = ConcurrentHashMap<String, Mutex>()
+    }
+
     /**
      * The local copy of the item's book, downloading or refreshing it first. [onProgress] reports
      * bytes (total is -1 when the server did not say). @throws IOException @throws ApiException
@@ -80,6 +90,25 @@ class BookRepository(
         itemId: Long,
         kind: ItemKind,
         onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): LocalBook {
+        // One at a time per item: two callers writing the same partial file would leave a broken book in the cache.
+        return preparing.getOrPut("${booksDir.path}/$itemId") { Mutex() }.withLock { prepareLocked(itemId, kind, onProgress) }
+    }
+
+    /** The copy of the book already on this phone (downloaded, or cached from an earlier read), or null. */
+    suspend fun localCopy(
+        itemId: Long,
+        kind: ItemKind,
+    ): LocalBook? {
+        val format = kind.toBookFormat() ?: return null
+        downloads?.bookFile(itemId)?.let { return LocalBook(it.file, format, it.sourceName) }
+        return cachedCopy(itemId, format)
+    }
+
+    private suspend fun prepareLocked(
+        itemId: Long,
+        kind: ItemKind,
+        onProgress: (bytes: Long, total: Long) -> Unit,
     ): LocalBook {
         val format = kind.toBookFormat() ?: throw IOException("This is not a book the reader opens.")
         // A downloaded book is the book: it opens at once, with or without a server (the downloads check it for changes).
@@ -113,6 +142,76 @@ class BookRepository(
             trim(keep = target)
         }
         return LocalBook(target, format, sourceNameOf(file))
+    }
+
+    /**
+     * The copy of the item's book that is on the device already (downloaded, or kept from reading it), or null: it
+     * opens at once, without asking the server anything.
+     */
+    suspend fun onDevice(
+        itemId: Long,
+        kind: ItemKind,
+    ): LocalBook? {
+        val format = kind.toBookFormat() ?: return null
+        return downloads?.bookFile(itemId)?.let { LocalBook(it.file, format, it.sourceName) } ?: cachedCopy(itemId, format)
+    }
+
+    /**
+     * After a book opened from the cache: fetches a changed file for the next time, and drops the copy when the
+     * server says the book is not this user's any more. Silent otherwise.
+     */
+    suspend fun revalidate(
+        itemId: Long,
+        kind: ItemKind,
+    ) {
+        if (downloads?.bookFile(itemId) != null) return // the downloads check their own files
+        try {
+            prepare(itemId, kind)
+        } catch (e: ApiException) {
+            if (e.status == 404 || e.status == 403) forget(itemId)
+        } catch (_: IOException) {
+            // the copy we have will do
+        } catch (_: BadResponseException) {
+            // likewise
+        }
+    }
+
+    private suspend fun forget(itemId: Long) =
+        withContext(Dispatchers.IO) {
+            booksDir.listFiles { f -> f.name.startsWith("$itemId-") }?.forEach { it.delete() }
+            Unit
+        }
+
+    /** The position stored on this device, at once. */
+    suspend fun localPosition(
+        itemId: Long,
+        format: BookFormat,
+    ): BookPosition? = progress?.local(itemId)?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+
+    /** Reading begins from the stored row (see [ProgressStore.startReading]). */
+    suspend fun startReading(itemId: Long): ProgressInfoDto? = progress?.startReading(itemId)
+
+    /** Another device's later position, waiting until the server can be asked (see [ProgressStore.movedElsewhere]). */
+    suspend fun movedElsewhere(
+        itemId: Long,
+        start: ProgressInfoDto?,
+    ): ProgressInfoDto? =
+        if (progress != null) {
+            progress.movedElsewhere(itemId, start)
+        } else {
+            runCatching { api.progress(itemId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+                ?.takeIf { start == null || it.updatedAt > start.updatedAt }
+        }
+
+    suspend fun unsent(itemId: Long): Boolean = progress?.unsent(itemId) == true
+
+    suspend fun answer(
+        theirs: ProgressInfoDto,
+        jump: Boolean,
+    ) {
+        progress?.answer(theirs, jump)
     }
 
     /** The saved position, if it is one this kind of book can use. @throws IOException @throws ApiException */

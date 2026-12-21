@@ -1,5 +1,6 @@
 package app.moreader.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
@@ -20,6 +21,9 @@ import app.moreader.support.string
 import app.moreader.support.summary
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryTags
+import app.moreader.ui.library.LibraryTop
+import app.moreader.ui.library.LibraryView
+import app.moreader.ui.library.OfflineBanner
 import app.moreader.ui.theme.MoreaderTheme
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -54,18 +58,25 @@ class LibraryUiTest {
     ) {
         val works = flowOf(data).collectAsLazyPagingItems()
         MoreaderTheme {
-            LibraryContent(
-                works = works,
-                continueItems = continueItems,
-                query = query,
-                kind = kind,
-                offline = offline,
-                selectedWorkId = null,
-                onQueryChange = { queries += it },
-                onKindChange = { kinds += it },
-                onRefresh = {},
-                onOpenWork = { opened += it },
-            )
+            Column {
+                LibraryTop(
+                    view = LibraryView.Books,
+                    onViewChange = {},
+                    query = query,
+                    onQueryChange = { queries += it },
+                    kind = kind,
+                    onKindChange = { kinds += it },
+                )
+                if (offline) OfflineBanner()
+                LibraryContent(
+                    works = works,
+                    continueItems = continueItems,
+                    filtering = query.isNotBlank() || kind != null,
+                    selectedWorkId = null,
+                    onRefresh = {},
+                    onOpenWork = { opened += it },
+                )
+            }
         }
     }
 

@@ -22,9 +22,11 @@ import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
 import app.moreader.support.expectThrows
+import app.moreader.support.services
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -197,6 +199,103 @@ class PhoneLinkerTest {
                     .isEmpty(),
             )
             assertEquals(listOf("progress_put", "annotation_create"), outboxKinds())
+        }
+
+    private val quote =
+        kotlinx.serialization.json.buildJsonObject {
+            put("href", "OPS/text/c1.xhtml")
+            put("type", "application/xhtml+xml")
+            put("text", buildJsonObject { put("highlight", "a line worth keeping") })
+        }
+
+    /** A quote taken from a highlight, a page and a note edited afterwards, on a book that exists only on the phone. */
+    private suspend fun clipped(row: PhoneBookEntity): String {
+        val mark = (a.annotations.highlight(row.itemId, quote, "yellow") as app.moreader.data.sync.MarkResult.Added).id
+        val kept = (a.clippings.saveQuote(row.itemId, quote, mark) as app.moreader.data.journal.ClipResult.Saved).id
+        a.clippings.savePage(row.itemId, 3)
+        a.clippings.setNote(kept, "later")
+        return mark
+    }
+
+    @Test fun `clippings of a phone book stay on the phone, named after the book`() =
+        runBlocking {
+            val row = add(PhoneFixtures.source("book.epub"))
+            clipped(row)
+            assertTrue("nothing about a phone book is sent", fake.requests.isEmpty() && outboxKinds().isEmpty())
+            // In the book's own count, and in the Journal's clippings under the book's title.
+            assertEquals(
+                2,
+                a.clippings
+                    .observeItem(row.itemId)
+                    .first()
+                    .size,
+            )
+            val shown = a.journal.observe().first()
+            assertEquals(2, shown.clippings.size)
+            assertEquals(row.title, shown.book(row.itemId).title)
+            // Another login on this phone does not send them either.
+            assertTrue(
+                a.db
+                    .journal()
+                    .clippingsOfItem(a.serverId, row.itemId)
+                    .isEmpty(),
+            )
+            a.clippings.remove(
+                a.clippings
+                    .observeItem(row.itemId)
+                    .first()
+                    .last()
+                    .id,
+            )
+            assertTrue(outboxKinds().isEmpty())
+            assertEquals(
+                1,
+                a.clippings
+                    .observeItem(row.itemId)
+                    .first()
+                    .size,
+            )
+        }
+
+    @Test fun `linking moves the clippings with the notes, and a second run does not double them`() =
+        runBlocking {
+            val row = add(PhoneFixtures.source("book.epub"))
+            val mark = clipped(row)
+            val size = PhoneFixtures.file("book.epub").length()
+            match(row, 0, 11, size, itemJson("epub", 1))
+            files(Triple(11L, "Books/Real Name.epub", size))
+
+            expectThrows<Killed> { dyingAt(LinkStep.Migrated).link(row.itemId) }
+            assertEquals(LinkResult.Linked("Server title", 41), linker().link(row.itemId))
+
+            val moved = a.db.journal().clippingsOfItem(a.serverId, 41)
+            assertEquals(2, moved.size)
+            assertTrue(moved.all { it.workId == 9L && it.serverId == a.serverId })
+            val quoted = moved.single { it.kind == "quote" }
+            assertEquals("later", quoted.note)
+            val highlight = a.db
+                .personal()
+                .annotations(a.serverId, 41)
+                .single()
+            // The quote points at the highlight it was taken from, which has its new id.
+            assertEquals(highlight.id, quoted.sourceHighlightId)
+            assertTrue(mark != highlight.id)
+            assertEquals(listOf("annotation_create", "clipping_create", "clipping_create"), outboxKinds())
+            assertTrue(
+                a.db
+                    .journal()
+                    .clippingsOfItem(PhoneIds.SERVER_ID, row.itemId)
+                    .isEmpty(),
+            )
+            // And they go out like any other, for the server's item.
+            fake.json(
+                "POST",
+                "/api/v1/items/41/annotations",
+                """{"id":"x","item_id":41,"kind":"highlight","locator":{},"created_at":1,"updated_at":1}""",
+            )
+            fake.on("POST", "/api/v1/items/41/clippings") { FakeServer.jsonResponse("""{"error":"later"}""", 503) }
+            a.drain()
+            assertTrue(fake.requests.any { it.method == "POST" && it.url.encodedPath == "/api/v1/items/41/clippings" })
         }
 
     @Test fun `without a match only the fingerprint was sent and the book stays`() =
@@ -625,5 +724,19 @@ class PhoneLinkerTest {
             } finally {
                 scope.cancel()
             }
+        }
+
+    @Test fun `a link cut short once the download exists shows the server's book, not both`() =
+        runBlocking {
+            val row = listened()
+            val local = a.services(books).localBooks!!
+            expectThrows<Killed> { dyingAt(LinkStep.Downloaded).link(row.itemId) }
+
+            assertEquals(listOf("Server title"), local.onThisPhone().first().map { it.title })
+            assertEquals(emptyList<String>(), local.phoneBooks().first().map { it.title })
+
+            // The download goes (removed, or access lost): the phone's copy is the book again.
+            a.downloads.deleteAll()
+            assertEquals(listOf("The Phone Sessions"), local.onThisPhone().first().map { it.title })
         }
 }

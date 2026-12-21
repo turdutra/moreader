@@ -156,10 +156,19 @@ class WorkDetailUiTest {
 
     @Test fun `a failed refresh keeps the cached detail and says so`() {
         rule.setContent {
-            MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book), false, LoadError.Offline), {}, onBack = {}) }
+            MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book), false, LoadError.Unexpected), {}, onBack = {}) }
         }
         rule.onNodeWithText("Dune").assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_refresh_failed)).assertIsDisplayed()
+    }
+
+    @Test fun `an unreachable server is only the small offline line on a cached detail`() {
+        rule.setContent {
+            MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book), false, LoadError.Offline), {}, onBack = {}) }
+        }
+        rule.onNodeWithText("Dune").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.library_offline)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.detail_refresh_failed)).assertDoesNotExist()
     }
 
     @Test fun `half a star and whole stars are written out`() {

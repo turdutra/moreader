@@ -3,6 +3,7 @@ package app.moreader.ui.series
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.download.DownloadManager
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
@@ -51,6 +52,12 @@ class SeriesListViewModel(
     init {
         load(reset = true)
         viewModelScope.launch {
+            repository.reachability
+                ?.recoveries
+                ?.drop(1)
+                ?.collect { load(reset = true) }
+        }
+        viewModelScope.launch {
             queries
                 .drop(1) // the first value is the one the initial load used
                 .debounce(SEARCH_DEBOUNCE_MS)
@@ -72,7 +79,19 @@ class SeriesListViewModel(
         load(reset = false)
     }
 
-    fun retry() = load(reset = _state.value.items.isEmpty())
+    fun retry() {
+        repository.reachability?.retryNow()
+        load(reset = _state.value.items.isEmpty())
+    }
+
+    private var includeHidden = false
+
+    /** "Show hidden" of the Series view. */
+    fun setIncludeHidden(value: Boolean) {
+        if (value == includeHidden) return
+        includeHidden = value
+        load(reset = true)
+    }
 
     /** The user's choice of libraries changed: the server's list is another one now. */
     fun reload() = load(reset = true)
@@ -93,13 +112,27 @@ class SeriesListViewModel(
             .ifEmpty { null }
         job =
             viewModelScope.launch {
+                // What is stored shows at once; the server's page replaces it.
+                val stored = if (reset) repository.cachedPage(query, includeHidden) else null
+                if (stored != null) _state.update { it.copy(items = stored.items, total = stored.total) }
                 try {
-                    val page = repository.page(offset, query)
-                    _state.update { it.copy(items = it.items + page.items, total = page.total, loading = false) }
+                    val page = repository.page(offset, query, includeHidden = includeHidden)
+                    _state.update {
+                        it.copy(items = it.items.take(offset) + page.items, total = page.total, loading = false)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    _state.update { it.copy(loading = false, error = e.toLoadError()) }
+                    val error = e.toLoadError()
+                    // With something to show, an unreachable server is only the offline line.
+                    _state.update {
+                        val quiet = error == LoadError.Offline && it.items.isNotEmpty()
+                        it.copy(
+                            loading = false,
+                            error = error.takeUnless { quiet },
+                            total = if (quiet) it.items.size.toLong() else it.total,
+                        )
+                    }
                 }
             }
     }
@@ -121,15 +154,18 @@ class SeriesDetailViewModel(
     downloads: DownloadManager? = null,
     /** Works only in libraries the user unticked: left out here too, before the server knows. */
     excluded: Flow<Set<Long>> = flowOf(emptySet()),
+    /** The chip of the Series view the series was opened from: only those volumes are listed. */
+    kind: ItemKind? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SeriesDetailState())
     val state: StateFlow<SeriesDetailState> =
         combine(_state, excluded) { state, out ->
             val series = state.series
-            if (series == null || out.isEmpty()) {
+            if (series == null || (out.isEmpty() && kind == null)) {
                 state
             } else {
-                state.copy(series = series.copy(volumes = series.volumes.filterNot { it.workId in out }))
+                val shown = series.volumes.filterNot { it.workId in out || (kind != null && kind !in it.kinds) }
+                state.copy(series = series.copy(volumes = shown))
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, SeriesDetailState())
 
@@ -159,18 +195,32 @@ class SeriesDetailViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            repository.reachability
+                ?.recoveries
+                ?.drop(1)
+                ?.collect { refresh() }
+        }
+    }
+
+    /** "Retry": try the server at once. */
+    fun retry() {
+        repository.reachability?.retryNow()
+        refresh()
     }
 
     fun refresh() {
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
+            repository.cachedDetail(seriesId)?.let { stored -> _state.update { it.copy(series = it.series ?: stored) } }
             try {
                 val detail = repository.detail(seriesId)
                 _state.value = SeriesDetailState(detail, loading = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.toLoadError()) }
+                val error = e.toLoadError()
+                _state.update { it.copy(loading = false, error = error.takeUnless { e -> e == LoadError.Offline && it.series != null }) }
             }
         }
     }

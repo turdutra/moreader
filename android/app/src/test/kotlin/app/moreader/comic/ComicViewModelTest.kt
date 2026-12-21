@@ -68,6 +68,7 @@ class ComicViewModelTest {
                 """{"id":20,"title":"Akira v2","kinds":["comic"],"missing":false,"item_id":200,"volume_number":2.0},""" +
                 """{"id":30,"title":"Akira v3","kinds":["comic"],"missing":true,"item_id":300,"volume_number":3.0},""" +
                 """{"id":40,"title":"Akira v4","kinds":["comic"],"missing":false,"item_id":400,"volume_number":4.0}""",
+        visit: (suspend () -> Int?)? = null,
     ): ComicViewModel {
         fake.json(
             "GET",
@@ -84,7 +85,7 @@ class ComicViewModelTest {
         fake.json("PUT", "/api/v1/items/200/progress", """{"item_id":200,"locator":{},"percent":1.0,"updated_at":1,"changed_at":1}""")
         fake.start()
         val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
-        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 })
+        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 }, visit = visit)
     }
 
     private lateinit var settings: ComicSettingsStore
@@ -191,5 +192,29 @@ class ComicViewModelTest {
                         """{"id":20,"title":"v2","kinds":["comic"],"missing":false,"item_id":200,"volume_number":2.0}""",
             )
         assertNull(ready(vm).comic.next)
+    }
+
+    @Test fun `a visit to a clipping leaves the saved page until another page is turned to`() {
+        settings = store()
+        val vm =
+            serve(
+                progress =
+                    """{"item_id":200,"locator":{"type":"comic","page":37,"pages":180},"percent":20.5,"updated_at":1,"changed_at":1}""",
+                visit = { 5 },
+            )
+        assertEquals(5, ready(vm).comic.startPage)
+        assertEquals(37, vm.returnPage.value)
+        // The visited page reported again (a rebuilt reader): still a visit.
+        vm.onPage(5, 180)
+        Thread.sleep(200)
+        assertEquals(0, fake.requests.count { it.method == "PUT" })
+
+        vm.onPage(6, 180)
+        val end = System.currentTimeMillis() + 10_000
+        while (fake.requests.none { it.method == "PUT" }) {
+            check(System.currentTimeMillis() < end) { "the turned page was not saved" }
+            Thread.sleep(20)
+        }
+        assertEquals(null, vm.returnPage.value)
     }
 }

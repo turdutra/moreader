@@ -78,6 +78,8 @@ internal fun TopBar(
     modifier: Modifier = Modifier,
     /** Null: this comic has no bookmarks. */
     bookmark: BookmarkButton? = null,
+    /** Extra buttons before the settings (clippings). */
+    actions: @Composable () -> Unit = {},
 ) {
     Surface(
         modifier.testTag(TAG_TOP_BAR).fillMaxWidth(),
@@ -112,6 +114,7 @@ internal fun TopBar(
                     Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.comic_bookmarks))
                 }
             }
+            actions()
             IconButton(onClick = onSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.comic_settings))
             }
