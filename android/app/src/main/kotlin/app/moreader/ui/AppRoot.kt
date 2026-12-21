@@ -237,6 +237,7 @@ fun AppRoot(container: AppContainer) {
                             languages = container.languages,
                             openBooks = container.openBooks,
                             viewStore = container.viewStore,
+                            checkForUpdates = { container.updates.checkManually() },
                         )
                     }
                 SignedInRoot(
@@ -429,6 +430,8 @@ class SignedInDeps(
     val openBooks: OpenBooks? = null,
     /** Which view of the Library comes back after a restart. */
     val viewStore: LibraryViewStore = VolatileViewStore(),
+    /** "Check for updates" in the account menu; null in tests that need none. */
+    val checkForUpdates: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -612,6 +615,7 @@ fun SignedInRoot(
                                     )
                                 }
                             },
+                        onCheckUpdates = deps.checkForUpdates,
                         detailPane = { id ->
                             if (id == null) {
                                 MessageState(stringResource(R.string.select_book), null)
@@ -1048,7 +1052,9 @@ private val detailArguments =
         },
     )
 
-private fun chipArgument(library: LibraryViewModel): String = library.kind.value?.let { "?kind=${it.wire}" }.orEmpty()
+private fun chipArgument(library: LibraryViewModel): String = library.kind.value
+    ?.let { "?kind=${it.wire}" }
+    .orEmpty()
 
 private fun chipOf(arguments: Bundle?): ItemKind? {
     val wire = arguments?.getString("kind").orEmpty()
@@ -1679,6 +1685,7 @@ private fun LibraryScaffold(
     onOpenLibraries: (() -> Unit)?,
     seriesView: @Composable (Modifier) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
+    onCheckUpdates: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -1718,6 +1725,15 @@ private fun LibraryScaffold(
                         onClick = {
                             menuOpen = false
                             onOpenLanguages()
+                        },
+                    )
+                }
+                if (onCheckUpdates != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_check_updates)) },
+                        onClick = {
+                            menuOpen = false
+                            onCheckUpdates()
                         },
                     )
                 }

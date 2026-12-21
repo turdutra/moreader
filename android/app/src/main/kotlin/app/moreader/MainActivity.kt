@@ -11,6 +11,7 @@ import app.moreader.feature.reader.SafeFragmentFactory
 import app.moreader.i18n.AppLocales
 import app.moreader.ui.AppRoot
 import app.moreader.ui.theme.MoreaderTheme
+import app.moreader.update.UpdateHost
 
 /** A FragmentActivity: Readium's EPUB and PDF navigators are fragments (ADR 0013). */
 class MainActivity : FragmentActivity() {
@@ -25,9 +26,12 @@ class MainActivity : FragmentActivity() {
         val container = (application as MoreaderApplication).container
         // Not again after a rotation: the screens keep what they took from the intent.
         if (savedInstanceState == null) takeInviteLink(intent)
+        // At most once a day, and quiet unless there is a newer version.
+        container.updates.checkAutomatically()
         setContent {
             MoreaderTheme {
                 AppRoot(container)
+                UpdateHost(container.updates)
             }
         }
     }
