@@ -89,7 +89,11 @@
   incremental rescans, big-PDF reader, quarantine; ADR 0016, 0017), #5/#7 Docker + CI supply
   chain (ADR 0018), #8 accounts (setup code, password reset, sign out everywhere; ADR 0019),
   Android background downloads (VPN-safe Wi-Fi rule, expedited, Android 15 timeout).
-- In progress: #6/#9/#10 + scanner follow-ups. Agent B hit a usage limit with the work nearly
+- 2026-12-21: #6/#9/#10 + scanner follow-ups merged (page memory caps, provider caps, lookup
+  opt-out, rss-check in CI). All ten review items + Android download hardening are done.
+- Next: reader 2 (ADR 0020): annotations + Markdown export, search in book, read aloud,
+  dictionary/translation with phrase selection (ADR 0007 amendment; no whole-sentence line).
+- Superseded note: Agent B hit a usage limit with the work nearly
   done; its uncommitted work is saved as logs/agentB-wip/agentB-wip.patch (base fff8107) and a
   new agent is applying and finishing it.
 - Then: fix the admin nav bar that does not wrap on phones; triage the 9 Dependabot PRs; check

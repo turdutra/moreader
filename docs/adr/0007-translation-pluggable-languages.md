@@ -19,3 +19,20 @@ Arthur mostly needs English → Portuguese, but other users (and later needs) di
 
 ## Consequences
 ML Kit does not work on phones without Google Play services; the Bergamot implementation would fix that.
+
+## Amendment (2026-12-21): phrases, not just words
+A single word often means nothing inside an expression ("kicked the bucket", "figure it out").
+Decided with Arthur:
+- **The reader selects the phrase.** A long-press selects the word and shows the selection
+  handles at once; dragging them over several words updates the popup live. The popup looks up
+  and translates exactly the selection.
+- For a selection the popup shows: the dictionary entry when the selection (or its lemma form,
+  e.g. "kicked the bucket" -> "kick the bucket") is an entry of its own (Wiktionary has idioms,
+  phrasal verbs and set phrases as entries), otherwise the entries of its words; and a machine
+  translation of the selection.
+- **No "whole sentence" translation line** (Arthur chose not to include it).
+- No automatic guessing of expressions around a single tapped word; no language model.
+- Web: dictionary lookups go through the server (the same SQLite dictionaries the app
+  downloads). Machine translation on the web is optional, through a self-hosted LibreTranslate
+  container the server proxies (`MOREADER_LIBRETRANSLATE_URL`); without it the web shows the
+  dictionary only. Android keeps on-device ML Kit (offline). See ADR 0020.
