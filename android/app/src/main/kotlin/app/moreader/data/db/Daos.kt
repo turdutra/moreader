@@ -97,6 +97,12 @@ abstract class LibraryDao {
         workId: Long,
     ): Flow<WorkDetailEntity?>
 
+    @Query("SELECT DISTINCT workId FROM items WHERE serverId = :serverId AND id IN (:itemIds)")
+    abstract suspend fun worksOfItems(
+        serverId: Long,
+        itemIds: List<Long>,
+    ): List<Long>
+
     @Query("SELECT * FROM items WHERE serverId = :serverId AND workId = :workId ORDER BY id")
     abstract fun observeItems(
         serverId: Long,
@@ -1061,6 +1067,10 @@ abstract class JournalDao {
         serverId: Long,
         key: String,
     )
+
+    /** A resync: the series lists and pages are fetched again (the user may see less than before). */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` LIKE 'series:%'")
+    abstract suspend fun deleteSeriesCache(serverId: Long)
 
     /** Sign-out: nothing typed stays for the next user. */
     @Query("DELETE FROM journal_cache WHERE serverId = :serverId")

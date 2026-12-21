@@ -52,6 +52,8 @@ import app.moreader.data.sync.Folder
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.OfflineLine
+import app.moreader.ui.common.notOnPhone
 
 object FolderTags {
     const val LIST = "folders-list"
@@ -393,6 +395,7 @@ fun FolderScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            OfflineLine()
             if (state.unknownWorks > 0) {
                 Text(
                     pluralStringResource(R.plurals.folder_unknown_works, state.unknownWorks, state.unknownWorks),
@@ -429,12 +432,14 @@ private fun WorkLine(
     onRemove: (Long) -> Unit,
     onMove: (Long, Int) -> Unit,
 ) {
+    val away = notOnPhone(work.id)
     Row(
         Modifier
             .fillMaxWidth()
             .testTag(
                 FolderTags.work(work.id),
             ).clickable { onOpen(work.id) }
+            .alpha(if (away) 0.4f else 1f)
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -442,7 +447,11 @@ private fun WorkLine(
         CoverImage(work.coverUrl, work.title, Modifier.width(44.dp).aspectRatio(CoverAspect))
         Column(Modifier.weight(1f)) {
             Text(work.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
-            Text(work.authorsLine, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(
+                if (away) stringResource(R.string.not_on_phone) else work.authorsLine,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+            )
         }
         if (ordered) {
             TextButton(onClick = { onMove(work.id, -1) }, modifier = Modifier.testTag(FolderTags.up(work.id))) { Text("↑") }

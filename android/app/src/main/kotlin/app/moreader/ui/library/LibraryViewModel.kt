@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -95,10 +97,23 @@ class LibraryViewModel(
         val showHidden: Boolean,
         val hiddenLibraries: Set<Long>,
         val sent: Int,
+        /** The server came back, or the user asked while it was away: load again. */
+        val again: Int,
     )
+
+    private val reachability = repository.reachability
+    private val asked = MutableStateFlow(0)
+    private val again: Flow<Int> = combine(reachability?.recoveries ?: flowOf(0), asked) { back, pulled -> back + pulled }
+
+    /** "Retry": try the server at once. */
+    fun retryNow() {
+        reachability?.retryNow()
+    }
 
     /** Pull to refresh: sends what waits and pulls the server's changes (silent when offline). */
     fun sync() {
+        retryNow()
+        if (offline.value) asked.value++
         val run = syncNow ?: return
         viewModelScope.launch {
             try {
@@ -119,7 +134,16 @@ class LibraryViewModel(
     /** The book open in the detail pane (tablet layout). */
     val selectedWork: StateFlow<Long?> = _selectedWork
 
-    val offline: StateFlow<Boolean> = repository.offline
+    val offline: StateFlow<Boolean> =
+        combine(repository.offline, reachability?.online ?: flowOf(true)) { cached, online -> cached || !online }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** While offline, the books that can still be opened; null when everything can (or is being tried). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val onPhoneOnly: StateFlow<Set<Long>?> =
+        offline
+            .flatMapLatest { away -> if (away) repository.onThisPhone() else flowOf(null) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** The grid. A new search or filter swaps the whole [PagingData]; typing is debounced. */
     val works: Flow<PagingData<WorkSummary>> =
@@ -128,8 +152,8 @@ class LibraryViewModel(
             books.map { it.kind }.distinctUntilChanged(),
             books.map { it.showHidden }.distinctUntilChanged(),
             hiddenLibraries,
-            sent,
-        ) { query, kind, showHidden, libraries, sent -> GridKey(query.trim(), kind, showHidden, libraries, sent) }
+            combine(sent, again) { a, b -> a to b },
+        ) { query, kind, showHidden, libraries, (sent, again) -> GridKey(query.trim(), kind, showHidden, libraries, sent, again) }
             .distinctUntilChanged()
             .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.kind, it.showHidden, it.hiddenLibraries) }
             .cachedIn(viewModelScope)
@@ -139,15 +163,17 @@ class LibraryViewModel(
      * matches). Those views count and filter with it.
      */
     val matching: StateFlow<MatchingWorks?> =
-        combine(_view, filters, hiddenLibraries, sent) { view, all, libraries, sent ->
+        combine(_view, filters, hiddenLibraries, sent, again) { view, all, libraries, sent, again ->
             val filter = all[view] ?: ViewFilter()
             val kind = filter.kind.takeIf { view != LibraryView.Books }
-            MatchKey(kind, filter.showHidden, libraries, sent)
+            MatchKey(kind, filter.showHidden, libraries, sent, again)
         }.distinctUntilChanged()
             .flatMapLatest { key ->
                 flow {
                     emit(null)
-                    if (key.kind != null) emit(repository.matchingWorks(key.kind, key.showHidden, key.hiddenLibraries))
+                    if (key.kind != null) {
+                        emitAll(repository.matchingWorksLocalFirst(key.kind, key.showHidden, key.hiddenLibraries))
+                    }
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -156,6 +182,7 @@ class LibraryViewModel(
         val showHidden: Boolean,
         val hiddenLibraries: Set<Long>,
         val sent: Int,
+        val again: Int,
     )
 
     /** The Continue row, without what was hidden or unticked here (also before the server knows). */
@@ -171,6 +198,7 @@ class LibraryViewModel(
 
     init {
         refreshContinue()
+        viewModelScope.launch { reachability?.recoveries?.drop(1)?.collect { refreshContinue() } }
     }
 
     fun onQueryChange(value: String) = update { it.copy(query = value) }

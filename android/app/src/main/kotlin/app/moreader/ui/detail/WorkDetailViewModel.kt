@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -159,11 +160,24 @@ class WorkDetailViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            repository.reachability
+                ?.recoveries
+                ?.drop(1)
+                ?.collect { refresh() }
+        }
+    }
+
+    /** "Retry": try the server at once. */
+    fun retry() {
+        repository.reachability?.retryNow()
+        refresh()
     }
 
     fun refresh() {
         refresh.update { true to null }
         viewModelScope.launch {
+            repository.restoreFromDownload(workId)
             val error =
                 try {
                     val items = repository.refreshWork(workId)

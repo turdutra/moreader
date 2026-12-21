@@ -23,7 +23,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.LocalDownloads
-import app.moreader.data.net.forStreaming
+import app.moreader.data.net.forTransfers
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.ProgressStore
@@ -64,7 +64,7 @@ class PlaybackSession(
  * headset buttons) and the UI talks to this class through [PlaybackPort].
  *
  * - **Authenticated streaming:** ExoPlayer reads `/api/v1/files/{id}/content` through an
- *   [OkHttpDataSource] built from the app's one OkHttpClient (derived with [forStreaming]: same
+ *   [OkHttpDataSource] built from the app's one OkHttpClient (derived with [forTransfers]: same
  *   interceptors, so the bearer token and the cleartext guard apply, only the call timeout is off).
  * - **One timeline:** the files are concatenated into a single media item
  *   ([ConcatenatingMediaSource2]) with the durations the server knows, so the position, the duration,
@@ -93,7 +93,7 @@ class PlaybackManager(
     private val _state = MutableStateFlow(PlayerUiState())
     override val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient.forStreaming())
+    private val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient.forTransfers())
 
     /**
      * What the player reads from: `file:` URIs (a downloaded book) from the disk, everything else over the app's HTTP
@@ -250,6 +250,11 @@ class PlaybackManager(
             }
     }
 
+    /** Where the loaded book opened; see [currentBody]. */
+    private var openedAtS = 0.0
+    private var movedFromOpening = false
+    private var watching: Job? = null
+
     private fun begin(
         api: MoreaderApi,
         progressStore: ProgressStore?,
@@ -270,6 +275,9 @@ class PlaybackManager(
                 clock = clock,
             )
         val resume = loaded.timeline.resumePosition(loaded.saved)
+        openedAtS = resume
+        movedFromOpening = false
+        if (loaded.fromDevice && startAtS == null && progressStore != null) watchServer(loaded, progressStore, resume)
         val start = startAtS?.let(loaded.timeline::clamp) ?: resume
         // Before the player is set up: nothing it reports may be saved.
         visit = startAtS?.let { Visit(resume, spanS?.let { span -> start + span }) }
@@ -325,6 +333,24 @@ class PlaybackManager(
                 visitReturnS = visit?.returnS,
             )
         }
+    }
+
+    /** A book opened from the device: offers another device's later position when the server can be asked. */
+    private fun watchServer(
+        loaded: Audiobook,
+        progressStore: ProgressStore,
+        resumeS: Double,
+    ) {
+        watching?.cancel()
+        watching =
+            main.launch {
+                val theirs = progressStore.fromServer(loaded.itemId) ?: return@launch
+                val known = loaded.savedUpdatedAt
+                if (known != null && theirs.updatedAt <= known) return@launch
+                val at = theirs.positionS ?: return@launch
+                if (book !== loaded || kotlin.math.abs(at - resumeS) < NEWER_THRESHOLD_S) return@launch
+                _state.update { it.copy(serverPositionS = at) }
+            }
     }
 
     private fun fail(error: LoadError) {
@@ -556,6 +582,9 @@ class PlaybackManager(
         val b = book ?: return null
         if (visit != null) return null
         val position = if (finished) b.timeline.totalS else b.timeline.clamp(positionNow())
+        // Opening is not listening: the place it opened at is not saved back over what another device may have.
+        if (!movedFromOpening && kotlin.math.abs(position - openedAtS) < 1.0) return null
+        movedFromOpening = true
         val at = b.timeline.locate(position)
         return ProgressBodies.audio(
             fileId = b.tracks
@@ -594,6 +623,7 @@ class PlaybackManager(
      * hand the last position and listening time over (a caller that must wait for them can).
      */
     private fun endSession(): List<Job> {
+        watching?.cancel()
         val pending = mutableListOf<Job>()
         if (book != null) {
             ticker?.cancel()
@@ -616,6 +646,9 @@ class PlaybackManager(
     private companion object {
         const val TAG = "PlaybackManager"
         const val TICK_MS = 500L
+
+        /** A difference smaller than this from another device is not worth asking about. */
+        const val NEWER_THRESHOLD_S = 10.0
 
         val NETWORK_ERRORS =
             setOf(

@@ -4,13 +4,17 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
+import app.moreader.data.net.HttpTimeouts
+import app.moreader.data.net.Reachability
 import app.moreader.data.net.ServerUrl
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** A scripted moreader server: answers by method and path, and records what it was asked. */
@@ -18,6 +22,10 @@ class FakeServer {
     val server = MockWebServer()
     val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val routes = mutableMapOf<String, (RecordedRequest) -> MockResponse>()
+
+    /** While set, the server answers nothing the app can use. */
+    @Volatile
+    var broken: Broken? = null
 
     fun on(
         method: String,
@@ -39,6 +47,7 @@ class FakeServer {
             object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     requests += request
+                    broken?.let { return it.answer() }
                     val path = request.url.encodedPath
                     val handler =
                         routes["${request.method} $path"]
@@ -76,15 +85,60 @@ class FakeServer {
     }
 }
 
+/** The ways a network or a box in between can stand where the server should be. */
+enum class Broken {
+    Closed,
+    NeverAnswers,
+    PortalPage,
+    PortalRedirect,
+    BadGateway,
+    CloudflareTimeout,
+    HtmlUnauthorized,
+    ;
+
+    fun answer(): MockResponse {
+        fun html(
+            code: Int,
+            vararg headers: Pair<String, String>,
+        ) = MockResponse
+            .Builder()
+            .code(code)
+            .addHeader("Content-Type", "text/html; charset=utf-8")
+            .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+            .body("<html><body>Sign in to the Wi-Fi</body></html>")
+            .build()
+        return when (this) {
+            Closed -> MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build()
+            NeverAnswers -> MockResponse.Builder().onResponseStart(SocketEffect.Stall).build()
+            PortalPage -> html(200)
+            PortalRedirect -> html(302, "Location" to "http://portal.example/login")
+            BadGateway -> html(502)
+            CloudflareTimeout -> html(522)
+            HtmlUnauthorized -> html(401)
+        }
+    }
+}
+
 /** The app's real HTTP stack (guard + auth) pointed at a local server over plain http, confirmed. */
 class TestHttp(
     confirmedHosts: Collection<HttpUrl> = emptyList(),
+    timeouts: HttpTimeouts = HttpTimeouts(),
+    private val reachability: Reachability? = null,
 ) {
+    /** While set, every request fails with it before reaching the server: no route, DNS, TLS. */
+    @Volatile
+    var down: IOException? = null
+
     val policy = CleartextPolicy().apply { replaceAll(confirmedHosts.map(ServerUrl::hostKey)) }
     val auth = AuthState()
-    val client: OkHttpClient = HttpClientFactory.create(policy, auth, "moreader-test")
+    val client: OkHttpClient =
+        HttpClientFactory
+            .create(policy, auth, "moreader-test", timeouts, reachability = { reachability })
+            .newBuilder()
+            .addNetworkInterceptor { chain -> down?.let { throw it } ?: chain.proceed(chain.request()) }
+            .build()
 
-    fun api(base: HttpUrl) = MoreaderApi(base, client)
+    fun api(base: HttpUrl) = MoreaderApi(base, client, reachability = reachability)
 }
 
 object Json {

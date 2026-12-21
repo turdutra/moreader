@@ -1,7 +1,11 @@
 package app.moreader.ui.comic
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -15,6 +19,7 @@ import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
 import coil3.ImageLoader
+import app.moreader.feature.reader.R as ReaderR
 
 /** The comic reader of the app: wires [ComicViewModel] to the `:feature:comic` module. */
 @Composable
@@ -44,7 +49,8 @@ fun ComicRoute(
 
         is ComicLoadState.Ready -> {
             val comic = current.comic
-            val reporter = rememberPageReporter { page, pages -> viewModel.onPage(page, pages) }
+            val offer by viewModel.newer.collectAsStateWithLifecycle()
+            offer?.let { NewerPageDialog(it, viewModel::answerNewer) }
             val next = comic.next
             val marked by viewModel.bookmarks.collectAsStateWithLifecycle(emptyList())
             val bookmarks =
@@ -53,21 +59,48 @@ fun ComicRoute(
                 } else {
                     null
                 }
-            ComicReader(
-                source = comic.source,
-                settings = comic.settings,
-                startPage = comic.startPage,
-                onPageChanged = reporter::report,
-                onSettingsChanged = viewModel::onSettingsChanged,
-                onExit = onExit,
-                nextLabel = next?.let { volumeChapterLabel(it.volumeNumber, it.chapterNumber) ?: it.title },
-                onNext = next?.let { { onOpenNext(it) } },
-                imageLoader = imageLoader,
-                modifier = modifier,
-                title = comic.title,
-                bookmarks = bookmarks,
-                clips = clips,
-            )
+            key(comic.jumps) {
+                val reporter = rememberPageReporter { page, pages -> viewModel.onPage(page, pages) }
+                ComicReader(
+                    source = comic.source,
+                    settings = comic.settings,
+                    startPage = comic.startPage,
+                    onPageChanged = reporter::report,
+                    onSettingsChanged = viewModel::onSettingsChanged,
+                    onExit = onExit,
+                    nextLabel = next?.let { volumeChapterLabel(it.volumeNumber, it.chapterNumber) ?: it.title },
+                    onNext = next?.let { { onOpenNext(it) } },
+                    imageLoader = imageLoader,
+                    modifier = modifier,
+                    title = comic.title,
+                    bookmarks = bookmarks,
+                    clips = clips,
+                )
+            }
         }
     }
+}
+
+/** The same question as the ebook reader's: another device saved a later place. */
+@Composable
+private fun NewerPageDialog(
+    offer: NewerPage,
+    onAnswer: (Boolean) -> Unit,
+) {
+    val percent = offer.percent.toInt()
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text(stringResource(ReaderR.string.reader_newer_title)) },
+        text = {
+            Text(
+                if (offer.deviceName != null) {
+                    stringResource(ReaderR.string.reader_newer_body, offer.deviceName, percent)
+                } else {
+                    stringResource(ReaderR.string.reader_newer_body_unknown_device, percent)
+                },
+            )
+        },
+        confirmButton = { TextButton(onClick = { onAnswer(true) }) { Text(stringResource(ReaderR.string.reader_newer_jump)) } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text(stringResource(ReaderR.string.reader_newer_keep)) } },
+    )
 }

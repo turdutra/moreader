@@ -49,12 +49,14 @@ import app.moreader.data.repo.LoadError
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
+import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.formatNumber
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.downloads.DownloadPromptDialog
+import app.moreader.ui.library.OfflineBanner
 import java.text.DateFormat
 import java.util.Date
 
@@ -129,7 +131,9 @@ fun WorkDetailScreen(
             val work = state.work
             when {
                 work != null -> {
-                    if (state.error != null) {
+                    if (state.error == LoadError.Offline || LocalOffline.current) {
+                        OfflineBanner()
+                    } else if (state.error != null) {
                         Text(
                             stringResource(R.string.detail_refresh_failed),
                             style = MaterialTheme.typography.bodySmall,

@@ -3,6 +3,7 @@ package app.moreader
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -40,6 +41,8 @@ import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.net.NetworkPolicy
+import app.moreader.data.net.Reachability
+import app.moreader.data.net.forTransfers
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
@@ -114,12 +117,24 @@ class AppContainer(
 
     val cleartextPolicy = CleartextPolicy()
     val authState = AuthState()
+
+    /** Whether the server answers, as the requests themselves found out (ADR 0015). */
+    val reachability = Reachability(appScope, probe = ::probeServer)
+
     val httpClient: OkHttpClient =
         HttpClientFactory.create(
             cleartextPolicy,
             authState,
             userAgent = "moreader-android/${BuildConfig.VERSION_NAME}",
+            reachability = { reachability },
         )
+
+    private suspend fun probeServer(): Boolean {
+        val account = currentAccount() ?: return false
+        account.api.info()
+        return true
+    }
+
     val database: MoreaderDatabase by lazy { MoreaderDatabase.create(context) }
     private val tokens: TokenStore by lazy {
         EncryptedTokenStore(
@@ -226,7 +241,7 @@ class AppContainer(
     }
 
     private fun buildAccount(session: ActiveSession): AccountServices {
-        val api = MoreaderApi(session.baseUrl, httpClient)
+        val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
         val writer = SyncWriter(outbox, session.serverId, session.user.id) { outboxRunner.kick() }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
@@ -268,7 +283,7 @@ class AppContainer(
             api = api,
             db = database,
             writer = writer,
-            progress = ProgressStore(api, database.personal(), writer, onUnauthorized),
+            progress = ProgressStore(api, database.personal(), writer, reachability, onUnauthorized),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
@@ -410,9 +425,10 @@ class AppContainer(
      * long read does not push the covers out of the shared one.
      */
     val pageImageLoader: ImageLoader by lazy {
+        val pageClient = httpClient.forTransfers() // a large page on a slow link takes longer than a list
         ImageLoader
             .Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { httpClient })) }
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { pageClient })) }
             .memoryCache(ImageMemory.pages(context))
             .diskCache {
                 DiskCache
@@ -452,6 +468,7 @@ class AppContainer(
                     appScope.launch { syncNow() }
                     appScope.launch { runCatching { currentAccount()?.downloads?.repair() } }
                 } else {
+                    reachability.reset()
                     if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
                     stopReadingAloud()
                     if (playbackCreated) withContext(Dispatchers.Main) { playback.close() }
@@ -460,6 +477,13 @@ class AppContainer(
         }
         watchNetwork()
         watchWifi()
+        // Back again: what waits goes out and what changed comes in.
+        appScope.launch {
+            reachability.recoveries.filter { it > 0 }.collect {
+                outboxRunner.kick(ignoreBackoff = true)
+                syncNow()
+            }
+        }
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
         appScope.launch { openBooks.follow { currentAccount()?.downloads } }
     }
@@ -480,7 +504,14 @@ class AppContainer(
         try {
             context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    override fun onLinkPropertiesChanged(
+                        network: Network,
+                        linkProperties: LinkProperties,
+                    ) = reachability.retryNow() // new DNS servers or routes: try again
+
                     override fun onAvailable(network: Network) {
+                        // The system's flags decide nothing: they are only a reason to ask the server again.
+                        reachability.retryNow()
                         if (sessions.state.value is SessionState.SignedIn) {
                             outboxRunner.kick(ignoreBackoff = true)
                             appScope.launch { syncNow() }
@@ -520,6 +551,9 @@ class AppContainer(
             db = database,
             onUnauthorized = unauthorizedHandler(session),
             progress = account.progress,
+            reachability = reachability,
+            downloads = account.downloads,
+            booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
         )
     }
 

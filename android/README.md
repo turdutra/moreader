@@ -36,8 +36,10 @@ What works now:
   the screen on). The position is saved to the server 5 s after you stop turning pages and when the screen
   pauses, in the same Readium Locator format the web client writes, so a book continues where you left it on the
   other device. If another device saved a newer position meanwhile, the app asks whether to jump to it.
-- Offline browsing: everything that was loaded is cached in Room. With the server unreachable the library
-  can still be browsed, searched and filtered from the cache, and a banner says so.
+- Local first (ADR 0015, amendment 3): what is stored shows at once and the server refreshes it afterwards; downloaded
+  and cached books open without any request. "Offline" means the server cannot be reached properly (no route, DNS,
+  timeout, TLS, captive portal, gateway error), not what the phone says about its network. Then a small line says so,
+  books that are not on the phone are dimmed and marked, and the app comes back by itself.
 
 - **Audio player** (6b-2): see "Audio player" below. A mini player sits above the navigation on every screen
   while a book is loaded; tap it for the full player (cover, scrubber over the whole book, chapters, speed, sleep
@@ -359,8 +361,9 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
   Keystore, bound to its server id as associated data, and kept in a DataStore file. Never in plaintext, and
   excluded from backups (`allowBackup=false` and data extraction rules). If the key is lost the app just treats
   the session as ended.
-- **Offline cache:** every page of works and every detail that arrives is written to Room. When a request
-  fails with an I/O error the same page is served from the cache (same title order, same words-must-all-match
+- **Offline cache:** every page of works and every detail that arrives is written to Room. The stored page shows
+  first and the server's replaces it; when the server is unreachable (`data/net/ServerAnswers.kt`, the one definition;
+  `Reachability` remembers it and probes) the stored page stays (same title order, same words-must-all-match
   search, same format filter). With an empty cache the error is shown instead of an empty library. Items that
   were deleted on the server stay in the cache until you sign out (no sync yet, phase 7).
 - **Sign out** first stops the player and sends the last position and listening time, and whatever the outbox
@@ -448,7 +451,7 @@ separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a 
   and a `ProgressSaver` on the app scope, so the last page is saved even when the reader closes at once. A `409`
   leaves the server's newer position alone. The start page is the saved one (the first one for a finished comic).
 - "Next" at the end of a volume is the next work of the series, in server order, that has an item on disk
-  (`SeriesOrder.nextAfter`). Series and series detail are network only for now (no offline cache).
+  (`SeriesOrder.nextAfter`). Series and series detail are kept from the last answer (JSON in `journal_cache`).
 - Database version 2 adds `volumeNumber`/`chapterNumber` to works and `readingDirection`, `ageRating`, `genres`, `tags` to
   the cached details (`MIGRATION_1_2`, tested against the exported schemas). Version 3 adds the `outbox` table
   (`MIGRATION_2_3`, tested the same way).

@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -64,8 +65,10 @@ import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
+import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
 
 object SeriesTags {
@@ -282,6 +285,7 @@ fun SeriesDetailScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             val series = state.series
+            OfflineLine()
             when {
                 series != null -> {
                     SeriesBody(series, onOpenVolume)
@@ -370,10 +374,12 @@ private fun VolumeRow(
     onClick: () -> Unit,
 ) {
     val number = volumeChapterLabel(volume.volumeNumber, volume.chapterNumber)
+    val away = notOnPhone(volume.workId)
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .alpha(if (away) 0.4f else 1f)
             .padding(vertical = 4.dp)
             .testTag(SeriesTags.volume(volume.workId)),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -399,6 +405,7 @@ private fun VolumeRow(
         }
         val status =
             when {
+                away -> stringResource(R.string.not_on_phone)
                 volume.missing -> stringResource(R.string.work_missing)
                 volume.finished -> stringResource(R.string.status_finished)
                 (volume.progressPercent ?: 0.0) > 0 -> stringResource(R.string.continue_item_percent, volume.progressPercent!!.toInt())

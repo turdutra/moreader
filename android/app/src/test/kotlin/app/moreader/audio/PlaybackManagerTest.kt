@@ -198,18 +198,27 @@ class PlaybackManagerTest {
         assertEquals(listOf(42L), unauthorizedGenerations)
     }
 
+    @Test fun `opening and closing without listening saves no position`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(0, fake.requests.count { it.method == "PUT" && it.url.encodedPath.endsWith("/progress") })
+    }
+
     private fun positionPuts() = fake.requests.count { it.method == "PUT" }
 
     @Test fun `a moment is a visit - nothing about the position is saved, whatever the player does`() {
         manager.open(9, play = false)
         await { manager.state.value.status == PlayerStatus.Ready }
-        // The real place (150 s) is stored before the jump.
+        // Listened on to 170 s: the real place is stored before the jump.
+        manager.seekTo(170.0)
+        await { positionPuts() == 1 }
         manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
         assertEquals(20.0, manager.state.value.positionS, 0.5)
-        assertEquals(150.0, manager.state.value.visitReturnS!!, 0.5)
-        await { positionPuts() == 1 }
+        assertEquals(170.0, manager.state.value.visitReturnS!!, 0.5)
+        await { positionPuts() == 2 }
         assertTrue(
-            """"position_s":150.0""" in fake.requests
+            """"position_s":170.0""" in fake.requests
                 .last { it.method == "PUT" }
                 .body!!
                 .utf8(),
@@ -219,7 +228,7 @@ class PlaybackManagerTest {
         manager.nextChapter()
         manager.pause()
         runBlocking { manager.closeAndFlush() }
-        assertEquals(1, positionPuts())
+        assertEquals(2, positionPuts())
     }
 
     @Test fun `a moment opened from nothing does not save, and continue from here does`() {

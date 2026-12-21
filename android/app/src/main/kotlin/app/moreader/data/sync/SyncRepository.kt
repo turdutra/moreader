@@ -117,6 +117,7 @@ class SyncRepository(
             personal.wipeMirrors(serverId)
             db.library().wipeServer(serverId)
             db.visibility().wipeCache(serverId)
+            db.journal().deleteSeriesCache(serverId)
         }
     }
 

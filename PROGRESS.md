@@ -122,8 +122,13 @@
   move the saved place, review and note drafts kept in Room. Room 9 (resets the changes cursor once). Not run on a
   device; the list of what only a phone can show is in `android/README.md`. Left out: quotes from text PDFs (Readium
   has no selection there), capturing an image inside an EPUB.
+- 2026-12-21: Android offline always works (branch `t3/android-local-first`, on top of PR #19; ADR 0015 amendment 3):
+  local first on every screen with stored data, one definition of "server unreachable" (also captive portals, DNS,
+  TLS, gateway errors), short timeouts for interactive reads, probe with backoff, books not on the phone marked while
+  offline, readers open at the stored place and never save the opening position back.
 
 ## Next
+- Try the offline behaviour on a phone: captive portal, broken Private DNS, Tailscale switched off, AdGuard.
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
   (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
 - 2026-12-21: Android phase 7 merged (downloads, outbox + sync with resync, folders/hiding in the

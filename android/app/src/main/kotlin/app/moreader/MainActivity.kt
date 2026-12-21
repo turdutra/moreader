@@ -36,6 +36,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Back in front: whatever the network did meanwhile, ask the server again.
+        (application as MoreaderApplication).container.reachability.retryNow()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeInviteLink(intent)

@@ -5,7 +5,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.moreader.data.net.AuthState
-import app.moreader.data.net.forStreaming
+import app.moreader.data.net.forTransfers
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import mockwebserver3.MockResponse
@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * How Media3 reads audio: an [OkHttpDataSource] over the app's one client (derived with
- * [forStreaming]). These tests drive that data source against a scripted server, as ExoPlayer would.
+ * [forTransfers]). These tests drive that data source against a scripted server, as ExoPlayer would.
  */
 @RunWith(RobolectricTestRunner::class)
 class StreamingAuthTest {
@@ -60,7 +60,7 @@ class StreamingAuthTest {
         serveFile()
         val http = TestHttp(listOf(fake.baseUrl))
         http.auth.credentials = AuthState.Credentials(fake.baseUrl, "tok-123")
-        val source = OkHttpDataSource.Factory(http.client.forStreaming()).createDataSource()
+        val source = OkHttpDataSource.Factory(http.client.forTransfers()).createDataSource()
         val uri = Uri.parse(fake.baseUrl.resolve("/api/v1/files/8/content").toString())
 
         source.open(
@@ -92,7 +92,7 @@ class StreamingAuthTest {
                 .build(),
             "secret",
         )
-        val source = OkHttpDataSource.Factory(http.client.forStreaming()).createDataSource()
+        val source = OkHttpDataSource.Factory(http.client.forTransfers()).createDataSource()
         source.open(DataSpec(Uri.parse(fake.baseUrl.resolve("/api/v1/files/8/content").toString())))
         source.close()
         assertEquals(null, fake.requests.single().headers["Authorization"])
@@ -101,7 +101,7 @@ class StreamingAuthTest {
     @Test fun `plain http to a host the user did not confirm is refused for streams too`() {
         serveFile()
         val http = TestHttp() // nothing confirmed
-        val source = OkHttpDataSource.Factory(http.client.forStreaming()).createDataSource()
+        val source = OkHttpDataSource.Factory(http.client.forTransfers()).createDataSource()
         val failure =
             try {
                 source.open(DataSpec(Uri.parse(fake.baseUrl.resolve("/api/v1/files/8/content").toString())))
@@ -115,7 +115,7 @@ class StreamingAuthTest {
 
     @Test fun `the streaming client shares the guard and the token but has no call timeout`() {
         val http = TestHttp()
-        val streaming = http.client.forStreaming()
+        val streaming = http.client.forTransfers()
         assertEquals(0, streaming.callTimeoutMillis)
         assertTrue(http.client.callTimeoutMillis > 0)
         assertEquals(http.client.interceptors.size, streaming.interceptors.size)

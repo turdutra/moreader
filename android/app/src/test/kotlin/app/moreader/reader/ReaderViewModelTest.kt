@@ -197,6 +197,10 @@ class ReaderViewModelTest {
             val vm = viewModel()
             vm.ready()
             fake.json("GET", "/api/v1/items/5/files", """{"error":"boom","message":"x"}""", code = 500)
+            folder.root
+                .walk()
+                .filter { it.isFile }
+                .forEach { it.delete() } // nothing on the device to open
             vm.retry()
             val failed = withTimeout(10_000) { vm.load.first { it is ReaderLoad.Failed } as ReaderLoad.Failed }
             assertEquals(false, failed.noFile)

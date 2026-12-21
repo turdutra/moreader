@@ -1,6 +1,9 @@
 package app.moreader.data.api
 
 import app.moreader.data.model.ItemKind
+import app.moreader.data.net.Reachability
+import app.moreader.data.net.ServerUnreachableException
+import app.moreader.data.net.forTransfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -70,6 +73,8 @@ class MoreaderApi(
     val baseUrl: HttpUrl,
     private val client: OkHttpClient,
     private val json: Json = ApiJson,
+    /** What is known about reaching the server: while it was just unreachable, reads fail at once. */
+    private val reachability: Reachability? = null,
 ) {
     suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer())
 
@@ -81,6 +86,7 @@ class MoreaderApi(
         send(
             Endpoints.login,
             LoginResponseDto.serializer(),
+            patient = true,
             body = json.encodeToString(LoginRequestDto.serializer(), LoginRequestDto(username, password, deviceName)),
         )
 
@@ -102,6 +108,7 @@ class MoreaderApi(
         send(
             Endpoints.redeemInvite,
             LoginResponseDto.serializer(),
+            patient = true,
             body =
                 json.encodeToString(
                     RedeemInviteRequestDto.serializer(),
@@ -152,6 +159,7 @@ class MoreaderApi(
         get(
             Endpoints.searchCandidates,
             CandidateListDto.serializer(),
+            patient = true,
             pathArgs = idArg(id),
             query =
                 buildMap {
@@ -170,6 +178,7 @@ class MoreaderApi(
         send(
             Endpoints.applyCandidate,
             WorkDetailDto.serializer(),
+            patient = true,
             body = json.encodeToString(ApplyRequestDto.serializer(), ApplyRequestDto(provider, externalId)),
             pathArgs = idArg(id),
         )
@@ -295,8 +304,7 @@ class MoreaderApi(
      * Downloads a file into [destination] (written to a sibling `.part` file first, then renamed, so a
      * failed download never leaves a half book). With [ifNoneMatch] the server may answer
      * `304`: [FileDownload.notModified], and [destination] is left alone. Runs on the app's own client
-     * (guard, token, user agent), only without the 90 s limit of a whole call, which a large book on
-     * a slow link would hit; `newBuilder()` shares the interceptors and the connection pool.
+     * (guard, token, user agent) with the patient timeouts of [forTransfers].
      */
     suspend fun downloadFile(
         fileId: Long,
@@ -327,12 +335,7 @@ class MoreaderApi(
                 .url(url)
                 .header("Accept", "*/*")
         if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
-        val longClient = client
-            .newBuilder()
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-        val response = execute(builder.get().build(), longClient, accept304 = ifNoneMatch != null)
+        val response = execute(builder.get().build(), client.forTransfers(), accept304 = ifNoneMatch != null)
         return response.use {
             if (it.code == 304) return@use FileDownload(notModified = true, etag = ifNoneMatch)
             val total = it.body.contentLength()
@@ -416,11 +419,11 @@ class MoreaderApi(
 
     /** Reviews, reads, folders, hidden works and bookmarks changed at or after [since] (unix seconds). */
     suspend fun changes(since: Long): ChangesInfoDto =
-        get(Endpoints.getMyChanges, ChangesInfoDto.serializer(), query = mapOf("since" to since.toString()))
+        get(Endpoints.getMyChanges, ChangesInfoDto.serializer(), query = mapOf("since" to since.toString()), patient = true)
 
     /** The positions the server stored at or after [since]. */
     suspend fun progressSince(since: Long): ProgressSyncDto =
-        get(Endpoints.listProgress, ProgressSyncDto.serializer(), query = mapOf("since" to since.toString()))
+        get(Endpoints.listProgress, ProgressSyncDto.serializer(), query = mapOf("since" to since.toString()), patient = true)
 
     // ---- the user's own data (what the outbox sends) ----
 
@@ -684,14 +687,20 @@ class MoreaderApi(
         serializer: kotlinx.serialization.KSerializer<T>,
         pathArgs: Map<String, String> = emptyMap(),
         query: Map<String, String> = emptyMap(),
-    ): T = decode(execute(request(endpoint, pathArgs, query)), serializer)
+        /** An answer that may take long to build (provider search, a first sync). */
+        patient: Boolean = false,
+    ): T {
+        if (reachability?.failsFast() == true) throw ServerUnreachableException("The server could not be reached just now")
+        return decode(execute(request(endpoint, pathArgs, query), if (patient) client.forTransfers() else client), serializer)
+    }
 
     private suspend fun <T> send(
         endpoint: Endpoint,
         serializer: kotlinx.serialization.KSerializer<T>,
         body: String,
         pathArgs: Map<String, String> = emptyMap(),
-    ): T = decode(execute(request(endpoint, pathArgs, body = body)), serializer)
+        patient: Boolean = false,
+    ): T = decode(execute(request(endpoint, pathArgs, body = body), if (patient) client.forTransfers() else client), serializer)
 
     private fun request(
         endpoint: Endpoint,
@@ -720,11 +729,30 @@ class MoreaderApi(
             try {
                 json.decodeFromString(serializer, text)
             } catch (e: SerializationException) {
-                throw BadResponseException("Unexpected answer from the server", e)
+                throw unreadable(it, text, e)
             } catch (e: IllegalArgumentException) {
-                throw BadResponseException("Unexpected answer from the server", e)
+                throw unreadable(it, text, e)
             }
         }
+
+    /**
+     * JSON of another shape is a version mismatch. Anything that is not JSON is not our server answering, once signed
+     * in; before that it is an address that is not a moreader server, which the sign-in screens say.
+     */
+    private fun unreadable(
+        response: Response,
+        text: String,
+        cause: Exception,
+    ): Exception {
+        val start = text.trimStart()
+        val isJson = (start.startsWith("{") || start.startsWith("[")) && runCatching { json.parseToJsonElement(text) }.isSuccess
+        val signedIn = response.request.header("Authorization") != null
+        return if (isJson || !signedIn) {
+            BadResponseException("Unexpected answer from the server", cause)
+        } else {
+            ServerUnreachableException("The server cannot be reached (the answer is not its own)", cause)
+        }
+    }
 
     /** Runs the call without blocking a thread, cancelling it with the coroutine. */
     private suspend fun execute(

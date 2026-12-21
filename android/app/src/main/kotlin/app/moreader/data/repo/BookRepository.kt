@@ -1,6 +1,7 @@
 package app.moreader.data.repo
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
@@ -12,6 +13,7 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -111,6 +113,63 @@ class BookRepository(
         }
         return LocalBook(target, format, sourceNameOf(file))
     }
+
+    /**
+     * The copy of the item's book that is on the device already (downloaded, or kept from reading it), or null: it
+     * opens at once, without asking the server anything.
+     */
+    suspend fun onDevice(
+        itemId: Long,
+        kind: ItemKind,
+    ): LocalBook? {
+        val format = kind.toBookFormat() ?: return null
+        return downloads?.bookFile(itemId)?.let { LocalBook(it.file, format, it.sourceName) } ?: cachedCopy(itemId, format)
+    }
+
+    /**
+     * After a book opened from the cache: fetches a changed file for the next time, and drops the copy when the
+     * server says the book is not this user's any more. Silent otherwise.
+     */
+    suspend fun revalidate(
+        itemId: Long,
+        kind: ItemKind,
+    ) {
+        if (downloads?.bookFile(itemId) != null) return // the downloads check their own files
+        try {
+            prepare(itemId, kind)
+        } catch (e: ApiException) {
+            if (e.status == 404 || e.status == 403) forget(itemId)
+        } catch (_: IOException) {
+            // the copy we have will do
+        } catch (_: BadResponseException) {
+            // likewise
+        }
+    }
+
+    private suspend fun forget(itemId: Long) =
+        withContext(Dispatchers.IO) {
+            booksDir.listFiles { f -> f.name.startsWith("$itemId-") }?.forEach { it.delete() }
+            Unit
+        }
+
+    /** The position stored on this device, at once. */
+    suspend fun localPosition(
+        itemId: Long,
+        format: BookFormat,
+    ): BookPosition? = progress?.local(itemId)?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+
+    /**
+     * The row behind [localPosition], whatever its format.
+     */
+    suspend fun localRow(itemId: Long): ProgressInfoDto? = progress?.local(itemId)
+
+    /** The server's position, waiting until it can be asked (see [ProgressStore.fromServer]). */
+    suspend fun serverRow(itemId: Long): ProgressInfoDto? =
+        if (progress != null) {
+            progress.fromServer(itemId)
+        } else {
+            runCatching { api.progress(itemId) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        }
 
     /** The saved position, if it is one this kind of book can use. @throws IOException @throws ApiException */
     suspend fun position(

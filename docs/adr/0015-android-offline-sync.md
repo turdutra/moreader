@@ -253,3 +253,42 @@ Room version 7 adds `batchId`, `queuePos`, `runner`, `openedAt` and `removeWhenC
 That the system accepts and runs the user-initiated job and shows its notification, the Task Manager's "Stop", the
 job after a real reboot, the hand-over when Wi-Fi drops, and a removal at close with a real reader and player.
 
+
+## Amendment 3 (2026-12-21): local first, and what "offline" means
+
+Many apps stay "online" on a Wi-Fi without internet, with broken DNS or behind a dropped VPN, and show a spinner or an
+error. The offline part must work in all of these.
+
+### Local first
+Every screen with stored data shows Room's data at once and asks the server afterwards: the Library's books (the cached
+pages, replaced when the first server page arrives), series and folders (the series answers are now kept as JSON in the
+Journal's cache table), the book page, the Journal, the readers and the player. A spinner means nothing is stored.
+
+A downloaded book, comic or audiobook, and an ebook still in the cache, open at the position stored on the device
+without any request. The server is asked afterwards (and again when it comes back); a position another device saved
+later is offered with the "newer position" question, in the comic reader too. Opening is not reading: the place a book
+opened at is never saved back, so an old local place cannot overwrite a newer one. While the question is unanswered
+nothing is sent. A cached ebook is re-checked in the background, so a changed file is used from the next opening.
+
+### "Unreachable" is one thing (`data/net`)
+`ServerAnswersInterceptor` on the one `OkHttpClient` judges every answer of the signed-in server. Unreachable: any
+`IOException` (no route, DNS, timeout, TLS), a redirect, a web page, 502/503/504/511/407 and 520-530, and a 401, 403
+or 404 without our `{error, message}` body; also, where JSON is expected, an answer that is not JSON. All of these mean
+stored data and a small offline line. Only our server can end a session or take a download away.
+
+Android's "connected" and "validated" flags decide nothing (Tailscale and AdGuard make them unreliable); a network
+change only asks the server again.
+
+### Timeouts and coming back
+Interactive requests: 3 s to connect, 8 s in all, and a DNS lookup is cut off after 3 s. Downloads, streams, sync and
+provider searches have long timeouts. `Reachability` remembers a failure: reads fail at once for 10 s, and `/info` is
+asked again after 2, 4, 8, 15, 30, then every 60 s, and at once on a network change, pull to refresh, "Retry" and when
+the app comes to the front. On recovery the outbox is sent, a sync runs and the open screens load again.
+
+### What is available
+While offline, books that are neither downloaded nor cached are dimmed and marked "Not on this phone"; tapping one says
+so at once and still offers its page.
+
+### Not testable without a device
+The real behaviour of a captive portal, Private DNS failures, a Tailscale or AdGuard VPN going down, and how quickly
+Android reports network changes.

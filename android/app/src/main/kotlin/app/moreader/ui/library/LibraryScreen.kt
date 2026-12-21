@@ -73,6 +73,7 @@ import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
+import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
 
 object LibraryTags {
@@ -227,6 +228,8 @@ fun LibraryContent(
     minCellWidth: Int = 128,
     /** Works the user hid: marked in the grid when they are shown. */
     hiddenIds: Set<Long> = emptySet(),
+    /** "Retry" after a failure: tries the server at once. */
+    onRetry: () -> Unit = {},
 ) {
     val refresh = works.loadState.refresh
     PullToRefreshBox(
@@ -244,7 +247,10 @@ fun LibraryContent(
                     title = stringResource(R.string.library_error_title),
                     body = refresh.error.toLoadError().message(),
                     actionLabel = stringResource(R.string.retry),
-                    onAction = { works.retry() },
+                    onAction = {
+                        onRetry()
+                        works.retry()
+                    },
                 )
             }
 
@@ -351,7 +357,8 @@ private fun ContinueRow(
                     Modifier
                         .width(112.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenWork(entry.workId) },
+                        .clickable { onOpenWork(entry.workId) }
+                        .alpha(if (notOnPhone(entry.workId)) 0.4f else 1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Box {
@@ -385,6 +392,7 @@ private fun WorkCard(
     hidden: Boolean,
     onClick: () -> Unit,
 ) {
+    val away = notOnPhone(work.id)
     val container = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background
     Column(
         Modifier
@@ -392,8 +400,15 @@ private fun WorkCard(
             .clickable(onClick = onClick)
             .background(container)
             .padding(4.dp)
-            .alpha(if (hidden) 0.55f else 1f)
-            .testTag("work-${work.id}"),
+            .alpha(
+                if (away) {
+                    0.4f
+                } else if (hidden) {
+                    0.55f
+                } else {
+                    1f
+                },
+            ).testTag("work-${work.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
@@ -418,10 +433,11 @@ private fun WorkCard(
         Text(
             work.kinds.map { it.label() }.joinToString(" · ") +
                 (if (work.missing) " · " + stringResource(R.string.work_missing) else "") +
-                (if (hidden) " · " + stringResource(R.string.work_hidden) else ""),
+                (if (hidden) " · " + stringResource(R.string.work_hidden) else "") +
+                (if (away) " · " + stringResource(R.string.not_on_phone) else ""),
             style = MaterialTheme.typography.labelSmall,
             color = if (work.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            maxLines = 1,
+            maxLines = if (away) 2 else 1,
             overflow = TextOverflow.Ellipsis,
         )
     }

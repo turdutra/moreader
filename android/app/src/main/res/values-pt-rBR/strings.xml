@@ -83,6 +83,9 @@
     <string name="continue_title">Continuar</string>
     <string name="continue_item_percent">%1$d%%</string>
     <string name="library_offline">Sem conexão: mostrando os livros salvos neste aparelho.</string>
+    <string name="not_on_phone">Não está neste celular</string>
+    <string name="not_on_phone_body">Não dá para falar com o servidor, e este livro não está guardado neste aparelho. Baixe-o quando o servidor voltar para ler sem conexão.</string>
+    <string name="not_on_phone_details">Ver detalhes</string>
     <string name="library_empty_title">Ainda não há livros</string>
     <string name="library_empty_body">Adicione uma pasta de biblioteca pela interface web e os livros aparecerão aqui depois da varredura.</string>
     <string name="library_empty_search_title">Nada encontrado</string>

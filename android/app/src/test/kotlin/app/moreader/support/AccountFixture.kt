@@ -18,6 +18,8 @@ import app.moreader.data.journal.JournalRepository
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.net.AuthState
+import app.moreader.data.net.HttpTimeouts
+import app.moreader.data.net.Reachability
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxHandler
 import app.moreader.data.outbox.OutboxTarget
@@ -118,10 +120,15 @@ class AccountFixture(
     val userId: Long = 7,
     var settings: DownloadSettings = DownloadSettings(),
     var usableSpace: Long = Long.MAX_VALUE / 2,
+    val reachability: Reachability? = null,
+    timeouts: HttpTimeouts = HttpTimeouts(),
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val db: MoreaderDatabase = MoreaderDatabase.inMemory(context)
-    val http = TestHttp(listOf(fake.baseUrl)).also { it.auth.credentials = AuthState.Credentials(fake.baseUrl, "tok-123") }
+    val http = TestHttp(listOf(fake.baseUrl), timeouts, reachability).also {
+        it.auth.credentials =
+            AuthState.Credentials(fake.baseUrl, "tok-123")
+    }
     val api: MoreaderApi = http.api(fake.baseUrl)
     var now = 1_000_000L
     var seconds = 1_800_000_000L
@@ -130,7 +137,7 @@ class AccountFixture(
     val kicks = mutableListOf<Unit>()
     val writer = SyncWriter(outbox, serverId, userId) { kicks += Unit }
     val scheduler = RecordingScheduler()
-    val progress = ProgressStore(api, db.personal(), writer) { unauthorized++ }
+    val progress = ProgressStore(api, db.personal(), writer, reachability) { unauthorized++ }
     val openBooks = OpenBooks()
     val hidden = HiddenRepository(db.personal(), writer) { seconds }
     val bookmarks = BookmarkRepository(db.personal(), writer, { seconds }, newId = { "bm-${++ids}" })

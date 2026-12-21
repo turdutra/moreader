@@ -1,13 +1,16 @@
 package app.moreader.data.sync
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.data.db.PersonalDao
+import app.moreader.data.net.Reachability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -21,6 +24,7 @@ class ProgressStore(
     private val api: MoreaderApi,
     private val personal: PersonalDao,
     private val writer: SyncWriter,
+    private val reachability: Reachability? = null,
     private val onUnauthorized: () -> Unit = {},
 ) {
     private val serverId get() = writer.serverId
@@ -55,6 +59,9 @@ class ProgressStore(
         } catch (_: IOException) {
             queue(itemId, body)
             PutProgressResult.Saved(local)
+        } catch (_: BadResponseException) {
+            queue(itemId, body)
+            PutProgressResult.Saved(local)
         }
     }
 
@@ -70,11 +77,20 @@ class ProgressStore(
 
     /**
      * The saved position of an item, or null. Asks the server when it can (so another device's position shows) and
-     * keeps whichever of the server's and the local row is newer; offline it is the local row.
+     * keeps whichever of the server's and the local row is newer; when the server cannot be reached, or answers
+     * anything odd, it is the local row. Screens that must not wait use [local] and then [fromServer].
      */
     suspend fun get(itemId: Long): ProgressInfoDto? {
+        ask(itemId)
+        return local(itemId)
+    }
+
+    /** What the server says about [itemId], merged into Room; null when it could not say. */
+    private suspend fun ask(itemId: Long): Answer? =
         try {
-            api.progress(itemId)?.let { personal.mergeProgress(it.toEntity(serverId)) }
+            val row = api.progress(itemId)
+            row?.let { personal.mergeProgress(it.toEntity(serverId)) }
+            Answer(row)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -82,11 +98,35 @@ class ProgressStore(
                 onUnauthorized()
                 throw e
             }
-            // any other refusal (a 404 for an item that is gone): the position we have
+            null // any other refusal (a 404 for an item that is gone): the position we have
         } catch (_: IOException) {
-            // offline: the position we have
+            null
+        } catch (_: BadResponseException) {
+            null // not "no position": the answer could not be read
         }
-        return personal.progress(serverId, itemId)?.toDto()
+
+    private class Answer(
+        val row: ProgressInfoDto?,
+    )
+
+    /**
+     * The server's own position of [itemId] (null: it has none), waiting for the server to be reachable: a reader
+     * that opened from the local row learns of another device's position whenever the answer can be had. Cancel it
+     * with the screen. Returns null as well when it can never be had (signed out).
+     */
+    suspend fun fromServer(itemId: Long): ProgressInfoDto? {
+        while (true) {
+            val seen = reachability?.recoveries?.value
+            val answer =
+                try {
+                    ask(itemId)
+                } catch (_: ApiException) {
+                    return null
+                }
+            if (answer != null) return answer.row
+            val back = reachability?.recoveries ?: return null
+            back.first { it != seen }
+        }
     }
 
     /** The local row only (no network). */

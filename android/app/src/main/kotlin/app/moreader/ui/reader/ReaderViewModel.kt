@@ -2,6 +2,7 @@ package app.moreader.ui.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ItemKind
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LoadError
@@ -13,6 +14,7 @@ import app.moreader.data.repo.toLoadError
 import app.moreader.feature.reader.NewerPosition
 import app.moreader.feature.reader.ProgressSaver
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import kotlinx.coroutines.CancellationException
@@ -83,6 +85,10 @@ class ReaderViewModel(
 
     /** Where the book is on screen, for a reader that is rebuilt (another screen came and went). */
     private var shown: BookPosition? = null
+
+    /** Where the book opened, and whether the user went anywhere from there. */
+    private var opened: BookPosition? = null
+    private var moved = false
     private val saves = CoroutineScope(saveScope.coroutineContext + Dispatchers.Main.immediate)
 
     private val _load = MutableStateFlow<ReaderLoad>(ReaderLoad.Loading())
@@ -120,23 +126,37 @@ class ReaderViewModel(
         }
         viewModelScope.launch {
             try {
+                // A book on the device opens at once, at the place stored here: nothing waits for the network.
+                val here = repository.onDevice(itemId, kind)
                 val book =
-                    repository.prepare(itemId, kind) { bytes, total ->
+                    here ?: repository.prepare(itemId, kind) { bytes, total ->
                         _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
                     }
-                // A position that cannot be read (offline, an old server) is no reason not to open the book.
                 val spot = visit?.invoke()
                 visiting = spot != null
+                val row: ProgressInfoDto?
                 val saved =
-                    try {
-                        repository.position(itemId, book.format)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
+                    if (here != null) {
+                        row = repository.localRow(itemId)
+                        repository.localPosition(itemId, book.format)
+                    } else {
+                        // It came from the server just now. A position that cannot be read is no reason not to open it.
+                        val asked =
+                            try {
+                                repository.position(itemId, book.format)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                repository.localPosition(itemId, book.format)
+                            }
+                        row = repository.localRow(itemId)
+                        asked
                     }
+                opened = saved
                 if (visiting) _returnTo.value = saved
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
+                watchServer(book, row?.updatedAt, saved)
+                if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: NoReadableFileException) {
@@ -147,6 +167,26 @@ class ReaderViewModel(
         }
     }
 
+    /** When the server's position arrives and another device saved it later, the reader is asked. */
+    private fun watchServer(
+        book: LocalBook,
+        knownAt: Long?,
+        start: BookPosition?,
+    ) {
+        viewModelScope.launch {
+            val theirs = repository.serverRow(itemId) ?: return@launch
+            if (knownAt != null && theirs.updatedAt <= knownAt) return@launch
+            val position = BookPosition.fromJson(theirs.locator)?.takeIf { it.isFor(book.format) } ?: return@launch
+            val current = shown ?: start
+            if (current != null && sameSpot(position, current)) return@launch
+            // Without a stored place and before any turn, the start of the book is no place to defend.
+            if (current == null && sameSpot(position, BookPosition(position.href, totalProgression = 0.0))) return@launch
+            newerUpdatedAt = theirs.updatedAt
+            val name = repository.deviceName(theirs.deviceId)
+            if (visiting) _returnTo.value = position else _newer.update { it ?: NewerPosition(position, name) }
+        }
+    }
+
     /** The reader moved: remember it and save it a few seconds after it stops moving. */
     fun onPosition(position: BookPosition) {
         shown = position
@@ -154,18 +194,28 @@ class ReaderViewModel(
             // The jump itself, a rotation, a change of font size: not the user's place.
             if (clock() >= turningUntil) return
             endVisit()
+            moved = true
         }
         mine = position
+        // Opening a book is not reading it: the place it opened at is never saved back (it could be older than
+        // what another device has), only where the user goes from there.
+        if (!moved && sameSpot(position, opened ?: BookPosition(position.href, totalProgression = 0.0))) return
+        moved = true
         saver.report(position)
     }
 
     /** The user is turning pages or moving about: what comes next is where they are. */
     fun userTurned() {
+        moved = true
         if (visiting) turningUntil = clock() + TURN_MS
     }
 
     /** "Back to where I was": the visit is over, and the reader goes to the returned place. */
     fun endVisit() {
+        if (visiting) {
+            opened = _returnTo.value
+            moved = false
+        }
         visiting = false
         _returnTo.value = null
     }
@@ -192,6 +242,8 @@ class ReaderViewModel(
             // The reader jumps to it; its own position reports then save as usual.
             saver.cancel()
             mine = offer.position
+            opened = offer.position
+            moved = false
         } else {
             val position = mine ?: return
             // Keep reading here: the next save carries a time that beats the other device's.
@@ -199,8 +251,10 @@ class ReaderViewModel(
         }
     }
 
-    private suspend fun send(position: BookPosition): Boolean =
-        when (val outcome = repository.save(itemId, position)) {
+    private suspend fun send(position: BookPosition): Boolean {
+        // Not over the newer position the user has not answered about yet.
+        if (_newer.value != null) return true
+        return when (val outcome = repository.save(itemId, position)) {
             SaveOutcome.Saved -> {
                 true
             }
@@ -222,6 +276,7 @@ class ReaderViewModel(
                 }
             }
         }
+    }
 
     private companion object {
         /** How long after a gesture the position it leads to may arrive. */
