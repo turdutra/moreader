@@ -5,8 +5,8 @@
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
-	import { ageRatings, hideWorks, listLibraryWorks, type OrganisedWork } from '../lib/api/organise';
-	import type { ItemKind } from '../lib/api/works';
+	import { ageRatings, hideWorks, type OrganisedWork } from '../lib/api/organise';
+	import { listWorks, type ItemKind } from '../lib/api/works';
 	import AddToFolderDialog from '../lib/components/AddToFolderDialog.svelte';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterBuilder, { type BuilderState } from '../lib/components/FilterBuilder.svelte';
@@ -102,7 +102,7 @@
 	async function load(f: LibraryFilter, enabled: boolean, offset: number) {
 		const mine = generation;
 		try {
-			const result = await listLibraryWorks({
+			const result = await listWorks({
 				q: f.q,
 				kind: f.kind ?? undefined,
 				libraryId: f.library ?? undefined,

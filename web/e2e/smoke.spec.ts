@@ -2,8 +2,10 @@
 // build on each other): log in, browse, search, library filter; read an EPUB and a PDF (progress
 // is saved); play the MP3 audiobook in the mini player; rate, review and finish a book, then see
 // it in /history and /stats; open /inbox; create and revoke an app password and fetch /opds with
-// it; settings and admin; log out. Every step fails on any console error (which is where Chromium
-// reports Content-Security-Policy violations) or uncaught exception.
+// it; the organisation features of ADR 0014 (hide and unhide, folders, reading lists, smart folders,
+// comic bookmarks, what a restricted user may see, no send-to-e-reader without SMTP); settings and
+// admin; log out. Every step fails on any console error (which is where Chromium reports
+// Content-Security-Policy violations) or uncaught exception.
 import {
 	expect,
 	test,
@@ -21,15 +23,27 @@ test.use({ baseURL });
 // The steps share one browser session and one server: run them in order, stop at the first failure.
 test.describe.configure({ mode: 'serial' });
 
-/** Console errors and page exceptions seen so far. */
-function watchErrors(page: Page): string[] {
+/**
+ * Console errors and page exceptions seen so far. `expected` says which console errors a step is
+ * meant to cause (Chromium logs every failed request, also a 404 the page handles).
+ */
+function watchErrors(
+	page: Page,
+	expected: (text: string, url: string) => boolean = () => false
+): string[] {
 	const problems: string[] = [];
 	page.on('console', (message: ConsoleMessage) => {
 		if (message.type() !== 'error') return;
 		const url = message.location().url;
 		// Not signed in yet: the app asks /auth/me and gets 401, which Chromium logs. Expected.
 		if (/status of 401/.test(message.text()) && url.endsWith('/api/v1/auth/me')) return;
+		if (expected(message.text(), url)) return;
 		problems.push(`console.error: ${message.text()} (${url})`);
+	});
+	// The app never uses the browser's own dialogs (confirmations are in the page).
+	page.on('dialog', (dialog) => {
+		problems.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+		void dialog.dismiss();
 	});
 	page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 	// A CSP violation is also an event on the page; collect it in case it is not logged.
@@ -43,11 +57,11 @@ function watchErrors(page: Page): string[] {
 	return problems;
 }
 
-async function logIn(page: Page) {
+async function logIn(page: Page, username = user, secret = password) {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/login/);
-	await page.getByLabel('Username').fill(user);
-	await page.getByLabel('Password').fill(password);
+	await page.getByLabel('Username').fill(username);
+	await page.getByLabel('Password').fill(secret);
 	await page.getByRole('button', { name: 'Log in' }).click();
 	await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeAttached();
 }
@@ -389,7 +403,7 @@ test('settings: create and revoke an app password, and use it on /opds', async (
 	await expect(page.getByRole('heading', { name: 'My devices' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Apps and devices' })).toBeVisible();
 
-	await page.getByLabel('Name').fill('E2E reader');
+	await page.getByLabel('Name', { exact: true }).fill('E2E reader');
 	await page.getByLabel('Works for').selectOption('any');
 	await page.getByRole('button', { name: 'Create app password' }).click();
 	const fresh = page.getByRole('status').filter({ hasText: 'shown only once' });
@@ -436,12 +450,455 @@ test('settings: create and revoke an app password, and use it on /opds', async (
 	}
 });
 
-// TODO(after the ADR 0014 server merge): add steps for the organisation features, against the real
-// server: hide a book from its card menu and see it come back with "Show hidden"; select two books in
-// the library and add them to a new folder; open /folders/{id} and reorder a reading list; build a
-// filter, see the live count, save it as a smart folder; bookmark a comic page; set a user's library
-// access in /admin. They need the new endpoints, so they cannot pass before the server part is merged
-// (the pages above are written not to call them on a server without `features` in /api/v1/info).
+// --- Personal organisation and access control (ADR 0014) --------------------------------------
+
+const CSRF = { 'X-Requested-With': 'moreader' };
+
+interface WorkTitle {
+	id: number;
+	title: string;
+}
+
+/** Every work the signed-in user sees, by title (the API, not the grid: its order is not fixed). */
+async function listTitles(api: APIRequestContext): Promise<WorkTitle[]> {
+	const response = await api.get('/api/v1/works?limit=100');
+	expect(response.status()).toBe(200);
+	return ((await response.json()) as { items: WorkTitle[] }).items;
+}
+
+const titleOf = async (api: APIRequestContext, id: number) =>
+	(await listTitles(api)).find((w) => w.id === id)?.title ?? '';
+
+/** The id in the address of a folder page (`/folders/12`). */
+function folderIdOf(page: Page): number {
+	const match = /\/folders\/(\d+)$/.exec(new URL(page.url()).pathname);
+	if (!match) throw new Error(`not a folder page: ${page.url()}`);
+	return Number(match[1]);
+}
+
+interface FolderRow {
+	id: number;
+	name: string;
+	parent_id: number | null;
+	ordered: boolean;
+	kind: string;
+}
+const folderRows = async (api: APIRequestContext) =>
+	(await (await api.get('/api/v1/collections')).json()) as FolderRow[];
+const folderWorkIds = async (api: APIRequestContext, id: number) =>
+	(
+		(await (await api.get(`/api/v1/collections/${id}/works`)).json()) as { items: WorkTitle[] }
+	).items.map((w) => w.id);
+
+/** Make a folder in the "New folder" dialog of /folders and land on its page. */
+async function newFolder(page: Page, name: string, inside?: string): Promise<number> {
+	await page.getByRole('button', { name: 'New folder' }).click();
+	const dialog = page.getByRole('dialog', { name: 'New folder' });
+	await dialog.getByLabel('Name', { exact: true }).fill(name);
+	if (inside) await dialog.getByLabel('Inside').selectOption({ label: inside });
+	await dialog.getByRole('button', { name: 'Create' }).click();
+	await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+	return folderIdOf(page);
+}
+
+let comic: { work: number; item: number; title: string } | undefined;
+
+test('hide a book: it disappears, "Show hidden" brings it back, unhide', async () => {
+	const hiddenTitle = await titleOf(page.request, ids.aliceWork);
+	expect(hiddenTitle).not.toBe('');
+	const total = (await listTitles(page.request)).length;
+	await page.goto('/');
+	const cards = page.getByTestId('work-card');
+	await expect(cards).toHaveCount(total);
+	const card = cards.filter({ hasText: hiddenTitle });
+	await expect(card).toHaveCount(1);
+
+	// The card menu hides it: it leaves the grid at once, and the server remembers.
+	await page.getByRole('button', { name: `Actions for ${hiddenTitle}`, exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Hide from my library' }).click();
+	await expect(
+		page.getByRole('status').filter({ hasText: `“${hiddenTitle}” is hidden from your library.` })
+	).toBeVisible();
+	await expect(card).toHaveCount(0);
+	await expect(cards).toHaveCount(total - 1);
+	const hidden = await (await page.request.get('/api/v1/me/hidden')).json();
+	expect((hidden.items as WorkTitle[]).map((w) => w.id)).toEqual([ids.aliceWork]);
+	expect((await listTitles(page.request)).some((w) => w.id === ids.aliceWork)).toBe(false);
+	// A reload (the server's answer, not the page's memory) does not show it either.
+	await page.reload();
+	await expect(cards).toHaveCount(total - 1);
+	await expect(page.getByTestId('hidden-badge')).toHaveCount(0);
+
+	// "Show hidden" lists it again, marked and dimmed.
+	await page.getByLabel('Show hidden').check();
+	await expect(page).toHaveURL(/[?&]hidden=1/);
+	await expect(cards).toHaveCount(total);
+	await expect(card.getByTestId('hidden-badge')).toBeVisible();
+
+	// Unhide from the same menu: the mark goes, the book stays, and it is in the plain list again.
+	await page.getByRole('button', { name: `Actions for ${hiddenTitle}`, exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Unhide' }).click();
+	await expect(
+		page.getByRole('status').filter({ hasText: `“${hiddenTitle}” is back in your library.` })
+	).toBeVisible();
+	await expect(page.getByTestId('hidden-badge')).toHaveCount(0);
+	await expect(cards).toHaveCount(total);
+	expect(
+		((await (await page.request.get('/api/v1/me/hidden')).json()).items as unknown[]).length
+	).toBe(0);
+	await page.getByLabel('Show hidden').uncheck();
+	await expect(page).not.toHaveURL(/hidden=/);
+	await expect(cards).toHaveCount(total);
+});
+
+test('folders: a folder and a subfolder, two books by multi-select, reading order, move, delete', async () => {
+	const all = await listTitles(page.request);
+	const first = all.find((w) => w.id === ids.aliceWork)!;
+	const second = all.find((w) => /frankenstein/i.test(w.title))!;
+	expect(second, 'the fixtures have Frankenstein').toBeTruthy();
+
+	// --- A folder, a subfolder inside it, and a third folder to move the subfolder to --------------
+	await page.goto('/folders');
+	await expect(page.getByRole('heading', { name: 'Folders', level: 1 })).toBeVisible();
+	const fiction = await newFolder(page, 'Fiction');
+	const fantasy = await newFolder(page, 'Fantasy', 'Fiction');
+	const archive = await newFolder(page, 'Archive');
+	const tree = page.getByRole('tree', { name: 'Folders' });
+	await expect(tree.getByRole('treeitem')).toHaveCount(3);
+	await expect(tree.getByRole('treeitem', { name: /^Fantasy/ })).toHaveAttribute('aria-level', '2');
+	const rows = await folderRows(page.request);
+	expect(rows.find((f) => f.id === fantasy)?.parent_id).toBe(fiction);
+
+	// --- Two books into "Fiction" through the library's select mode -------------------------------
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Select', exact: true }).click();
+	await page.getByLabel(`Select ${first.title}`, { exact: true }).check();
+	await page.getByLabel(`Select ${second.title}`, { exact: true }).check();
+	const bulk = page.getByRole('region', { name: 'Selected books' });
+	await expect(bulk.getByRole('status')).toHaveText('2 selected');
+	await bulk.getByRole('button', { name: 'Add to folder…' }).click();
+	const addDialog = page.getByRole('dialog', { name: 'Add 2 books to a folder' });
+	await addDialog.getByRole('radio', { name: 'Fiction', exact: true }).check();
+	await addDialog.getByRole('button', { name: 'Add' }).click();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Added 2 books to Fiction.' })
+	).toBeVisible();
+	expect(await folderWorkIds(page.request, fiction)).toEqual([first.id, second.id]);
+
+	// --- Open it from the tree: both books are there --------------------------------------------
+	await page.goto('/folders');
+	// (the children of a tree item are not in the accessibility tree: the link is found by CSS)
+	await tree.locator(`[data-folder="${fiction}"] a`).click();
+	await expect(page).toHaveURL(new RegExp(`/folders/${fiction}$`));
+	await expect(page.getByRole('heading', { name: 'Fiction', level: 1 })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /\d+ books?/ })).toHaveText('2 books');
+	await expect(page.getByTestId('work-card')).toHaveCount(2);
+
+	// --- Make it a reading list and put the second book first -----------------------------------
+	await page.getByRole('button', { name: 'Edit', exact: true }).click();
+	const edit = page.getByRole('dialog', { name: 'Edit “Fiction”' });
+	await edit.getByLabel('Reading list (keep my order)').check();
+	await edit.getByRole('button', { name: 'Save' }).click();
+	await expect(edit).toHaveCount(0);
+	const list = page.getByRole('list', { name: 'Fiction, in reading order' });
+	await expect(list.getByRole('listitem')).toHaveCount(2);
+	await expect(list.getByRole('listitem').first()).toContainText(first.title);
+	await page.getByRole('button', { name: `Move ${second.title} up` }).click();
+	await expect(list.getByRole('listitem').first()).toContainText(second.title);
+	await expect(list.getByRole('listitem').last()).toContainText(first.title);
+	// The order is on the server, not only on the page.
+	expect((await folderRows(page.request)).find((f) => f.id === fiction)?.ordered).toBe(true);
+	await expect.poll(() => folderWorkIds(page.request, fiction)).toEqual([second.id, first.id]);
+	await page.reload();
+	await expect(
+		page.getByRole('list', { name: 'Fiction, in reading order' }).getByRole('listitem').first()
+	).toContainText(second.title);
+
+	// --- Move the subfolder to "Archive" ---------------------------------------------------------
+	await page.goto(`/folders/${fantasy}`);
+	await expect(page.getByRole('heading', { name: 'Fantasy', level: 1 })).toBeVisible();
+	await page.getByRole('button', { name: 'Move to…' }).click();
+	const move = page.getByRole('dialog', { name: 'Move “Fantasy” to…' });
+	await move.getByRole('radio', { name: 'Archive', exact: true }).check();
+	await move.getByRole('button', { name: 'Move' }).click();
+	await expect(move).toHaveCount(0);
+	await expect
+		.poll(async () => (await folderRows(page.request)).find((f) => f.id === fantasy)?.parent_id)
+		.toBe(archive);
+	await expect(
+		page.getByRole('tree', { name: 'Folders' }).getByRole('treeitem', { name: /^Fantasy/ })
+	).toHaveAttribute('aria-level', '2');
+
+	// --- Delete it: the confirmation is in the page, "Cancel" keeps the folder -------------------
+	await page.getByRole('button', { name: 'Delete', exact: true }).click();
+	const confirm = page.getByRole('group', { name: 'Confirm deleting Fantasy' });
+	await expect(confirm).toBeVisible();
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toHaveCount(0);
+	expect((await page.request.get(`/api/v1/collections/${fantasy}`)).status()).toBe(200);
+	await page.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page
+		.getByRole('group', { name: 'Confirm deleting Fantasy' })
+		.getByRole('button', { name: 'Delete' })
+		.click();
+	await expect(page).toHaveURL(/\/folders$/);
+	await expect(
+		page.getByRole('tree', { name: 'Folders' }).getByRole('treeitem', { name: /^Fantasy/ })
+	).toHaveCount(0);
+	expect((await page.request.get(`/api/v1/collections/${fantasy}`)).status()).toBe(404);
+	// The books of the other folders are still there: only the folder went.
+	expect(await folderWorkIds(page.request, fiction)).toHaveLength(2);
+});
+
+test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened', async () => {
+	const expected = (
+		await (
+			await page.request.get(
+				`/api/v1/works?limit=100&filter=${encodeURIComponent(
+					JSON.stringify({ all: [{ kind: 'epub' }, { text: 'raven' }] })
+				)}`
+			)
+		).json()
+	).total as number;
+	expect(expected, 'the fixtures have a Raven EPUB').toBeGreaterThan(0);
+	const count = (n: number) => `${n} ${n === 1 ? 'book matches' : 'books match'} now.`;
+
+	await page.goto('/');
+	await page.getByRole('button', { name: /^Filters/ }).click();
+	const panel = page.getByRole('region', { name: 'Filters' });
+	await panel.locator('#fb-add').selectOption('kind');
+	await panel.getByRole('checkbox', { name: 'EPUB' }).check();
+	await panel.locator('#fb-add').selectOption('text');
+	await panel.locator('#fb-text-1').fill('raven');
+	// The server counts what matches while the filter is being built.
+	await expect(panel.getByTestId('preview')).toHaveText(count(expected));
+	// A condition the server refuses is reported where it is, and nothing can be applied or saved.
+	await panel.locator('#fb-add').selectOption('language');
+	await panel.locator('#fb-text-2').fill('not a language code at all');
+	await expect(panel.getByTestId('issue')).toBeVisible();
+	await expect(panel.getByRole('button', { name: 'Apply' })).toBeDisabled();
+	await panel.getByRole('button', { name: /^Remove condition 3/ }).click();
+	await expect(panel.getByTestId('preview')).toHaveText(count(expected));
+
+	// Apply: the library shows exactly those books, and the filter is in the address.
+	await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect(page).toHaveURL(/[?&]filter=/);
+	await expect(page.getByTestId('work-card')).toHaveCount(expected);
+	await expect(page.getByTestId('applied-filter')).toContainText('raven');
+
+	// Save it as a smart folder, then open it from the folder tree.
+	await page
+		.getByTestId('applied-filter')
+		.getByRole('button', { name: 'Save as smart folder…' })
+		.click();
+	const dialog = page.getByRole('dialog', { name: 'New folder' });
+	await expect(dialog.getByLabel('Kind')).toHaveValue('smart');
+	await expect(dialog.getByTestId('preview')).toHaveText(count(expected));
+	await dialog.getByLabel('Name', { exact: true }).fill('Ravens in EPUB');
+	await dialog.getByRole('button', { name: 'Create' }).click();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Saved the smart folder “Ravens in EPUB”.' })
+	).toBeVisible();
+
+	await page.goto('/folders');
+	await page
+		.getByRole('tree', { name: 'Folders' })
+		.locator('[role=treeitem]', { hasText: 'Ravens in EPUB' })
+		.locator('a')
+		.click();
+	await expect(page.getByRole('heading', { name: 'Ravens in EPUB', level: 1 })).toBeVisible();
+	await expect(page.getByText('smart folder', { exact: true })).toBeVisible();
+	await expect(page.getByTestId('smart-filter')).toContainText('raven');
+	await expect(page.getByTestId('work-card')).toHaveCount(expected);
+	await expect(page.getByRole('status').filter({ hasText: /\d+ books?/ })).toHaveText(
+		`${expected} ${expected === 1 ? 'book' : 'books'}`
+	);
+});
+
+test('a comic: bookmark a page, see it in the list, keep it after a reload, remove it', async () => {
+	// The comic is in a folder of its own: add it as a library and wait for the scan.
+	const created = await page.request.post('/api/v1/libraries', {
+		headers: CSRF,
+		data: { name: 'Comics', root: process.env.E2E_COMICS_LIBRARY ?? '' }
+	});
+	expect(created.status(), await created.text()).toBe(201);
+	const comicsLibrary = (await created.json()).id as number;
+	const scan = await page.request.post(`/api/v1/libraries/${comicsLibrary}/scan`, {
+		headers: CSRF
+	});
+	expect(scan.status()).toBe(202);
+	await expect
+		.poll(
+			async () =>
+				(await (await page.request.get('/api/v1/works?kind=comic')).json()).total as number,
+			{ timeout: 60_000 }
+		)
+		.toBe(1);
+	const [found] = (await (await page.request.get('/api/v1/works?kind=comic')).json())
+		.items as WorkTitle[];
+	const detail = await (await page.request.get(`/api/v1/works/${found.id}`)).json();
+	const item = (detail.items as WorkItem[]).find((i) => i.kind === 'comic');
+	expect(item, 'the comic has a comic item').toBeTruthy();
+	comic = { work: found.id, item: item!.id, title: found.title };
+
+	await page.goto(`/read/${comic!.item}`);
+	const reader = page.getByTestId('comic-reader');
+	await expect(reader).toBeVisible();
+	const toggle = page.getByTestId('bookmark-toggle');
+	await expect(toggle).toBeEnabled({ timeout: 30_000 });
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+	const marks = async () =>
+		(await (await page.request.get(`/api/v1/items/${comic!.item}/bookmarks`)).json()) as {
+			id: string;
+			page: number;
+		}[];
+	await expect.poll(async () => (await marks()).map((m) => m.page)).toEqual([1]);
+
+	// The list of bookmarks names the page; a note is saved with it.
+	await page.getByRole('button', { name: /^Bookmarks/ }).click();
+	const panel = page.getByTestId('bookmarks-panel');
+	await expect(panel.getByRole('button', { name: 'Page 1', exact: true })).toBeVisible();
+	await panel.getByLabel('Note for page 1').fill('first panel');
+	await panel.getByLabel('Note for page 1').blur();
+	await expect
+		.poll(
+			async () =>
+				(await (await page.request.get(`/api/v1/items/${comic!.item}/bookmarks`)).json())[0]?.note
+		)
+		.toBe('first panel');
+
+	// It is still there after a reload (it comes from the server), and the button remembers it.
+	await page.reload();
+	await expect(page.getByTestId('bookmark-toggle')).toBeEnabled({ timeout: 30_000 });
+	await expect(page.getByTestId('bookmark-toggle')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Bookmarks (1)' })).toBeVisible();
+
+	// Pressing the button again removes it.
+	await page.getByTestId('bookmark-toggle').click();
+	await expect(page.getByTestId('bookmark-toggle')).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(async () => (await marks()).length).toBe(0);
+});
+
+test('admin: a second user limited to one library and to "Teen" sees only what is allowed', async ({
+	browser
+}) => {
+	test.setTimeout(120_000);
+	const kid = { name: 'young-reader', password: 'e2e-young-reader-pass' };
+	const bookCount = (await listTitles(page.request)).filter((w) => w.id !== comic!.work).length;
+	const libraries = (await (await page.request.get('/api/v1/libraries')).json()) as {
+		id: number;
+		name: string;
+	}[];
+	const books = libraries.find((l) => l.name === 'Books')!;
+
+	// --- Admin: create the user and open its access panel ---------------------------------------
+	await page.goto('/admin');
+	const users = page.getByRole('region', { name: 'Users' });
+	await users.getByLabel('Username').fill(kid.name);
+	await users.getByLabel('Password').fill(kid.password);
+	await users.getByRole('button', { name: 'Add user' }).click();
+	const row = users.getByRole('listitem').filter({ hasText: kid.name });
+	await expect(row).toBeVisible();
+	await row.getByRole('button', { name: `Access of ${kid.name}` }).click();
+	const access = row.getByTestId('user-access');
+	await access.getByLabel('Only these:').check();
+	await access.getByRole('checkbox', { name: 'Books', exact: true }).check();
+	// The first limit turns "books without an age rating" off, unless the admin ticks it.
+	const unrated = access.getByLabel('Allow books without an age rating');
+	await expect(unrated).toBeDisabled();
+	// The choices are the server's names, the canonical ones.
+	const info = await (await page.request.get('/api/v1/info')).json();
+	expect(info.age_ratings).toContain('Teen');
+	await expect(access.getByLabel('Highest age rating').locator('option')).toHaveText([
+		'No limit',
+		...(info.age_ratings as string[])
+	]);
+	await access.getByLabel('Highest age rating').selectOption('Teen');
+	await expect(unrated).toBeEnabled();
+	await expect(unrated).not.toBeChecked();
+	await expect(
+		access.getByText('Books without an age rating are hidden from this user too.')
+	).toBeVisible();
+	await access.getByRole('button', { name: 'Save access' }).click();
+	await expect(access.getByRole('status')).toContainText('Saved');
+	await expect(row.getByTestId('access-summary')).toHaveText(
+		'1 of 2 libraries · up to Teen, no unrated'.replace('2', String(libraries.length))
+	);
+
+	// --- The user, in a browser of their own ----------------------------------------------------
+	const other = await browser.newContext({ baseURL });
+	try {
+		const forbidden = `/api/v1/works/${comic!.work}`;
+		const kidPage = await other.newPage();
+		// The page asks for a book the user may not see: the 404 is what this step is about.
+		const kidProblems = watchErrors(
+			kidPage,
+			(text, url) => /status of 404/.test(text) && new URL(url).pathname === forbidden
+		);
+		await logIn(kidPage, kid.name, kid.password);
+		// With the default (no unrated books) the fixtures, which have no age rating, are all hidden.
+		await expect(kidPage.getByTestId('empty')).toBeVisible();
+		await expect(kidPage.getByTestId('work-card')).toHaveCount(0);
+
+		// The admin allows unrated books: the user then sees every book of "Books", and no comic.
+		await unrated.check();
+		await access.getByRole('button', { name: 'Save access' }).click();
+		await expect(access.getByRole('status')).toContainText('Saved');
+		await expect(row.getByTestId('access-summary')).toContainText('up to Teen');
+		await expect(row.getByTestId('access-summary')).not.toContainText('no unrated');
+		await kidPage.reload();
+		await expect(kidPage.getByTestId('work-card')).toHaveCount(bookCount);
+		await expect(kidPage.getByText(comic!.title)).toHaveCount(0);
+		// One library only: no library filter, and the libraries they may use are one.
+		await expect(kidPage.getByLabel('Library', { exact: true })).toHaveCount(0);
+		const mine = await (await kidPage.request.get('/api/v1/libraries/summary')).json();
+		expect((mine as { id: number }[]).map((l) => l.id)).toEqual([books.id]);
+
+		// The comic from the other library does not exist for them: the page says so, the API answers
+		// 404 (not 403, so its existence does not leak), also for its cover and its pages.
+		await kidPage.goto(`/works/${comic!.work}`);
+		await expect(kidPage.getByRole('heading', { name: 'Book not found' })).toBeVisible();
+		for (const path of [
+			forbidden,
+			`/api/v1/works/${comic!.work}/cover`,
+			`/api/v1/items/${comic!.item}/pages`,
+			`/api/v1/items/${comic!.item}/bookmarks`
+		]) {
+			expect((await kidPage.request.get(path)).status(), path).toBe(404);
+		}
+		// A search finds it for the admin (so the query is a good one) and not for them.
+		const query = '/api/v1/works?q=comic&limit=100';
+		expect(((await (await page.request.get(query)).json()) as { total: number }).total).toBe(1);
+		expect(((await (await kidPage.request.get(query)).json()) as { total: number }).total).toBe(0);
+		expect(kidProblems.splice(0), 'no console errors besides the expected 404').toEqual([]);
+		await kidPage.close();
+	} finally {
+		await other.close();
+	}
+	// The admin still sees the comic.
+	expect((await page.request.get(`/api/v1/works/${comic!.work}`)).status()).toBe(200);
+});
+
+test('without SMTP the send-to-e-reader button is not offered', async () => {
+	const info = await (await page.request.get('/api/v1/info')).json();
+	expect(info.features.send_to_ereader).toBe(false);
+	await page.goto(`/works/${ids.aliceWork}`);
+	await expect(page.getByRole('link', { name: /^(Read|Continue at)/ })).toBeVisible();
+	await expect(page.getByTestId('send-to-ereader')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /e-reader/i })).toHaveCount(0);
+	// And the route itself is off.
+	const files = await (await page.request.get(`/api/v1/items/${ids.aliceItem}/files`)).json();
+	const sent = await page.request.post(`/api/v1/files/${files[0].id}/send`, {
+		headers: CSRF,
+		data: { ereader_id: 1 }
+	});
+	expect(sent.status()).toBe(404);
+	expect((await sent.json()).error).toBe('send_disabled');
+});
 
 test('admin, then log out', async () => {
 	await page.goto('/admin');

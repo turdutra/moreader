@@ -25,6 +25,7 @@ const work = (id: number, extra: Partial<SeriesWork> = {}): SeriesWork => ({
 	title: `Work ${id}`,
 	kinds: ['comic'],
 	missing: false,
+	hidden: false,
 	item_id: id * 10,
 	...extra
 });
@@ -129,7 +130,7 @@ describe('progress', () => {
 		expect(isReadable(work(1))).toBe(true);
 		expect(isReadable(work(1, { missing: true }))).toBe(false);
 		expect(isReadable(work(1, { item_id: null }))).toBe(false);
-		expect(isReadable({ id: 1, title: 'x', kinds: [], missing: false })).toBe(false);
+		expect(isReadable({ id: 1, title: 'x', kinds: [], missing: false, hidden: false })).toBe(false);
 	});
 });
 

@@ -35,6 +35,8 @@ function work(overrides: Partial<WorkDetail> = {}): WorkDetail {
 		cover_url: null,
 		locked_fields: ['title'],
 		match_state: 'confirmed',
+		hidden: false,
+		collections: [],
 		created_at: 0,
 		updated_at: 0,
 		...overrides

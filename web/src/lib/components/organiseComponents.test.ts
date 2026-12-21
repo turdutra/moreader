@@ -57,6 +57,9 @@ const folder = (id: number, name: string, extra: Partial<CollectionInfo> = {}): 
 	visibility: 'private',
 	position: 0,
 	mine: true,
+	owner: 'arthur',
+	created_at: 0,
+	updated_at: 0,
 	...extra
 });
 

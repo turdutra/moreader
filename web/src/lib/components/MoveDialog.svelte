@@ -17,7 +17,7 @@
 	let { folder, onclose, onmoved }: Props = $props();
 
 	let choice = $state<string>(
-		untrack(() => (folder.parent_id === null ? 'top' : String(folder.parent_id)))
+		untrack(() => (folder.parent_id == null ? 'top' : String(folder.parent_id)))
 	);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -54,7 +54,7 @@
 	});
 
 	const unchanged = $derived(
-		choice === (folder.parent_id === null ? 'top' : String(folder.parent_id))
+		choice === (folder.parent_id == null ? 'top' : String(folder.parent_id))
 	);
 
 	async function submit(event: SubmitEvent) {

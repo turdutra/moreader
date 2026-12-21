@@ -77,7 +77,7 @@ describe('SeriesWorkRow', () => {
 	const row = (work: Partial<SeriesWork> & Pick<SeriesWork, 'id' | 'title'>) =>
 		render(SeriesWorkRow, {
 			props: {
-				work: { kinds: ['comic'], missing: false, ...work },
+				work: { kinds: ['comic'], missing: false, hidden: false, ...work },
 				busy: false,
 				onfinish: () => {}
 			}

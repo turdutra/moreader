@@ -26,8 +26,12 @@ Run them from this folder, or use the `just` recipes from the repository root.
 
 Playwright drives Chromium against the real server binary with the embedded web client
 (`e2e/smoke.spec.ts`): log in, 5 covers in the grid, search, the library filter, an audiobook with a
-`Range` request (206), settings, admin, log out. It fails on any console error, which includes
-Content-Security-Policy violations. It is **not** part of `just test`; CI runs it as the separate
+`Range` request (206), the organisation features of ADR 0014 (hide and unhide, folders and
+subfolders, multi-select, reading order, move and delete, a filter saved as a smart folder, comic
+bookmarks, a second user limited to one library and to "Teen", no send-to-e-reader without SMTP),
+settings, admin, log out. It fails on any console error, which includes Content-Security-Policy
+violations (a step that provokes an error on purpose, such as the 404 of a book a user may not see,
+says which one it expects). It is **not** part of `just test`; CI runs it as the separate
 `e2e` job after the `server` job.
 
 - Once: `just fixtures` (the public domain books) and `just web-e2e-install` (downloads Chromium
@@ -65,15 +69,14 @@ Content-Security-Policy violations. It is **not** part of `just test`; CI runs i
   `PdfReader.svelte` fill the screen on `/read/[itemId]`; so does `ComicReader.svelte` (with
   `ComicWebtoon.svelte` and `ComicThumbs.svelte`). `EpubReader` also opens MOBI/AZW3/FB2: foliate-js
   reads them, `epub.ts` only passes the right file name and type (`bookFileHint`).
-- `src/lib/api/comics.ts`: the API of ADR 0012 (pages, series, the new work fields) as hand-written
-  types, each marked `TODO(openapi)`: switch it to the generated types once `openapi.json` has them.
-  Nothing else in the client talks to those endpoints directly.
+- `src/lib/api/comics.ts`: the API of ADR 0012 (pages, series, the new work fields) through the typed
+  client; its types are aliases of the generated schema.
 - `src/lib/api/organise.ts`: the API of ADR 0014 (hiding, folders, the filter language, comic
-  bookmarks, e-reader addresses and sending, per-user access) as hand-written types, each marked
-  `TODO(openapi)`: switch it to the generated types once `openapi.json` has them. All use goes through
-  it, and `organisationSupported(info)` (the `features` and `age_ratings` that `/info` gained) says
-  whether the server has these endpoints at all: on an older server no page calls them, so no 404
-  reaches the console (the smoke test fails on console errors).
+  bookmarks, e-reader addresses and sending, per-user access), also aliases of the generated schema
+  and calls through the typed client. The works list with `filter`, `sort` and `include_hidden` is
+  `listWorks` in `works.ts`. `organisationSupported(info)` (the `features` that `/info` carries) gates
+  the pages that need these endpoints, `ageRatings(info)` gives the canonical rating names the age
+  limit and filter selects offer.
 - `src/lib/organise/`: the pure, tested parts of it: `filter.ts` (the filter builder's model, the JSON
   the server takes, reading it back, checks before a request, `?filter=` in the library URL),
   `tree.ts` (folder tree, move checks, the tree widget's keys), `reorder.ts`, `hidden.ts`,

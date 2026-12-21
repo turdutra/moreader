@@ -124,10 +124,7 @@ pub struct WorkSummary {
     pub my_rating_half_stars: Option<i64>,
     /// The status of your latest read of it, if you have one.
     pub my_read_status: Option<ReadStatus>,
-    /// You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. Always
-    /// sent (marked not required in the schema only so that clients written before ADR 0014 keep
-    /// compiling).
-    #[schema(required = false)]
+    /// You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`.
     pub hidden: bool,
 }
 
@@ -197,11 +194,9 @@ pub struct WorkDetail {
     pub my_rating_half_stars: Option<i64>,
     /// The status of your latest read of it, if you have one.
     pub my_read_status: Option<ReadStatus>,
-    /// You hid it (ADR 0014). Always sent (not required in the schema, see `WorkSummary`).
-    #[schema(required = false)]
+    /// You hid it (ADR 0014).
     pub hidden: bool,
-    /// Your folders that contain it (`GET /api/v1/collections/{id}`), by name. Always sent.
-    #[schema(required = false)]
+    /// Your folders that contain it (`GET /api/v1/collections/{id}`), by name.
     pub collections: Vec<CollectionRef>,
     /// The fields a person edited by hand (`title`, `subtitle`, `description`, `series`,
     /// `language`, `isbn`, `asin`, `published_year`, `authors`, `narrators`, `cover`). Matching

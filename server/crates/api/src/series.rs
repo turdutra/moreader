@@ -151,9 +151,7 @@ pub struct SeriesWork {
     pub my_read_status: Option<ReadStatus>,
     /// How far you got in it, 0 to 100; null if you never opened it.
     pub progress_percent: Option<f64>,
-    /// You hid it (only listed with `include_hidden=true`). Always sent (not required in the
-    /// schema, see `WorkSummary`).
-    #[schema(required = false)]
+    /// You hid it (only listed with `include_hidden=true`).
     pub hidden: bool,
 }
 

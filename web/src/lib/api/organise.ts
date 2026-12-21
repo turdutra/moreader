@@ -1,249 +1,157 @@
 // Personal organisation and access control (ADR 0014): hiding, folders, smart folders, the filter
 // language, comic bookmarks, e-reader addresses and sending, and what an admin sets per user.
 //
-// The server side landed in the same release as this file, so none of it is in `openapi.json` /
-// `schema.d.ts` yet. The types below are written by hand from the ADR and the server code; every
-// one is marked `TODO(openapi)`. Nothing else in the client talks to these endpoints directly:
-// when the generated types have them, change this one file.
-import { requestJson, type HttpOptions } from './client';
+// The types come from the generated schema (`schema.d.ts`) and every call goes through the typed
+// client, like the rest of this folder. The works list with its `filter`, `sort` and
+// `include_hidden` parameters is `listWorks` in `works.ts`.
+import { api, call, type Api } from './client';
+import type { components } from './schema';
 import type { ServerInfo } from './info';
-import type { ItemKind, WorkDetail, WorkPage } from './works';
+import type { WorkDetail, WorkPage, WorkSummary } from './works';
 import type { UserDetail } from './admin';
-import { buildQuery } from '../url';
 
-export type { HttpOptions };
+type Schemas = components['schemas'];
 
 // --- what the server can do ---
 
-// TODO(openapi): switch to generated types after the server merge
-/** The optional parts of `GET /api/v1/info` that ADR 0014 adds. */
-interface InfoExtras {
-	features?: { send_to_ereader?: boolean };
-	age_ratings?: string[];
-}
-
-/**
- * Does the server know about folders, hiding and access limits? The ADR adds `features` and
- * `age_ratings` to `GET /api/v1/info`; an older server has neither, and then the client must not
- * call the new endpoints (a 404 would be logged as a console error).
- */
+/** Always true for a server that sent its `/info` (the web client is built with the server). */
 export function organisationSupported(info: ServerInfo | null | undefined): boolean {
-	if (!info) return false;
-	const extras = info as ServerInfo & InfoExtras;
-	return typeof extras.features === 'object' && extras.features !== null;
+	return !!info && typeof info.features === 'object' && info.features !== null;
 }
 
 /** `features.send_to_ereader`: the server has SMTP set up. */
 export function sendToEreaderEnabled(info: ServerInfo | null | undefined): boolean {
-	if (!info) return false;
-	return (info as ServerInfo & InfoExtras).features?.send_to_ereader === true;
+	return info?.features?.send_to_ereader === true;
 }
 
-/** The age ratings an admin can limit a user to, most permissive first. */
+/**
+ * The age ratings an admin can limit a user to, most permissive first: the canonical names from
+ * the server (`age_ratings` of `GET /api/v1/info`). Ratings with the same rank are equivalent
+ * (`Everyone` and `G`); the UI offers exactly what the server lists.
+ */
 export function ageRatings(info: ServerInfo | null | undefined): string[] {
-	const list = info ? (info as ServerInfo & InfoExtras).age_ratings : undefined;
-	return Array.isArray(list) ? list.filter((r): r is string => typeof r === 'string') : [];
+	return info?.age_ratings ?? [];
 }
 
 // --- works: the fields ADR 0014 adds ---
 
-// TODO(openapi): switch to generated types after the server merge
-/** A work in a list; `hidden` is new (ADR 0014). */
-export type OrganisedWork = WorkPage['items'][number] & { hidden?: boolean };
-export interface OrganisedWorkPage {
-	items: OrganisedWork[];
-	total: number;
-	limit: number;
-	offset: number;
-}
-
-// TODO(openapi): switch to generated types after the server merge
-export interface FolderRef {
-	id: number;
-	name: string;
-}
+/** A work in a list; `hidden` says I hid it. */
+export type OrganisedWork = WorkSummary;
+export type OrganisedWorkPage = WorkPage;
+export type FolderRef = Schemas['CollectionRef'];
 
 /** What `WorkDetail` says about me and this work: hidden, and the folders of mine it is in. */
 export function organisationOf(work: WorkDetail | null | undefined): {
 	hidden: boolean;
 	collections: FolderRef[];
 } {
-	const extra = (work ?? {}) as { hidden?: unknown; collections?: unknown };
-	const collections = Array.isArray(extra.collections)
-		? extra.collections.filter(
-				(c): c is FolderRef =>
-					typeof c === 'object' &&
-					c !== null &&
-					typeof (c as FolderRef).id === 'number' &&
-					typeof (c as FolderRef).name === 'string'
-			)
-		: [];
-	return { hidden: extra.hidden === true, collections };
+	return { hidden: work?.hidden ?? false, collections: work?.collections ?? [] };
 }
 
 /** `?sort=` of the works list and of folders: `-` in front reverses. */
 export type SortKey = 'title' | 'added' | 'series' | 'rating' | 'last_read';
 export const SORT_KEYS: readonly SortKey[] = ['title', 'added', 'series', 'rating', 'last_read'];
 
-export interface LibraryQuery {
-	q?: string;
-	kind?: ItemKind;
-	libraryId?: number;
-	/** The filter as JSON text (see `filter.ts`). */
-	filter?: string;
-	sort?: string;
-	includeHidden?: boolean;
-	limit?: number;
-	offset?: number;
-}
-
-/** The query string of `GET /api/v1/works` (only what is set). */
-export function worksQueryString(query: LibraryQuery): string {
-	return buildQuery({
-		q: query.q,
-		kind: query.kind,
-		library_id: query.libraryId,
-		filter: query.filter,
-		sort: query.sort,
-		include_hidden: query.includeHidden ? 'true' : undefined,
-		limit: query.limit,
-		offset: query.offset
-	});
-}
-
-/** `GET /api/v1/works` with the filter, sort and hidden parameters of ADR 0014. */
-export function listLibraryWorks(
-	query: LibraryQuery,
-	http: HttpOptions = {}
-): Promise<OrganisedWorkPage> {
-	return requestJson('GET', `/api/v1/works${worksQueryString(query)}`, undefined, http);
-}
-
 // --- hiding ---
 
-/** Hide works from my library (never touches the files). */
-export async function hideWorks(workIds: number[], http: HttpOptions = {}): Promise<number> {
-	const done = await requestJson<{ hidden?: number }>(
-		'POST',
-		'/api/v1/me/hidden',
-		{ work_ids: workIds },
-		http
-	);
+/** Hide works from my library (never touches the files). Resolves with how many were new. */
+export async function hideWorks(workIds: number[], client: Api = api): Promise<number> {
+	const done = await call(client.POST('/api/v1/me/hidden', { body: { work_ids: workIds } }));
 	return done?.hidden ?? 0;
 }
 
-export async function unhideWork(workId: number, http: HttpOptions = {}): Promise<void> {
-	await requestJson('DELETE', `/api/v1/me/hidden/${workId}`, undefined, http);
+export async function unhideWork(workId: number, client: Api = api): Promise<void> {
+	await call(
+		client.DELETE('/api/v1/me/hidden/{work_id}', { params: { path: { work_id: workId } } })
+	);
 }
 
 /** The works I hid. */
 export function listHiddenWorks(
 	query: { limit?: number; offset?: number } = {},
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<OrganisedWorkPage> {
-	return requestJson(
-		'GET',
-		`/api/v1/me/hidden${buildQuery({ limit: query.limit, offset: query.offset })}`,
-		undefined,
-		http
+	return call(
+		client.GET('/api/v1/me/hidden', {
+			params: { query: { limit: query.limit, offset: query.offset } }
+		})
 	);
 }
 
 // --- folders ---
 
-// TODO(openapi): switch to generated types after the server merge
-export type FolderKind = 'folder' | 'smart';
-export type Visibility = 'private' | 'shared';
+export type FolderKind = Schemas['CollectionKind'];
+export type Visibility = Schemas['Visibility'];
 
-// TODO(openapi): switch to generated types after the server merge
 /** A folder (`collections` in the database): mine, or one another user shared with me. */
-export interface CollectionInfo {
-	id: number;
-	/** Null at the top, and always null for a folder that is not mine. */
-	parent_id: number | null;
-	name: string;
-	description?: string | null;
-	kind: FolderKind;
-	/** A reading list: its works keep a given order. */
-	ordered: boolean;
-	/** A smart folder's filter (JSON). */
-	filter?: unknown;
-	visibility: Visibility;
-	cover_work_id?: number | null;
-	cover_url?: string | null;
-	position: number;
-	/** Null for a smart folder (open it to count). */
-	work_count?: number | null;
-	owner?: string;
-	/** It is mine (I can change it). */
-	mine: boolean;
-	created_at?: number;
-	updated_at?: number;
-}
+export type CollectionInfo = Schemas['CollectionInfo'];
+export type CreateCollection = Schemas['CreateCollectionRequest'];
+export type UpdateCollection = Schemas['UpdateCollectionRequest'];
 
-export interface CreateCollection {
-	name: string;
-	parent_id?: number | null;
-	kind?: FolderKind;
-	ordered?: boolean;
-	filter?: unknown;
-	visibility?: Visibility;
-	description?: string | null;
-}
+/** A filter is a JSON object; the schema types it loosely, the shape is `filter.ts`'s business. */
+type FilterBody = Record<string, never>;
+const asFilter = (filter: unknown): FilterBody => filter as FilterBody;
 
-export interface UpdateCollection {
-	name?: string;
-	/** `null` clears it. */
-	description?: string | null;
-	ordered?: boolean;
-	filter?: unknown;
-	visibility?: Visibility;
-	cover_work_id?: number | null;
-	position?: number;
-}
+/** A folder or smart folder to create; `filter` is the JSON object of `filter.ts`. */
+export type NewCollection = Omit<CreateCollection, 'filter'> & { filter?: unknown };
+/** Changes to a folder; `filter` is the JSON object of `filter.ts`. */
+export type CollectionChanges = Omit<UpdateCollection, 'filter'> & { filter?: unknown };
 
 /** My folders, then the ones others shared (a flat list: build the tree with `tree.ts`). */
 export function listCollections(
 	query: { parentId?: number; shared?: boolean } = {},
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<CollectionInfo[]> {
-	const qs = buildQuery({
-		parent_id: query.parentId,
-		shared: query.shared === undefined ? undefined : String(query.shared)
-	});
-	return requestJson('GET', `/api/v1/collections${qs}`, undefined, http);
+	return call(
+		client.GET('/api/v1/collections', {
+			params: { query: { parent_id: query.parentId, shared: query.shared } }
+		})
+	);
 }
 
-export function createCollection(
-	body: CreateCollection,
-	http: HttpOptions = {}
-): Promise<CollectionInfo> {
-	return requestJson('POST', '/api/v1/collections', body, http);
+export function createCollection(body: NewCollection, client: Api = api): Promise<CollectionInfo> {
+	const { filter, ...rest } = body;
+	return call(
+		client.POST('/api/v1/collections', {
+			body: filter === undefined ? rest : { ...rest, filter: asFilter(filter) }
+		})
+	);
 }
 
-export function getCollection(id: number, http: HttpOptions = {}): Promise<CollectionInfo> {
-	return requestJson('GET', `/api/v1/collections/${id}`, undefined, http);
+export function getCollection(id: number, client: Api = api): Promise<CollectionInfo> {
+	return call(client.GET('/api/v1/collections/{id}', { params: { path: { id } } }));
 }
 
 export function updateCollection(
 	id: number,
-	body: UpdateCollection,
-	http: HttpOptions = {}
+	body: CollectionChanges,
+	client: Api = api
 ): Promise<CollectionInfo> {
-	return requestJson('PATCH', `/api/v1/collections/${id}`, body, http);
+	const { filter, ...rest } = body;
+	return call(
+		client.PATCH('/api/v1/collections/{id}', {
+			params: { path: { id } },
+			body: filter === undefined ? rest : { ...rest, filter: asFilter(filter) }
+		})
+	);
 }
 
-export async function deleteCollection(id: number, http: HttpOptions = {}): Promise<void> {
-	await requestJson('DELETE', `/api/v1/collections/${id}`, undefined, http);
+export async function deleteCollection(id: number, client: Api = api): Promise<void> {
+	await call(client.DELETE('/api/v1/collections/{id}', { params: { path: { id } } }));
 }
 
 /** Move a folder (with everything in it) under another one of mine, or to the top (`null`). */
 export function moveCollection(
 	id: number,
 	parentId: number | null,
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<CollectionInfo> {
-	return requestJson('POST', `/api/v1/collections/${id}/move`, { parent_id: parentId }, http);
+	return call(
+		client.POST('/api/v1/collections/{id}/move', {
+			params: { path: { id } },
+			body: { parent_id: parentId }
+		})
+	);
 }
 
 export interface CollectionWorksQuery {
@@ -257,28 +165,34 @@ export interface CollectionWorksQuery {
 export function listCollectionWorks(
 	id: number,
 	query: CollectionWorksQuery = {},
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<OrganisedWorkPage> {
-	const qs = buildQuery({
-		limit: query.limit,
-		offset: query.offset,
-		sort: query.sort,
-		include_hidden: query.includeHidden ? 'true' : undefined
-	});
-	return requestJson('GET', `/api/v1/collections/${id}/works${qs}`, undefined, http);
+	return call(
+		client.GET('/api/v1/collections/{id}/works', {
+			params: {
+				path: { id },
+				query: {
+					limit: query.limit,
+					offset: query.offset,
+					sort: query.sort,
+					include_hidden: query.includeHidden ? true : undefined
+				}
+			}
+		})
+	);
 }
 
 /** Put works in a (normal) folder, at the end. Resolves with how many were new. */
 export async function addCollectionWorks(
 	id: number,
 	workIds: number[],
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<number> {
-	const done = await requestJson<{ added?: number }>(
-		'POST',
-		`/api/v1/collections/${id}/works`,
-		{ work_ids: workIds },
-		http
+	const done = await call(
+		client.POST('/api/v1/collections/{id}/works', {
+			params: { path: { id } },
+			body: { work_ids: workIds }
+		})
 	);
 	return done?.added ?? 0;
 }
@@ -286,115 +200,99 @@ export async function addCollectionWorks(
 export async function removeCollectionWork(
 	id: number,
 	workId: number,
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<void> {
-	await requestJson('DELETE', `/api/v1/collections/${id}/works/${workId}`, undefined, http);
+	await call(
+		client.DELETE('/api/v1/collections/{id}/works/{work_id}', {
+			params: { path: { id, work_id: workId } }
+		})
+	);
 }
 
 /** Set the order of a reading list: the listed works come first, in this order. */
 export async function setCollectionOrder(
 	id: number,
 	workIds: number[],
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<void> {
-	await requestJson('PUT', `/api/v1/collections/${id}/order`, { work_ids: workIds }, http);
+	await call(
+		client.PUT('/api/v1/collections/{id}/order', {
+			params: { path: { id } },
+			body: { work_ids: workIds }
+		})
+	);
 }
 
 // --- the filter language ---
 
-// TODO(openapi): switch to generated types after the server merge
-export interface FilterValidation {
-	valid: boolean;
-	/** Where the first problem is, e.g. `all[2].kind`. */
-	path?: string | null;
-	message?: string | null;
-	/** How many works match it now, for me (only when valid). */
-	matches?: number | null;
-}
+export type FilterValidation = Schemas['ValidateFilterResponse'];
 
 /** Check a filter without saving it, and count what it matches. A bad filter is `valid: false`. */
-export function validateFilter(filter: unknown, http: HttpOptions = {}): Promise<FilterValidation> {
-	return requestJson('POST', '/api/v1/filters/validate', { filter }, http);
+export function validateFilter(filter: unknown, client: Api = api): Promise<FilterValidation> {
+	return call(client.POST('/api/v1/filters/validate', { body: { filter: asFilter(filter) } }));
 }
 
 // --- comic bookmarks ---
 
-// TODO(openapi): switch to generated types after the server merge
-export interface Bookmark {
-	/** A UUID. */
-	id: string;
-	item_id: number;
-	kind: string;
-	locator?: unknown;
-	/** The page (1-based) of a comic bookmark. */
-	page?: number | null;
-	color?: string | null;
-	note?: string | null;
-	created_at?: number;
-	updated_at?: number;
-}
+export type Bookmark = Schemas['BookmarkInfo'];
 
-export function listBookmarks(itemId: number, http: HttpOptions = {}): Promise<Bookmark[]> {
-	return requestJson('GET', `/api/v1/items/${itemId}/bookmarks`, undefined, http);
+export function listBookmarks(itemId: number, client: Api = api): Promise<Bookmark[]> {
+	return call(client.GET('/api/v1/items/{id}/bookmarks', { params: { path: { id: itemId } } }));
 }
 
 /** Bookmark a page (1-based). The server answers 200 with the old one if the page has one. */
 export function createBookmark(
 	itemId: number,
 	body: { page: number; note?: string | null },
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<Bookmark> {
-	return requestJson('POST', `/api/v1/items/${itemId}/bookmarks`, body, http);
+	return call(
+		client.POST('/api/v1/items/{id}/bookmarks', { params: { path: { id: itemId } }, body })
+	);
 }
 
 export function updateBookmark(
 	id: string,
 	body: { note?: string | null; color?: string | null },
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<Bookmark> {
-	return requestJson('PATCH', `/api/v1/bookmarks/${encodeURIComponent(id)}`, body, http);
+	return call(client.PATCH('/api/v1/bookmarks/{id}', { params: { path: { id } }, body }));
 }
 
-export async function deleteBookmark(id: string, http: HttpOptions = {}): Promise<void> {
-	await requestJson('DELETE', `/api/v1/bookmarks/${encodeURIComponent(id)}`, undefined, http);
+export async function deleteBookmark(id: string, client: Api = api): Promise<void> {
+	await call(client.DELETE('/api/v1/bookmarks/{id}', { params: { path: { id } } }));
 }
 
 // --- send to e-reader ---
 
-// TODO(openapi): switch to generated types after the server merge
-export interface Ereader {
-	id: number;
-	name: string;
-	email: string;
-	created_at?: number;
-}
+export type Ereader = Schemas['EreaderInfo'];
 
-export function listEreaders(http: HttpOptions = {}): Promise<Ereader[]> {
-	return requestJson('GET', '/api/v1/me/ereaders', undefined, http);
+export function listEreaders(client: Api = api): Promise<Ereader[]> {
+	return call(client.GET('/api/v1/me/ereaders'));
 }
 
 export function createEreader(
 	body: { name: string; email: string },
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<Ereader> {
-	return requestJson('POST', '/api/v1/me/ereaders', body, http);
+	return call(client.POST('/api/v1/me/ereaders', { body }));
 }
 
-export async function deleteEreader(id: number, http: HttpOptions = {}): Promise<void> {
-	await requestJson('DELETE', `/api/v1/me/ereaders/${id}`, undefined, http);
+export async function deleteEreader(id: number, client: Api = api): Promise<void> {
+	await call(client.DELETE('/api/v1/me/ereaders/{id}', { params: { path: { id } } }));
 }
 
 /** Mail a file to one of my saved e-readers. Resolves with the e-reader's name. */
 export async function sendFileToEreader(
 	fileId: number,
 	ereaderId: number,
-	http: HttpOptions = {}
+	client: Api = api
 ): Promise<string> {
-	const done = await requestJson<{ sent_to?: string }>(
-		'POST',
-		`/api/v1/files/${fileId}/send`,
-		{ ereader_id: ereaderId },
-		http
+	const done = await call(
+		client.POST('/api/v1/files/{id}/send', {
+			params: { path: { id: fileId } },
+			body: { ereader_id: ereaderId }
+		})
 	);
 	return done?.sent_to ?? '';
 }
@@ -406,42 +304,25 @@ export function canSend(kind: string): boolean {
 
 // --- admin: what a user may see ---
 
-// TODO(openapi): switch to generated types after the server merge
-export type LibraryAccess = 'all' | 'some';
+export type LibraryAccess = Schemas['LibraryAccess'];
 
-export interface UserAccess {
-	library_access: LibraryAccess;
-	library_ids: number[];
-	/** The highest age rating the user may see; null for no limit. */
-	max_age_rating: string | null;
-	allow_unrated: boolean;
-}
+/** The access fields of a user row. */
+export type UserAccess = Pick<
+	UserDetail,
+	'library_access' | 'library_ids' | 'max_age_rating' | 'allow_unrated'
+> & { max_age_rating: string | null };
 
-/** The access fields of a user row, or `null` when the server does not send them (older server). */
-export function userAccessOf(user: UserDetail): UserAccess | null {
-	const u = user as UserDetail & Partial<UserAccess>;
-	if (u.library_access !== 'all' && u.library_access !== 'some') return null;
+export function userAccessOf(user: UserDetail): UserAccess {
 	return {
-		library_access: u.library_access,
-		library_ids: Array.isArray(u.library_ids) ? u.library_ids : [],
-		max_age_rating: typeof u.max_age_rating === 'string' ? u.max_age_rating : null,
-		allow_unrated: u.allow_unrated === true
+		library_access: user.library_access,
+		library_ids: user.library_ids,
+		max_age_rating: user.max_age_rating ?? null,
+		allow_unrated: user.allow_unrated
 	};
 }
 
-export interface UpdateUser {
-	role?: 'user' | 'admin';
-	library_access?: LibraryAccess;
-	library_ids?: number[];
-	/** `null` removes the limit. */
-	max_age_rating?: string | null;
-	allow_unrated?: boolean;
-}
+export type UpdateUser = Schemas['UpdateUserRequest'];
 
-export function updateUser(
-	id: number,
-	body: UpdateUser,
-	http: HttpOptions = {}
-): Promise<UserDetail & Partial<UserAccess>> {
-	return requestJson('PATCH', `/api/v1/users/${id}`, body, http);
+export function updateUser(id: number, body: UpdateUser, client: Api = api): Promise<UserDetail> {
+	return call(client.PATCH('/api/v1/users/{id}', { params: { path: { id } }, body }));
 }
