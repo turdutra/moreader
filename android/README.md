@@ -17,7 +17,7 @@ What works now:
   and read status (read only), the formats with duration, pages and files.
 - Reading: the work detail has **Read** / **Continue at 42%** / **Read again** for every EPUB, PDF, MOBI/AZW3 and
   FB2 file. The book is downloaded with the app's own HTTP client into the cache (re-checked with the server's
-  ETag on each open; the last six stay) and opened from there. EPUB and PDF use the Readium toolkit, MOBI/AZW3/FB2
+  ETag on each open; the last six stay, and signing out removes them all) and opened from there. EPUB and PDF use the Readium toolkit, MOBI/AZW3/FB2
   use foliate-js (the web client's engine) in a locked-down WebView. One screen for all of them: table of
   contents, progress slider, tap zones (outer quarters turn the page, the middle shows the bars) and swipe, and
   a settings sheet (paper/sepia/night/auto theme in the brand colours, text size, font including a
@@ -151,7 +151,9 @@ app/src/main/kotlin/app/moreader/
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
   data/db/               Room: servers, sessions, works, work_details, items, continue_entries
-  data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository
+  data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
+                         BookRepository + BookCache (downloaded books)
+  data/outbox/           Outbox (Room, retry with backoff) + OutboxRunner (background sender): requests that must reach the server
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3)
   comic/                 PageSource over the API, per-series reader settings
   data/model/            what the UI shows (separate from wire and database types)
@@ -173,9 +175,20 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
   fails with an I/O error the same page is served from the cache (same title order, same words-must-all-match
   search, same format filter). With an empty cache the error is shown instead of an empty library. Items that
   were deleted on the server stay in the cache until you sign out (no sync yet, phase 7).
-- **Sign out** revokes the token on the server (`POST /auth/logout`), then wipes the token, the session, the
-  cached library and the image cache. If the server is unreachable it still wipes the device and tells you to
-  remove the device in the web UI. A 401 anywhere does the same wipe and returns to the login screen.
+- **Sign out** first stops the player and sends the last position and listening time, and whatever the outbox
+  holds (while the token still works, at most 8 s), then revokes the token on the server (`POST /auth/logout`), then
+  wipes the token, the session, the cached library, the outbox, the image caches, **every downloaded book**
+  (`cacheDir/books` of every server: the next user of the device must not be served them, not even offline) and
+  the comic reader settings. If the server is unreachable it still wipes the device and tells you to remove the
+  device in the web UI. A 401 anywhere does the same wipe and returns to the login screen, but only when it
+  answers a request sent with the *current* login's token: every login has a `generation`, requests carry the one
+  they were sent with, and a late 401 of an older token (sign out, sign in again, the old answer arrives) is ignored.
+- **Outbox** (`data/outbox`, table `outbox`, database version 3): a request that must reach the server eventually is
+  stored in Room (`kind`, `payload_json`, `created_at`, `attempts`, `next_attempt_at`, and the login it belongs to),
+  so it survives the process dying and an offline phone. `OutboxRunner` sends what is due in the background, retries a
+  failure with a doubling backoff (15 s up to 15 min), and tries again at once when a network becomes available.
+  Rows go out only with the token of the login that queued them, are kept at most a month and 1000 per kind, and are
+  deleted when the login ends. The first kind is `listening` (below); positions and the rest of phase 7 come next.
 - **Theme:** Material 3 with a custom light and dark scheme, dynamic colour off. All colours are in
   `ui/theme/Color.kt`; swap them when `docs/brand/BRAND.md` lands.
 - **Icon:** `tools/make_icons.py` builds the adaptive icon layers from `docs/brand/logo-transparent.png`
@@ -189,10 +202,10 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 | --- | --- |
 | `Timeline.kt` | the continuous timeline of a multi-file book (global position = start of the track + offset), chapters, resume rule; the same rules as `web/src/lib/player/timeline.ts` |
 | `SleepTimer.kt` | 15/30/45/60 minutes or end of chapter, with a 15-second fade-out (at 2x the chapter fade is in wall-clock time) |
-| `ListeningTracker.kt`, `ListeningUploader.kt` | wall-clock listening time cut into chunks of 60 s with a UUID `client_id`; a failed upload stays queued and is re-sent unchanged, so the server counts it once; a 4xx other than 408/429 is dropped |
+| `ListeningTracker.kt`, `ListeningOutbox.kt` | wall-clock listening time cut into chunks of 60 s with a UUID `client_id`; each chunk is stored in the app-wide outbox at once (with its book), so closing the player or opening another book loses nothing; a failed upload stays and is re-sent unchanged, so the server counts it once; a 4xx other than 408/429 is dropped |
 | `ProgressSaver.kt`, `ProgressBodies.kt` | `PUT /items/{id}/progress` at most every 15 s while playing, at once on pause/stop/close, the latest position only; a `409` is not an error: the server's row is reported (the player offers "Jump there") and the position is not sent again |
 | `AudiobookLoader.kt` | item + files + chapters + saved position, track order (track number, then natural file order), a chapter per file when the book has none |
-| `PlaybackManager.kt`, `PlaybackService.kt` | the ExoPlayer and the MediaSession around it |
+| `PlaybackManager.kt`, `PlaybackService.kt`, `ControllerPolicy.kt` | the ExoPlayer and the MediaSession around it; who may connect to the session |
 
 **Authenticated streaming.** ExoPlayer reads `/api/v1/files/{id}/content` through `OkHttpDataSource` built from the
 app's one `OkHttpClient`, derived with `forStreaming()` (`data/net/Http.kt`: `newBuilder()` keeps the cleartext guard,
@@ -206,6 +219,17 @@ the durations the server knows), so the position, duration, seeking and the syst
 A file without a known length is given an estimate from its size (only seeking is affected). The notification's
 previous/next buttons go to the previous/next chapter (`BookPlayer`, a `ForwardingPlayer`), and skip back/forward use
 the intervals the listener chose (10/15/30 s and 15/30/45/60 s, kept in DataStore).
+
+**Who may control the session.** `PlaybackService` is exported (the system must reach it), so `SessionGate`
+(`MediaSession.Callback.onConnect`) accepts only the app itself, controllers the platform vouches for
+(`ControllerInfo.isTrusted`: system UI, the media notification, apps with media control or notification access) and
+the packages in `ControllerPolicy.SYSTEM_PACKAGES` (system UI, Bluetooth, Android Auto when it is declared); any other
+installed app is rejected, so it cannot read the title and cover or press play. Accepted controllers other than the
+app get the player's commands without `SET_MEDIA_ITEM` and `CHANGE_MEDIA_ITEMS`, and `onAddMediaItems` /
+`onSetMediaItems` fail for them: only moreader chooses what plays (items from outside would be fetched with the app's
+HTTP client). Not testable without a device: that Bluetooth and headset buttons really arrive as one of those
+packages on every Android version; if a device's button presses stop working, look at the controller's package in
+`onConnect` and add it to the list.
 
 **Audio focus and noisy events** are ExoPlayer's: `setAudioAttributes(speech, handleAudioFocus = true)` and
 `setHandleAudioBecomingNoisy(true)`. The player belongs to `PlaybackManager`, which outlives the service; the service
@@ -223,6 +247,13 @@ separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a 
   equal arguments give equal models.
 - The reader's images go through `AppContainer.pageImageLoader`: a Coil `ImageLoader` over the same `OkHttpClient`
   with its own 256 MB disk cache (so reading does not push covers out), cleared on sign-out.
+- **Memory.** A page is decoded to at most 32 MB (8 megapixels, `PageDecode`): its request carries a size box derived
+  from the width asked, the shape the server measured and that budget, with `Precision.INEXACT` and `Scale.FIT`, so a
+  tall webtoon strip is scaled down to fit and a page narrower than asked is never enlarged. (A strip of 800x30000 px is
+  decoded at about 480x18000 px: sharpness is traded for not crashing; cutting very tall images into tiles that
+  are decoded on demand would keep all the pixels and is future work.) The two Coil loaders have explicit memory
+  caches (`ImageMemory`): pages 15% and covers 10% of the heap class, 25% together, where Coil's default gives each
+  loader 25%.
 - `ComicSettingsStore` keeps the reader settings per series (`series-<id>`, or `work-<id>` without one) in DataStore;
   the first time, the direction comes from the work's (or its series') `reading_direction`.
 - Progress is `{type:"comic", page, pages}` with `percent = page/pages` through `rememberPageReporter` (2 s debounce)
@@ -231,7 +262,8 @@ separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a 
 - "Next" at the end of a volume is the next work of the series, in server order, that has an item on disk
   (`SeriesOrder.nextAfter`). Series and series detail are network only for now (no offline cache).
 - Database version 2 adds `volumeNumber`/`chapterNumber` to works and `readingDirection`, `ageRating`, `genres`, `tags` to
-  the cached details (`MIGRATION_1_2`, tested against the exported schemas).
+  the cached details (`MIGRATION_1_2`, tested against the exported schemas). Version 3 adds the `outbox` table
+  (`MIGRATION_2_3`, tested the same way).
 
 ## Tests
 
@@ -259,8 +291,9 @@ module has its own tests), image loading through Coil, and Android Auto (not dec
 **Not tested without a device (reader):** how EPUB and PDF actually look and turn pages (Readium's WebView,
 PDFium rendering, swipes and taps, text selection), the foliate-js reader in a real WebView (layout, scrolling,
 RTL, fixed layout, `addWebMessageListener` on the installed WebView, the `blob:` chapter frames under the page's
-CSP), the Content-Security-Policy `<meta>` added to Readium's pages (it is meant to block everything but
-Readium's own scripts; only a device shows that it blocks nothing Readium needs), the OpenDyslexic font,
+CSP), the Content-Security-Policy `<meta>` added to Readium's pages (checked against headless Chromium with the
+policy and stand-ins for Readium's hosts: Readium's script, style sheet and fonts load, remote images, styles and
+connections do not; only a device shows that Readium's real pages work under it), the OpenDyslexic font,
 system bars and keep-screen-on, and a book downloaded over a real tailnet.
 
 **Not tested without a device (app):** the real Android Keystore (`AndroidKeystoreCipher`, Robolectric has no

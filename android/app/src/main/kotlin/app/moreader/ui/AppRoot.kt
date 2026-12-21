@@ -130,7 +130,7 @@ fun AppRoot(container: AppContainer) {
                             books = container.bookRepository(current.session),
                             readerPrefs = container.readerPrefs,
                             saveScope = container.appScope,
-                            onUnauthorized = container.sessions::onUnauthorized,
+                            onUnauthorized = container.unauthorizedHandler(current.session),
                         )
                     }
                 SignedInRoot(
@@ -409,6 +409,7 @@ fun SignedInRoot(
                                         kind,
                                         title,
                                         deps.readerPrefs,
+                                        deps.saveScope,
                                     )
                                 }
                             },

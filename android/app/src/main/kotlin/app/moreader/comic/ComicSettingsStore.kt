@@ -34,6 +34,11 @@ class ComicSettingsStore(
         store.edit { it[stringPreferencesKey(key)] = json.encodeToString(Stored.serializer(), Stored.of(settings)) }
     }
 
+    /** Forgets every remembered setting (sign-out: the keys are ids of the account's series and works). */
+    suspend fun clear() {
+        store.edit { it.clear() }
+    }
+
     @Serializable
     private data class Stored(
         val direction: String,

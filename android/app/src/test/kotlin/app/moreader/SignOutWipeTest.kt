@@ -1,0 +1,44 @@
+package app.moreader
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import app.moreader.data.repo.BookCache
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+
+/** What the app container removes when a session ends: the downloaded books of the account stay nowhere. */
+@RunWith(RobolectricTestRunner::class)
+class SignOutWipeTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val container: AppContainer get() = (context as MoreaderApplication).container
+
+    private fun book(
+        server: Long,
+        name: String,
+    ) = File(BookCache.dirFor(context.cacheDir, server), name).apply {
+        parentFile!!.mkdirs()
+        writeText("book bytes")
+    }
+
+    @Test fun `clearing the local data removes every downloaded book of every server`() =
+        runBlocking {
+            val files = listOf(book(1, "5-11-100.epub"), book(1, "5-11-100.epub.etag"), book(1, "6-12-9.epub.part"), book(2, "7-13-5.pdf"))
+            assertTrue(files.all { it.exists() })
+
+            container.clearLocalData()
+
+            assertFalse("cacheDir/books is gone", BookCache.root(context.cacheDir).exists())
+            assertTrue(files.none { it.exists() })
+        }
+
+    @Test fun `with no books downloaded clearing is a no-op`() =
+        runBlocking {
+            container.clearLocalData()
+            assertFalse(BookCache.root(context.cacheDir).exists())
+        }
+}

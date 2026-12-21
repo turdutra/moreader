@@ -20,8 +20,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorkDetailEntity::class,
         ItemEntity::class,
         ContinueEntity::class,
+        OutboxEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -30,6 +31,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
     abstract fun sessions(): SessionDao
 
     abstract fun library(): LibraryDao
+
+    abstract fun outbox(): OutboxDao
 
     companion object {
         /** Comics (ADR 0012): volume and chapter numbers on works, reading direction, age rating, genres and tags on details. */
@@ -45,10 +48,26 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** The outbox (phase 7): requests that must survive a restart and a missing network, first user: listening time. */
+        val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `outbox` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`server_id` INTEGER NOT NULL, `user_id` INTEGER NOT NULL, `kind` TEXT NOT NULL, " +
+                            "`payload_json` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, " +
+                            "`next_attempt_at` INTEGER NOT NULL)",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_outbox_server_id_next_attempt_at` ON `outbox` (`server_id`, `next_attempt_at`)",
+                    )
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         fun inMemory(context: Context): MoreaderDatabase =

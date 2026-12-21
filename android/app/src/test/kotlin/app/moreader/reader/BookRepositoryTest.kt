@@ -3,6 +3,7 @@ package app.moreader.reader
 import app.moreader.data.api.ApiException
 import app.moreader.data.model.ItemKind
 import app.moreader.data.net.AuthState
+import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.NoReadableFileException
 import app.moreader.data.repo.SaveOutcome
@@ -137,6 +138,27 @@ class BookRepositoryTest {
             assertEquals("book.epub", offline.sourceName)
             // a book never opened before cannot
             expectThrows<IOException> { repo.prepare(6, ItemKind.Epub) }
+            Unit
+        }
+
+    @Test fun `after the books cache is cleared at sign-out even the offline fallback has nothing`() =
+        runBlocking {
+            val cacheDir = folder.newFolder("cache")
+            fake.start()
+            val http = TestHttp(listOf(fake.baseUrl))
+            http.auth.credentials = AuthState.Credentials(fake.baseUrl, "tok-123")
+            val repo = BookRepository(http.api(fake.baseUrl), BookCache.dirFor(cacheDir, 1), {}, clock = { now })
+            files(5, 11)
+            content(11)
+            repo.prepare(5, ItemKind.Epub)
+            assertTrue(BookCache.root(cacheDir).walk().any { it.isFile })
+
+            BookCache.clear(cacheDir)
+
+            assertTrue("no file is left under cacheDir/books", BookCache.root(cacheDir).walk().none { it.isFile })
+            fake.stop()
+            // user B on the same server id, server unreachable: A's book is not served
+            expectThrows<IOException> { repo.prepare(5, ItemKind.Epub) }
             Unit
         }
 

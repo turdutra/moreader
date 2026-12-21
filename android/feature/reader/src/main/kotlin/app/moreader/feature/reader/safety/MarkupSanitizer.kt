@@ -141,15 +141,17 @@ object MarkupSanitizer {
     /**
      * Parses, cleans and writes a chapter. Fails closed: markup that cannot be parsed is replaced by
      * [placeholder], never passed on as it is. With [csp], a `<meta http-equiv="Content-Security-Policy">`
-     * becomes the first child of `<head>`, as a second layer if a script ever got past the cleaning.
+     * becomes the first child of `<head>` of an (X)HTML page, as a second layer if a script ever got past the
+     * cleaning. With [blockRemote], references to other hosts are removed too ([RemoteReferences]).
      */
     fun sanitize(
         source: String,
         kind: Kind,
         csp: String? = null,
+        blockRemote: Boolean = false,
     ): String =
         try {
-            clean(Jsoup.parse(source, "", parserFor(kind)), kind, csp)
+            clean(Jsoup.parse(source, "", parserFor(kind)), kind, csp, blockRemote)
         } catch (_: RuntimeException) {
             placeholder(kind)
         }
@@ -162,10 +164,11 @@ object MarkupSanitizer {
         bytes: ByteArray,
         kind: Kind,
         csp: String? = null,
+        blockRemote: Boolean = false,
     ): ByteArray =
         try {
             val doc = Jsoup.parse(ByteArrayInputStream(bytes), null, "", parserFor(kind))
-            clean(doc, kind, csp).toByteArray(Charsets.UTF_8)
+            clean(doc, kind, csp, blockRemote).toByteArray(Charsets.UTF_8)
         } catch (_: RuntimeException) {
             placeholder(kind).toByteArray(Charsets.UTF_8)
         } catch (_: java.io.IOException) {
@@ -178,17 +181,19 @@ object MarkupSanitizer {
         doc: Document,
         kind: Kind,
         csp: String?,
+        blockRemote: Boolean,
     ): String {
         val root = doc.children().firstOrNull() ?: return placeholder(kind)
         stripActiveContent(doc)
-        if (csp != null) insertCsp(root, csp)
         val output = doc.outputSettings().prettyPrint(false).charset(Charsets.UTF_8)
+        // The syntax first: the style elements are rewritten as text or as data according to it.
+        output.syntax(if (kind == Kind.Xml) Document.OutputSettings.Syntax.xml else Document.OutputSettings.Syntax.html)
+        if (blockRemote) RemoteReferences.strip(doc)
+        if (csp != null) insertCsp(root, csp)
         if (kind == Kind.Xml) {
-            output.syntax(Document.OutputSettings.Syntax.xml)
             // The bytes are written as UTF-8 whatever the file said it was.
             doc.childNodes().filterIsInstance<XmlDeclaration>().forEach { it.attr("encoding", "UTF-8") }
         } else {
-            output.syntax(Document.OutputSettings.Syntax.html)
             doc.select("meta[charset]").forEach { it.attr("charset", "UTF-8") }
             doc.select("meta[http-equiv=content-type]").forEach { it.attr("content", "text/html; charset=UTF-8") }
         }
@@ -199,8 +204,9 @@ object MarkupSanitizer {
         root: Element,
         csp: String,
     ) {
-        // SVG documents have no head; only (X)HTML pages get the policy.
-        if (localName(root) == "svg") return
+        // Only (X)HTML pages get the policy: an SVG document has no head, and other XML (the NCX, a package
+        // document) must not grow one.
+        if (localName(root) != "html") return
         var head = root.children().firstOrNull { localName(it) == "head" }
         if (head == null) {
             val prefix = root.tagName().substringBeforeLast(':', "")

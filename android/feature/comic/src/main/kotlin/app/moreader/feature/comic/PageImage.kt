@@ -25,18 +25,29 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
-import coil3.size.Dimension
-import coil3.size.Size
+import coil3.size.Precision
+import coil3.size.Scale
 
 /**
- * The request for a page at [widthPx] (0: the original). The size is set explicitly, with the
- * width only, so the displayed and the preloaded request have the same memory-cache key whatever
- * the layout constraints are (a scrolling page has unbounded ones).
+ * The request for a page at [widthPx] (0: the original). The size is set explicitly, from the width, the
+ * server-measured shape of [page] and the memory budget ([PageDecode]), so the displayed and the preloaded
+ * request have the same memory-cache key whatever the layout constraints are (a scrolling page has unbounded
+ * ones), and a tall page is decoded scaled down instead of at a size that cannot be drawn. [Precision.INEXACT]:
+ * a page is never enlarged beyond its own pixels.
  */
-internal fun pageRequest(context: Context, model: Any, widthPx: Int): ImageRequest =
+internal fun pageRequest(
+    context: Context,
+    model: Any,
+    widthPx: Int,
+    page: PageInfo? = null,
+    budgetBytes: Long = PageDecode.BUDGET_BYTES,
+): ImageRequest =
     ImageRequest.Builder(context)
         .data(model)
-        .size(if (widthPx > 0) Size(Dimension.Pixels(widthPx), Dimension.Undefined) else Size.ORIGINAL)
+        .size(PageDecode.size(widthPx, page, budgetBytes))
+        .precision(Precision.INEXACT)
+        // Fit inside the box whatever the content scale of the view (a cropped thumbnail asks for FILL).
+        .scale(Scale.FIT)
         .build()
 
 /** One image with a spinner while it loads and a retry button when it fails. */
@@ -44,6 +55,7 @@ internal fun pageRequest(context: Context, model: Any, widthPx: Int): ImageReque
 internal fun PageImage(
     model: Any,
     widthPx: Int,
+    page: PageInfo?,
     imageLoader: ImageLoader,
     palette: ComicPalette,
     contentScale: ContentScale,
@@ -54,7 +66,7 @@ internal fun PageImage(
     val context = LocalContext.current
     var attempt by remember(model, widthPx) { mutableIntStateOf(0) }
     key(attempt) {
-        val request = remember(model, widthPx) { pageRequest(context, model, widthPx) }
+        val request = remember(model, widthPx) { pageRequest(context, model, widthPx, page) }
         SubcomposeAsyncImage(
             model = request,
             contentDescription = null,

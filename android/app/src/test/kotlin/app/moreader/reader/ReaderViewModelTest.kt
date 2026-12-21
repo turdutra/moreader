@@ -1,5 +1,9 @@
 package app.moreader.reader
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.moreader.data.model.ItemKind
 import app.moreader.data.net.AuthState
 import app.moreader.data.repo.BookRepository
@@ -11,8 +15,11 @@ import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import app.moreader.ui.reader.ReaderLoad
 import app.moreader.ui.reader.ReaderViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -33,6 +40,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private class MemoryPrefs : ReaderPrefsStore {
@@ -54,15 +62,19 @@ class ReaderViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
 
     @After fun tearDown() {
+        saveScope.cancel()
         Dispatchers.resetMain()
         fake.stop()
     }
+
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val book = ByteArray(5_000) { it.toByte() }
 
     private fun viewModel(
         mine: String = """null""",
         stale: List<String> = emptyList(),
+        store: ViewModelStore? = null,
     ): ReaderViewModel {
         fake.start()
         val http = TestHttp(listOf(fake.baseUrl))
@@ -97,7 +109,14 @@ class ReaderViewModelTest {
             }
         }
         val repo = BookRepository(http.api(fake.baseUrl), folder.newFolder(), {}, clock = { now })
-        return ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveDelayMs = 0)
+
+        fun build() = ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0)
+        // In a store the view model is cleared like a screen's: its own scope is cancelled with it.
+        return if (store == null) {
+            build()
+        } else {
+            ViewModelProvider.create(store, viewModelFactory { initializer { build() } })[ReaderViewModel::class.java]
+        }
     }
 
     private fun puts() = fake.requests.filter { it.method == "PUT" }
@@ -157,6 +176,30 @@ class ReaderViewModelTest {
             val body = Json.parseToJsonElement(puts().last().body!!.utf8()).jsonObject
             assertEquals("OEBPS/ch2.xhtml", body["locator"]!!.jsonObject["href"]!!.jsonPrimitive.content)
             assertEquals("45.0", body["percent"]!!.jsonPrimitive.content)
+        }
+
+    @Test fun `a position saved as the screen closes still completes`() =
+        runBlocking {
+            val store = ViewModelStore()
+            val vm = viewModel(store = store)
+            vm.ready()
+            // the server answers a moment later, with a newer position: only a save that outlives the screen sees it
+            fake.on("PUT", "/api/v1/items/5/progress") {
+                MockResponse
+                    .Builder()
+                    .code(409)
+                    .addHeader("Content-Type", "application/json")
+                    .body(conflict("OEBPS/ch3.xhtml", 0.8))
+                    .headersDelay(300, TimeUnit.MILLISECONDS)
+                    .build()
+            }
+            vm.onPosition(BookPosition("OEBPS/ch1.xhtml", progression = 0.1, totalProgression = 0.1))
+            vm.flush()
+            store.clear() // back navigation: onCleared, and the view model's own scope is cancelled
+
+            val offer = withTimeout(5_000) { vm.newer.first { it != null }!! }
+            assertEquals("OEBPS/ch3.xhtml", offer.position.href)
+            assertEquals(1, puts().size)
         }
 
     @Test fun `a 409 offers the newer position with the device's name, and jumping adopts it`() =
