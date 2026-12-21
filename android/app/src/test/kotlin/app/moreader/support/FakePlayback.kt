@@ -21,6 +21,7 @@ class FakePlayback(
         itemId: Long,
         play: Boolean,
         startAtS: Double?,
+        spanS: Double?,
     ) {
         startedAt = startAtS
         calls += "open $itemId $play"

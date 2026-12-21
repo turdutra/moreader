@@ -576,9 +576,9 @@
     <string name="player_save_moment">Save moment</string>
     <string name="player_moment_length">Length of the moment</string>
     <string name="player_moment_seconds">%1$d seconds</string>
-    <string name="player_return">You were at %1$s.</string>
-    <string name="player_return_go">Go back</string>
-    <string name="player_return_stay">Stay here</string>
+    <string name="player_return">Visiting a moment. You were at %1$s.</string>
+    <string name="player_return_go">Back to where I was</string>
+    <string name="player_return_stay">Continue from here</string>
     <string name="crop_title">Choose the region</string>
     <string name="crop_hint">Drag the corners, or the frame itself.</string>
     <string name="crop_save">Save</string>
@@ -588,4 +588,9 @@
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
     <string name="server_error_read_exists">This book already has a finished or abandoned read. Edit its review instead.</string>
+    <string name="draft_discard_title">Discard what you wrote?</string>
+    <string name="draft_discard">Discard</string>
+    <string name="draft_keep">Keep writing</string>
+    <string name="draft_save_failed">Could not save. Your text is still here.</string>
+    <string name="crop_note">Note (optional)</string>
 </resources>

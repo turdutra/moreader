@@ -659,7 +659,8 @@ abstract class PersonalDao {
     @Query("DELETE FROM journal_works WHERE serverId = :serverId")
     abstract suspend fun deleteJournalWorks(serverId: Long)
 
-    @Query("DELETE FROM journal_cache WHERE serverId = :serverId")
+    /** What was cached from the server; what the user is typing (the drafts) stays. */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%'")
     abstract suspend fun deleteJournalCache(serverId: Long)
 
     @Query("DELETE FROM clippings WHERE deleted = 1 AND updatedAt < :before")
@@ -1054,6 +1055,16 @@ abstract class JournalDao {
 
     @Upsert
     abstract suspend fun upsertCache(row: JournalCacheEntity)
+
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
+    abstract suspend fun deleteCache(
+        serverId: Long,
+        key: String,
+    )
+
+    /** Sign-out: nothing typed stays for the next user. */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId")
+    abstract suspend fun deleteAllCache(serverId: Long)
 }
 
 /** A saved position with the book it belongs to. */

@@ -1,5 +1,9 @@
 package app.moreader.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,7 +55,19 @@ class JournalUiTest {
         }
     private val quote =
         Clipping(
-            "c1", 3, 31, ItemKind.Epub, ClippingKind.Quote, "All that is gold", "a note", null, null, null, null, null, 1,
+            "c1",
+            3,
+            31,
+            ItemKind.Epub,
+            ClippingKind.Quote,
+            "All that is gold",
+            "a note",
+            null,
+            null,
+            null,
+            null,
+            null,
+            1,
         )
 
     private fun state(
@@ -60,7 +76,7 @@ class JournalUiTest {
         clippings: List<Clipping> = listOf(quote),
         reviews: Map<Long, MyReview> = mapOf(2L to MyReview(8, "Loved it")),
     ) = JournalState(
-        ui = JournalUi(view = view, editing = editing),
+        ui = JournalUi(view = view, editing = editing, draftReady = editing != null),
         data = JournalData(buildJournal(reads, reviews, books::getValue), clippings, books),
         year = 2025,
     )
@@ -81,7 +97,11 @@ class JournalUiTest {
     private fun show(
         state: JournalState,
         target: JournalTarget? = null,
-    ) = rule.setContent { MoreaderTheme { JournalScreen(state, actions, target = target) } }
+    ) = rule.setContent {
+        var shown by remember { mutableStateOf(state) }
+        val typing = actions.copy(onDraft = { shown = shown.copy(ui = shown.ui.copy(draft = it)) })
+        MoreaderTheme { JournalScreen(shown, typing, target = target) }
+    }
 
     @Test fun `a link scrolls to its entry, marks it and opens it up`() {
         // Book 1 is filed in February 2025, near the bottom of thirty entries.
@@ -119,5 +139,27 @@ class JournalUiTest {
     @Test fun `an empty wall says how to fill it`() {
         show(state(view = JournalView.Clippings, clippings = emptyList()))
         rule.onNodeWithText(string(R.string.journal_clippings_empty)).assertIsDisplayed()
+    }
+
+    @Test fun `cancelling typed words asks first`() {
+        var cancelled = 0
+        val editing = state(editing = Editing("work-99", 99, needsDate = true))
+        rule.setContent {
+            var shown by remember { mutableStateOf(editing) }
+            MoreaderTheme {
+                JournalScreen(
+                    shown,
+                    actions.copy(onDraft = { shown = shown.copy(ui = shown.ui.copy(draft = it)) }, onCancelEdit = { cancelled++ }),
+                )
+            }
+        }
+        rule.onNodeWithTag(JournalTags.EDITOR_BODY).performTextInput("words")
+        rule.onNodeWithText(string(R.string.cancel)).performScrollTo().performClick()
+        rule.onNodeWithText(string(R.string.draft_discard_title)).assertIsDisplayed()
+        rule.onNodeWithTag("draft-keep").performClick()
+        assertEquals(0, cancelled)
+        rule.onNodeWithText(string(R.string.cancel)).performScrollTo().performClick()
+        rule.onNodeWithTag("draft-discard").performClick()
+        assertEquals(1, cancelled)
     }
 }

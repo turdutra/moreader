@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,7 +25,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,27 +51,54 @@ import app.moreader.data.journal.PageRect
 import app.moreader.data.journal.drag
 import app.moreader.data.journal.fittedBounds
 import app.moreader.data.journal.handleAt
+import app.moreader.ui.journal.DiscardDialog
+import kotlinx.coroutines.launch
 
 object CropTags {
     const val ROOT = "crop-overlay"
     const val FRAME = "crop-frame"
     const val SAVE = "crop-save"
     const val CANCEL = "crop-cancel"
+    const val NOTE = "crop-note"
 }
+
+private val RectSaver =
+    listSaver<PageRect, Double>(save = { listOf(it.x, it.y, it.w, it.h) }, restore = { PageRect(it[0], it[1], it[2], it[3]) })
 
 /**
  * The page on its own, fitted to the screen, with a frame over it: the whole page to start with, its corners (or the
- * frame itself) dragged to the region. With [onSave] null it only shows [initial] outlined.
+ * frame itself) dragged to the region, and a note. With [onSave] null it only shows [initial] outlined.
+ *
+ * [onSave] answers whether the clipping was stored; only then does the overlay go. A typed [note] is only thrown away
+ * after asking.
  */
 @Composable
 fun CropOverlay(
     load: suspend () -> Bitmap?,
     onDismiss: () -> Unit,
-    onSave: ((PageRect) -> Unit)?,
+    onSave: (suspend (PageRect, note: String) -> Boolean)?,
     initial: PageRect = PageRect.WHOLE,
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        var rect by remember { mutableStateOf(initial) }
+    // Kept across a rotation or the process dying, like the frame.
+    var note by rememberSaveable { mutableStateOf("") }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val leave = { if (note.isBlank()) onDismiss() else asking = true }
+    if (asking) {
+        DiscardDialog(
+            onDiscard = {
+                asking = false
+                onDismiss()
+            },
+            onKeep = { asking = false },
+        )
+    }
+    Dialog(
+        onDismissRequest = leave,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false),
+    ) {
+        var rect by rememberSaveable(stateSaver = RectSaver) { mutableStateOf(initial) }
         var failed by remember { mutableStateOf(false) }
         val bitmap by produceState<Bitmap?>(null) {
             value = load()
@@ -93,12 +125,38 @@ fun CropOverlay(
                     else -> CircularProgressIndicator()
                 }
             }
+            if (onSave != null) {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(stringResource(R.string.crop_note)) },
+                    maxLines = 3,
+                    colors =
+                        OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedLabelColor = Color.White,
+                            unfocusedLabelColor = Color.White.copy(alpha = 0.7f),
+                        ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(CropTags.NOTE),
+                )
+            }
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(onClick = onDismiss, modifier = Modifier.testTag(CropTags.CANCEL)) {
+                TextButton(onClick = leave, modifier = Modifier.testTag(CropTags.CANCEL)) {
                     Text(stringResource(if (onSave != null) R.string.cancel else R.string.ok), color = Color.White)
                 }
                 if (onSave != null) {
-                    Button(onClick = { onSave(rect) }, enabled = bitmap != null, modifier = Modifier.testTag(CropTags.SAVE)) {
+                    Button(
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                if (onSave(rect, note)) onDismiss()
+                                saving = false
+                            }
+                        },
+                        enabled = bitmap != null && !saving,
+                        modifier = Modifier.testTag(CropTags.SAVE),
+                    ) {
                         Text(stringResource(R.string.crop_save))
                     }
                 }

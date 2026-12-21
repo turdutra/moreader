@@ -52,4 +52,5 @@
         <item quantity="one">%1$d clipping in this book</item>
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
+    <string name="comic_return_place">Back to where I was</string>
 </resources>

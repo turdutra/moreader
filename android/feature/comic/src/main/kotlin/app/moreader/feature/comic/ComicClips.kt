@@ -44,12 +44,17 @@ data class ComicClips(
     val onShowList: () -> Unit,
     /** The region the reader was opened at. */
     val outline: PageOutline? = null,
+    /** Visiting a clipping: the page (1-based) the user is really on, offered as "Back to where I was". */
+    val returnPage: Int? = null,
+    /** Ends the visit; the reader then goes back to [returnPage]. */
+    val onReturn: () -> Unit = {},
 )
 
 internal const val TAG_CLIP_BUTTON = "comic-clip"
 internal const val TAG_CLIP_PAGE = "comic-clip-page"
 internal const val TAG_CLIP_REGION = "comic-clip-region"
 internal const val TAG_CLIP_LIST = "comic-clip-list"
+internal const val TAG_RETURN = "comic-return"
 
 private val Scissors: ImageVector =
     ImageVector

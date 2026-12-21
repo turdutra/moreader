@@ -78,7 +78,14 @@ class TimelineTest {
         assertEquals("Spice and sand", dune[0].review!!.body)
         assertNull(dune[1].review)
         assertTrue(dune.all { it.hasReview && it.clippings == 2 })
-        assertEquals(33.0, journal.readingNow.single().progress!!.percent, 0.0)
+        assertEquals(
+            33.0,
+            journal.readingNow
+                .single()
+                .progress!!
+                .percent,
+            0.0,
+        )
         assertTrue(journal.hasReadFor(4))
         // "Want to read" is not a read of the journal.
         assertTrue(!journal.hasReadFor(5))

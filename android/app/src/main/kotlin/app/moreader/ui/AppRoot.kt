@@ -64,7 +64,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -91,6 +93,7 @@ import app.moreader.data.journal.ClipRefusal
 import app.moreader.data.journal.ClipResult
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.ClippingFilter
+import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalNames
 import app.moreader.data.journal.PageRect
@@ -469,7 +472,7 @@ fun SignedInRoot(
         deps.account?.let { account ->
             viewModel(
                 key = "journal-${session.serverId}-${session.user.id}-${session.signedInAt}",
-                factory = viewModelFactory { initializer { journalViewModel(deps, account) } },
+                factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
             )
         }
     val windowSize = currentWindowAdaptiveInfoV2().windowSizeClass
@@ -547,7 +550,7 @@ fun SignedInRoot(
         when (val kind = clipping.itemKind ?: return) {
             ItemKind.Audio -> {
                 askNotifications()
-                deps.playback.open(itemId, play = true, startAtS = clipping.positionS)
+                deps.playback.open(itemId, play = true, startAtS = clipping.positionS, spanS = clipping.spanS)
                 navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
             }
 
@@ -783,7 +786,7 @@ fun SignedInRoot(
                     val viewModel: JournalViewModel =
                         viewModel(
                             key = "journal-link-${entry.id}",
-                            factory = viewModelFactory { initializer { journalViewModel(deps, account) } },
+                            factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
                         )
                     val clip = args.getString("clip").orEmpty().ifEmpty { null }
                     // -2: not a link to clippings; -1: all of them.
@@ -968,11 +971,14 @@ fun SignedInRoot(
                                 },
                         )
                     TrackOpenBook(deps.openBooks, itemId)
+                    val returnPage by viewModel.returnPage.collectAsStateWithLifecycle()
                     ComicClipping(
                         deps,
                         itemId,
                         clip.ifEmpty { null },
                         onShowList = { openClippings(workId = it) },
+                        returnPage = returnPage,
+                        onReturn = viewModel::endVisit,
                     ) { clips ->
                         ComicRoute(
                             viewModel = viewModel,
@@ -1050,7 +1056,9 @@ private fun spotOf(clipping: Clipping): BookPosition? =
 private fun journalViewModel(
     deps: SignedInDeps,
     account: AccountServices,
+    saved: SavedStateHandle,
 ) = JournalViewModel(
+    saved = saved,
     repository = account.journal,
     shelf = account.shelf,
     clippings = account.clippings,
@@ -1098,6 +1106,11 @@ private fun JournalRoute(
                     onGoal = viewModel::setGoal,
                     onNote = viewModel::setNote,
                     onDelete = viewModel::delete,
+                    onEditNote = viewModel::editNote,
+                    onTypeNote = viewModel::typeNote,
+                    onCloseNote = viewModel::closeNote,
+                    onDiscardNote = viewModel::discardNote,
+                    onDraft = viewModel::draft,
                     onOpenClipping = { clipping ->
                         onOpenClipping(
                             clipping,
@@ -1162,6 +1175,8 @@ private fun ComicClipping(
     itemId: Long,
     openedAt: String?,
     onShowList: (workId: Long?) -> Unit,
+    returnPage: Int?,
+    onReturn: () -> Unit,
     reader: @Composable (ComicClips?) -> Unit,
 ) {
     val account = deps.account
@@ -1182,6 +1197,8 @@ private fun ComicClipping(
             onSavePage = { page -> clip { account.clippings.savePage(itemId, page) } },
             onSaveRegion = { cropping = it },
             onShowList = { onShowList(mine.firstOrNull()?.workId) },
+            returnPage = returnPage,
+            onReturn = onReturn,
             outline =
                 spot?.rect?.takeIf { spot.pageIndex != null }?.let {
                     PageOutline(spot.pageIndex!!, it.x.toFloat(), it.y.toFloat(), it.w.toFloat(), it.h.toFloat())
@@ -1192,22 +1209,29 @@ private fun ComicClipping(
         CropOverlay(
             load = { images.page(itemId, ItemKind.Comic, page, CROP_WIDTH) },
             onDismiss = { cropping = null },
-            onSave = { rect ->
-                cropping = null
-                // The whole page is a page, not a region.
-                clip {
-                    if (rect == PageRect.WHOLE) {
-                        account.clippings.savePage(itemId, page)
-                    } else {
-                        account.clippings.saveRegion(itemId, page, rect)
-                    }
-                }
-            },
+            onSave = { rect, note -> clipPage(account.clippings, itemId, page, rect, note) },
         )
     }
 }
 
 private const val CROP_WIDTH = 1600
+
+/** What the crop frame saves: the whole page is a page, not a region. True when it is stored. */
+private suspend fun clipPage(
+    clippings: ClippingRepository,
+    itemId: Long,
+    page: Int,
+    rect: PageRect,
+    note: String,
+): Boolean {
+    val result =
+        if (rect == PageRect.WHOLE) {
+            clippings.savePage(itemId, page, note)
+        } else {
+            clippings.saveRegion(itemId, page, rect, note)
+        }
+    return result is ClipResult.Saved
+}
 
 /** The ebook reader with its highlights, the popup over a selection, reading aloud and the export. */
 @Composable
@@ -1296,16 +1320,7 @@ private fun BookReaderRoute(
             CropOverlay(
                 load = { images.page(itemId, ItemKind.Pdf, page, CROP_WIDTH) },
                 onDismiss = { cropping = null },
-                onSave = { rect ->
-                    cropping = null
-                    clip {
-                        if (rect == PageRect.WHOLE) {
-                            account.clippings.savePage(itemId, page)
-                        } else {
-                            account.clippings.saveRegion(itemId, page, rect)
-                        }
-                    }
-                },
+                onSave = { rect, note -> clipPage(account.clippings, itemId, page, rect, note) },
             )
         }
         // A PDF's pages are drawn by Readium, which takes no outline: the region is shown over the page.
@@ -1497,7 +1512,7 @@ private fun playerActions(
     onAcceptServerPosition = playback::acceptServerPosition,
     onDismissServerPosition = playback::dismissServerPosition,
     onReturn = playback::returnToPlace,
-    onDismissReturn = playback::dismissReturn,
+    onContinueFromHere = playback::continueFromHere,
     onRetry = {
         playback.state.value.itemId
             ?.let { playback.open(it, play = true) }

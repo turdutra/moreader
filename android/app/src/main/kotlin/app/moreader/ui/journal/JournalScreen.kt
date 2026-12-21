@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +34,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +101,7 @@ fun JournalScreen(
             else -> ClippingWall(state, actions, target, loadImage)
         }
     }
+    NoteDialog(state, actions)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -317,9 +320,15 @@ private fun Timeline(
     val list = rememberLazyListState()
     var handled by rememberSaveable { mutableStateOf(false) }
     var highlighted by remember { mutableStateOf<String?>(null) }
-    // The editor of a book that is not in the journal sits above everything.
-    val newBook = ui.editing?.takeIf { editing -> rowIndexOf(rows, editing.key) < 0 && editing.key.startsWith("work-") }
-    val lead = if (newBook != null) 1 else 0
+    // The editor of a book with no entry on screen (never read, or filtered out) sits above everything.
+    val pinned = ui.editing?.takeIf { rowIndexOf(rows, it.key) < 0 }
+
+    fun editorFor(workId: Long): EditorState? {
+        if (!ui.draftReady) return null
+        val all = data.journal.timeline + data.journal.readingNow + data.journal.withoutRead
+        val stored = all.firstOrNull { it.workId == workId && it.review != null }?.review
+        return EditorState(ui.draft, stored?.ratingHalfStars, stored?.body.orEmpty(), stored != null, ui.saveFailed)
+    }
 
     LaunchedEffect(target, data.journal) {
         if (handled || target == null || target.clippingId != null) return@LaunchedEffect
@@ -346,8 +355,13 @@ private fun Timeline(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize().testTag(JournalTags.LIST),
     ) {
-        if (lead == 1) {
-            item(key = "new") { NewEntryEditor(unlistedBook, actions, newBook!!.workId) }
+        if (pinned != null) {
+            val editor = editorFor(pinned.workId)
+            if (editor != null) {
+                item(key = "pinned") {
+                    PinnedEditor(data.books[pinned.workId] ?: unlistedBook, editor, pinned.needsDate, actions, pinned.workId)
+                }
+            }
         }
         items(rows, key = { it.key }) { row ->
             when (row) {
@@ -381,6 +395,7 @@ private fun Timeline(
                         load = loadImage,
                         actions = actions,
                         readingNow = row.readingNow,
+                        editor = if (ui.editing?.key == entry.key) editorFor(entry.workId) else null,
                     )
                 }
 
@@ -399,6 +414,55 @@ private fun Timeline(
 @Composable
 private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+}
+
+/** The note being written for a clipping. Going away keeps the text; "Cancel" asks before it drops it. */
+@Composable
+private fun NoteDialog(
+    state: JournalState,
+    actions: JournalActions,
+) {
+    val id = state.ui.noteFor ?: return
+    if (!state.ui.noteReady) return
+    val stored = state.data
+        ?.clippings
+        ?.firstOrNull { it.id == id }
+        ?.note
+        .orEmpty()
+    val text = state.ui.noteDraft ?: stored
+    var asking by rememberSaveable(id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = actions.onCloseNote,
+        title = { Text(stringResource(R.string.clipping_edit_note)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = actions.onTypeNote,
+                label = { Text(stringResource(R.string.clipping_note)) },
+                maxLines = 5,
+                modifier = Modifier.testTag(JournalTags.NOTE),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { actions.onNote(id, text) }, modifier = Modifier.testTag(JournalTags.NOTE_SAVE)) {
+                Text(stringResource(R.string.player_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (text != stored) asking = true else actions.onDiscardNote() }) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+    if (asking) {
+        DiscardDialog(
+            onDiscard = {
+                asking = false
+                actions.onDiscardNote()
+            },
+            onKeep = { asking = false },
+        )
+    }
 }
 
 /** Every clipping across books. */

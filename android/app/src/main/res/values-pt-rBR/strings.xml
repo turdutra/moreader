@@ -585,9 +585,9 @@
     <string name="player_save_moment">Salvar momento</string>
     <string name="player_moment_length">Duração do momento</string>
     <string name="player_moment_seconds">%1$d segundos</string>
-    <string name="player_return">Você estava em %1$s.</string>
-    <string name="player_return_go">Voltar</string>
-    <string name="player_return_stay">Ficar aqui</string>
+    <string name="player_return">Visitando um momento. Você estava em %1$s.</string>
+    <string name="player_return_go">Voltar para onde eu estava</string>
+    <string name="player_return_stay">Continuar daqui</string>
     <string name="crop_title">Escolha o trecho</string>
     <string name="crop_hint">Arraste os cantos ou a própria moldura.</string>
     <string name="crop_save">Salvar</string>
@@ -598,4 +598,9 @@
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
     <string name="server_error_read_exists">Este livro já tem uma leitura terminada ou abandonada. Edite a resenha.</string>
+    <string name="draft_discard_title">Descartar o que você escreveu?</string>
+    <string name="draft_discard">Descartar</string>
+    <string name="draft_keep">Continuar escrevendo</string>
+    <string name="draft_save_failed">Não foi possível salvar. O texto continua aqui.</string>
+    <string name="crop_note">Nota (opcional)</string>
 </resources>

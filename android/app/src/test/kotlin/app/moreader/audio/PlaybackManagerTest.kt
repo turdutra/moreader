@@ -198,6 +198,55 @@ class PlaybackManagerTest {
         assertEquals(listOf(42L), unauthorizedGenerations)
     }
 
+    private fun positionPuts() = fake.requests.count { it.method == "PUT" }
+
+    @Test fun `a moment is a visit - nothing about the position is saved, whatever the player does`() {
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        // The real place (150 s) is stored before the jump.
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        assertEquals(20.0, manager.state.value.positionS, 0.5)
+        assertEquals(150.0, manager.state.value.visitReturnS!!, 0.5)
+        await { positionPuts() == 1 }
+        assertTrue(
+            """"position_s":150.0""" in fake.requests
+                .last { it.method == "PUT" }
+                .body!!
+                .utf8(),
+        )
+        // Scrubbing, chapters, pausing and closing: nothing goes out.
+        manager.seekTo(40.0)
+        manager.nextChapter()
+        manager.pause()
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(1, positionPuts())
+    }
+
+    @Test fun `a moment opened from nothing does not save, and continue from here does`() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        assertEquals(150.0, manager.state.value.visitReturnS!!, 0.5)
+        manager.seekTo(60.0)
+        assertEquals(0, positionPuts())
+        manager.continueFromHere()
+        assertEquals(null, manager.state.value.visitReturnS)
+        await { positionPuts() == 1 }
+        assertTrue(
+            """"position_s":60.0""" in fake.requests
+                .last { it.method == "PUT" }
+                .body!!
+                .utf8(),
+        )
+    }
+
+    @Test fun `back to where I was ends the visit at the real place`() {
+        manager.open(9, play = false, startAtS = 20.0, spanS = 30.0)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.returnToPlace()
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.visitReturnS)
+    }
+
     @Test fun `the playback service builds its session around the manager's player`() {
         // The service reads the manager from the application's container; this only checks that the
         // manifest entry, the session and the notification provider come up and go down cleanly.

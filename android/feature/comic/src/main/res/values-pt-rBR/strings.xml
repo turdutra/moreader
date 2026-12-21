@@ -53,4 +53,5 @@
         <item quantity="many">%1$d recortes neste livro</item>
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
+    <string name="comic_return_place">Voltar para onde eu estava</string>
 </resources>

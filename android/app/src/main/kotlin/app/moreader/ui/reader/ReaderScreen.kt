@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -46,6 +47,7 @@ fun ReaderScreen(
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val newer by viewModel.newer.collectAsStateWithLifecycle()
+    val returnTo by viewModel.returnTo.collectAsStateWithLifecycle()
     when (val state = load) {
         is ReaderLoad.Loading -> {
             Column(
@@ -74,9 +76,13 @@ fun ReaderScreen(
         }
 
         is ReaderLoad.Ready -> {
+            val start = remember(state) { viewModel.resumeAt(state.start) }
             BookReader(
                 book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName),
-                start = state.start,
+                start = start,
+                onUserTurn = viewModel::userTurned,
+                returnTo = returnTo,
+                onReturn = viewModel::endVisit,
                 prefs = prefs,
                 onPrefsChange = { next -> viewModel.updatePrefs { next } },
                 onPosition = viewModel::onPosition,

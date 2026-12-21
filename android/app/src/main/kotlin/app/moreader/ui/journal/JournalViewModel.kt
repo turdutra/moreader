@@ -1,5 +1,6 @@
 package app.moreader.ui.journal
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.api.JournalSummaryDto
@@ -10,6 +11,7 @@ import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalData
 import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.JournalRepository
+import app.moreader.data.journal.ReviewDraft
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.ui.annotations.ExportState
@@ -25,6 +27,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 
 /** Timeline or all the clippings across books. */
@@ -47,6 +51,15 @@ data class JournalUi(
     val expanded: Set<String> = emptySet(),
     val editing: Editing? = null,
     val statsExpanded: Boolean = false,
+    /** What the open editor holds; null while it is loading and while nothing was typed yet. */
+    val draft: ReviewDraft? = null,
+    /** The draft was read: the editor may show. */
+    val draftReady: Boolean = false,
+    val saveFailed: Boolean = false,
+    /** The clipping whose note is being edited, and what is typed (null: not touched). */
+    val noteFor: String? = null,
+    val noteDraft: String? = null,
+    val noteReady: Boolean = false,
 )
 
 data class JournalState(
@@ -69,8 +82,13 @@ class JournalViewModel(
     /** The title and cover of a book that is not in the journal yet (a first review from its page). */
     private val bookOf: suspend (Long) -> JournalBook? = { null },
     private val today: () -> LocalDate = LocalDate::now,
+    /** Remembers which editor was open across the process dying. */
+    private val saved: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val ui = MutableStateFlow(JournalUi())
+
+    /** Draft writes go one at a time, in the order they were typed. */
+    private val drafts = Mutex()
 
     private val year = ui.map { it.filter.year ?: today().year }.distinctUntilChanged()
 
@@ -132,15 +150,37 @@ class JournalViewModel(
     fun toggleStats() = ui.update { it.copy(statsExpanded = !it.statsExpanded) }
 
     fun edit(editing: Editing) {
-        ui.update { it.copy(editing = editing) }
-        viewModelScope.launch { _unlisted.value = bookOf(editing.workId) }
+        saved[EDITING] = listOf(editing.key, editing.workId.toString(), editing.needsDate.toString()).joinToString(SEPARATOR)
+        ui.update { it.copy(editing = editing, draft = null, draftReady = false, saveFailed = false) }
+        viewModelScope.launch {
+            _unlisted.value = bookOf(editing.workId)
+            val draft = drafts.withLock { repository.reviewDraft(editing.workId) }
+            ui.update { if (it.editing == editing) it.copy(draft = draft, draftReady = true) else it }
+        }
     }
 
-    fun cancelEdit() = ui.update { it.copy(editing = null) }
+    /** What the editor holds now: kept at once. */
+    fun draft(draft: ReviewDraft) {
+        val workId = ui.value.editing?.workId ?: return
+        ui.update { it.copy(draft = draft) }
+        viewModelScope.launch { drafts.withLock { repository.keepReviewDraft(workId, draft) } }
+    }
+
+    /** Closes the editor and drops what was typed (the screen asked first). */
+    fun cancelEdit() {
+        val workId = ui.value.editing?.workId ?: return
+        close()
+        viewModelScope.launch { drafts.withLock { repository.dropReviewDraft(workId) } }
+    }
+
+    private fun close() {
+        saved.remove<String>(EDITING)
+        ui.update { it.copy(editing = null, draft = null, draftReady = false, saveFailed = false) }
+    }
 
     /**
      * Saves the review being edited. [readWhen] is set when the book gets its read with it ("I read this before"):
-     * a month and year, or neither for "I don't remember".
+     * a month and year, or neither for "I don't remember". The editor closes only once Room has the text.
      */
     fun save(
         workId: Long,
@@ -150,19 +190,81 @@ class JournalViewModel(
     ) {
         viewModelScope.launch {
             val text = body.trim()
-            if (readWhen != null && (halfStars != null || text.isNotEmpty())) {
-                shelf.addPastRead(workId, halfStars, text, readWhen.year, readWhen.month)
-            } else {
-                shelf.saveReview(workId, halfStars, text)
+            stored(workId) {
+                if (readWhen != null && (halfStars != null || text.isNotEmpty())) {
+                    shelf.addPastRead(workId, halfStars, text, readWhen.year, readWhen.month)
+                } else {
+                    shelf.saveReview(workId, halfStars, text)
+                }
             }
-            ui.update { it.copy(editing = null) }
         }
     }
 
     fun deleteReview(workId: Long) {
+        viewModelScope.launch { stored(workId) { shelf.saveReview(workId, null, "") } }
+    }
+
+    private suspend fun stored(
+        workId: Long,
+        write: suspend () -> Unit,
+    ) {
+        ui.update { it.copy(saveFailed = false) }
+        try {
+            write()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ui.update { it.copy(saveFailed = true) }
+            return
+        }
+        drafts.withLock { repository.dropReviewDraft(workId) }
+        close()
+    }
+
+    // ---- the note of a clipping ----
+
+    fun editNote(id: String) {
+        saved[NOTE] = id
+        ui.update { it.copy(noteFor = id, noteDraft = null, noteReady = false) }
         viewModelScope.launch {
-            shelf.saveReview(workId, null, "")
-            ui.update { it.copy(editing = null) }
+            val draft = drafts.withLock { repository.noteDraft(id) }
+            ui.update { if (it.noteFor == id) it.copy(noteDraft = draft, noteReady = true) else it }
+        }
+    }
+
+    fun typeNote(text: String) {
+        val id = ui.value.noteFor ?: return
+        ui.update { it.copy(noteDraft = text) }
+        viewModelScope.launch { drafts.withLock { repository.keepNoteDraft(id, text) } }
+    }
+
+    /** The dialog went away without a choice: what was typed stays for the next time. */
+    fun closeNote() {
+        saved.remove<String>(NOTE)
+        ui.update { it.copy(noteFor = null, noteDraft = null, noteReady = false) }
+    }
+
+    /** "Cancel" after being asked: the typed note is gone. */
+    fun discardNote() {
+        val id = ui.value.noteFor ?: return
+        closeNote()
+        viewModelScope.launch { drafts.withLock { repository.dropNoteDraft(id) } }
+    }
+
+    fun setNote(
+        id: String,
+        note: String,
+    ) {
+        viewModelScope.launch {
+            try {
+                clippings.setNote(id, note)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch // the dialog stays with the text
+            }
+            drafts.withLock { repository.dropNoteDraft(id) }
+            closeNote()
         }
     }
 
@@ -171,13 +273,6 @@ class JournalViewModel(
         books: Int?,
     ) {
         viewModelScope.launch { repository.setGoal(year, books) }
-    }
-
-    fun setNote(
-        id: String,
-        note: String,
-    ) {
-        viewModelScope.launch { clippings.setNote(id, note) }
     }
 
     fun delete(id: String) {
@@ -202,6 +297,20 @@ class JournalViewModel(
 
     fun dismissExport() {
         _export.value = ExportState.Idle
+    }
+
+    private companion object {
+        const val EDITING = "editing"
+        const val NOTE = "note"
+        const val SEPARATOR = "\n"
+    }
+
+    // Last, so that everything it touches exists.
+    init {
+        saved.get<String>(EDITING)?.split(SEPARATOR)?.takeIf { it.size == 3 }?.let { (key, work, needsDate) ->
+            work.toLongOrNull()?.let { edit(Editing(key, it, needsDate.toBoolean())) }
+        }
+        saved.get<String>(NOTE)?.let(::editNote)
     }
 }
 

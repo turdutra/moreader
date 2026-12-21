@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -75,6 +76,8 @@ class ReaderViewModelTest {
         mine: String = """null""",
         stale: List<String> = emptyList(),
         store: ViewModelStore? = null,
+        visit: (suspend () -> BookPosition?)? = null,
+        clock: () -> Long = System::currentTimeMillis,
     ): ReaderViewModel {
         fake.start()
         val http = TestHttp(listOf(fake.baseUrl))
@@ -110,7 +113,8 @@ class ReaderViewModelTest {
         }
         val repo = BookRepository(http.api(fake.baseUrl), folder.newFolder(), {}, clock = { now })
 
-        fun build() = ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0)
+        fun build() =
+            ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0, visit = visit, clock = clock)
         // In a store the view model is cleared like a screen's: its own scope is cancelled with it.
         return if (store == null) {
             build()
@@ -133,6 +137,40 @@ class ReaderViewModelTest {
     private suspend fun ReaderViewModel.ready(): ReaderLoad.Ready = withTimeout(10_000) {
         load.first { it is ReaderLoad.Ready } as ReaderLoad.Ready
     }
+
+    @Test fun `a visit to a clipping saves nothing until the user turns a page themselves`() =
+        runBlocking {
+            var time = 0L
+            val spot = BookPosition("ch1.xhtml", totalProgression = 0.1)
+            val vm =
+                viewModel(
+                    mine =
+                        """{"item_id":5,"locator":{"href":"ch9.xhtml","locations":{"totalProgression":0.9}},""" +
+                            """"percent":90.0,"updated_at":5,"changed_at":5}""",
+                    visit = { spot },
+                    clock = { time },
+                )
+            val ready = vm.ready()
+            assertEquals(spot, ready.start)
+            assertEquals("ch9.xhtml", vm.returnTo.value!!.href)
+            // A rotation or a change of font moves the reader without the user: not saved, nor is closing.
+            vm.onPosition(spot.copy(totalProgression = 0.11))
+            vm.flush()
+            time = 10_000
+            vm.userTurned()
+            time = 20_000 // the gesture led nowhere: a later layout change is still not the user's place
+            vm.onPosition(spot.copy(totalProgression = 0.12))
+            vm.flush()
+            assertTrue(puts().isEmpty())
+            // A rebuilt reader opens where it was.
+            assertEquals(0.12, vm.resumeAt(ready.start)!!.totalProgression!!, 0.0)
+
+            vm.userTurned()
+            vm.onPosition(spot.copy(href = "ch2.xhtml", totalProgression = 0.2))
+            withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
+            assertTrue("ch2.xhtml" in puts().single().body!!.utf8())
+            assertEquals(null, vm.returnTo.value)
+        }
 
     @Test fun `opens the book at the position the server holds`() =
         runBlocking {

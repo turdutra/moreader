@@ -99,14 +99,16 @@ class ClippingRepository(
     suspend fun savePage(
         itemId: Long,
         pageIndex: Int,
-    ): ClipResult = add(itemId, ClippingKind.Page, pageIndex = pageIndex.toLong())
+        note: String? = null,
+    ): ClipResult = add(itemId, ClippingKind.Page, pageIndex = pageIndex.toLong(), note = note)
 
     /** A part of a page of a comic or PDF. */
     suspend fun saveRegion(
         itemId: Long,
         pageIndex: Int,
         rect: PageRect,
-    ): ClipResult = add(itemId, ClippingKind.Region, pageIndex = pageIndex.toLong(), rect = rect)
+        note: String? = null,
+    ): ClipResult = add(itemId, ClippingKind.Region, pageIndex = pageIndex.toLong(), rect = rect, note = note)
 
     /** What was just heard: from [startS] for [spanS] seconds. */
     suspend fun saveMoment(

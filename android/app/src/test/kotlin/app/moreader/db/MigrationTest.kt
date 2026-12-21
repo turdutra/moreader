@@ -262,8 +262,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
-                )
-                .allowMainThreadQueries()
+                ).allowMainThreadQueries()
                 .build()
         try {
             // Room checks the migrated tables against the exported version 6 schema as it opens

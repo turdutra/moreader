@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,6 +47,8 @@ import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.DatePrecision
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalEntry
+import app.moreader.data.journal.ReviewDraft
+import app.moreader.data.journal.WhenRead
 import app.moreader.data.model.ReadStatus
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -99,6 +102,8 @@ internal fun EntryCard(
     actions: JournalActions,
     modifier: Modifier = Modifier,
     readingNow: Boolean = false,
+    /** Set on the entry being edited, once its draft was read. */
+    editor: EditorState? = null,
 ) {
     Card(
         modifier
@@ -150,15 +155,16 @@ internal fun EntryCard(
                 }
             }
             if (editing) {
-                ReviewEditor(
-                    initialRating = entry.review?.ratingHalfStars,
-                    initialBody = entry.review?.body.orEmpty(),
-                    needsDate = entry.read == null,
-                    hasReview = entry.hasReview,
-                    onSave = { stars, body, readWhen -> actions.onSave(entry.workId, stars, body, readWhen) },
-                    onDelete = { actions.onDeleteReview(entry.workId) },
-                    onCancel = actions.onCancelEdit,
-                )
+                if (editor != null) {
+                    ReviewEditor(
+                        state = editor,
+                        needsDate = entry.read == null,
+                        onDraft = actions.onDraft,
+                        onSave = { stars, body, readWhen -> actions.onSave(entry.workId, stars, body, readWhen) },
+                        onDelete = { actions.onDeleteReview(entry.workId) },
+                        onCancel = actions.onCancelEdit,
+                    )
+                }
             } else {
                 val body = entry.review?.body.orEmpty()
                 if (body.isNotBlank()) {
@@ -225,79 +231,139 @@ private fun Strip(
     }
 }
 
-private enum class When { Month, Unknown, Keep }
+/** What the editor starts from, and what it reports as it is typed into. */
+internal class EditorState(
+    val draft: ReviewDraft?,
+    /** The stored review, when nothing was typed yet. */
+    val rating: Int?,
+    val body: String,
+    val hasReview: Boolean,
+    val saveFailed: Boolean,
+)
 
-/** Stars and text, and for a book with no read yet "When did you read it?". */
+/**
+ * Stars and text, and for a book with no read yet "When did you read it?". The text lives with the caller (and in
+ * Room), so it survives the editor being rebuilt.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReviewEditor(
-    initialRating: Int?,
-    initialBody: String,
+    state: EditorState,
     needsDate: Boolean,
-    hasReview: Boolean,
+    onDraft: (ReviewDraft) -> Unit,
     onSave: (halfStars: Int?, body: String, readWhen: ReadWhen?) -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     today: LocalDate = LocalDate.now(),
 ) {
-    var rating by rememberSaveable { mutableStateOf(initialRating) }
-    var body by rememberSaveable { mutableStateOf(initialBody) }
-    // A review that exists already can stay without a read; a new one asks when.
-    var whenRead by rememberSaveable { mutableStateOf(if (hasReview) When.Keep else When.Month) }
-    var month by rememberSaveable { mutableIntStateOf(today.monthValue) }
-    var year by rememberSaveable { mutableIntStateOf(today.year) }
+    val draft =
+        state.draft ?: ReviewDraft(
+            state.rating,
+            state.body,
+            // A review that exists already can stay without a read; a new one asks when.
+            if (state.hasReview) WhenRead.Keep else WhenRead.Month,
+            today.monthValue,
+            today.year,
+        )
+    val changed = state.draft != null && (draft.body != state.body || draft.halfStars != state.rating)
+    var asking by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().testTag(JournalTags.EDITOR), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        StarRating(rating, { rating = it })
+        StarRating(draft.halfStars, { onDraft(draft.copy(halfStars = it)) })
         OutlinedTextField(
-            value = body,
-            onValueChange = { body = it },
+            value = draft.body,
+            onValueChange = { onDraft(draft.copy(body = it)) },
             label = { Text(stringResource(R.string.journal_review_label)) },
             minLines = 3,
             modifier = Modifier.fillMaxWidth().testTag(JournalTags.EDITOR_BODY),
         )
         if (needsDate) {
             Text(stringResource(R.string.journal_when), style = MaterialTheme.typography.titleSmall)
-            Choice(whenRead == When.Month, stringResource(R.string.journal_when_month), JournalTags.WHEN_MONTH) { whenRead = When.Month }
-            if (whenRead == When.Month) {
+            Choice(draft.whenRead == WhenRead.Month, stringResource(R.string.journal_when_month), JournalTags.WHEN_MONTH) {
+                onDraft(draft.copy(whenRead = WhenRead.Month))
+            }
+            if (draft.whenRead == WhenRead.Month) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val months = (1..12).map { it to Month.of(it).getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) }
-                    Dropdown(stringResource(R.string.journal_month), months[month - 1].second, months) { month = it }
+                    Dropdown(stringResource(R.string.journal_month), months[draft.month - 1].second, months) {
+                        onDraft(draft.copy(month = it))
+                    }
                     Dropdown(
                         stringResource(R.string.journal_year),
-                        year.toString(),
+                        draft.year.toString(),
                         (today.year downTo today.year - 80).map { it to it.toString() },
-                    ) { year = it }
+                    ) { onDraft(draft.copy(year = it)) }
                 }
             }
-            Choice(whenRead == When.Unknown, stringResource(R.string.journal_when_unknown), JournalTags.WHEN_UNKNOWN) {
-                whenRead = When.Unknown
+            Choice(draft.whenRead == WhenRead.Unknown, stringResource(R.string.journal_when_unknown), JournalTags.WHEN_UNKNOWN) {
+                onDraft(draft.copy(whenRead = WhenRead.Unknown))
             }
-            if (hasReview) {
-                Choice(whenRead == When.Keep, stringResource(R.string.journal_when_keep), "journal-when-keep") { whenRead = When.Keep }
+            if (state.hasReview) {
+                Choice(draft.whenRead == WhenRead.Keep, stringResource(R.string.journal_when_keep), "journal-when-keep") {
+                    onDraft(draft.copy(whenRead = WhenRead.Keep))
+                }
             }
+        }
+        if (state.saveFailed) {
+            Text(stringResource(R.string.draft_save_failed), color = MaterialTheme.colorScheme.error)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = {
                     val readWhen =
                         when {
-                            !needsDate || whenRead == When.Keep -> null
+                            !needsDate || draft.whenRead == WhenRead.Keep -> null
 
-                            whenRead == When.Unknown -> ReadWhen(null, null)
+                            draft.whenRead == WhenRead.Unknown -> ReadWhen(null, null)
 
                             // A month that has not come yet is this one.
-                            else -> ReadWhen(year, if (year == today.year) minOf(month, today.monthValue) else month)
+                            else -> ReadWhen(
+                                draft.year,
+                                if (draft.year ==
+                                    today.year
+                                ) {
+                                    minOf(draft.month, today.monthValue)
+                                } else {
+                                    draft.month
+                                },
+                            )
                         }
-                    onSave(rating, body, readWhen)
+                    onSave(draft.halfStars, draft.body, readWhen)
                 },
-                enabled = rating != null || body.isNotBlank(),
+                enabled = draft.halfStars != null || draft.body.isNotBlank(),
                 modifier = Modifier.testTag(JournalTags.SAVE),
             ) { Text(stringResource(R.string.player_save)) }
-            TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-            if (hasReview) TextButton(onClick = onDelete) { Text(stringResource(R.string.journal_delete_review)) }
+            TextButton(onClick = { if (changed) asking = true else onCancel() }) { Text(stringResource(R.string.cancel)) }
+            if (state.hasReview) TextButton(onClick = onDelete) { Text(stringResource(R.string.journal_delete_review)) }
         }
     }
+    if (asking) {
+        DiscardDialog(
+            onDiscard = {
+                asking = false
+                onCancel()
+            },
+            onKeep = { asking = false },
+        )
+    }
+}
+
+/** Typed text is only thrown away after asking. */
+@Composable
+internal fun DiscardDialog(
+    onDiscard: () -> Unit,
+    onKeep: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(stringResource(R.string.draft_discard_title)) },
+        confirmButton = {
+            TextButton(onClick = onDiscard, modifier = Modifier.testTag("draft-discard")) { Text(stringResource(R.string.draft_discard)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onKeep, modifier = Modifier.testTag("draft-keep")) { Text(stringResource(R.string.draft_keep)) }
+        },
+    )
 }
 
 @Composable
@@ -334,10 +400,12 @@ private fun Dropdown(
     }
 }
 
-/** The editor of a book that has no entry yet (never read, "Write a review" on its page). */
+/** The editor of a book that has no entry on screen: never read, or left out by a filter. */
 @Composable
-internal fun NewEntryEditor(
+internal fun PinnedEditor(
     book: JournalBook?,
+    editor: EditorState,
+    needsDate: Boolean,
     actions: JournalActions,
     workId: Long,
     modifier: Modifier = Modifier,
@@ -346,12 +414,11 @@ internal fun NewEntryEditor(
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (book != null) Text(book.title, style = MaterialTheme.typography.titleMedium)
             ReviewEditor(
-                initialRating = null,
-                initialBody = "",
-                needsDate = true,
-                hasReview = false,
+                state = editor,
+                needsDate = needsDate,
+                onDraft = actions.onDraft,
                 onSave = { stars, body, readWhen -> actions.onSave(workId, stars, body, readWhen) },
-                onDelete = {},
+                onDelete = { actions.onDeleteReview(workId) },
                 onCancel = actions.onCancelEdit,
             )
         }

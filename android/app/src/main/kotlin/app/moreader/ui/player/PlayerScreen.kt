@@ -85,7 +85,7 @@ data class PlayerActions(
     val onDismissServerPosition: () -> Unit,
     val onRetry: () -> Unit,
     val onReturn: () -> Unit = {},
-    val onDismissReturn: () -> Unit = {},
+    val onContinueFromHere: () -> Unit = {},
 )
 
 /** Keeping what was just heard as a clipping (ADR 0023). */
@@ -233,20 +233,17 @@ private fun PlayerBody(
                 }
             }
         }
-        state.returnS?.let { was ->
+        state.visitReturnS?.let { was ->
             item {
-                Row(
-                    Modifier.fillMaxWidth().testTag(PlayerTags.RETURN),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Column(Modifier.fillMaxWidth().testTag(PlayerTags.RETURN), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         stringResource(R.string.player_return, formatClock(was)),
-                        Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    TextButton(onClick = actions.onReturn) { Text(stringResource(R.string.player_return_go)) }
-                    TextButton(onClick = actions.onDismissReturn) { Text(stringResource(R.string.player_return_stay)) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = actions.onReturn) { Text(stringResource(R.string.player_return_go)) }
+                        TextButton(onClick = actions.onContinueFromHere) { Text(stringResource(R.string.player_return_stay)) }
+                    }
                 }
             }
         }

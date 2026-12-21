@@ -66,11 +66,23 @@ class ReaderViewModel(
     private val onLeave: (bookKey: String) -> Unit = {},
     /**
      * Opened at a clipping: the place to show instead of the saved one. It is a visit: nothing is saved, so the place
-     * the user had reached stays.
+     * the user had reached stays, until they turn a page themselves.
      */
     private val visit: (suspend () -> BookPosition?)? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private var visiting = false
+
+    /** While visiting: a position reported before this time is the user's own turn. */
+    private var turningUntil = 0L
+
+    private val _returnTo = MutableStateFlow<BookPosition?>(null)
+
+    /** While visiting: where the user really is, to go back to. */
+    val returnTo: StateFlow<BookPosition?> = _returnTo.asStateFlow()
+
+    /** Where the book is on screen, for a reader that is rebuilt (another screen came and went). */
+    private var shown: BookPosition? = null
     private val saves = CoroutineScope(saveScope.coroutineContext + Dispatchers.Main.immediate)
 
     private val _load = MutableStateFlow<ReaderLoad>(ReaderLoad.Loading())
@@ -115,15 +127,16 @@ class ReaderViewModel(
                 // A position that cannot be read (offline, an old server) is no reason not to open the book.
                 val spot = visit?.invoke()
                 visiting = spot != null
-                val start =
-                    spot ?: try {
+                val saved =
+                    try {
                         repository.position(itemId, book.format)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         null
                     }
-                _load.value = ReaderLoad.Ready(book, start)
+                if (visiting) _returnTo.value = saved
+                _load.value = ReaderLoad.Ready(book, spot ?: saved)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: NoReadableFileException) {
@@ -136,10 +149,29 @@ class ReaderViewModel(
 
     /** The reader moved: remember it and save it a few seconds after it stops moving. */
     fun onPosition(position: BookPosition) {
-        if (visiting) return
+        shown = position
+        if (visiting) {
+            // The jump itself, a rotation, a change of font size: not the user's place.
+            if (clock() >= turningUntil) return
+            endVisit()
+        }
         mine = position
         saver.report(position)
     }
+
+    /** The user is turning pages or moving about: what comes next is where they are. */
+    fun userTurned() {
+        if (visiting) turningUntil = clock() + TURN_MS
+    }
+
+    /** "Back to where I was": the visit is over, and the reader goes to the returned place. */
+    fun endVisit() {
+        visiting = false
+        _returnTo.value = null
+    }
+
+    /** Where a rebuilt reader opens: where it was, else where the book was opened. */
+    fun resumeAt(start: BookPosition?): BookPosition? = shown ?: start
 
     /** The screen paused or closed: save now. */
     fun flush() = saver.flush()
@@ -190,6 +222,11 @@ class ReaderViewModel(
                 }
             }
         }
+
+    private companion object {
+        /** How long after a gesture the position it leads to may arrive. */
+        const val TURN_MS = 3_000L
+    }
 
     private fun sameSpot(
         a: BookPosition,

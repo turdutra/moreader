@@ -106,6 +106,20 @@ class PlaybackManager(
     private var tracker = ListeningTracker()
     private var session: PlaybackSession? = null
     private var saver: ProgressSaver? = null
+
+    /**
+     * Set while a moment of the Journal is visited (ADR 0023): nothing about the position is saved, whatever happens
+     * to the player (ticks, pause, stop, the end, the service going down), until the listener chooses.
+     */
+    private var visit: Visit? = null
+
+    private class Visit(
+        /** Where the listener really is. */
+        val returnS: Double,
+        /** The end of the moment, where playing stops once. */
+        var stopAtS: Double?,
+    )
+
     private var sleep: SleepTimer? = null
     private var ticker: Job? = null
     private var loadJob: Job? = null
@@ -184,13 +198,18 @@ class PlaybackManager(
         itemId: Long,
         play: Boolean,
         startAtS: Double?,
+        spanS: Double?,
     ) {
         val current = _state.value
         if (current.itemId == itemId && current.status == PlayerStatus.Ready) {
             if (startAtS != null) {
-                val was = positionNow()
+                // The real place is stored before the jump; visiting one moment from another keeps the first.
+                val was = visit?.returnS ?: positionNow()
+                if (visit == null) saveNow()
+                visit = Visit(was, null)
                 seekTo(startAtS)
-                _state.update { it.copy(returnS = was.takeIf { s -> kotlin.math.abs(s - startAtS) > RETURN_WORTH_S }) }
+                visit = Visit(was, spanS?.let { startAtS + it })
+                _state.update { it.copy(visitReturnS = was) }
             }
             if (play) play()
             return
@@ -227,7 +246,7 @@ class PlaybackManager(
                         fail(e.toLoadError())
                         return@launch
                     }
-                begin(api, signedIn.progress, loaded, prefs, play, startAtS)
+                begin(api, signedIn.progress, loaded, prefs, play, startAtS, spanS)
             }
     }
 
@@ -238,6 +257,7 @@ class PlaybackManager(
         prefs: PlayerPrefs,
         play: Boolean,
         startAtS: Double? = null,
+        spanS: Double? = null,
     ) {
         book = loaded
         finished = false
@@ -251,6 +271,8 @@ class PlaybackManager(
             )
         val resume = loaded.timeline.resumePosition(loaded.saved)
         val start = startAtS?.let(loaded.timeline::clamp) ?: resume
+        // Before the player is set up: nothing it reports may be saved.
+        visit = startAtS?.let { Visit(resume, spanS?.let { span -> start + span }) }
         val player = player()
         val metadata =
             MediaMetadata
@@ -300,7 +322,7 @@ class PlaybackManager(
                 positionS = start,
                 chapters = loaded.chapters,
                 chapterIndex = Chapters.indexAt(loaded.chapters, start),
-                returnS = resume.takeIf { s -> startAtS != null && kotlin.math.abs(s - start) > RETURN_WORTH_S },
+                visitReturnS = visit?.returnS,
             )
         }
     }
@@ -343,6 +365,8 @@ class PlaybackManager(
     }
 
     override fun seekTo(positionS: Double) {
+        // Moving about by hand: the moment no longer stops the player at its end.
+        visit?.stopAtS = null
         val player = exo ?: return
         val b = book ?: return
         val target = b.timeline.clamp(positionS)
@@ -408,12 +432,21 @@ class PlaybackManager(
     }
 
     override fun returnToPlace() {
-        val at = _state.value.returnS ?: return
-        _state.update { it.copy(returnS = null) }
+        val at = visit?.returnS ?: return
+        endVisit()
         seekTo(at)
     }
 
-    override fun dismissReturn() = _state.update { it.copy(returnS = null) }
+    override fun continueFromHere() {
+        if (visit == null) return
+        endVisit()
+        saveNow()
+    }
+
+    private fun endVisit() {
+        visit = null
+        _state.update { it.copy(visitReturnS = null) }
+    }
 
     override fun dismissServerPosition() {
         _state.update { it.copy(serverPositionS = null) }
@@ -483,6 +516,14 @@ class PlaybackManager(
         val position = snapshot()
         if (player.isPlaying) {
             tracker.tick(clock())?.let(::queueListening)
+            val visiting = visit
+            val stopAt = visiting?.stopAtS
+            if (stopAt != null && position >= stopAt) {
+                visiting.stopAtS = null
+                player.pause()
+                snapshot()
+                return
+            }
             val timer = sleep.tick(clock(), position, _state.value.speed)
             if (timer.fire) {
                 sleep = null
@@ -513,6 +554,7 @@ class PlaybackManager(
 
     private fun currentBody(): app.moreader.data.api.PutProgressRequestDto? {
         val b = book ?: return null
+        if (visit != null) return null
         val position = if (finished) b.timeline.totalS else b.timeline.clamp(positionNow())
         val at = b.timeline.locate(position)
         return ProgressBodies.audio(
@@ -563,6 +605,7 @@ class PlaybackManager(
         // listener's save would write that over the real one.
         book = null
         saver = null
+        visit = null
         sleep = null
         finished = false
         exo?.stop()
@@ -574,8 +617,6 @@ class PlaybackManager(
         const val TAG = "PlaybackManager"
         const val TICK_MS = 500L
 
-        /** A moment this close to where the listener was needs no way back. */
-        const val RETURN_WORTH_S = 60.0
         val NETWORK_ERRORS =
             setOf(
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

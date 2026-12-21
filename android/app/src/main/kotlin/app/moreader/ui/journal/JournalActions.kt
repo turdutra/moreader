@@ -3,9 +3,10 @@ package app.moreader.ui.journal
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.ClippingFilter
 import app.moreader.data.journal.JournalFilter
+import app.moreader.data.journal.ReviewDraft
 
 /** What the Journal screen can ask for. */
-class JournalActions(
+data class JournalActions(
     val onView: (JournalView) -> Unit = {},
     val onFilter: (JournalFilter) -> Unit = {},
     val onClippingFilter: (ClippingFilter) -> Unit = {},
@@ -18,6 +19,11 @@ class JournalActions(
     val onDeleteReview: (workId: Long) -> Unit = {},
     val onGoal: (year: Int, books: Int?) -> Unit = { _, _ -> },
     val onNote: (id: String, note: String) -> Unit = { _, _ -> },
+    val onEditNote: (id: String) -> Unit = {},
+    val onTypeNote: (String) -> Unit = {},
+    val onCloseNote: () -> Unit = {},
+    val onDiscardNote: () -> Unit = {},
+    val onDraft: (ReviewDraft) -> Unit = {},
     val onDelete: (id: String) -> Unit = {},
     val onOpenClipping: (Clipping) -> Unit = {},
     val onOpenBook: (workId: Long) -> Unit = {},
@@ -47,6 +53,8 @@ object JournalTags {
     const val WHEN_UNKNOWN = "journal-when-unknown"
     const val WHEN_MONTH = "journal-when-month"
     const val CLIPPINGS = "journal-clippings"
+    const val NOTE = "journal-note"
+    const val NOTE_SAVE = "journal-note-save"
 
     fun view(view: JournalView) = "journal-view-${view.name}"
 

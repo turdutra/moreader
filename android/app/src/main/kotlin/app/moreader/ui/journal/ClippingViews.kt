@@ -26,7 +26,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -169,7 +168,6 @@ internal fun ClippingCard(
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
-    var editing by rememberSaveable(clipping.id) { mutableStateOf(false) }
     var deleting by rememberSaveable(clipping.id) { mutableStateOf(false) }
     val gone = stringResource(R.string.clipping_gone)
     Card(
@@ -203,7 +201,7 @@ internal fun ClippingCard(
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.clipping_edit_note)) }, onClick = {
                             menu = false
-                            editing = true
+                            actions.onEditNote(clipping.id)
                         })
                         DropdownMenuItem(text = { Text(stringResource(R.string.clipping_delete)) }, onClick = {
                             menu = false
@@ -213,23 +211,6 @@ internal fun ClippingCard(
                 }
             }
         }
-    }
-    if (editing) {
-        var text by rememberSaveable { mutableStateOf(clipping.note.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text(stringResource(R.string.clipping_edit_note)) },
-            text = {
-                OutlinedTextField(text, { text = it }, label = { Text(stringResource(R.string.clipping_note)) }, maxLines = 5)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    actions.onNote(clipping.id, text)
-                    editing = false
-                }) { Text(stringResource(R.string.player_save)) }
-            },
-            dismissButton = { TextButton(onClick = { editing = false }) { Text(stringResource(R.string.cancel)) } },
-        )
     }
     if (deleting) {
         AlertDialog(

@@ -318,7 +318,8 @@
 		"saveAsClipping": "Save as clipping",
 		"savePage": "Save page",
 		"saveRegion": "Save region…",
-		"clippingsInBook": "{count, plural, one {# clipping in this book} other {# clippings in this book}}"
+		"clippingsInBook": "{count, plural, one {# clipping in this book} other {# clippings in this book}}",
+		"backToMyPlace": "Back to where I was"
 	},
 	"web": {
 		"language": {
@@ -1750,15 +1751,20 @@
 			"player_save_moment": "Save moment",
 			"player_moment_length": "Length of the moment",
 			"player_moment_seconds": "{count:d} seconds",
-			"player_return": "You were at {time}.",
-			"player_return_go": "Go back",
-			"player_return_stay": "Stay here",
+			"player_return": "Visiting a moment. You were at {time}.",
+			"player_return_go": "@common.backToMyPlace",
+			"player_return_stay": "Continue from here",
 			"crop_title": "Choose the region",
 			"crop_hint": "Drag the corners, or the frame itself.",
 			"crop_save": "@common.save",
 			"crop_loading_failed": "Could not load the page.",
 			"moments_in_book": "@common.clippingsInBook",
-			"server_error_read_exists": "@common.serverError.read_exists"
+			"server_error_read_exists": "@common.serverError.read_exists",
+			"draft_discard_title": "Discard what you wrote?",
+			"draft_discard": "Discard",
+			"draft_keep": "Keep writing",
+			"draft_save_failed": "Could not save. Your text is still here.",
+			"crop_note": "Note (optional)"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -1875,7 +1881,8 @@
 			"reader_clippings": "@common.clippings",
 			"reader_save_page": "@common.savePage",
 			"reader_save_region": "@common.saveRegion",
-			"reader_clippings_count": "@common.clippingsInBook"
+			"reader_clippings_count": "@common.clippingsInBook",
+			"reader_return_place": "@common.backToMyPlace"
 		},
 		"comic": {
 			"comic_page_of": "Page {page:d} of {total:d}",
@@ -1925,7 +1932,8 @@
 			"comic_clip": "@common.clippings",
 			"comic_save_page": "@common.savePage",
 			"comic_save_region": "@common.saveRegion",
-			"comic_clippings_count": "@common.clippingsInBook"
+			"comic_clippings_count": "@common.clippingsInBook",
+			"comic_return_place": "@common.backToMyPlace"
 		}
 	}
 }

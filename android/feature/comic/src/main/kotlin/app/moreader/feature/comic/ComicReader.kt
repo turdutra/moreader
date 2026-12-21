@@ -1,6 +1,11 @@
 package app.moreader.feature.comic
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -377,6 +382,24 @@ private fun ReaderBody(
                     onLongPress = clips?.let { c -> { page: Int -> c.onSaveRegion(env.pages[page].index) } },
                 )
             }
+        }
+
+        val returnPage = clips?.returnPage
+        if (returnPage != null) {
+            OutlinedButton(
+                onClick = {
+                    // The visit ends first, so that the move back is saved like any other.
+                    clips.onReturn()
+                    nav.goTo(returnPage - 1)
+                },
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = palette.chrome),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 64.dp)
+                        .testTag(TAG_RETURN),
+            ) { Text(stringResource(R.string.comic_return_place), color = palette.onBackground) }
         }
 
         val enter = if (reducedMotion) EnterTransition.None else fadeIn()

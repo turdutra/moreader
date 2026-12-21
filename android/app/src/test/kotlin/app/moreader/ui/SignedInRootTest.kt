@@ -16,13 +16,13 @@ import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.ReadEntity
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
-import app.moreader.data.db.ReadEntity
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakePlayback
 import app.moreader.support.FakeServer
@@ -45,8 +45,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test

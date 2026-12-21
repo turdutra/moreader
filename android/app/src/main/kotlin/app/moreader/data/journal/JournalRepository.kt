@@ -41,6 +41,18 @@ data class JournalData(
     fun book(workId: Long): JournalBook = books[workId] ?: JournalBook(workId, "")
 }
 
+/** When a book was read, as the editor has it. */
+enum class WhenRead { Month, Unknown, Keep }
+
+@Serializable
+data class ReviewDraft(
+    val halfStars: Int?,
+    val body: String,
+    val whenRead: WhenRead,
+    val month: Int,
+    val year: Int,
+)
+
 @Serializable
 private data class CachedProgress(
     val itemId: Long,
@@ -230,6 +242,37 @@ class JournalRepository(
             file
         }
     }
+
+    // ---- what is being typed ----
+
+    /**
+     * A review or note that is being written, kept in Room so that it survives a rotation, the process dying and a
+     * save that fails. Only signing out removes it unsaved.
+     */
+    suspend fun reviewDraft(workId: Long): ReviewDraft? =
+        journal.cache(serverId, reviewKey(workId))?.let {
+            runCatching { ApiJson.decodeFromString(ReviewDraft.serializer(), it.json) }.getOrNull()
+        }
+
+    suspend fun keepReviewDraft(
+        workId: Long,
+        draft: ReviewDraft,
+    ) = store(reviewKey(workId), ApiJson.encodeToString(ReviewDraft.serializer(), draft))
+
+    suspend fun dropReviewDraft(workId: Long) = journal.deleteCache(serverId, reviewKey(workId))
+
+    suspend fun noteDraft(clippingId: String): String? = journal.cache(serverId, noteKey(clippingId))?.json
+
+    suspend fun keepNoteDraft(
+        clippingId: String,
+        text: String,
+    ) = store(noteKey(clippingId), text)
+
+    suspend fun dropNoteDraft(clippingId: String) = journal.deleteCache(serverId, noteKey(clippingId))
+
+    private fun reviewKey(workId: Long) = "draft:review:$workId"
+
+    private fun noteKey(id: String) = "draft:note:$id"
 
     private suspend fun cachedSummary(year: Int): JournalSummaryDto? =
         journal.cache(serverId, summaryKey(year))?.let {
