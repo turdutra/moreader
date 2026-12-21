@@ -49,5 +49,7 @@ internal fun inviteLinkOf(intent: Intent?): String? {
     // The task reopened from the recents list is not a new tap on the link.
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     val data = intent.data ?: return null
+    // Far longer than any real invite link: not worth keeping (it would also be saved with the screen state).
+    if (data.toString().length > InviteLink.MAX_LENGTH) return null
     return data.toString().takeIf { data.scheme == InviteLink.APP_SCHEME && data.host == InviteLink.APP_HOST }
 }

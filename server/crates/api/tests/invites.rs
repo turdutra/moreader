@@ -474,3 +474,29 @@ async fn failures_are_rate_limited_by_address() {
         .await;
     assert_eq!(r.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn unknown_fields_are_refused_when_creating_and_redeeming() {
+    let (app, admin) = world().await;
+    // A misspelled limit is an error, not an unrestricted invite.
+    let r = create(&app, &admin, json!({"expires_in_days": 7, "max_age": "Teen"})).await;
+    assert!(r.status.is_client_error(), "{:?}", r.status);
+    assert!(list(&app, &admin).await.is_empty());
+
+    // A visitor cannot ask for more than the invite gives.
+    let (_, code) = invite(&app, &admin).await;
+    let users_before = user_count(&app).await;
+    let r = app
+        .send(Req::post("/api/v1/invite/redeem").json(json!({
+            "code": code, "username": "mallory", "password": PASSWORD, "device_name": "phone",
+            "role": "admin", "library_access": "all", "max_age_rating": null
+        })))
+        .await;
+    assert!(r.status.is_client_error(), "{:?}", r.status);
+    assert_eq!(user_count(&app).await, users_before);
+    // The invite is still usable, and what it makes is a plain user.
+    let r = redeem(&app, &code, "mallory").await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
+    assert_eq!(r.json["user"]["role"], "user");
+}
+

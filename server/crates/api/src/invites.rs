@@ -31,6 +31,8 @@ const MAX_CODE_BYTES: usize = 128;
 /// What `POST /api/v1/invites` takes. The limits are those of `PATCH /api/v1/users/{id}`; the new
 /// account is always a `user`.
 #[derive(Debug, Deserialize, ToSchema)]
+// A misspelled limit must not silently make an unrestricted invite.
+#[serde(deny_unknown_fields)]
 pub struct CreateInviteRequest {
     /// 1, 7 or 30.
     pub expires_in_days: u32,
@@ -104,6 +106,8 @@ pub struct InviteCheckResponse {
 
 /// What `POST /api/v1/invite/redeem` takes.
 #[derive(Deserialize, ToSchema)]
+// `role`, limits and the like are the invite's, never the visitor's: anything extra is refused.
+#[serde(deny_unknown_fields)]
 pub struct RedeemInviteRequest {
     pub code: String,
     /// Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case.

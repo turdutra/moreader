@@ -22,6 +22,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.net.ServerUrl
@@ -106,11 +107,18 @@ private fun AccountStep(
     actions: InviteActions,
 ) {
     Text(stringResource(R.string.invite_account_title), style = MaterialTheme.typography.headlineSmall)
-    // Which server the account is made on: the link may have come from anywhere.
+    // Which server the account is made on: the link may have come from anywhere. The address comes first on its own
+    // line; the name is the server's own words (it could pretend to be another address), so it is one short line after.
     Text(
-        stringResource(R.string.login_to, "${invite.info.name} (${ServerUrl.display(invite.link.server)})"),
+        stringResource(R.string.login_to, ServerUrl.display(invite.link.server)),
         style = MaterialTheme.typography.bodyMedium,
+    )
+    Text(
+        invite.info.name,
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
     OutlinedTextField(
         value = state.username,

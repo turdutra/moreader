@@ -75,6 +75,9 @@
 		<p class="muted">
 			An invite works once and for a limited time. Ask the person who sent it for a new one.
 		</p>
+		<p class="muted">
+			Already made your account with it? <a href={resolve('/login')}>Sign in</a>.
+		</p>
 		<p><a href={resolve('/')}>Go to moreader</a></p>
 	</div>
 {:else if phase === 'failed'}

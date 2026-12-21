@@ -217,6 +217,8 @@ class InviteUiTest {
         assertNull(inviteLinkOf(Intent(Intent.ACTION_MAIN)))
         assertNull(inviteLinkOf(view(link).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
         assertNull(inviteLinkOf(null))
+        // An enormous link from another app is dropped before it reaches the saved screen state.
+        assertNull(inviteLinkOf(view(link + "&pad=" + "x".repeat(5000))))
     }
 
     @Test fun `the manifest opens moreader invite links, and no web links`() {

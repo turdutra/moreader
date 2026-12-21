@@ -8939,7 +8939,8 @@
             ],
             "description": "The age limit, one of the ratings of `GET /api/v1/info`. Absent or null: none."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateLibraryRequest": {
         "type": "object",
@@ -10647,7 +10648,8 @@
             "type": "string",
             "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ResetPasswordRequest": {
         "type": "object",

@@ -23,7 +23,7 @@ data class InviteLink(
         const val APP_SCHEME = "moreader"
         const val APP_HOST = "invite"
 
-        private const val MAX_LENGTH = 4096
+        const val MAX_LENGTH = 4096
         private val CODE = Regex("[A-Za-z0-9_-]{20,128}")
         private val WEB_SCHEME = Regex("^https?://", RegexOption.IGNORE_CASE)
 
