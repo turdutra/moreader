@@ -48,6 +48,7 @@ import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.PhoneLinker
+import app.moreader.data.phone.PhoneOwner
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
@@ -218,8 +219,11 @@ class AppContainer(
             settings = { downloadSettings.current() },
             otherBytes = { currentAccount()?.downloads?.usedBytes() ?: 0 },
             link = { currentAccount()?.phoneLinker },
+            owner = { signedIn()?.let { PhoneOwner(it.serverId, it.user.id) } },
         )
     }
+
+    private fun signedIn(): ActiveSession? = (sessions.state.value as? SessionState.SignedIn)?.session
 
     private val accountLock = Any()
     private var cachedAccount: AccountServices? = null
@@ -285,12 +289,13 @@ class AppContainer(
                 api = api,
                 books = phoneBooks,
                 downloads = downloads,
-                personal = database.personal(),
+                db = database,
                 writer = writer,
                 fetcher = fetcher,
                 scratch = context.cacheDir.resolve("phone_link"),
                 isOpen = openBooks::isOpen,
                 onUnauthorized = onUnauthorized,
+                stillSignedIn = { signedIn()?.generation == session.generation },
             )
         return AccountServices(
             session = session,
@@ -337,9 +342,9 @@ class AppContainer(
         val result = syncGate.withLock { account.sync.sync() }
         if (result is SyncResult.Offline) {
             runCatching { SyncScheduler.onceWhenOnline(context) }
-        } else if (downloadSettings.current().checkPhoneBooks) {
-            // Books added while signed out or offline, when new books are to be looked up (ADR 0024).
-            account.phoneLinker?.checkPending()
+        } else {
+            // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
+            account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks }
         }
         return result
     }

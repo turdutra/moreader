@@ -40,6 +40,8 @@ class PhoneImporter(
     private val otherBytes: suspend () -> Long,
     /** The signed-in account's linker, or null. */
     private val link: () -> PhoneLinker?,
+    /** Who is signed in now, or null: the new books are theirs to be checked. */
+    private val owner: () -> PhoneOwner?,
 ) {
     private val jobs = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
     private val one = Mutex()
@@ -59,12 +61,14 @@ class PhoneImporter(
                         return@withLock
                     }
                     val current = settings()
+                    // The books belong to who was signed in when they were added, however long the copy takes.
+                    val adding = owner()
                     val summary =
-                        books.import(found, current.limitBytes, otherBytes(), current.checkPhoneBooks) {
+                        books.import(found, current.limitBytes, otherBytes(), current.checkPhoneBooks, adding) {
                             _state.value = ImportState.Running(it)
                         }
                     _state.value = ImportState.Done(summary)
-                    if (current.checkPhoneBooks) lookUp(summary)
+                    lookUp(summary)
                 } catch (e: CancellationException) {
                     _state.value = null
                     throw e
@@ -76,10 +80,15 @@ class PhoneImporter(
         }
 
     private suspend fun lookUp(summary: ImportSummary) {
-        val linker = link() ?: return
         for (row in summary.added) {
             val id = PhoneIds.itemId(row.id)
-            when (val result = linker.link(id)) {
+            // Read again each time: turned off while the files were copied (or checked), nothing more is sent.
+            if (!settings().checkPhoneBooks) {
+                books.setCheckServer(id, false)
+                continue
+            }
+            val linker = link() ?: continue
+            when (val result = linker.checkNew(id)) {
                 is LinkResult.Linked -> {
                     _state.update { state -> (state as? ImportState.Done)?.let { it.copy(linked = it.linked + (id to result)) } ?: state }
                 }

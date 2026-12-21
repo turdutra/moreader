@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 9,
-    "identityHash": "765cce0e00dcc9f710ea1bb4077b85e1",
+    "identityHash": "1b3b914cf757aac1eafa311ace3abd73",
     "entities": [
       {
         "tableName": "servers",
@@ -1359,7 +1359,7 @@
       },
       {
         "tableName": "phone_books",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `fingerprints` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `openedAt` INTEGER NOT NULL DEFAULT 0, `finished` INTEGER NOT NULL DEFAULT 0, `removeWhenClosed` INTEGER NOT NULL DEFAULT 0, `checkServer` INTEGER NOT NULL DEFAULT 0)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `fingerprints` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `openedAt` INTEGER NOT NULL DEFAULT 0, `finished` INTEGER NOT NULL DEFAULT 0, `removeWhenClosed` INTEGER NOT NULL DEFAULT 0, `checkServer` INTEGER NOT NULL DEFAULT 0, `ownerServerId` INTEGER NOT NULL DEFAULT 0, `ownerUserId` INTEGER NOT NULL DEFAULT 0, `finishedAt` INTEGER NOT NULL DEFAULT 0)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1430,6 +1430,27 @@
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
+          },
+          {
+            "fieldPath": "ownerServerId",
+            "columnName": "ownerServerId",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "ownerUserId",
+            "columnName": "ownerUserId",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1442,7 +1463,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '765cce0e00dcc9f710ea1bb4077b85e1')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1b3b914cf757aac1eafa311ace3abd73')"
     ]
   }
 }

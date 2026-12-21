@@ -7,6 +7,7 @@ import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
+import app.moreader.data.phone.ComicArchives
 import app.moreader.data.phone.ImportProblem
 import app.moreader.data.phone.ImportSource
 import app.moreader.data.phone.ImportSummary
@@ -32,6 +33,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.io.InputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /** Importing books from the phone (ADR 0024): the copy, what is read from the files, limits, cancel, removal. */
 @RunWith(RobolectricTestRunner::class)
@@ -249,5 +253,82 @@ class PhoneBooksTest {
             books.removePending()
             assertNull(books.get(id))
             assertTrue(!books.dirOf(id).exists())
+        }
+
+    // ---- files that lie, or are too much ----
+
+    private fun source(file: File) = ImportSource(file.name, file.length(), null, null) { file.inputStream() }
+
+    @Test fun `a comic is charged what comes out of it, not what it says is in it`() {
+        val liar = folder.newFile("liar.cbz")
+        ZipOutputStream(liar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("1.png"))
+            val megabyte = ByteArray(1024 * 1024)
+            repeat(6) { zip.write(megabyte) }
+            zip.closeEntry()
+        }
+        // The central directory now says the page is 10 bytes (uncompressed size, at 24 in its header).
+        val bytes = liar.readBytes()
+        val header = (0..bytes.size - 4).first { String(bytes, it, 4, Charsets.ISO_8859_1) == "PK\u0001\u0002" }
+        for (i in 0..3) bytes[header + 24 + i] = if (i == 0) 10 else 0
+        liar.writeBytes(bytes)
+        ZipFile(liar).use { assertEquals(10L, it.getEntry("1.png").size) }
+
+        val summary = import(source(liar), limit = 3L * 1024 * 1024)
+
+        assertEquals(listOf(ImportProblem.OverLimit), summary.failures.map { it.problem })
+        assertEquals(0, directories().size)
+    }
+
+    @Test fun `an archive with too many entries is refused`() {
+        val many = folder.newFile("many.cbz")
+        ZipOutputStream(many.outputStream()).use { zip ->
+            repeat(ComicArchives.MAX_ENTRIES + 1) {
+                zip.putNextEntry(ZipEntry("$it.txt"))
+                zip.closeEntry()
+            }
+        }
+
+        assertEquals(listOf(ImportProblem.Unreadable), import(source(many)).failures.map { it.problem })
+    }
+
+    @Test fun `an oversized FB2 is read only at its start`() {
+        val big = folder.newFile("big.fb2")
+        big.bufferedWriter().use { out ->
+            out.write("<?xml version=\"1.0\" encoding=\"utf-8\"?><FictionBook xmlns:l=\"http://www.w3.org/1999/xlink\">")
+            out.write("<description><title-info><book-title>Very long</book-title>")
+            out.write("<coverpage><image l:href=\"#c\"/></coverpage></title-info></description><body><section>")
+            val paragraph = "<p>" + "words ".repeat(200) + "</p>\n"
+            repeat(34 * 1024 * 1024 / paragraph.length) { out.write(paragraph) }
+            out.write("</section></body><binary id=\"c\">iVBORw0KGgoAAAANSUhEUg==</binary></FictionBook>")
+        }
+        assertTrue(big.length() > 33L * 1024 * 1024)
+
+        val row = only(import(source(big)))
+
+        assertEquals("Very long", row.title)
+        assertNull("the cover lies past what is read", cover(row))
+    }
+
+    @Test fun `running out of memory on one file loses that file only`() {
+        val hungry =
+            PhoneBooks(filesDir, db, Media3AudioTags(context), usableSpace = { free }, pdfCover = { throw OutOfMemoryError() })
+
+        val summary =
+            runBlocking { hungry.import(listOf(PhoneFixtures.source("doc.pdf"), PhoneFixtures.source("book.epub")), 0, 0, false) }
+
+        assertEquals(listOf("doc.pdf" to ImportProblem.Unreadable), summary.failures.map { it.name to it.problem })
+        assertEquals(listOf("The Phone & the Book"), summary.added.map { it.title })
+        assertEquals(1, directories().size)
+    }
+
+    @Test fun `files left by a removal that was cut short are swept up`() =
+        runBlocking {
+            val row = only(import(PhoneFixtures.source("book.epub")))
+            db.phone().delete(row.id)
+
+            books.removePending()
+
+            assertEquals(0, directories().size)
         }
 }

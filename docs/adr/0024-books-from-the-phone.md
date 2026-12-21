@@ -35,7 +35,10 @@ reads, and have them behave like downloaded books and appear in the Library.
 fingerprints. They are sent
 - when the user taps **Look for this book on my server** on a phone book, and
 - for a **new** phone book when the setting **Check new phone books against my server** is on (the default) and somebody
-  is signed in; a book added while signed out or offline is checked at the next sync. An answered check is not repeated.
+  is signed in. The check belongs to the server and user who added the book: it is never made for another account, and a
+  book added while signed out is never checked on its own. A check that could not be made (offline) is made at that
+  account's next sync; an answered one is not repeated. The setting is in the ⋮ menu of the Downloads screen, and turning
+  it off also stops the look-up of an import that is still copying.
 
 With the setting off, nothing about a phone book leaves the phone unless the user asks. No file, name, title or position
 is ever sent for a book that did not match.
@@ -45,12 +48,20 @@ has a file with this fingerprint and is on disk (`db::access`), else 404. The ap
 (BLAKE3 from commons-codec); `fixtures/phone/expected.json` is checked by both the scanner's test and the app's, so the
 two cannot drift apart silently.
 
-**Linking.** Every file of the phone book must match the same item, and the item's download must be made of exactly those
-files (all tracks of an audiobook; for a comic, the same number of pages). Then the files are moved into the download
-layout, the download is complete without fetching the book, the position, highlights and bookmarks move to the server
-item and go through the outbox, and the phone book is gone. An MP3 with other tags matches (its fingerprint leaves them
-out) and keeps the phone's bytes; the manifest notes the server's size so it is not fetched again. Otherwise the phone
-copy stays as it is. A book open in a reader or the player is linked later.
+**Linking.** Every file of the phone book must match the same item, and what a download of that item holds must be
+exactly those files (all tracks of an audiobook; for a comic, the same number of pages), also when the item is already
+downloaded. Nothing of the phone book is given up early:
+1. the files are hard-linked, or copied where Android refuses the link, into the download layout; the download is
+   recorded only once it verifies;
+2. the position, highlights, bookmarks and "finished" are copied to the server item and queued in the outbox, in one
+   transaction (marks under ids derived from the phone's, so a second run does not overwrite later edits);
+3. only then are the phone book's row and files erased.
+
+A link cut short at any point (killed process, no space, a removed download) leaves the phone book usable and is
+finished by the next one. A book open in a reader or the player is linked later. An MP3 with other tags matches (its
+fingerprint leaves them out) and keeps the phone's bytes; the manifest notes the server's size so it is not fetched
+again. A book marked as finished becomes a finished read of the work with the day it was marked, unless the user
+already has a finished read of it.
 
 **On the phone.** A phone book has a negative item id and `serverId` 0 in the position and annotation tables, so it
 cannot collide with a server item and sign-out leaves it. Its directory is laid out as a download (with a

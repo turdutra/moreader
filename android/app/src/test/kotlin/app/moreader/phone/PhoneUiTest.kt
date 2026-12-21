@@ -1,16 +1,23 @@
 package app.moreader.phone
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.moreader.R
 import app.moreader.data.db.PhoneBookEntity
+import app.moreader.data.download.DownloadSettings
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
+import app.moreader.data.phone.PhoneImporter
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
@@ -23,9 +30,14 @@ import app.moreader.ui.downloads.DownloadsState
 import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.FinishedTags
+import app.moreader.ui.phone.AddBooksMenu
+import app.moreader.ui.phone.PhoneTags
 import app.moreader.ui.phone.SignOutDialog
 import app.moreader.ui.phone.SignOutTags
 import app.moreader.ui.theme.MoreaderTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -152,5 +164,19 @@ class PhoneUiTest {
         rule.setContent { MoreaderTheme { SignOutDialog(books, onSignOut = { removed = it }, onDismiss = {}) } }
 
         rule.await { removed == false }
+    }
+
+    @Test fun `the Downloads menu adds books and turns the server check off`() {
+        val scope = CoroutineScope(SupervisorJob())
+        val importer = PhoneImporter(scope, books, { DownloadSettings() }, { 0 }, { null }, { null })
+        var check by mutableStateOf(true)
+        rule.setContent { MoreaderTheme { AddBooksMenu(importer, check) { check = it } } }
+
+        rule.onNodeWithTag(PhoneTags.MENU).performClick()
+        rule.onNodeWithText(string(R.string.phone_add)).assertIsDisplayed()
+        rule.onNodeWithTag(PhoneTags.CHECK).assertIsOn().performClick()
+
+        rule.onNodeWithTag(PhoneTags.CHECK).assertIsOff()
+        scope.cancel()
     }
 }

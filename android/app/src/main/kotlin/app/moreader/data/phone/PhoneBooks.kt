@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.room.withTransaction
 import app.moreader.audio.AudiobookLoader
 import app.moreader.data.api.ContributorDto
 import app.moreader.data.api.ItemDetailDto
@@ -44,6 +45,16 @@ class ImportSource(
     val folder: String?,
     val open: () -> InputStream,
 )
+
+/** The server (the app's row of it) and the user a book was added under. */
+data class PhoneOwner(
+    val serverId: Long,
+    val userId: Long,
+)
+
+/** Who added it, or null when nobody was signed in. */
+val PhoneBookEntity.owner: PhoneOwner?
+    get() = if (ownerServerId == 0L) null else PhoneOwner(ownerServerId, ownerUserId)
 
 /** How far the copy is. [total] is 0 when the sizes are not all known. */
 data class ImportProgress(
@@ -90,7 +101,7 @@ data class ImportSummary(
  */
 class PhoneBooks(
     private val filesDir: File,
-    db: MoreaderDatabase,
+    private val db: MoreaderDatabase,
     private val audioTags: AudioTagReader,
     private val isOpen: (Long) -> Boolean = { false },
     private val usableSpace: (File) -> Long = { it.usableSpace },
@@ -143,7 +154,7 @@ class PhoneBooks(
     suspend fun setFinished(
         itemId: Long,
         finished: Boolean,
-    ) = dao.setFinished(PhoneIds.rowId(itemId), finished)
+    ) = dao.setFinished(PhoneIds.rowId(itemId), finished, if (finished) clock() else 0)
 
     suspend fun setCheckServer(
         itemId: Long,
@@ -164,6 +175,15 @@ class PhoneBooks(
     suspend fun removePending() =
         withContext(NonCancellable) {
             for (row in dao.all().filter { it.removeWhenClosed && !isOpen(PhoneIds.itemId(it.id)) }) erase(PhoneIds.itemId(row.id))
+            sweep()
+        }
+
+    /** Directories whose row is gone: an [erase] that was cut short. (A directory is only made once its row exists.) */
+    private suspend fun sweep() =
+        withContext(Dispatchers.IO) {
+            val dirs = root.listFiles { f -> f.isDirectory && f.name.toLongOrNull() != null }.orEmpty()
+            val rows = dao.all().map { it.id }.toSet()
+            dirs.filter { it.name.toLong() !in rows }.forEach { it.deleteRecursively() }
         }
 
     /** Everything (sign-out, when the user asks for it). */
@@ -172,12 +192,17 @@ class PhoneBooks(
             for (row in dao.all()) erase(PhoneIds.itemId(row.id))
         }
 
-    /** What was read and marked, the files and the row: the row last, so that nothing is left that no row names. */
+    /**
+     * The row with what was read and marked, at once, then the files: cut short in between, only files are left, which
+     * [removePending] and the next import sweep up.
+     */
     suspend fun erase(itemId: Long) {
-        dao.deleteProgress(PhoneIds.SERVER_ID, itemId)
-        dao.deleteAnnotations(PhoneIds.SERVER_ID, itemId)
+        db.withTransaction {
+            dao.deleteProgress(PhoneIds.SERVER_ID, itemId)
+            dao.deleteAnnotations(PhoneIds.SERVER_ID, itemId)
+            dao.delete(PhoneIds.rowId(itemId))
+        }
         withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
-        dao.delete(PhoneIds.rowId(itemId))
     }
 
     // ---- importing ----
@@ -226,13 +251,15 @@ class PhoneBooks(
      * nothing half done behind.
      *
      * @param limitBytes the storage limit (0 = none), which [otherBytes] (the downloads) count against too
-     * @param checkServer whether the new books are to be looked up on the server
+     * @param checkServer whether the new books are to be looked up on the server, which also needs an [owner]
+     * @param owner who is signed in now
      */
     suspend fun import(
         sources: List<ImportSource>,
         limitBytes: Long,
         otherBytes: Long,
         checkServer: Boolean,
+        owner: PhoneOwner? = null,
         onProgress: (ImportProgress) -> Unit = {},
     ): ImportSummary =
         importing.withLock {
@@ -240,10 +267,12 @@ class PhoneBooks(
                 filesDir.mkdirs()
                 // What an earlier import that was killed left behind.
                 root.listFiles { f -> f.name.startsWith(STAGING) }?.forEach { it.deleteRecursively() }
+                sweep()
                 val staging = File(root, STAGING + UUID.randomUUID())
                 staging.mkdirs()
                 try {
-                    Import(staging, Budget(limitBytes, dao.usedBytes() + otherBytes), checkServer).run(sources, onProgress)
+                    val budget = Budget(limitBytes, dao.usedBytes() + otherBytes)
+                    Import(staging, budget, checkServer && owner != null, owner).run(sources, onProgress)
                 } finally {
                     staging.deleteRecursively()
                 }
@@ -254,6 +283,7 @@ class PhoneBooks(
         val staging: File,
         val budget: Budget,
         val checkServer: Boolean,
+        val owner: PhoneOwner?,
     ) {
         private val added = mutableListOf<PhoneBookEntity>()
         private var duplicates = 0
@@ -290,8 +320,11 @@ class PhoneBooks(
                     val problem = problemOf(e)
                     if (problem == ImportProblem.OverLimit || problem == ImportProblem.NoSpace) full = problem
                     failures += ImportFailure(name, problem)
-                    budget.release(part.length())
-                    part.delete()
+                    staging.listFiles { f -> f.name == "$index" || f.name.startsWith("$index.") }?.forEach(::drop)
+                } catch (_: OutOfMemoryError) {
+                    // A file that needs more memory than there is: the app goes on.
+                    failures += ImportFailure(name, ImportProblem.Unreadable)
+                    staging.listFiles { f -> f.name == "$index" || f.name.startsWith("$index.") }?.forEach(::drop)
                 }
             }
             val (audio, others) = staged.partition { it.format.kind == ItemKind.Audio }
@@ -304,6 +337,11 @@ class PhoneBooks(
                 } catch (e: Exception) {
                     Log.w(TAG, "cannot add a book", e)
                     group.forEach { failures += ImportFailure(it.source.name, problemOf(e)) }
+                    group.forEach { drop(it.file) }
+                } catch (e: OutOfMemoryError) {
+                    Log.w(TAG, "cannot add a book", e)
+                    group.forEach { failures += ImportFailure(it.source.name, ImportProblem.Unreadable) }
+                    group.forEach { drop(it.file) }
                 }
             }
             return ImportSummary(added, duplicates, failures)
@@ -387,12 +425,18 @@ class PhoneBooks(
             val files = mutableListOf<ManifestFile>()
             when (kind) {
                 ItemKind.Comic -> {
+                    // What really comes out of the archive is charged, not what it says is in it.
                     var written = 0L
+                    var checked = 0L
                     val comic =
-                        ComicArchives.extract(first.file, book) { bytes ->
-                            budget.check(written + bytes, bytes)
-                            written += bytes
+                        ComicArchives.extract(first.file, book) { total ->
+                            written = total
+                            if (total - checked >= CHECK_EXTRACTED_EVERY) {
+                                budget.check(total, total - checked)
+                                checked = total
+                            }
                         }
+                    budget.check(written, written - checked)
                     pages = comic.pages
                     val cover = File(book, DownloadLayout.pageName(0)).takeIf { it.length() < MAX_COVER_BYTES }?.readBytes()
                     metadata = BookMetadata(comic.title, comic.author, cover)
@@ -448,6 +492,8 @@ class PhoneBooks(
                     fingerprints = fingerprints,
                     addedAt = clock(),
                     checkServer = checkServer,
+                    ownerServerId = owner?.serverId ?: 0,
+                    ownerUserId = owner?.userId ?: 0,
                 )
             withContext(NonCancellable) {
                 val id = dao.insert(row)
@@ -539,6 +585,7 @@ class PhoneBooks(
         private const val STAGING = ".import-"
         private const val TAG = "PhoneBooks"
         private const val CHECK_EVERY = 4L * 1024 * 1024
+        private const val CHECK_EXTRACTED_EVERY = 1L * 1024 * 1024
         private const val MAX_COVER_BYTES = 12L * 1024 * 1024
 
         /** Room left on the device after an import. */

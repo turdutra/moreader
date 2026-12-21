@@ -180,7 +180,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
                             "`kind` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `bytes` INTEGER NOT NULL, " +
                             "`fingerprints` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `openedAt` INTEGER NOT NULL DEFAULT 0, " +
                             "`finished` INTEGER NOT NULL DEFAULT 0, `removeWhenClosed` INTEGER NOT NULL DEFAULT 0, " +
-                            "`checkServer` INTEGER NOT NULL DEFAULT 0)",
+                            "`checkServer` INTEGER NOT NULL DEFAULT 0, `ownerServerId` INTEGER NOT NULL DEFAULT 0, " +
+                            "`ownerUserId` INTEGER NOT NULL DEFAULT 0, `finishedAt` INTEGER NOT NULL DEFAULT 0)",
                     )
                 }
             }

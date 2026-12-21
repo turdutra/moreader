@@ -64,7 +64,6 @@ object DownloadsTags {
     const val REMOVE_FINISHED = "downloads-remove-finished"
     const val REMOVE_FINISHED_CONFIRM = "downloads-remove-finished-confirm"
     const val AFTER_FINISH = "downloads-after-finish"
-    const val CHECK_PHONE = "downloads-check-phone"
     const val PHONE_REMOVE_CONFIRM = "downloads-phone-remove-confirm"
 
     fun phoneMenu(itemId: Long) = "downloads-phone-menu-$itemId"
@@ -94,7 +93,6 @@ class DownloadsActions(
     val onPhoneFinished: (itemId: Long, finished: Boolean) -> Unit = { _, _ -> },
     val onLookUp: (itemId: Long) -> Unit = {},
     val onDismissLinkResult: () -> Unit = {},
-    val onCheckPhoneBooks: (Boolean) -> Unit = {},
 )
 
 /** What is on this device for offline use: sizes, delete one or all, and the settings that govern downloading. */
@@ -207,6 +205,7 @@ private fun LinkResultDialog(
                     LinkResult.Different -> stringResource(R.string.phone_link_different)
                     LinkResult.Offline -> stringResource(R.string.phone_link_offline)
                     LinkResult.Busy -> stringResource(R.string.phone_link_busy)
+                    LinkResult.NoSpace -> stringResource(R.string.phone_problem_no_space)
                     LinkResult.Failed -> stringResource(R.string.phone_link_failed)
                 },
             )
@@ -481,18 +480,6 @@ private fun SettingsCard(
                     Text(stringResource(R.string.downloads_wifi_only_hint), style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = settings.wifiOnly, onCheckedChange = actions.onWifiOnly, modifier = Modifier.testTag(DownloadsTags.WIFI))
-            }
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.phone_check_setting), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.phone_check_setting_hint), style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(
-                    checked = settings.checkPhoneBooks,
-                    onCheckedChange = actions.onCheckPhoneBooks,
-                    modifier = Modifier.testTag(DownloadsTags.CHECK_PHONE),
-                )
             }
             HorizontalDivider()
             Choice(

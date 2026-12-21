@@ -437,6 +437,10 @@ class MoreaderApi(
 
     suspend fun deleteReview(workId: Long) = sendNoContent(Endpoints.deleteMyReview, pathArgs = idArg(workId))
 
+    /** The user's reads of one work. */
+    suspend fun workReads(workId: Long): List<ReadInfoDto> =
+        get(Endpoints.listWorkReads, ListSerializer(ReadInfoDto.serializer()), pathArgs = idArg(workId))
+
     suspend fun createRead(
         workId: Long,
         body: CreateReadRequestDto,

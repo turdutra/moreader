@@ -43,6 +43,7 @@ object Endpoints {
     val listProgress = Endpoint("list_progress", "GET", "/api/v1/progress", setOf("since"))
     val putMyReview = Endpoint("put_my_review", "PUT", "/api/v1/works/{id}/review")
     val deleteMyReview = Endpoint("delete_my_review", "DELETE", "/api/v1/works/{id}/review")
+    val listWorkReads = Endpoint("list_work_reads", "GET", "/api/v1/works/{id}/reads")
     val createRead = Endpoint("create_read", "POST", "/api/v1/works/{id}/reads")
     val updateRead = Endpoint("update_read", "PATCH", "/api/v1/reads/{id}")
     val deleteRead = Endpoint("delete_read", "DELETE", "/api/v1/reads/{id}")
@@ -109,6 +110,7 @@ object Endpoints {
             listProgress,
             putMyReview,
             deleteMyReview,
+            listWorkReads,
             createRead,
             updateRead,
             deleteRead,

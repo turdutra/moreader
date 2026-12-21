@@ -958,10 +958,13 @@ abstract class PhoneDao {
         at: Long,
     )
 
-    @Query("UPDATE phone_books SET finished = :finished, removeWhenClosed = removeWhenClosed AND :finished WHERE id = :id")
+    @Query(
+        "UPDATE phone_books SET finished = :finished, finishedAt = :at, removeWhenClosed = removeWhenClosed AND :finished WHERE id = :id",
+    )
     abstract suspend fun setFinished(
         id: Long,
         finished: Boolean,
+        at: Long,
     )
 
     @Query("UPDATE phone_books SET removeWhenClosed = :value WHERE id = :id")

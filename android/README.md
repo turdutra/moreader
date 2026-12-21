@@ -69,7 +69,7 @@ What works now:
 
 - **Add:** Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
   another app. The file is copied into `filesDir/phone/<n>/`; the copy shows progress, can be cancelled and counts
-  against the storage limit.
+  against the storage limit. The same menu has "Check new phone books against my server".
 - **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
   album, folder or name pattern make one book). Not CB7, CBT or folders of images.
 - **Where:** listed on the Downloads tab (remove, mark as finished, look up on the server). Signing out keeps them

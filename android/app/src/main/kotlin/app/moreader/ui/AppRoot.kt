@@ -752,7 +752,11 @@ fun SignedInRoot(
                             topBar = {
                                 TopAppBar(
                                     title = { Text(stringResource(R.string.tab_downloads)) },
-                                    actions = { deps.phoneImporter?.let { AddBooksMenu(it) } },
+                                    actions = {
+                                        deps.phoneImporter?.let {
+                                            AddBooksMenu(it, state.settings.checkPhoneBooks, viewModel::setCheckPhoneBooks)
+                                        }
+                                    },
                                 )
                             },
                         ) { padding ->
@@ -794,7 +798,6 @@ fun SignedInRoot(
                                         onPhoneFinished = viewModel::setPhoneBookFinished,
                                         onLookUp = viewModel::lookUp,
                                         onDismissLinkResult = viewModel::dismissLinkResult,
-                                        onCheckPhoneBooks = viewModel::setCheckPhoneBooks,
                                     ),
                                 modifier = Modifier.padding(padding),
                                 background = { BackgroundDownloadsSection() },

@@ -359,4 +359,12 @@ data class PhoneBookEntity(
     @ColumnInfo(defaultValue = "0") val removeWhenClosed: Boolean = false,
     /** Still to be looked up on the server (only when the user lets new books be checked). */
     @ColumnInfo(defaultValue = "0") val checkServer: Boolean = false,
+    /**
+     * Who added it (0 = nobody was signed in): only this server and user are asked about it on their own, and only
+     * theirs is the pending check.
+     */
+    @ColumnInfo(defaultValue = "0") val ownerServerId: Long = 0,
+    @ColumnInfo(defaultValue = "0") val ownerUserId: Long = 0,
+    /** When the user marked it as finished (milliseconds), 0 = not finished. */
+    @ColumnInfo(defaultValue = "0") val finishedAt: Long = 0,
 )

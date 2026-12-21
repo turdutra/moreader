@@ -3,8 +3,10 @@ package app.moreader.data.phone
 import android.util.Base64
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
@@ -23,6 +25,41 @@ data class BookMetadata(
 
 /** Covers and XML parts larger than this are not read: the files come from anywhere. */
 private const val MAX_PART_BYTES = 12 * 1024 * 1024
+
+/** How much of an FB2 is read (its title page is at the start; the cover, a `binary`, at the end). */
+private const val MAX_FB2_BYTES = 32L * 1024 * 1024
+
+/** More entries than any EPUB or zipped FB2 has. */
+private const val MAX_EPUB_ENTRIES = 20_000
+private const val MAX_FB2_ENTRIES = 100
+
+/** The first [left] bytes of a stream; [cut] says there were more. */
+private class Limited(
+    stream: InputStream,
+    private var left: Long,
+) : FilterInputStream(stream) {
+    var cut = false
+        private set
+
+    override fun read(): Int {
+        if (left <= 0) return end()
+        return super.read().also { if (it >= 0) left-- }
+    }
+
+    override fun read(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ): Int {
+        if (left <= 0) return end()
+        return super.read(b, off, minOf(len.toLong(), left).toInt()).also { if (it > 0) left -= it }
+    }
+
+    private fun end(): Int {
+        cut = true
+        return -1
+    }
+}
 
 /** The whole stream, or null when it is longer than [limit]. */
 internal fun InputStream.readAtMost(limit: Int = MAX_PART_BYTES): ByteArray? {
@@ -56,6 +93,8 @@ private fun XmlPullParser.attribute(name: String): String? =
 object EpubMetadata {
     fun read(file: File): BookMetadata =
         ZipFile(file).use { zip ->
+            if (zip.size() > MAX_EPUB_ENTRIES) throw IOException("The book has too many files.")
+
             fun bytes(path: String): ByteArray? = zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readAtMost() } }
             val container = bytes("META-INF/container.xml") ?: return BookMetadata()
             var opfPath: String? = null
@@ -141,32 +180,53 @@ object Fb2Metadata {
         file: File,
         zipped: Boolean,
     ): BookMetadata {
-        if (!zipped) return file.inputStream().buffered().use(::parse)
+        if (!zipped) return file.inputStream().buffered().use(::parseStart)
         return ZipFile(file).use { zip ->
+            if (zip.size() > MAX_FB2_ENTRIES) throw IOException("The archive has too many files.")
             val entries = zip
                 .entries()
                 .asSequence()
                 .filterNot { it.isDirectory }
                 .toList()
             val entry = entries.firstOrNull { it.name.endsWith(".fb2", ignoreCase = true) } ?: entries.firstOrNull()
-            entry?.let { e -> zip.getInputStream(e).use { parse(it.buffered()) } } ?: BookMetadata()
+            entry?.let { e -> zip.getInputStream(e).use { parseStart(it.buffered()) } } ?: BookMetadata()
         }
     }
 
-    private fun parse(stream: InputStream): BookMetadata {
-        val parser = parserOf(stream)
+    private class Found {
         var title: String? = null
-        val name = mutableListOf<String>()
         var author: String? = null
-        var coverId: String? = null
         var cover: ByteArray? = null
+    }
+
+    /** What the first [MAX_FB2_BYTES] say: a longer book keeps its title and author and has no cover. */
+    private fun parseStart(stream: InputStream): BookMetadata {
+        val start = Limited(stream, MAX_FB2_BYTES)
+        val found = Found()
+        try {
+            parse(start, found)
+        } catch (e: IOException) {
+            if (!start.cut) throw e
+        } catch (e: XmlPullParserException) {
+            if (!start.cut) throw e
+        }
+        return BookMetadata(found.title, found.author, found.cover)
+    }
+
+    private fun parse(
+        stream: InputStream,
+        found: Found,
+    ) {
+        val parser = parserOf(stream)
+        val name = mutableListOf<String>()
+        var coverId: String? = null
         var inTitleInfo = false
         var inAuthor = false
         var inCoverPage = false
         while (true) {
             when (parser.next()) {
                 XmlPullParser.END_DOCUMENT -> {
-                    break
+                    return
                 }
 
                 XmlPullParser.START_TAG -> {
@@ -184,11 +244,11 @@ object Fb2Metadata {
                         }
 
                         "book-title" -> {
-                            if (inTitleInfo) title = parser.nextText().cleaned()
+                            if (inTitleInfo) found.title = parser.nextText().cleaned()
                         }
 
                         "first-name", "middle-name", "last-name", "nickname" -> {
-                            if (inAuthor && author == null) parser.nextText().cleaned()?.let(name::add)
+                            if (inAuthor && found.author == null) parser.nextText().cleaned()?.let(name::add)
                         }
 
                         "image" -> {
@@ -197,13 +257,13 @@ object Fb2Metadata {
 
                         "binary" -> {
                             if (coverId != null && parser.attribute("id") == coverId) {
-                                val text = parser.nextText()
-                                cover =
-                                    text
+                                found.cover =
+                                    parser
+                                        .nextText()
                                         .takeIf { it.length < MAX_PART_BYTES }
                                         ?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
                                         ?.takeIf(::looksLikeImage)
-                                break
+                                return
                             }
                         }
                     }
@@ -213,11 +273,11 @@ object Fb2Metadata {
                     when (parser.name) {
                         "title-info" -> {
                             inTitleInfo = false
-                            if (coverId == null) break
+                            if (coverId == null) return
                         }
 
                         "author" -> {
-                            if (inAuthor && author == null) author = name.joinToString(" ").cleaned()
+                            if (inAuthor && found.author == null) found.author = name.joinToString(" ").cleaned()
                             inAuthor = false
                         }
 
@@ -228,7 +288,6 @@ object Fb2Metadata {
                 }
             }
         }
-        return BookMetadata(title, author, cover)
     }
 }
 

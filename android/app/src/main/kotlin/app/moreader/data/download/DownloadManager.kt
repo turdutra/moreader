@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
 object DownloadState {
@@ -189,6 +190,16 @@ data class BatchProgress(
     val total: Long,
 )
 
+/** How taking files that are on the device as a download went. */
+enum class AdoptResult {
+    Adopted,
+
+    /** No hard link, and no room for a copy. */
+    NoSpace,
+
+    Failed,
+}
+
 /** A downloaded ebook file. */
 data class LocalBookFile(
     val file: File,
@@ -230,6 +241,8 @@ class DownloadManager(
     private val isOpen: (Long) -> Boolean = { false },
     /** Bytes that count against the storage limit without being downloads: the books from the phone (ADR 0024). */
     private val otherBytes: suspend () -> Long = { 0 },
+    /** How [adopt] links a file; nothing writes into a downloaded file in place, so a link is as good as a copy. */
+    private val hardLink: (from: File, to: File) -> Unit = { from, to -> Files.createLink(to.toPath(), from.toPath()) },
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
@@ -889,10 +902,11 @@ class DownloadManager(
     // ---- a book from the phone becomes this download (ADR 0024) ----
 
     /**
-     * Takes files that are already on the device as the download of [manifest]'s item: moves [files] (source to name
-     * under the item's directory) into place, writes the manifest and marks the item complete, without fetching the
-     * book. The row is written first as queued, so that a process that dies half way fetches the book instead of losing
-     * it.
+     * Makes files that are already on the device the download of [manifest]'s item, without fetching the book: each of
+     * [files] (source to name under the item's directory) is hard-linked into place, or copied where the system allows
+     * no hard link. **The sources are not touched**: they are the caller's until this says [AdoptResult.Adopted]. The
+     * row is written last, complete, once every file is there at its size, so a process that dies half way leaves no
+     * download and the next call starts over.
      */
     suspend fun adopt(
         manifest: DownloadManifest,
@@ -901,14 +915,37 @@ class DownloadManager(
         subtitle: String?,
         coverPath: String?,
         cover: File?,
-    ): Boolean =
+    ): AdoptResult =
         toTheEnd {
-            if (closed) return@toTheEnd false
+            if (closed) return@toTheEnd AdoptResult.Failed
             val itemId = manifest.itemId
+            // An unfinished or broken download of it makes way.
             if (dao.get(serverId, userId, itemId) != null) removeLocal(itemId)
             lockOf(itemId).withLock {
+                val dir = dirOf(itemId)
+                val placed =
+                    try {
+                        withContext(Dispatchers.IO) {
+                            dir.deleteRecursively()
+                            dir.mkdirs()
+                            val all = files.all { (source, name) -> place(source, File(dir, name)) }
+                            if (all) {
+                                cover?.takeIf { it.isFile }?.let { place(it, File(dir, DownloadLayout.COVER)) }
+                                manifest.write(dir)
+                            }
+                            all
+                        }
+                    } catch (_: IOException) {
+                        deleteFiles(itemId)
+                        return@withLock AdoptResult.Failed
+                    }
+                if (!placed || !verify(itemId)) {
+                    deleteFiles(itemId)
+                    return@withLock if (placed) AdoptResult.Failed else AdoptResult.NoSpace
+                }
                 val now = clock()
-                val row =
+                val bytes = withContext(Dispatchers.IO) { DownloadLayout.sizeOf(dir) }
+                dao.upsert(
                     DownloadEntity(
                         serverId,
                         userId,
@@ -918,39 +955,35 @@ class DownloadManager(
                         title,
                         subtitle,
                         coverPath,
-                        DownloadState.QUEUED,
-                        bytes = 0,
-                        totalBytes = files.sumOf { it.first.length() },
+                        DownloadState.COMPLETE,
+                        bytes = bytes,
+                        totalBytes = bytes,
                         pageWidth = manifest.pageWidth,
                         error = null,
                         createdAt = now,
-                        completedAt = 0,
-                    )
-                dao.upsert(row)
-                val dir = dirOf(itemId)
-                withContext(Dispatchers.IO) {
-                    dir.deleteRecursively()
-                    dir.mkdirs()
-                    for ((source, name) in files) move(source, File(dir, name))
-                    cover?.takeIf { it.isFile }?.let { move(it, File(dir, DownloadLayout.COVER)) }
-                    manifest.write(dir)
-                }
-                if (!verify(itemId)) {
-                    dao.setState(serverId, userId, itemId, DownloadState.FAILED, DownloadError.FILES_MISMATCH)
-                    return@withLock false
-                }
-                dao.complete(serverId, userId, itemId, DownloadLayout.sizeOf(dir), completedAt = clock()) > 0
+                        completedAt = now,
+                    ),
+                )
+                AdoptResult.Adopted
             }
         }
 
-    private fun move(
+    /** A hard link, else a copy. False when a copy would not leave [MIN_FREE_BYTES] free. */
+    private fun place(
         from: File,
         to: File,
-    ) {
-        if (!from.renameTo(to)) {
-            from.copyTo(to, overwrite = true)
-            from.delete()
+    ): Boolean {
+        try {
+            hardLink(from, to)
+            return true
+        } catch (_: IOException) {
+            // Android's SELinux rules refuse hard links on many versions.
+        } catch (_: UnsupportedOperationException) {
+        } catch (_: SecurityException) {
         }
+        if (usableSpace(filesDir) < from.length() + MIN_FREE_BYTES) return false
+        from.copyTo(to, overwrite = true)
+        return true
     }
 
     // ---- access and freshness ----
