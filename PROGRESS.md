@@ -116,6 +116,13 @@
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
   page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
 
+- 2026-12-21: Journal, Clippings and three tabs, **Android** (branch `t3/android-journal-clippings-tabs`, not merged):
+  Library · Journal · Downloads, Books/Series/Folders in the Library, the Journal (timeline built from Room, stats,
+  goal, filters, export), capture of quotes, pages, regions and moments, offline through the outbox, visits that never
+  move the saved place, review and note drafts kept in Room. Room 9 (resets the changes cursor once). Not run on a
+  device; the list of what only a phone can show is in `android/README.md`. Left out: quotes from text PDFs (Readium
+  has no selection there), capturing an image inside an EPUB.
+
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
   (the deep link and `launchMode="singleTask"` were only tested with Robolectric).

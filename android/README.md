@@ -65,6 +65,30 @@ What works now:
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
+## Journal, clippings and three tabs (ADR 0023)
+
+- **Tabs:** Library, Journal, Downloads. The Library switches between Books, Series and Folders; each view keeps its
+  own search and chips while the app runs, and the last view comes back after a restart. The chips hide on the way down.
+  A series or folder opened from a filtered view shows only the matching books.
+- **Journal:** the timeline is built on the phone (`data/journal/Timeline.kt`, the same rules as the server's) from
+  the synced reads, reviews, clippings and positions, so it reads offline. The server is asked for what Room cannot
+  know: the titles of books never browsed here (`journal_works`) and the statistics (`journal_cache`, shown again
+  offline). A book whose files are gone (`work.gone`) has no book page.
+- **Clippings:** quotes from selected text or a highlight (EPUB, MOBI, FB2; Readium offers no selection in a PDF),
+  pages and regions of comics and PDFs (long press on a comic page, else the scissors menu), audiobook moments from
+  the player. Written to Room with a client UUID and queued; they are their own lane of the outbox, so a server older
+  than the Journal keeps them waiting without holding back positions or reviews. Images are cut on the phone from the
+  page (`ui/clippings/PageImages.kt`; PDF pages are drawn with `PdfRenderer`).
+- **Visits:** opening a clipping never moves the saved place. A reader saves again only after the user turns a page
+  themselves (taps, a drag, the slider, the contents); the player only after "Continue from here", and it stops at the
+  end of the moment. Both offer "Back to where I was".
+- **Drafts:** a review or note is written to Room as it is typed; the editor closes once the text is stored, and
+  "Cancel" asks first. Drafts survive a resync and go at sign-out.
+
+**Not tested without a device:** swipe detection over the Readium and foliate views (what ends a visit), the quote
+being scrolled to and marked for a moment, the crop frame under a real finger, long press against the pinch and swipe
+gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, chips hiding while scrolling.
+
 ## Reader 2 (ADR 0020)
 
 | | EPUB | PDF | MOBI, AZW3, FB2 | Comics | Audiobooks |
@@ -299,7 +323,8 @@ app/src/main/kotlin/app/moreader/
   data/api/              Dto.kt, Endpoints.kt (+ schema registry), MoreaderApi.kt
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
-  data/db/               Room (version 7): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/journal/          the Journal: timeline rules, clippings (Room + outbox), what is fetched and cached, crop math
+  data/db/               Room (version 9): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
                          sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
