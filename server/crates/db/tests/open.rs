@@ -52,6 +52,18 @@ async fn open_uses_wal_and_enforces_foreign_keys() {
 }
 
 #[tokio::test]
+async fn open_keeps_the_page_cache_small() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("moreader.db")).await.unwrap();
+    let (cache,): (i64,) = sqlx::query_as("PRAGMA cache_size")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(cache, -2000, "2000 KiB a connection");
+    assert_eq!(db.pool().options().get_max_connections(), 5);
+}
+
+#[tokio::test]
 async fn open_fails_when_the_folder_does_not_exist() {
     let dir = tempfile::tempdir().unwrap();
     let result = Db::open(dir.path().join("missing-folder").join("moreader.db")).await;

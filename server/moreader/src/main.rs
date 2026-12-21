@@ -36,7 +36,7 @@
 //!   `POST /api/v1/libraries/{id}/scan?full=true` does it for one library.
 //! - `MOREADER_PARSE_TIMEOUT_SECS` (default `60`): a file whose parser takes longer is set aside
 //!   (the Inbox lists it) until an admin retries it. So is a file that was being read when the
-//!   process died.
+//!   process died, the second time.
 //! - `MOREADER_PDF_MAX_MB` (default `64`): the biggest PDF loaded into memory for its title and
 //!   page count; of a bigger one only the end is read.
 //! - `MOREADER_MATCH_THRESHOLD` (default `0.85`): the score (0 to 1) a metadata candidate needs to
@@ -45,7 +45,8 @@
 //!   asks the metadata providers about new books after each scan (manual matching still works).
 //! - `MOREADER_PAGE_CACHE_MB` (default `2048`): how much disk the cache of comic pages
 //!   (`<config>/cache/pages`: pages of 7z and RAR comics, resized pages) may use before the least
-//!   recently used are deleted. It is only a cache: deleting it loses nothing.
+//!   recently used are deleted. It is only a cache: deleting it loses nothing. A 7z or RAR comic
+//!   that unpacks to more than this cannot be read.
 //! - `MOREADER_HARDCOVER_TOKEN`, `MOREADER_GOOGLE_BOOKS_KEY`: keys of the metadata providers
 //!   (Hardcover is off without its token). Open Library and Audnexus need no key.
 //! - `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`,
@@ -53,6 +54,9 @@
 //!   for "send to e-reader" (ADR 0014). Off without `MOREADER_SMTP_HOST`.
 //!   `MOREADER_SEND_MAX_MB` (default `50`): the biggest file that may be mailed.
 //! - `RUST_LOG` (default `info`).
+//!
+//! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
+//! and the image sets `MALLOC_ARENA_MAX=2`.
 
 mod purge;
 mod scanning;
@@ -64,17 +68,41 @@ use std::time::Duration;
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// The most threads that serve requests. A household server waits on its disks, not its cores.
+const WORKER_THREADS: usize = 4;
+/// The most threads for blocking work (file reads, archive and image decoding, password hashes).
+/// Tokio's default is 512, each with a stack and, in glibc, a memory pool of its own. More work
+/// than this queues. The scan takes one; decodes and hashes are limited far below it.
+const BLOCKING_THREADS: usize = 32;
+
+fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("openapi") => {
             print!("{}", api::openapi_json());
-            return Ok(());
+            Ok(())
         }
-        Some("healthcheck") => return healthcheck().await,
-        _ => {}
+        // Run by Docker every half minute: one thread is plenty.
+        Some("healthcheck") => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(healthcheck()),
+        _ => tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(worker_threads())
+            .max_blocking_threads(BLOCKING_THREADS)
+            .enable_all()
+            .build()?
+            .block_on(serve()),
     }
+}
 
+/// One per core, at least 2 and at most [`WORKER_THREADS`].
+fn worker_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, std::num::NonZeroUsize::get)
+        .clamp(2, WORKER_THREADS)
+}
+
+async fn serve() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();

@@ -877,3 +877,155 @@ async fn every_request_has_a_user_agent_and_no_cookie_or_referer() {
     assert!(req.headers.get("cookie").is_none());
     assert!(req.headers.get("referer").is_none());
 }
+
+// ------------------------------------------------------------- Body size and redirects
+
+fn redirect_to(location: &str) -> ResponseTemplate {
+    ResponseTemplate::new(302).insert_header("location", location)
+}
+
+#[tokio::test]
+async fn an_answer_over_4_mib_is_not_read() {
+    let server = MockServer::start().await;
+    let huge = format!(
+        "{{\"docs\":[], \"pad\":\"{}\"}}",
+        "x".repeat(4 * 1024 * 1024)
+    );
+    Mock::given(method("GET"))
+        .and(path("/search.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(huge))
+        .mount(&server)
+        .await;
+    let err = ol(&server)
+        .await
+        .search(&Query::new("Dune", Kind::Ebook))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Parse { .. }), "{err:?}");
+    assert!(err.to_string().contains("over 4194304 bytes"), "{err}");
+
+    // An error status keeps its meaning however long its body is.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("x".repeat(5 * 1024 * 1024)))
+        .mount(&server)
+        .await;
+    let err = ol(&server)
+        .await
+        .search(&Query::new("Dune", Kind::Ebook))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::RateLimited { .. }), "{err:?}");
+}
+
+#[tokio::test]
+async fn open_library_follows_a_redirect_within_its_own_origin_only() {
+    let other = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"key": "/books/OL1M", "title": "Elsewhere"})),
+        )
+        .expect(0)
+        .mount(&other)
+        .await;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/isbn/9780140328721.json"))
+        .respond_with(redirect_to("/books/OL7353617M.json"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/books/OL7353617M.json"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"key": "/books/OL7353617M", "title": "Fantastic Mr Fox"})),
+        )
+        .mount(&server)
+        .await;
+    let found = ol(&server)
+        .await
+        .lookup_isbn("9780140328721")
+        .await
+        .unwrap();
+    assert_eq!(found.unwrap().title, "Fantastic Mr Fox");
+
+    // Another host or port (here: the other server) is not contacted.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(redirect_to(&format!("{}/books/OL1M.json", other.uri())))
+        .mount(&server)
+        .await;
+    let err = ol(&server)
+        .await
+        .lookup_isbn("9780140328721")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Http {
+                status: Some(302),
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_other_providers_follow_no_redirect() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/elsewhere"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": []})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(redirect_to("/elsewhere"))
+        .with_priority(10)
+        .mount(&server)
+        .await;
+    let providers: Vec<Box<dyn MetadataProvider>> = vec![
+        Box::new(
+            GoogleBooks::new(None)
+                .unwrap()
+                .with_base_url(server.uri())
+                .with_quota(fast()),
+        ),
+        Box::new(
+            Audnexus::new()
+                .unwrap()
+                .with_base_url(server.uri())
+                .with_quota(fast()),
+        ),
+        Box::new(
+            Hardcover::new("token")
+                .unwrap()
+                .with_base_url(server.uri())
+                .with_quota(fast()),
+        ),
+    ];
+    for provider in providers {
+        let err = match provider.lookup_asin("B002V1A0WE").await {
+            Err(Error::Unsupported { .. }) => provider
+                .search(&Query::new("Dune", Kind::Ebook))
+                .await
+                .unwrap_err(),
+            other => other.unwrap_err(),
+        };
+        assert!(
+            matches!(
+                err,
+                Error::Http {
+                    status: Some(302),
+                    ..
+                }
+            ),
+            "{}: {err:?}",
+            provider.name()
+        );
+    }
+}

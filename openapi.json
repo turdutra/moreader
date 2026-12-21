@@ -2627,7 +2627,7 @@
           {
             "name": "width",
             "in": "query",
-            "description": "Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,\nor when the page is not wider, the original image is sent.",
+            "description": "Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,\nwhen the page is not wider, or when it is too large to scale within the server's memory\nbudget (about 24 megapixels), the original image is sent.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -2692,7 +2692,17 @@
             }
           },
           "422": {
-            "description": "The archive cannot be read (`not_a_comic`)",
+            "description": "The archive cannot be read, or the page is over 32 MiB (`not_a_comic`), or a 7z or RAR comic unpacks to more than the page cache may hold (`comic_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another 7z or RAR comic is being unpacked (`server_busy`): try again after `Retry-After` seconds",
             "content": {
               "application/json": {
                 "schema": {
@@ -5583,6 +5593,16 @@
               }
             }
           },
+          "409": {
+            "description": "Online lookups are turned off for this library (`lookups_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Matching is not set up (`metadata_unavailable`)",
             "content": {
@@ -5683,6 +5703,16 @@
           },
           "404": {
             "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Online lookups are turned off for this library (`lookups_disabled`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5955,6 +5985,16 @@
           },
           "404": {
             "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Online lookups are turned off for this library (`lookups_disabled`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7434,6 +7474,13 @@
               }
             ]
           },
+          "metadata_lookups": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Look its books up at the online metadata providers (default true). With false, their\ntitles, authors and ISBNs are never sent anywhere."
+          },
           "name": {
             "type": "string",
             "description": "1 to 100 characters."
@@ -8107,6 +8154,7 @@
           "id",
           "name",
           "root",
+          "metadata_lookups",
           "item_count",
           "created_at"
         ],
@@ -8134,6 +8182,10 @@
                 "type": "null"
               }
             ]
+          },
+          "metadata_lookups": {
+            "type": "boolean",
+            "description": "Whether its books are looked up at the online metadata providers."
           },
           "name": {
             "type": "string"
@@ -9823,6 +9875,13 @@
                 "type": "null"
               }
             ]
+          },
+          "metadata_lookups": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Turn online metadata lookups for this library on or off."
           },
           "name": {
             "type": [

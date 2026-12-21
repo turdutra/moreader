@@ -213,7 +213,8 @@ pub async fn scan_library(
     }
     // An entry about a file that is gone is of no use. Not when the scan found nothing at all:
     // that may be an empty mount point, and the files are still to come back.
-    if !report.items.is_empty() || !report.unchanged.is_empty() {
+    let found_something = !report.items.is_empty() || !report.unchanged.is_empty();
+    if found_something {
         for entry in &set_aside {
             if root
                 .join(OsStr::from_bytes(&entry.path))
@@ -226,6 +227,10 @@ pub async fn scan_library(
     }
     let summary = ingest(db, library, report, covers, &options, unix_now()).await;
     record_timeouts(db, &options).await?;
+    // Got through the whole library: the crashes counted before are not held against anything.
+    if summary.is_ok() && found_something {
+        quarantine::forget_crashes(db, library.id).await?;
+    }
     summary
 }
 
@@ -258,36 +263,40 @@ async fn record_timeouts(db: &Db, options: &ScanOptions) -> Result<()> {
     Ok(())
 }
 
+/// How many times the process has to die on a file before it is set aside: once may be the
+/// machine's fault (out of memory for another reason, `docker kill`), twice on the same content
+/// is not.
+const CRASHES_TO_SET_ASIDE: i64 = 2;
+
 /// Move what the scan markers name into the quarantine table. Call it with `crashed_too` at
 /// startup, before any scan: a current marker then means the process died while reading that
-/// file. Returns how many files were set aside.
+/// file. A parser that timed out is set aside at once, a file the process died on the second
+/// time. Returns how many files were set aside.
 pub async fn record_suspects(db: &Db, markers: &MarkerDir, crashed_too: bool) -> Result<usize> {
     let mut recorded = 0;
     for suspect in markers.suspects(crashed_too) {
-        let reason = match suspect.reason {
-            SuspectReason::Crashed => quarantine::Reason::Crashed,
-            SuspectReason::TimedOut => quarantine::Reason::TimedOut,
-        };
         let library = db::libraries::get(db, suspect.library_id).await?;
         let relative = library
             .as_ref()
             .and_then(|l| suspect.path.strip_prefix(&l.root).ok());
         match relative {
             Some(relative) => {
-                quarantine::add(
-                    db,
-                    suspect.library_id,
-                    relative.as_os_str().as_bytes(),
-                    reason,
-                    unix_now(),
-                )
-                .await?;
-                recorded += 1;
-                tracing::warn!(
-                    path = %suspect.path.display(),
-                    reason = reason.as_str(),
-                    "a file is set aside: scans skip it until an admin retries it"
-                );
+                let relative = relative.as_os_str().as_bytes();
+                let reason = match suspect.reason {
+                    SuspectReason::TimedOut => Some(quarantine::Reason::TimedOut),
+                    SuspectReason::Crashed => crashed_again(db, suspect.library_id, &suspect.path)
+                        .await?
+                        .then_some(quarantine::Reason::Crashed),
+                };
+                if let Some(reason) = reason {
+                    quarantine::add(db, suspect.library_id, relative, reason, unix_now()).await?;
+                    recorded += 1;
+                    tracing::warn!(
+                        path = %suspect.path.display(),
+                        reason = reason.as_str(),
+                        "a file is set aside: scans skip it until an admin retries it"
+                    );
+                }
             }
             None => tracing::warn!(
                 path = %suspect.path.display(),
@@ -299,6 +308,40 @@ pub async fn record_suspects(db: &Db, markers: &MarkerDir, crashed_too: bool) ->
         }
     }
     Ok(recorded)
+}
+
+/// Count that the process died while reading `path`; true when it has done so often enough.
+async fn crashed_again(db: &Db, library_id: i64, path: &Path) -> Result<bool> {
+    let owned = path.to_path_buf();
+    let Some(fingerprint) =
+        tokio::task::spawn_blocking(move || content_fingerprint(&owned)).await?
+    else {
+        tracing::warn!(
+            path = %path.display(),
+            "the server stopped while reading this file, which cannot be read now: ignored"
+        );
+        return Ok(false);
+    };
+    let crashes = quarantine::count_crash(db, library_id, &fingerprint).await?;
+    if crashes >= CRASHES_TO_SET_ASIDE {
+        quarantine::forget_crash(db, library_id, &fingerprint).await?;
+        return Ok(true);
+    }
+    tracing::warn!(
+        path = %path.display(),
+        "the server stopped while reading this file: it is tried once more"
+    );
+    Ok(false)
+}
+
+/// What identifies the content at `path`, a file or a folder of images, without parsing it.
+fn content_fingerprint(path: &Path) -> Option<String> {
+    if path.is_dir() {
+        let images = scanner::comic::list_folder_images(path).ok()?;
+        scanner::comic::folder_fingerprint(path, &images).ok()
+    } else {
+        scanner::fingerprint(path).ok()
+    }
 }
 
 /// A scanned item with its paths made relative to the library root.

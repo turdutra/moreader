@@ -84,6 +84,19 @@ web-e2e: web-build
     cd {{web}}
     MOREADER_BIN="$target/debug/moreader" npx playwright test
 
+# The server on the fixtures library (`just fixtures` first) must stay within its peak and idle RSS
+# (scripts/rss-check.sh), and serving large comic pages within its budget (ADR 0018). Linux only.
+# Memory budget of a release build
+rss-check: web-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd {{server}} && cargo build --release -p moreader --locked)
+    target=$(cd {{server}} && cargo metadata --no-deps --format-version 1 \
+        | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).target_directory")
+    bash scripts/rss-check.sh "$target/release/moreader"
+    cd {{server}} && MALLOC_ARENA_MAX=2 cargo test --release -p api --test page_memory --locked -- \
+        --ignored --nocapture
+
 # npm ci, but only when node_modules is missing or older than package-lock.json
 [private]
 _web-deps:

@@ -1,7 +1,9 @@
 //! Open Library (<https://openlibrary.org/developers/api>). No key.
 //!
 //! `lookup_isbn` follows the edition record: `/isbn/{isbn}.json`, then one request per author
-//! (the edition only holds author keys) and, if the edition has no description, the work.
+//! (the edition only holds author keys) and, if the edition has no description, the work. The
+//! first of these answers with a redirect to the edition: it is the one redirect of any API that
+//! is followed, and only within openlibrary.org.
 //! Covers come from `covers.openlibrary.org`, which is not rate limited when asked by cover id.
 //!
 //! Rate limit: Open Library asks unidentified clients for at most 1 request per second; we use
@@ -12,7 +14,7 @@ use governor::Quota;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::http::{Http, per_second, str_of, year_of};
+use crate::http::{Http, Redirects, per_second, str_of, year_of};
 use crate::isbn::{both_forms, normalize_isbn};
 use crate::lang::normalize_language;
 use crate::model::{Candidate, Query};
@@ -36,7 +38,7 @@ pub struct OpenLibrary {
 impl OpenLibrary {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            http: Http::new(NAME, per_second(1))?,
+            http: Http::new(NAME, per_second(1), Redirects::SameOrigin)?,
             base: BASE.to_string(),
         })
     }

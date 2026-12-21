@@ -16,6 +16,8 @@ pub struct Library {
     pub root: String,
     /// What the folder mostly holds, if known. Only a hint for the scanner.
     pub kind_hint: Option<LibraryKind>,
+    /// Whether the books found here may be looked up at the metadata providers.
+    pub metadata_lookups: bool,
     pub created_at: i64,
 }
 
@@ -33,6 +35,7 @@ impl FromRow<'_, SqliteRow> for Library {
                     index: "kind_hint".into(),
                     source: Box::new(e),
                 })?,
+            metadata_lookups: row.try_get("metadata_lookups")?,
             created_at: row.try_get("created_at")?,
         })
     }
@@ -45,12 +48,25 @@ pub async fn create(
     root: &str,
     kind_hint: Option<LibraryKind>,
 ) -> Result<Library> {
+    create_with(db, name, root, kind_hint, true).await
+}
+
+/// Like [`create`], also saying whether its books may be looked up online.
+pub async fn create_with(
+    db: &Db,
+    name: &str,
+    root: &str,
+    kind_hint: Option<LibraryKind>,
+    metadata_lookups: bool,
+) -> Result<Library> {
     let library = sqlx::query_as(
-        "INSERT INTO libraries (name, root, kind_hint) VALUES (?, ?, ?) RETURNING *",
+        "INSERT INTO libraries (name, root, kind_hint, metadata_lookups) VALUES (?, ?, ?, ?)
+         RETURNING *",
     )
     .bind(name)
     .bind(root)
     .bind(kind_hint.map(LibraryKind::as_str))
+    .bind(metadata_lookups)
     .fetch_one(db.pool())
     .await?;
     Ok(library)
@@ -133,6 +149,7 @@ pub struct LibraryUpdate {
     /// Stored exactly as given, like in [`create`].
     pub root: Option<String>,
     pub kind_hint: Option<LibraryKind>,
+    pub metadata_lookups: Option<bool>,
 }
 
 /// Change a library and return it, or `None` if there is no such library. A root that another
@@ -140,12 +157,14 @@ pub struct LibraryUpdate {
 pub async fn update(db: &Db, id: i64, change: &LibraryUpdate) -> Result<Option<Library>> {
     let library = sqlx::query_as(
         "UPDATE libraries
-         SET name = COALESCE(?1, name), root = COALESCE(?2, root), kind_hint = COALESCE(?3, kind_hint)
-         WHERE id = ?4 RETURNING *",
+         SET name = COALESCE(?1, name), root = COALESCE(?2, root), kind_hint = COALESCE(?3, kind_hint),
+             metadata_lookups = COALESCE(?4, metadata_lookups)
+         WHERE id = ?5 RETURNING *",
     )
     .bind(change.name.as_deref())
     .bind(change.root.as_deref())
     .bind(change.kind_hint.map(LibraryKind::as_str))
+    .bind(change.metadata_lookups)
     .bind(id)
     .fetch_optional(db.pool())
     .await?;

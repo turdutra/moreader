@@ -47,9 +47,48 @@ without a change that shows up in this repository.
 
 ## Consequences and what is left open
 - A first install needs a `v*` tag, and either `tailscale serve` or an edit of `ports`.
-- A large library may need a higher `mem_limit` while the scanner holds covers in memory.
 - The server can still open network connections (metadata providers, mail), the LAN included.
 - Still unpinned: the Rust `stable` toolchain in CI, the BuildKit and SBOM scanner images, the GitHub
   runner and Android SDK. No Gradle dependency verification, and images are not signed (cosign).
 - A new advisory can turn CI red without any change here. That is the point; an accepted one goes
   into `deny.toml` with its reason.
+
+## Memory (amendment, 2026-12-21)
+
+The target is under 100 MB idle, with scans and page serving bounded.
+
+**Decisions**
+- `MALLOC_ARENA_MAX=2` in the image. glibc otherwise keeps a pool per thread and rarely gives memory
+  back. No other allocator: the variable does the job without a dependency full of `unsafe`.
+- The runtime has at most 4 worker threads and 32 blocking threads (tokio's default is 512).
+- SQLite: at most 5 connections with 2000 KiB of page cache each, no memory mapping.
+- A page is at most 32 MiB. At most 4 are held in memory to be sent or scaled and 2 are decoded at
+  once; cached pages are streamed from disk. A decode may need 88 MiB (compressed bytes + decoded
+  image + the decoder's own copy + the scaled image), worked out from the header; a page that needs
+  more is sent unscaled. Scaling is an area average written here, because `image::imageops::resize`
+  keeps an intermediate of source width × target height at 16 bytes a pixel.
+- One solid archive is extracted at a time, never writing more than the page cache may hold.
+- `mem_limit` stays 1 GiB: normal use is far below it, and the decoder dictionary of a 7z or RAR
+  comic (at most 256 MiB, in a scan and in one extraction) is the big item left.
+
+**Measured** (x86-64, glibc; release build)
+
+| | before | after |
+|---|---|---|
+| One 6000 × 9000 page at `width=1200`, peak growth | 321 MB | under 1 MB (sent unscaled) |
+| One 4000 × 6000 JPEG at `width=1200` | 178 MB | 68 to 74 MB |
+| Eight such requests at once (the worst of three pages) | 827 MB | 140 to 190 MB |
+| RSS after 96 page resizes, server with 300 books and 4 large comics | 604 MB (91 with 2 arenas) | 62 MB |
+| Peak during those | 934 MB (553 with 2 arenas) | 247 MB |
+| Idle after the startup scan of the fixtures | 14 MB | 14 MB |
+
+**The gate** (`just rss-check`, CI job `memory`; scripts/rss-check.sh):
+- the server on the fixtures: `VmHWM` when the startup scan has finished under **80 MB** (measured
+  29), `VmRSS` after signing in, listing and fetching every cover under **100 MB** (measured 34 to
+  43, the target itself);
+- the page benchmark (`server/crates/api/tests/page_memory.rs`): one large page under 100 MB, eight at
+  once under 300 MB, under 100 MB kept afterwards.
+
+The fixtures library is small, so the first gate catches a changed baseline (threads, allocator,
+something loaded whole at startup), not growth with the size of a library; the scanner's own
+memory tests (`ingest/tests/memory.rs`, `scanner/tests/*_memory.rs`) cover that.

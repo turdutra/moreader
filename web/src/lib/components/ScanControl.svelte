@@ -47,11 +47,11 @@
 		return () => clearInterval(timer);
 	});
 
-	async function start() {
+	async function start(full = false) {
 		starting = true;
 		error = null;
 		try {
-			await scanLibrary(libraryId);
+			await scanLibrary(libraryId, full);
 			// Show "queued" at once; the next poll has the real state.
 			status = { ...status, state: 'queued' };
 		} catch (e) {
@@ -64,8 +64,16 @@
 
 <div class="scan">
 	<div class="row">
-		<button class="btn secondary small" disabled={starting || active} onclick={start}>
+		<button class="btn secondary small" disabled={starting || active} onclick={() => start()}>
 			{active ? 'Scanning…' : 'Scan now'}<span class="visually-hidden"> {libraryName}</span>
+		</button>
+		<button
+			class="btn secondary small"
+			disabled={starting || active}
+			title="Read every file again, not only new and changed ones. Slow on a large library."
+			onclick={() => start(true)}
+		>
+			Full rescan<span class="visually-hidden"> {libraryName}</span>
 		</button>
 		{#if status}
 			<span class="state {status.state}" role="status" data-testid="scan-state">
@@ -97,6 +105,10 @@
 	.scan {
 		display: grid;
 		gap: 0.3rem;
+	}
+
+	.row {
+		flex-wrap: wrap;
 	}
 
 	.detail {

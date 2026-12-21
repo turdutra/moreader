@@ -31,6 +31,7 @@ mod opds;
 mod pages;
 mod password;
 mod progress;
+mod resize;
 mod reviews;
 mod scan;
 mod send;

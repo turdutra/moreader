@@ -170,3 +170,36 @@ async fn the_disabled_guard_is_what_tests_use_for_mock_servers() {
             .is_ok()
     );
 }
+
+#[tokio::test]
+async fn a_cover_over_the_cap_is_refused_with_or_without_a_declared_length() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0xFF; MAX_COVER_BYTES + 1]))
+        .mount(&server)
+        .await;
+    let err = get(CoverGuard::Disabled, &server.uri()).await.unwrap_err();
+    assert!(err.contains("bigger than"), "{err}");
+
+    // Chunked: no length up front, and it never ends.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 1024];
+        let _ = socket.read(&mut request).await;
+        let _ = socket
+            .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .await;
+        let mut chunk = b"10000\r\n".to_vec();
+        chunk.extend(vec![0xFF; 0x10000]);
+        chunk.extend(b"\r\n");
+        while socket.write_all(&chunk).await.is_ok() {}
+    });
+    let err = get(CoverGuard::Disabled, &format!("http://{address}/"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("bigger than"), "{err}");
+}

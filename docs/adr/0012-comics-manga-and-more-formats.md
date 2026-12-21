@@ -113,6 +113,11 @@ declared total above 256 MiB and more than 200 times the file size is refused; `
 - `ETag` is derived from the file's fingerprint, the page and the width, so a replaced archive
   never serves a stale page. Pages are `private, max-age=86400`.
 
+**Changed 2026-12-21** (memory budget, ADR 0018): one page is at most **32 MiB** (was 128). A page
+is scaled only if decoding it fits the budget, else the original is sent. Only one solid archive is
+extracted at a time on the whole server, and it may not unpack to more than `MOREADER_PAGE_CACHE_MB`
+(`422 comic_too_large`); older folders of the cache are deleted first to make room.
+
 ### Folders of images
 A leaf folder (no subfolders) with at least two images and nothing else except `ComicInfo.xml`,
 `Thumbs.db` and hidden files is one comic. Its single "file" row has the folder as its path and

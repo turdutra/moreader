@@ -157,8 +157,24 @@ async fn a_parser_that_panics_costs_one_file_its_metadata_only() {
     assert!(parser.markers.suspects(true).is_empty());
 }
 
+/// What a process killed while reading `file` leaves in the config folder.
+fn die_reading(env: &Env, file: &str) {
+    let guard = env.config.path().join("scan-guard");
+    fs::create_dir_all(&guard).unwrap();
+    let mut marker = format!("{}\n", env.library.id).into_bytes();
+    marker.extend_from_slice(env.root.join(file).as_os_str().as_bytes());
+    fs::write(guard.join("current"), marker).unwrap();
+}
+
+/// What the server does at startup.
+async fn restart(env: &Env, parser: &Parser) -> usize {
+    ingest::record_suspects(&env.db, &parser.markers, true)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn a_file_the_process_died_on_is_not_read_again() {
+async fn a_file_the_process_died_on_twice_is_not_read_again() {
     let lib = tempfile::tempdir().unwrap();
     epub(&lib.path().join("Author/bad.epub"), "Bad");
     epub(&lib.path().join("good.epub"), "Good");
@@ -169,24 +185,20 @@ async fn a_file_the_process_died_on_is_not_read_again() {
     let before = env.dump().await;
     parser.parsed("bad.epub");
 
-    // The file was edited, and reading it killed the process: the marker is still there.
+    // The file was edited, and reading it killed the process: the marker is still there. Once
+    // is not enough.
     epub(&env.root.join("Author/bad.epub"), "Bad, second edition");
-    let guard = env.config.path().join("scan-guard");
-    fs::create_dir_all(&guard).unwrap();
-    let mut marker = format!("{}\n", env.library.id).into_bytes();
-    marker.extend_from_slice(env.root.join("Author/bad.epub").as_os_str().as_bytes());
-    fs::write(guard.join("current"), marker).unwrap();
-
-    // What the server does at startup.
-    let recorded = ingest::record_suspects(&env.db, &parser.markers, true)
-        .await
-        .unwrap();
-    assert_eq!(recorded, 1);
+    die_reading(&env, "Author/bad.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+    assert!(set_aside(&env).await.is_empty());
+    assert!(!env.config.path().join("scan-guard/current").exists());
+    // The startup scan reads it again, and dies again.
+    die_reading(&env, "Author/bad.epub");
+    assert_eq!(restart(&env, &parser).await, 1);
     assert_eq!(
         set_aside(&env).await,
         [(b"Author/bad.epub".to_vec(), Reason::Crashed)]
     );
-    assert!(!guard.join("current").exists());
 
     let s = scan(&env, &options).await;
     assert_eq!(parser.parsed("bad.epub"), 0);
@@ -198,6 +210,48 @@ async fn a_file_the_process_died_on_is_not_read_again() {
     let s = scan(&env, &options).await;
     assert!(set_aside(&env).await.is_empty(), "{s}");
     assert_eq!(s.missing, 1, "{s}");
+}
+
+#[tokio::test]
+async fn crashes_count_against_the_content_until_a_scan_gets_through() {
+    let lib = tempfile::tempdir().unwrap();
+    epub(&lib.path().join("a.epub"), "A");
+    epub(&lib.path().join("b.epub"), "B");
+    let env = Env::new(lib.path()).await;
+    let parser = Parser::new(&env);
+    let options = parser.options(Fault::None, "");
+
+    // One death on each of two files: neither is blamed.
+    die_reading(&env, "a.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+    die_reading(&env, "b.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+    // A scan that finishes clears the count: an unlucky death later is the first again.
+    scan(&env, &options).await;
+    die_reading(&env, "a.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+    assert!(set_aside(&env).await.is_empty());
+
+    // The same content under another name is the same file.
+    fs::rename(env.root.join("a.epub"), env.root.join("moved.epub")).unwrap();
+    die_reading(&env, "moved.epub");
+    assert_eq!(restart(&env, &parser).await, 1);
+    assert_eq!(
+        set_aside(&env).await,
+        [(b"moved.epub".to_vec(), Reason::Crashed)]
+    );
+
+    // Edited between two deaths, it is another file.
+    die_reading(&env, "b.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+    epub(&env.root.join("b.epub"), "B, second edition");
+    die_reading(&env, "b.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+
+    // A marker for a file that is not there any more is dropped.
+    die_reading(&env, "gone.epub");
+    assert_eq!(restart(&env, &parser).await, 0);
+    assert!(!env.config.path().join("scan-guard/current").exists());
 }
 
 #[tokio::test]

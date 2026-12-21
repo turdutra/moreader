@@ -155,20 +155,41 @@ pub async fn record_failure(
     Ok(attempts)
 }
 
+/// SQL: the work `w` may be looked up at the providers, that is, not all of its items are in
+/// libraries that opted out of lookups (migration 0011). A work without items may be.
+const LOOKUPS_ALLOWED: &str = "(NOT EXISTS (SELECT 1 FROM items o WHERE o.work_id = w.id)
+     OR EXISTS (SELECT 1 FROM items o JOIN libraries l ON l.id = o.library_id
+                WHERE o.work_id = w.id AND l.metadata_lookups = 1))";
+
+/// SQL: the background job has business with the work `w` at all.
+const MATCHABLE: &str = "EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id
+     AND i.missing_since IS NULL AND i.kind <> 'comic')";
+
+/// Whether anything about this work may be sent to a metadata provider.
+pub async fn lookups_allowed(db: &Db, work_id: i64) -> Result<bool> {
+    let allowed: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {LOOKUPS_ALLOWED} FROM works w WHERE w.id = ?"
+    )))
+    .bind(work_id)
+    .fetch_optional(db.pool())
+    .await?;
+    // No such work: there is nothing to send.
+    Ok(allowed.unwrap_or(true))
+}
+
 /// Up to `limit` works the background job should look at: never looked at, or `unmatched` and
 /// due (`next_attempt_at` is empty or not after `now`). Oldest first. Works whose files are all
 /// missing are left out (nothing to identify), and so are comics: the providers know books, and
 /// would rename a manga volume after the wrong novel (ADR 0012). A person can still match one
-/// by hand.
+/// by hand. Works of libraries that opted out of lookups are left out too.
 pub async fn pending_works(db: &Db, now: i64, limit: i64) -> Result<Vec<i64>> {
-    let ids = sqlx::query_scalar(
+    let ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT w.id FROM works w LEFT JOIN work_match m ON m.work_id = w.id
          WHERE (m.work_id IS NULL OR (m.state = 'unmatched'
                 AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ?1)))
-           AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.missing_since IS NULL
-                       AND i.kind <> 'comic')
-         ORDER BY w.id LIMIT ?2",
-    )
+           AND {MATCHABLE} AND {LOOKUPS_ALLOWED}
+         ORDER BY w.id LIMIT ?2"
+    )))
     .bind(now)
     .bind(limit)
     .fetch_all(db.pool())
@@ -176,12 +197,14 @@ pub async fn pending_works(db: &Db, now: i64, limit: i64) -> Result<Vec<i64>> {
     Ok(ids)
 }
 
-/// When the next failed work becomes due (unix seconds), if any is waiting.
+/// When the next failed work becomes due (unix seconds), if any is waiting. Only works that
+/// [`pending_works`] would then list: the job would otherwise wake for nothing, again and again.
 pub async fn next_retry_at(db: &Db) -> Result<Option<i64>> {
-    let at = sqlx::query_scalar(
-        "SELECT MIN(next_attempt_at) FROM work_match
-         WHERE state = 'unmatched' AND next_attempt_at IS NOT NULL",
-    )
+    let at = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT MIN(m.next_attempt_at) FROM work_match m JOIN works w ON w.id = m.work_id
+         WHERE m.state = 'unmatched' AND m.next_attempt_at IS NOT NULL
+           AND {MATCHABLE} AND {LOOKUPS_ALLOWED}"
+    )))
     .fetch_one(db.pool())
     .await?;
     Ok(at)

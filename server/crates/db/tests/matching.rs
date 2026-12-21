@@ -275,3 +275,85 @@ async fn the_database_rejects_an_unknown_state() {
         .unwrap_err();
     assert!(err.as_database_error().unwrap().is_check_violation());
 }
+
+#[tokio::test]
+async fn works_of_libraries_without_lookups_are_left_out() {
+    let db = Db::open_in_memory().await.unwrap();
+    // The first library, where the helper puts its items: lookups are on by default.
+    let public = db::libraries::create(&db, "L", "/l", None).await.unwrap();
+    assert!(public.metadata_lookups);
+    let private = db::libraries::create_with(&db, "P", "/p", None, false)
+        .await
+        .unwrap();
+    assert!(!private.metadata_lookups);
+    let open = work_with_item(&db, "Open").await;
+    let closed = work_with_item(&db, "Closed").await;
+    let both = work_with_item(&db, "Both").await;
+    for (work, keep) in [(closed, false), (both, true)] {
+        let item = NewItem {
+            library_id: private.id,
+            work_id: work,
+            kind: ItemKind::Pdf,
+            root_path: format!("{work}.pdf"),
+            duration_s: None,
+            pages: None,
+            files: vec![NewItemFile {
+                path: format!("{work}.pdf"),
+                fingerprint: format!("private-{work}"),
+                size: 1,
+                track_no: None,
+                duration_s: None,
+            }],
+        };
+        db::items::insert(&db, &item).await.unwrap();
+        if !keep {
+            sqlx::query("DELETE FROM items WHERE work_id = ? AND library_id <> ?")
+                .bind(work)
+                .bind(private.id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+    }
+
+    // Only when every item is in a library that opted out.
+    for (work, allowed) in [(open, true), (closed, false), (both, true), (999, true)] {
+        assert_eq!(
+            matching::lookups_allowed(&db, work).await.unwrap(),
+            allowed,
+            "work {work}"
+        );
+    }
+    assert_eq!(
+        matching::pending_works(&db, 100, 10).await.unwrap(),
+        [open, both]
+    );
+    // A failure from before the library opted out does not wake the job again and again.
+    matching::record_failure(&db, closed, "down", 50, 10)
+        .await
+        .unwrap();
+    assert_eq!(matching::next_retry_at(&db).await.unwrap(), None);
+    matching::record_failure(&db, open, "down", 70, 10)
+        .await
+        .unwrap();
+    assert_eq!(matching::next_retry_at(&db).await.unwrap(), Some(70));
+
+    // Turned on again, it is due.
+    db::libraries::update(
+        &db,
+        private.id,
+        &db::libraries::LibraryUpdate {
+            metadata_lookups: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(matching::next_retry_at(&db).await.unwrap(), Some(50));
+    assert!(
+        matching::pending_works(&db, 100, 10)
+            .await
+            .unwrap()
+            .contains(&closed)
+    );
+}

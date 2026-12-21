@@ -1098,3 +1098,52 @@ async fn covers_are_only_fetched_from_public_addresses() {
     assert!(db::covers::get(&rig.db, id).await.unwrap().is_none());
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn nothing_is_sent_about_a_work_of_a_library_that_opted_out() {
+    let rig = Rig::new().await;
+    let work = rig
+        .work("Dune", "Frank Herbert", Some("9780441172719"))
+        .await;
+    let library = db::libraries::list(&rig.db).await.unwrap()[0].id;
+    db::libraries::update(
+        &rig.db,
+        library,
+        &db::libraries::LibraryUpdate {
+            metadata_lookups: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let fake = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    let matcher = rig.matcher(vec![fake.clone()]);
+
+    for force in [false, true] {
+        assert_eq!(
+            matcher.match_work(work, force, 100).await.unwrap(),
+            MatchOutcome::LookupsDisabled,
+            "force {force}"
+        );
+    }
+    let search = matcher.search(work, Some("Dune"), None).await;
+    assert!(
+        matches!(search, Err(matcher::Error::LookupsDisabled)),
+        "{search:?}"
+    );
+    let apply = matcher.apply(work, "fake", "D1", 100).await;
+    assert!(
+        matches!(apply, Err(matcher::Error::LookupsDisabled)),
+        "{apply:?}"
+    );
+    assert!(matcher.candidate_cover(work, "fake", "D1").await.is_none());
+    assert_eq!(job::run_pending(&matcher, Duration::ZERO).await, 0);
+    assert_eq!(
+        (
+            fake.searches.load(Ordering::SeqCst),
+            fake.lookups.load(Ordering::SeqCst)
+        ),
+        (0, 0),
+        "no provider was asked"
+    );
+}

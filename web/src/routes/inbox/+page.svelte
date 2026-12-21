@@ -15,6 +15,7 @@
 	import CandidateCard from '../../lib/components/CandidateCard.svelte';
 	import Cover from '../../lib/components/Cover.svelte';
 	import MetadataSearch from '../../lib/components/MetadataSearch.svelte';
+	import Quarantine from '../../lib/components/Quarantine.svelte';
 	import { errorMessage, joinNames, groupCredits, joinText, basename } from '../../lib/format';
 	import { refreshInboxCount } from '../../lib/inbox.svelte';
 	import { matchResultText } from '../../lib/metadata';
@@ -233,6 +234,8 @@
 		</p>
 	{/if}
 {/if}
+
+<Quarantine />
 
 <style>
 	.lead {

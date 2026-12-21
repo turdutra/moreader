@@ -23,8 +23,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # A runaway parser is then killed inside the container instead of starving the NAS. Raise it if
-    # scans of a large library are killed for running out of memory.
+    # A runaway parser is then killed inside the container instead of starving the NAS. The server
+    # idles under 100 MB and, in a load test with large comic pages, peaked at 250 MB. The rest of
+    # the 1 GiB is room for the worst files: a 7z or RAR comic may ask for a 256 MiB decoder dictionary
+    # (one in a scan and one being unpacked for a reader), and two big pages may be scaled at once
+    # (ADR 0018, "Memory"). Raise it if the container is killed for running out of memory.
     mem_limit: 1g
     pids_limit: 256
 
@@ -70,16 +73,30 @@ services:
       # 0 = only at startup and when an admin asks). Items that have been missing for more than
       # 30 days (file moved away or deleted) are purged once a day. The books are never touched.
       # MOREADER_RESCAN_MINUTES: "360"
+      # A scan reads only new and changed files (by size, modification time and inode). "1" makes the
+      # startup scan read every file again: needed only if a file's content changed while all three
+      # stayed, or a release asks for it. Remove it afterwards, or every start is slow. (The web UI's
+      # "Full rescan" button does the same for one library.)
+      # MOREADER_FULL_RESCAN: "1"
+      # The biggest PDF, in megabytes, loaded into memory to read its title and page count (default
+      # 64). Of a bigger one only the end of the file is read, so raising this costs memory and
+      # rarely finds more.
+      # MOREADER_PDF_MAX_MB: "64"
+      # A file whose parser takes longer than this many seconds is set aside (default 60).
+      # MOREADER_PARSE_TIMEOUT_SECS: "60"
       # Score (0 to 1) a metadata match needs to be applied without asking (default 0.85).
       # MOREADER_MATCH_THRESHOLD: "0.85"
       # "0" stops the automatic metadata lookups (they send titles and authors to Open Library,
-      # Google Books, Audnexus and Hardcover).
+      # Google Books, Audnexus and Hardcover). To keep only some books private, turn lookups off for
+      # their library in the web UI instead.
       # MOREADER_AUTO_MATCH: "1"
       # Optional keys of the metadata providers. Hardcover is off without its token; Google Books
       # without a key is usually rate limited.
       # MOREADER_HARDCOVER_TOKEN: ""
       # MOREADER_GOOGLE_BOOKS_KEY: ""
-      # Disk the cache of comic pages may use under /config, in megabytes (default 2048).
+      # Disk the cache of comic pages may use under /config, in megabytes (default 2048). It is also
+      # the biggest 7z or RAR comic, unpacked, that can be read: those are unpacked into the cache,
+      # which never grows past this for one. CBZ and CBT have no such limit.
       # MOREADER_PAGE_CACHE_MB: "2048"
       # Send to e-reader (email a book to a Kindle, Kobo, PocketBook, ...): needs a mail server.
       # Off unless MOREADER_SMTP_HOST is set. Do not commit a copy of this file with the password.

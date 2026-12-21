@@ -12,7 +12,7 @@ use governor::Quota;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::http::{Http, per_second, str_of, year_of};
+use crate::http::{Http, Redirects, per_second, str_of, year_of};
 use crate::isbn::{both_forms, normalize_isbn, to_isbn13};
 use crate::lang::normalize_language;
 use crate::model::{Candidate, Query};
@@ -34,7 +34,7 @@ impl GoogleBooks {
     /// `key`: the API key, if any (read it from [`KEY_ENV`]; never hard-code it).
     pub fn new(key: Option<String>) -> Result<Self> {
         Ok(Self {
-            http: Http::new(NAME, per_second(1))?,
+            http: Http::new(NAME, per_second(1), Redirects::None)?,
             base: BASE.to_string(),
             key: key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         })
