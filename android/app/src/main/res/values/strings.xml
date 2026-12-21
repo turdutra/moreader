@@ -74,9 +74,7 @@
     <string name="library_empty_search_body">No book matches. Try other words, or clear the filter.</string>
     <string name="library_error_title">Could not load the library</string>
     <string name="library_load_more_failed">Could not load more books</string>
-    <string name="menu_account">Account</string>
-    <string name="menu_signed_in_as">Signed in as %1$s</string>
-    <string name="menu_server">%1$s · %2$s</string>
+    <string name="menu_account_of">Account: %1$s</string>
     <string name="menu_sign_out">Sign out</string>
     <string name="sign_out_not_notified">Signed out on this device, but the server could not be reached to end the session. You can remove this device in the web UI under your sessions.</string>
     <string name="work_cover_description">Cover of %1$s</string>
