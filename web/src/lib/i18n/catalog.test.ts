@@ -1,19 +1,17 @@
 // The catalog and its generator (scripts/i18n.mjs): both languages agree, the generated files are
 // current, and the text survives the way to Android and to the web.
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
 	LOCALES,
-	ROOT,
 	androidResource,
 	argsOf,
 	escapeAndroid,
 	flatten,
 	loadCatalogs,
-	outputs,
 	parse,
 	readSources,
 	reportStrayResources,
+	staleFiles,
 	unknownResources
 } from '../../../../scripts/i18n.mjs';
 import { format } from './format';
@@ -51,8 +49,7 @@ describe('the catalog', () => {
 	});
 
 	it('generated files are up to date (run `just i18n`)', () => {
-		for (const [path, content] of outputs(catalogs))
-			expect(readFileSync(`${ROOT}/${path}`, 'utf8'), path).toBe(content);
+		expect(staleFiles(catalogs)).toEqual([]);
 	});
 
 	it('the web formatter fills every message of the web client', () => {

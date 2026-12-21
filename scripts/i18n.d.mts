@@ -10,6 +10,7 @@ export declare function argsOf(parts: Part[]): Map<string, string>;
 export declare function loadCatalogs(sources: Record<Locale, object>): Catalogs;
 export declare function readSources(root?: string): Record<Locale, object>;
 export declare function outputs(catalogs: Catalogs, root?: string): Map<string, string>;
+export declare function staleFiles(catalogs: Catalogs, root?: string): string[];
 export declare function escapeAndroid(text: string): string;
 export declare function androidResource(
 	name: string,

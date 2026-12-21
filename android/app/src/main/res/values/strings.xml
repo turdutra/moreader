@@ -193,9 +193,6 @@
     <string name="download_notification_title">Downloading %1$s</string>
     <string name="download_channel">Downloads</string>
     <string name="download_action">Download</string>
-    <string name="download_action_size">Download · %1$s</string>
-    <string name="download_action_done">Downloaded</string>
-    <string name="download_choose_format">Download another format</string>
     <string name="download_done">On this device · %1$s</string>
     <string name="download_remove">Remove download</string>
     <string name="download_failed">Download failed: %1$s</string>
@@ -423,4 +420,7 @@
     <string name="server_error_setup_complete">Setup is already done. Ask an admin to create your account.</string>
     <string name="languages_app_language">App language</string>
     <string name="languages_app_system">System</string>
+    <string name="download_action_size">Download · %1$s</string>
+    <string name="download_action_done">Downloaded</string>
+    <string name="download_choose_format">Download another format</string>
 </resources>

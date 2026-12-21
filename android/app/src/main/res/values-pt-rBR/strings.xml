@@ -427,4 +427,7 @@
     <string name="server_error_setup_complete">A configuração inicial já foi feita. Peça a um administrador para criar sua conta.</string>
     <string name="languages_app_language">Idioma do app</string>
     <string name="languages_app_system">Sistema</string>
+    <string name="download_action_size">Baixar · %1$s</string>
+    <string name="download_action_done">Baixado</string>
+    <string name="download_choose_format">Baixar outro formato</string>
 </resources>

@@ -151,7 +151,9 @@ export const en = {
 	'common.serverError.translate_failed': 'The translation service could not translate this.',
 	'common.serverError.translator_busy': 'The translation service is busy. Try again shortly.',
 	'common.serverError.translator_unavailable': 'The translation service cannot be reached.',
-	'common.serverError.unsupported_language': 'The translation service cannot translate between these languages.',
+	'common.serverError.unsupported_language': 'This language is not supported: {detail}',
+	'common.serverError.job_running': 'A dictionary is being installed. Wait or cancel it.',
+	'common.serverError.no_server_file': 'There is no file for this language in dictionaries/import.',
 	'common.books': '{count, plural, one {# book} other {# books}}',
 	'common.addToFolder': 'Add to folder…',
 	'common.saveSmartFolder': 'Save as smart folder…',
@@ -970,6 +972,32 @@ export const en = {
 	'web.builder.addOption': 'Add a condition…',
 	'web.builder.checking': 'Checking…',
 	'web.builder.matches': '{count, plural, one {# book matches now.} other {# books match now.}}',
+	'web.dictionaries.heading': 'Dictionaries',
+	'web.dictionaries.intro': 'Offline dictionaries from Wiktionary (kaikki.org) for the word popup of the readers. English is a download of about 500 MB and takes some minutes to build.',
+	'web.dictionaries.progress': 'Installation progress',
+	'web.dictionaries.none': 'No dictionary installed.',
+	'web.dictionaries.translations': 'Translations: {languages}',
+	'web.dictionaries.noTranslations': 'No translations',
+	'web.dictionaries.built': 'built {when}',
+	'web.dictionaries.confirmGroup': 'Confirm removing {name}',
+	'web.dictionaries.confirmQuestion': 'Remove {name}?',
+	'web.dictionaries.manage': 'Manage {name}',
+	'web.dictionaries.addHeading': 'Add a dictionary',
+	'web.dictionaries.bookLanguage': 'Language of the books',
+	'web.dictionaries.noneTargets': 'none',
+	'web.dictionaries.add': 'Add dictionary',
+	'web.dictionaries.fromFile': 'Build from the file already on the server ({size})',
+	'web.dictionaries.downloading': '{name}: downloading, {done}',
+	'web.dictionaries.downloadingOf': '{name}: downloading, {done} of {total}',
+	'web.dictionaries.building': '{name}: building, {lines} lines read, {entries} entries',
+	'web.dictionaries.finishing': '{name}: finishing, {entries} entries',
+	'web.dictionaries.cancelling': '{name}: cancelling…',
+	'web.dictionaries.installed': '{name}: installed, {entries} entries.',
+	'web.dictionaries.cancelled': '{name}: cancelled.',
+	'web.dictionaries.failed': '{name}: failed. {error}',
+	'web.dictionaries.failedPlain': '{name}: failed.',
+	'web.dictionaries.rebuild': 'Rebuild',
+	'web.dictionaries.rebuildFile': 'Rebuild from the file on the server',
 	'reader.highlightIn': 'Highlight in {color}',
 	'reader.highlightColor': 'Highlight {color}',
 	'reader.colour': 'Colour',
@@ -1171,7 +1199,9 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.serverError.translate_failed': 'O serviço de tradução não conseguiu traduzir isso.',
 	'common.serverError.translator_busy': 'O serviço de tradução está ocupado. Tente de novo em instantes.',
 	'common.serverError.translator_unavailable': 'Não foi possível acessar o serviço de tradução.',
-	'common.serverError.unsupported_language': 'O serviço de tradução não traduz entre esses idiomas.',
+	'common.serverError.unsupported_language': 'Este idioma não é compatível: {detail}',
+	'common.serverError.job_running': 'Um dicionário está sendo instalado. Espere ou cancele.',
+	'common.serverError.no_server_file': 'Não há arquivo para este idioma em dictionaries/import.',
 	'common.books': '{count, plural, one {# livro} other {# livros}}',
 	'common.addToFolder': 'Adicionar à pasta…',
 	'common.saveSmartFolder': 'Salvar como pasta inteligente…',
@@ -1990,6 +2020,32 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.builder.addOption': 'Adicionar condição…',
 	'web.builder.checking': 'Verificando…',
 	'web.builder.matches': '{count, plural, one {# livro corresponde agora.} other {# livros correspondem agora.}}',
+	'web.dictionaries.heading': 'Dicionários',
+	'web.dictionaries.intro': 'Dicionários offline do Wikcionário (kaikki.org) para o quadro de palavras dos leitores. O inglês é um download de cerca de 500 MB e leva alguns minutos para ser montado.',
+	'web.dictionaries.progress': 'Progresso da instalação',
+	'web.dictionaries.none': 'Nenhum dicionário instalado.',
+	'web.dictionaries.translations': 'Traduções: {languages}',
+	'web.dictionaries.noTranslations': 'Sem traduções',
+	'web.dictionaries.built': 'montado em {when}',
+	'web.dictionaries.confirmGroup': 'Confirmar remoção de {name}',
+	'web.dictionaries.confirmQuestion': 'Remover {name}?',
+	'web.dictionaries.manage': 'Gerenciar {name}',
+	'web.dictionaries.addHeading': 'Adicionar um dicionário',
+	'web.dictionaries.bookLanguage': 'Idioma dos livros',
+	'web.dictionaries.noneTargets': 'nenhuma',
+	'web.dictionaries.add': 'Adicionar dicionário',
+	'web.dictionaries.fromFile': 'Montar a partir do arquivo que já está no servidor ({size})',
+	'web.dictionaries.downloading': '{name}: baixando, {done}',
+	'web.dictionaries.downloadingOf': '{name}: baixando, {done} de {total}',
+	'web.dictionaries.building': '{name}: montando, {lines} linhas lidas, {entries} verbetes',
+	'web.dictionaries.finishing': '{name}: finalizando, {entries} verbetes',
+	'web.dictionaries.cancelling': '{name}: cancelando…',
+	'web.dictionaries.installed': '{name}: instalado, {entries} verbetes.',
+	'web.dictionaries.cancelled': '{name}: cancelado.',
+	'web.dictionaries.failed': '{name}: falhou. {error}',
+	'web.dictionaries.failedPlain': '{name}: falhou.',
+	'web.dictionaries.rebuild': 'Remontar',
+	'web.dictionaries.rebuildFile': 'Remontar a partir do arquivo no servidor',
 	'reader.highlightIn': 'Destacar em {color}',
 	'reader.highlightColor': 'Destacar em {color}',
 	'reader.colour': 'Cor',
@@ -2057,6 +2113,7 @@ export interface MessageArgs {
 	'common.serverError.root_in_use': 'detail';
 	'common.serverError.root_overlaps': 'detail';
 	'common.serverError.not_a_comic': 'detail';
+	'common.serverError.unsupported_language': 'detail';
 	'common.books': 'count';
 	'common.selected': 'count';
 	'common.continueAt': 'where';
@@ -2226,6 +2283,21 @@ export interface MessageArgs {
 	'web.builder.condition': 'number';
 	'web.builder.removeCondition': 'number' | 'field';
 	'web.builder.matches': 'count';
+	'web.dictionaries.translations': 'languages';
+	'web.dictionaries.built': 'when';
+	'web.dictionaries.confirmGroup': 'name';
+	'web.dictionaries.confirmQuestion': 'name';
+	'web.dictionaries.manage': 'name';
+	'web.dictionaries.fromFile': 'size';
+	'web.dictionaries.downloading': 'name' | 'done';
+	'web.dictionaries.downloadingOf': 'name' | 'done' | 'total';
+	'web.dictionaries.building': 'name' | 'lines' | 'entries';
+	'web.dictionaries.finishing': 'name' | 'entries';
+	'web.dictionaries.cancelling': 'name';
+	'web.dictionaries.installed': 'name' | 'entries';
+	'web.dictionaries.cancelled': 'name';
+	'web.dictionaries.failed': 'name' | 'error';
+	'web.dictionaries.failedPlain': 'name';
 	'reader.highlightIn': 'color';
 	'reader.highlightColor': 'color';
 	'reader.searchingFound': 'percent' | 'found';

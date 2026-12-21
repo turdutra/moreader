@@ -156,7 +156,9 @@
 			"translate_failed": "The translation service could not translate this.",
 			"translator_busy": "The translation service is busy. Try again shortly.",
 			"translator_unavailable": "The translation service cannot be reached.",
-			"unsupported_language": "The translation service cannot translate between these languages."
+			"unsupported_language": "This language is not supported: {detail}",
+			"job_running": "A dictionary is being installed. Wait or cancel it.",
+			"no_server_file": "There is no file for this language in dictionaries/import."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -1093,6 +1095,34 @@
 			"addOption": "Add a condition…",
 			"checking": "Checking…",
 			"matches": "{count, plural, one {# book matches now.} other {# books match now.}}"
+		},
+		"dictionaries": {
+			"heading": "Dictionaries",
+			"intro": "Offline dictionaries from Wiktionary (kaikki.org) for the word popup of the readers. English is a download of about 500 MB and takes some minutes to build.",
+			"progress": "Installation progress",
+			"none": "No dictionary installed.",
+			"translations": "Translations: {languages}",
+			"noTranslations": "No translations",
+			"built": "built {when}",
+			"confirmGroup": "Confirm removing {name}",
+			"confirmQuestion": "Remove {name}?",
+			"manage": "Manage {name}",
+			"addHeading": "Add a dictionary",
+			"bookLanguage": "Language of the books",
+			"noneTargets": "none",
+			"add": "Add dictionary",
+			"fromFile": "Build from the file already on the server ({size})",
+			"downloading": "{name}: downloading, {done}",
+			"downloadingOf": "{name}: downloading, {done} of {total}",
+			"building": "{name}: building, {lines} lines read, {entries} entries",
+			"finishing": "{name}: finishing, {entries} entries",
+			"cancelling": "{name}: cancelling…",
+			"installed": "{name}: installed, {entries} entries.",
+			"cancelled": "{name}: cancelled.",
+			"failed": "{name}: failed. {error}",
+			"failedPlain": "{name}: failed.",
+			"rebuild": "Rebuild",
+			"rebuildFile": "Rebuild from the file on the server"
 		}
 	},
 	"reader": {
@@ -1545,7 +1575,10 @@
 			"server_error_send_failed": "@common.serverError.send_failed",
 			"server_error_setup_complete": "@common.serverError.setup_complete",
 			"languages_app_language": "App language",
-			"languages_app_system": "@common.themeSystem"
+			"languages_app_system": "@common.themeSystem",
+			"download_action_size": "Download · {size}",
+			"download_action_done": "Downloaded",
+			"download_choose_format": "Download another format"
 		},
 		"reader": {
 			"reader_back": "@common.back",

@@ -344,6 +344,16 @@ export function reportStrayResources(root = ROOT) {
 	});
 }
 
+/** The generated files that are not what the catalog gives now. */
+export function staleFiles(catalogs, root = ROOT) {
+	return [...outputs(catalogs, root)]
+		.filter(([path, content]) => {
+			const full = join(root, path);
+			return !existsSync(full) || readFileSync(full, 'utf8') !== content;
+		})
+		.map(([path]) => path);
+}
+
 // Kotlin that puts a literal on screen: Text("…"), contentDescription = "…", and friends.
 const KOTLIN_UI = [
 	/\b(?:Text|BasicText)\(\s*(?:text\s*=\s*)?"((?:\\.|[^"\\])*)"/g,

@@ -156,7 +156,9 @@
 			"translate_failed": "O serviço de tradução não conseguiu traduzir isso.",
 			"translator_busy": "O serviço de tradução está ocupado. Tente de novo em instantes.",
 			"translator_unavailable": "Não foi possível acessar o serviço de tradução.",
-			"unsupported_language": "O serviço de tradução não traduz entre esses idiomas."
+			"unsupported_language": "Este idioma não é compatível: {detail}",
+			"job_running": "Um dicionário está sendo instalado. Espere ou cancele.",
+			"no_server_file": "Não há arquivo para este idioma em dictionaries/import."
 		},
 		"books": "{count, plural, one {# livro} other {# livros}}",
 		"addToFolder": "Adicionar à pasta…",
@@ -1093,6 +1095,34 @@
 			"addOption": "Adicionar condição…",
 			"checking": "Verificando…",
 			"matches": "{count, plural, one {# livro corresponde agora.} other {# livros correspondem agora.}}"
+		},
+		"dictionaries": {
+			"heading": "Dicionários",
+			"intro": "Dicionários offline do Wikcionário (kaikki.org) para o quadro de palavras dos leitores. O inglês é um download de cerca de 500 MB e leva alguns minutos para ser montado.",
+			"progress": "Progresso da instalação",
+			"none": "Nenhum dicionário instalado.",
+			"translations": "Traduções: {languages}",
+			"noTranslations": "Sem traduções",
+			"built": "montado em {when}",
+			"confirmGroup": "Confirmar remoção de {name}",
+			"confirmQuestion": "Remover {name}?",
+			"manage": "Gerenciar {name}",
+			"addHeading": "Adicionar um dicionário",
+			"bookLanguage": "Idioma dos livros",
+			"noneTargets": "nenhuma",
+			"add": "Adicionar dicionário",
+			"fromFile": "Montar a partir do arquivo que já está no servidor ({size})",
+			"downloading": "{name}: baixando, {done}",
+			"downloadingOf": "{name}: baixando, {done} de {total}",
+			"building": "{name}: montando, {lines} linhas lidas, {entries} verbetes",
+			"finishing": "{name}: finalizando, {entries} verbetes",
+			"cancelling": "{name}: cancelando…",
+			"installed": "{name}: instalado, {entries} verbetes.",
+			"cancelled": "{name}: cancelado.",
+			"failed": "{name}: falhou. {error}",
+			"failedPlain": "{name}: falhou.",
+			"rebuild": "Remontar",
+			"rebuildFile": "Remontar a partir do arquivo no servidor"
 		}
 	},
 	"reader": {
@@ -1545,7 +1575,10 @@
 			"server_error_send_failed": "@common.serverError.send_failed",
 			"server_error_setup_complete": "@common.serverError.setup_complete",
 			"languages_app_language": "Idioma do app",
-			"languages_app_system": "@common.themeSystem"
+			"languages_app_system": "@common.themeSystem",
+			"download_action_size": "Baixar · {size}",
+			"download_action_done": "Baixado",
+			"download_choose_format": "Baixar outro formato"
 		},
 		"reader": {
 			"reader_back": "@common.back",

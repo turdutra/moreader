@@ -23,6 +23,7 @@
 		targetNames
 	} from '../dictionary/admin';
 	import { errorMessage, formatBytes, formatTimestamp } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import Menu from './Menu.svelte';
 
 	interface Props {
@@ -138,11 +139,8 @@
 </script>
 
 <section class="card" aria-labelledby="dictionaries-h">
-	<h2 id="dictionaries-h">Dictionaries</h2>
-	<p class="muted">
-		Offline dictionaries from Wiktionary (kaikki.org) for the word popup of the readers. English is
-		a download of about 500 MB and takes some minutes to build.
-	</p>
+	<h2 id="dictionaries-h">{t('web.dictionaries.heading')}</h2>
+	<p class="muted">{t('web.dictionaries.intro')}</p>
 	{#if actionError ?? loadError}<p class="alert" role="alert">{actionError ?? loadError}</p>{/if}
 
 	{#if job}
@@ -155,14 +153,17 @@
 			</p>
 			{#if active}
 				<div class="row">
-					<progress max="1" value={fraction ?? undefined} aria-label="Installation progress"
+					<progress
+						max="1"
+						value={fraction ?? undefined}
+						aria-label={t('web.dictionaries.progress')}
 					></progress>
 					<button
 						class="btn secondary small"
 						disabled={busy || job.state === 'cancelling'}
 						onclick={() => act(cancelDictionaryJob)}
 					>
-						Cancel
+						{t('common.cancel')}
 					</button>
 				</div>
 			{/if}
@@ -170,9 +171,9 @@
 	{/if}
 
 	{#if !setup}
-		{#if !loadError}<p class="muted" role="status">Loading…</p>{/if}
+		{#if !loadError}<p class="muted" role="status">{t('common.loading')}</p>{/if}
 	{:else if installed.length === 0}
-		<p class="muted">No dictionary installed.</p>
+		<p class="muted">{t('web.dictionaries.none')}</p>
 	{:else}
 		<ul class="list">
 			{#each installed as dictionary (dictionary.lang)}
@@ -181,32 +182,42 @@
 						<strong>{languageName(setup, dictionary.lang)}</strong>
 						<div class="muted small">
 							{dictionary.targets.length > 0
-								? `Translations: ${targetNames(setup, dictionary.targets)}`
-								: 'No translations'}
-							· {formatBytes(dictionary.size)} · built {formatTimestamp(dictionary.built_at)}
+								? t('web.dictionaries.translations', {
+										languages: targetNames(setup, dictionary.targets)
+									})
+								: t('web.dictionaries.noTranslations')}
+							· {formatBytes(dictionary.size)} · {t('web.dictionaries.built', {
+								when: formatTimestamp(dictionary.built_at)
+							})}
 						</div>
 					</div>
 					{#if confirming === dictionary.lang}
 						<div
 							class="row"
 							role="group"
-							aria-label="Confirm removing {languageName(setup, dictionary.lang)}"
+							aria-label={t('web.dictionaries.confirmGroup', {
+								name: languageName(setup, dictionary.lang)
+							})}
 						>
-							<span>Remove {languageName(setup, dictionary.lang)}?</span>
+							<span>
+								{t('web.dictionaries.confirmQuestion', {
+									name: languageName(setup, dictionary.lang)
+								})}
+							</span>
 							<button
 								class="btn danger small"
 								disabled={busy}
 								onclick={() => remove(dictionary.lang)}
 							>
-								Remove
+								{t('common.remove')}
 							</button>
 							<button class="btn secondary small" onclick={() => (confirming = null)}>
-								Cancel
+								{t('common.cancel')}
 							</button>
 						</div>
 					{:else}
 						<Menu
-							label="Manage {languageName(setup, dictionary.lang)}"
+							label={t('web.dictionaries.manage', { name: languageName(setup, dictionary.lang) })}
 							buttonClass="btn secondary small"
 							sections={[
 								{
@@ -227,10 +238,10 @@
 
 	{#if setup && choice}
 		<form class="add" onsubmit={add}>
-			<h3>Add a dictionary</h3>
+			<h3>{t('web.dictionaries.addHeading')}</h3>
 			<div class="row">
 				<label class="field">
-					Language of the books
+					{t('web.dictionaries.bookLanguage')}
 					<select
 						value={choice.code}
 						onchange={(e) => {
@@ -240,17 +251,19 @@
 						}}
 					>
 						{#each choices as language (language.code)}
-							<option value={language.code}>{language.name}</option>
+							<option value={language.code}>{languageName(setup, language.code)}</option>
 						{/each}
 					</select>
 				</label>
 				{#if hasTranslations(choice.code)}
 					<details class="targets">
 						<summary class="btn secondary">
-							Translations: {targetNames(setup, chosenTargets) || 'none'}
+							{t('web.dictionaries.translations', {
+								languages: targetNames(setup, chosenTargets) || t('web.dictionaries.noneTargets')
+							})}
 						</summary>
 						<fieldset>
-							<legend class="visually-hidden">Translate into</legend>
+							<legend class="visually-hidden">{t('common.translateInto')}</legend>
 							{#each setup.targets as target (target.code)}
 								<label class="check">
 									<input
@@ -258,13 +271,15 @@
 										checked={chosenTargets.includes(target.code)}
 										onchange={(e) => toggle(target.code, e.currentTarget.checked)}
 									/>
-									{target.name}
+									{languageName(setup, target.code)}
 								</label>
 							{/each}
 						</fieldset>
 					</details>
 				{/if}
-				<button class="btn" type="submit" disabled={busy || active}>Add dictionary</button>
+				<button class="btn" type="submit" disabled={busy || active}>
+					{t('web.dictionaries.add')}
+				</button>
 			</div>
 			{#if hasFile}
 				<label class="check">
@@ -274,7 +289,7 @@
 						disabled={!choice.downloadable}
 						onchange={(e) => (fromFile = e.currentTarget.checked)}
 					/>
-					Build from the file already on the server ({formatBytes(choice.server_file_bytes ?? 0)})
+					{t('web.dictionaries.fromFile', { size: formatBytes(choice.server_file_bytes ?? 0) })}
 				</label>
 			{/if}
 		</form>

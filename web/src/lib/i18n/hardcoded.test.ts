@@ -47,7 +47,7 @@ describe('hard-coded text', () => {
 
 		// In a screen's code a sentence counts wherever it goes, except into an error for the log.
 		const screen = [
-			'val label = "Waiting for the server"',
+			'val status = "Waiting for the server"',
 			'throw IOException("The server answered nothing")',
 			'Log.w(TAG, "Could not do it")'
 		].join('\n');
