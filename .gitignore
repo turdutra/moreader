@@ -22,3 +22,4 @@ __pycache__/
 *.jks
 *.keystore
 keystore.properties
+/deploy/
