@@ -1,0 +1,357 @@
+<script lang="ts">
+	// The popup at a selection (colours, note, copy, dictionary and translation; ADR 0007) and at a
+	// highlight that was tapped (colour, note, delete).
+	import { HIGHLIGHT_COLORS } from '../api/reader2';
+	import { highlightColor, textOf } from '../annotations/list';
+	import { languageName } from '../dictionary/language';
+	import { placePopover } from '../reader/popover';
+	import type { ReaderTools } from '../reader/tools.svelte';
+
+	interface Props {
+		tools: ReaderTools;
+		/** Size of the element the selection's coordinates refer to. */
+		width: number;
+		height: number;
+	}
+
+	let { tools, width, height }: Props = $props();
+
+	const POPUP_WIDTH = 384;
+	const edited = $derived(tools.edited);
+	const box = $derived(tools.editing?.rect ?? tools.selection?.rect ?? null);
+	const place = $derived(
+		box ? placePopover(box, { width, height }, Math.min(POPUP_WIDTH, width - 16)) : null
+	);
+	const lookup = $derived(tools.lookup);
+	const hasLookup = $derived(
+		lookup.text !== '' && (lookup.dictionary !== 'hidden' || lookup.translation !== 'hidden')
+	);
+	let confirming = $state(false);
+
+	$effect(() => {
+		void tools.editing;
+		confirming = false;
+	});
+
+	// Pressing a button must not drop the selection the button is about.
+	function keepSelection(event: MouseEvent) {
+		if (!(event.target as HTMLElement).closest('textarea, input, a')) event.preventDefault();
+	}
+
+	/** "Note" on a selection opens the new highlight with the cursor in its note. */
+	function focusNote(node: HTMLTextAreaElement) {
+		if (tools.editing?.focusNote) node.focus();
+	}
+</script>
+
+{#snippet swatches(current: string | null, pick: (c: (typeof HIGHLIGHT_COLORS)[number]) => void)}
+	<div class="swatches" role="group" aria-label="Highlight">
+		{#each HIGHLIGHT_COLORS as color (color)}
+			<button
+				type="button"
+				class={['swatch', color]}
+				aria-label="Highlight {color}"
+				title="Highlight {color}"
+				aria-pressed={current === color}
+				onclick={() => pick(color)}
+			></button>
+		{/each}
+	</div>
+{/snippet}
+
+{#if place && (tools.selection || edited)}
+	<div
+		class="popup"
+		role="dialog"
+		tabindex="-1"
+		aria-label={edited ? 'Highlight' : 'Selection'}
+		data-testid="selection-popup"
+		style:left="{place.left}px"
+		style:top={place.top === undefined ? 'auto' : `${place.top}px`}
+		style:bottom={place.bottom === undefined ? 'auto' : `${place.bottom}px`}
+		style:max-height="{place.maxHeight}px"
+		onmousedown={keepSelection}
+	>
+		{#if edited}
+			<div class="tools">
+				{@render swatches(highlightColor(edited.color), (c) => void tools.recolor(c))}
+				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
+					Copy
+				</button>
+				<button type="button" class="btn small secondary" onclick={() => tools.close()}>
+					Close
+				</button>
+			</div>
+			<p class="quote">{textOf(edited).highlight ?? ''}</p>
+			<label class="note">
+				<span>Note</span>
+				<textarea
+					rows="3"
+					maxlength="4000"
+					value={edited.note ?? ''}
+					{@attach focusNote}
+					onchange={(e) => {
+						const note = e.currentTarget.value.trim();
+						void tools.store.update(edited.id, { note: note === '' ? null : note });
+					}}></textarea>
+			</label>
+			<button
+				type="button"
+				class="btn small danger"
+				onclick={() => {
+					if (edited.note && !confirming) confirming = true;
+					else void tools.removeEdited();
+				}}
+			>
+				{confirming ? 'Delete highlight and note?' : 'Delete highlight'}
+			</button>
+		{:else if tools.selection}
+			<div class="tools">
+				{#if tools.enabled}
+					{@render swatches(null, (c) => void tools.highlight(c))}
+					<button
+						type="button"
+						class="btn small secondary"
+						onclick={() => void tools.highlight('yellow', true)}
+					>
+						Note
+					</button>
+				{/if}
+				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
+					Copy
+				</button>
+				{#if tools.enabled}
+					<button
+						type="button"
+						class="btn small secondary"
+						aria-expanded={tools.dictionaryOpen}
+						onclick={() => tools.toggleDictionary()}
+					>
+						Look up
+					</button>
+				{/if}
+			</div>
+
+			{#if tools.dictionaryOpen && hasLookup}
+				<div class="lookup" aria-live="polite">
+					{#if lookup.translation !== 'hidden'}
+						<section aria-label="Translation">
+							<h2>Translation · {languageName(lookup.target)}</h2>
+							{#if lookup.translation === 'loading'}
+								<p class="muted">Translating…</p>
+							{:else if lookup.translation === 'too-long'}
+								<p class="muted">The selection is too long to translate.</p>
+							{:else if lookup.translation === 'error'}
+								<p class="muted">Could not translate: {lookup.problem}</p>
+							{:else}
+								<p class="translated" lang={lookup.target}>{lookup.translated}</p>
+							{/if}
+						</section>
+					{/if}
+					{#if lookup.dictionary !== 'hidden'}
+						<section aria-label="Dictionary">
+							<h2>Dictionary · {languageName(lookup.source)}</h2>
+							{#if lookup.dictionary === 'loading'}
+								<p class="muted">Looking up…</p>
+							{:else if lookup.dictionary === 'too-long'}
+								<p class="muted">The selection is too long to look up.</p>
+							{:else if lookup.dictionary === 'error'}
+								<p class="muted">Could not look up: {lookup.problem}</p>
+							{:else if lookup.dictionary === 'no-dictionary'}
+								<p class="muted">
+									No dictionary for {languageName(lookup.source)} on this server: ask your admin to build
+									one.
+								</p>
+							{:else if lookup.entries.length === 0}
+								<p class="muted">No entry for “{lookup.text}”.</p>
+							{:else}
+								{#each lookup.entries as entry, i (i)}
+									<article>
+										<h3>
+											<span lang={lookup.source}>{entry.word}</span>
+											{#if entry.pos}<span class="pos">{entry.pos}</span>{/if}
+										</h3>
+										<ol>
+											{#each entry.senses.slice(0, 5) as sense, j (j)}
+												<li>
+													{sense.gloss}
+													{#each sense.examples.slice(0, 2) as example, k (k)}
+														<div class="example" lang={lookup.source}>{example}</div>
+													{/each}
+												</li>
+											{/each}
+										</ol>
+										{#if entry.translations.length > 0}
+											<p class="translations">
+												{languageName(lookup.target)}:
+												<span lang={lookup.target}>{entry.translations.join(', ')}</span>
+											</p>
+										{/if}
+									</article>
+								{/each}
+								<p class="attribution">
+									From
+									<a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">
+										Wiktionary
+									</a>, CC BY-SA.
+								</p>
+							{/if}
+						</section>
+					{/if}
+				</div>
+			{/if}
+		{/if}
+		{#if tools.message}<p class="message" role="status">{tools.message}</p>{/if}
+	</div>
+{/if}
+
+<style>
+	.popup {
+		position: absolute;
+		z-index: 4;
+		width: min(24rem, calc(100% - 1rem));
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding: var(--space-3);
+		overflow-y: auto;
+		background: var(--surface-raised);
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		box-shadow: var(--shadow-lg);
+		font-size: var(--text-sm);
+	}
+
+	.popup > * {
+		flex: 0 0 auto;
+	}
+
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+	}
+
+	.swatches {
+		display: flex;
+		gap: var(--space-1);
+	}
+
+	.swatch {
+		width: 1.6rem;
+		height: 1.6rem;
+		border-radius: var(--radius-pill);
+		border: 1px solid var(--border-strong);
+		cursor: pointer;
+	}
+
+	.swatch[aria-pressed='true'] {
+		outline: 2px solid var(--focus);
+		outline-offset: 1px;
+	}
+
+	.yellow {
+		background: var(--highlight-yellow);
+	}
+	.green {
+		background: var(--highlight-green);
+	}
+	.blue {
+		background: var(--highlight-blue);
+	}
+	.pink {
+		background: var(--highlight-pink);
+	}
+	.purple {
+		background: var(--highlight-purple);
+	}
+
+	.quote {
+		margin: 0;
+		color: var(--muted);
+		max-height: 4.5rem;
+		overflow: hidden;
+	}
+
+	.note {
+		display: grid;
+		gap: var(--space-1);
+		color: var(--muted);
+	}
+
+	.note textarea {
+		width: 100%;
+		resize: vertical;
+	}
+
+	section + section {
+		border-top: 1px solid var(--border);
+		padding-top: var(--space-2);
+	}
+
+	.lookup {
+		display: grid;
+		gap: var(--space-2);
+	}
+
+	h2 {
+		margin: 0;
+		font-family: var(--font-ui);
+		font-size: var(--text-xs);
+		color: var(--muted);
+	}
+
+	h3 {
+		margin: var(--space-2) 0 0;
+		font-size: var(--text-base);
+	}
+
+	.pos {
+		margin-left: var(--space-1);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-regular);
+		color: var(--muted);
+	}
+
+	ol {
+		margin: var(--space-1) 0 0;
+		padding-left: 1.2rem;
+	}
+
+	section p {
+		margin: var(--space-1) 0 0;
+	}
+
+	.translated {
+		font-size: var(--text-base);
+	}
+
+	.example {
+		color: var(--muted);
+	}
+
+	.translations,
+	.message {
+		margin: 0;
+	}
+
+	.attribution {
+		color: var(--muted);
+		font-size: var(--text-xs);
+	}
+
+	/* On a phone the popup is a sheet at the bottom, clear of the system's selection menu. */
+	@media (max-width: 36rem) {
+		.popup {
+			left: 0 !important;
+			right: 0;
+			top: auto !important;
+			bottom: 0 !important;
+			width: 100%;
+			max-height: 50% !important;
+			border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+		}
+	}
+</style>

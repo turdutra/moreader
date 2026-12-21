@@ -6,6 +6,8 @@
 	import { sendToEreaderEnabled } from '../../lib/api/organise';
 	import { organisationOn } from '../../lib/organise/folders.svelte';
 	import ThemePicker from '../../lib/components/ThemePicker.svelte';
+	import ReadingSettings from '../../lib/components/ReadingSettings.svelte';
+	import { reader2Supported } from '../../lib/api/reader2';
 	import {
 		changePassword,
 		deleteDevice,
@@ -114,6 +116,8 @@
 	<p class="muted">Light, dark, or follow the system. Saved on this device only.</p>
 	<ThemePicker />
 </section>
+
+{#if reader2Supported(session.info)}<ReadingSettings />{/if}
 
 <section class="card">
 	<h2>Change password</h2>

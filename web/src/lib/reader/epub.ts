@@ -6,6 +6,7 @@
 // 0009). This module adds a second layer: script resources are refused and every chapter is
 // stripped of <script>, <iframe>, event handlers and `javascript:` URLs before it is shown.
 import '../../vendor/foliate-js/view.js';
+import { Overlayer } from '../../vendor/foliate-js/overlayer.js';
 import type {
 	FoliateBook,
 	FoliateLocation,
@@ -13,10 +14,38 @@ import type {
 	FoliateTransformEvent,
 	View
 } from '../../vendor/foliate-js/view.js';
+import { annotationLocator, textOf } from '../annotations/list';
+import { fromFoliate, type SearchUpdate } from '../search/results';
+import { sentencesFromSsml } from '../speech/sentences';
+import type { Sentence, SpeechSource } from '../speech/speaker';
+import { rangeOfQuote, spanOfRange, textNodes, textsOf } from './domText';
 import { actionForKey, actionForTap, type PageAction } from './pageActions';
-import { isMarkupType, sanitizeMarkup } from './sanitize';
+import type { Box } from './popover';
+import { isMarkupType, sanitizeMarkup, stripActiveContent } from './sanitize';
 import { epubCss, marginGap, marginMaxInline, type ReaderSettings } from './settings';
-import type { RestoreTarget } from './locator';
+import { EPUB_TYPE, type Locator, type RestoreTarget } from './locator';
+import { quoteOf, sameText } from './textAnchor';
+
+/** Words selected in the book. `rect` is in the coordinates of the element the book is shown in. */
+export interface SelectionInfo {
+	text: string;
+	rect: Box;
+	locator: Locator;
+}
+
+/** A highlight to draw. `color` is the name of a CSS custom property. */
+export interface MarkSpec {
+	id: string;
+	locator: Locator;
+	color: string;
+}
+
+export type ReaderCommand = 'escape' | 'search';
+
+const FLASH_KEY = 'moreader:flash';
+const SPEECH_KEY = 'moreader:speech';
+const FLASH_MS = 2500;
+const SELECTION_DELAY_MS = 150;
 
 export interface TocItem {
 	label: string;
@@ -71,6 +100,28 @@ export interface EpubEngine {
 	onRelocate(listener: (r: Relocation) => void): void;
 	/** A key was pressed or the page was tapped (also inside the book's frame). */
 	onAction(listener: (a: PageAction) => void): void;
+	/** Escape or "find" pressed inside the book. */
+	onCommand(listener: (c: ReaderCommand) => void): void;
+	/** The selection changed (or moved); null when nothing is selected. */
+	onSelection(listener: (s: SelectionInfo | null) => void): void;
+	clearSelection(): void;
+	/** A highlight was tapped. */
+	onMarkClick(listener: (id: string, rect: Box) => void): void;
+	/** The highlights of the book: drawn now and whenever their chapter is shown. */
+	setMarks(marks: MarkSpec[]): void;
+	/** The place the page on screen starts at, for a bookmark. */
+	pagePosition(): Locator | null;
+	/** Is this place on the page on screen? */
+	onPage(locator: Locator): boolean;
+	/** Go to a place and outline its text for a moment. */
+	show(locator: Locator): Promise<void>;
+	/** Search the whole book, chapter by chapter; every match is outlined. */
+	search(query: string, signal: AbortSignal): AsyncGenerator<SearchUpdate>;
+	clearSearch(): void;
+	/** Read aloud from the page on screen (null for a fixed-layout book). */
+	speech(): SpeechSource | null;
+	/** The book's own language tag, or null. */
+	language(): string | null;
 	destroy(): void;
 }
 
@@ -109,25 +160,267 @@ export function createEpubEngine(): EpubEngine {
 	const relocateListeners: ((r: Relocation) => void)[] = [];
 	const actionListeners: ((a: PageAction) => void)[] = [];
 	const emitAction = (a: PageAction) => actionListeners.forEach((l) => l(a));
+	const commandListeners: ((c: ReaderCommand) => void)[] = [];
+	const emitCommand = (c: ReaderCommand) => commandListeners.forEach((l) => l(c));
+	const selectionListeners: ((s: SelectionInfo | null) => void)[] = [];
+	const markListeners: ((id: string, rect: Box) => void)[] = [];
+	let marks = new Map<string, MarkSpec>();
+	/** What is drawn in each chapter's overlay, to take away what was deleted. */
+	const drawn = new WeakMap<Overlayer, Set<string>>();
+	let sectionIndex = 0;
+	let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+	let flashTimer: ReturnType<typeof setTimeout> | undefined;
+	let searchRun = 0;
+
+	const contents = () => view?.renderer?.getContents() ?? [];
+
+	/** The value of a CSS custom property of the app (the overlays are SVG in our document). */
+	const cssValue = (name: string) =>
+		getComputedStyle(document.documentElement).getPropertyValue(name).trim() || 'currentColor';
+
+	/** A range of the chapter's frame, in the coordinates of `host`. */
+	function boxOf(doc: Document, range: Range): Box {
+		const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+		const outer = host?.getBoundingClientRect();
+		const r = range.getBoundingClientRect();
+		return {
+			left: (frame?.left ?? 0) + r.left - (outer?.left ?? 0),
+			top: (frame?.top ?? 0) + r.top - (outer?.top ?? 0),
+			width: r.width,
+			height: r.height
+		};
+	}
+
+	const sectionHref = (index: number) => String(view?.book.sections[index]?.id ?? '');
+
+	function sectionOf(locator: Locator): number | null {
+		const v = view;
+		if (!v) return null;
+		const cfi = locator.locations?.cfi;
+		if (cfi) {
+			try {
+				return v.resolveCFI(cfi).index;
+			} catch {
+				// a CFI another program wrote differently: use the chapter's name
+			}
+		}
+		const index = v.book.sections.findIndex((s) => String(s.id) === locator.href);
+		if (index >= 0) return index;
+		return v.book.resolveHref(locator.href)?.index ?? null;
+	}
+
+	/** The text a locator points at in a shown chapter: by CFI, else by the quoted words. */
+	function rangeIn(doc: Document, index: number, locator: Locator): Range | null {
+		const quote = textOf({ locator });
+		let fromCfi: Range | null = null;
+		const cfi = locator.locations?.cfi;
+		if (cfi && view) {
+			try {
+				const target = view.resolveCFI(cfi);
+				const found = target.index === index ? target.anchor(doc) : null;
+				if (found && typeof found === 'object' && 'startContainer' in found) fromCfi = found;
+			} catch {
+				// the file changed: the quote may still be there
+			}
+		}
+		if (fromCfi && (!quote.highlight || sameText(fromCfi.toString(), quote.highlight))) {
+			return fromCfi;
+		}
+		if (quote.highlight) {
+			return rangeOfQuote(doc.body, quote, locator.locations?.progression);
+		}
+		return fromCfi;
+	}
+
+	function drawMarks(): void {
+		for (const { doc, index, overlayer } of contents()) {
+			if (!overlayer) continue;
+			for (const id of drawn.get(overlayer) ?? []) if (!marks.has(id)) overlayer.remove(id);
+			const now = new Set<string>();
+			for (const mark of marks.values()) {
+				if (sectionOf(mark.locator) !== index) continue;
+				const range = rangeIn(doc, index, mark.locator);
+				if (!range) continue;
+				overlayer.add(mark.id, range, Overlayer.highlight, { color: cssValue(mark.color) });
+				now.add(mark.id);
+			}
+			drawn.set(overlayer, now);
+		}
+	}
+
+	/** Where a range is in the chapter and the book, with the words around it. */
+	function describe(doc: Document, index: number, range: Range) {
+		const nodes = textNodes(doc.body);
+		const span = spanOfRange(nodes, range);
+		if (!span || !view) return null;
+		const quote = quoteOf(textsOf(nodes), span);
+		const fractions = view.getSectionFractions();
+		const start = fractions[index] ?? 0;
+		const end = fractions[index + 1] ?? 1;
+		let title: string | null = null;
+		try {
+			title = view.getProgressOf(index, range).tocItem?.label?.trim() || null;
+		} catch {
+			// no table of contents
+		}
+		return {
+			quote,
+			position: {
+				href: sectionHref(index),
+				type: EPUB_TYPE,
+				title,
+				progression: quote.progression,
+				totalProgression: start + quote.progression * Math.max(0, end - start)
+			}
+		};
+	}
+
+	function selectionIn(doc: Document, index: number): SelectionInfo | null {
+		const selection = doc.defaultView?.getSelection();
+		if (!view || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+		const range = selection.getRangeAt(0).cloneRange();
+		const text = range.toString().replace(/\s+/g, ' ').trim();
+		if (!text) return null;
+		const described = describe(doc, index, range);
+		if (!described) return null;
+		const { before, highlight, after } = described.quote;
+		return {
+			text,
+			rect: boxOf(doc, range),
+			locator: annotationLocator(
+				{ ...described.position, cfi: view.getCFI(index, range) },
+				{ before, highlight, after }
+			)
+		};
+	}
+
+	function emitSelection(): void {
+		let found: SelectionInfo | null = null;
+		for (const { doc, index } of contents()) found ??= selectionIn(doc, index);
+		selectionListeners.forEach((l) => l(found));
+	}
 
 	function onSectionLoaded(doc: Document): void {
+		// Was something selected or a highlight's editor open when the tap began?
+		let hadSelection = false;
 		doc.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') return emitCommand('escape');
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+				e.preventDefault();
+				return emitCommand('search');
+			}
+			// Shift + arrows extend the selection; other shortcuts belong to the browser.
+			if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key !== ' ')) return;
 			const a = actionForKey(e.key, rtl);
 			if (a) {
 				e.preventDefault();
 				emitAction(a);
 			}
 		});
+		doc.addEventListener('selectionchange', () => {
+			clearTimeout(selectionTimer);
+			selectionTimer = setTimeout(emitSelection, SELECTION_DELAY_MS);
+		});
+		doc.addEventListener('pointerdown', () => {
+			hadSelection = !!doc.defaultView?.getSelection()?.toString();
+		});
 		doc.addEventListener('click', (e) => {
 			// Links are handled by foliate; a text selection must not turn the page.
 			if ((e.target as Element | null)?.closest?.('a[href]')) return;
-			if (doc.defaultView?.getSelection()?.toString()) return;
+			if (hadSelection || doc.defaultView?.getSelection()?.toString()) return;
+			const [key, range] =
+				contents()
+					.find((c) => c.doc === doc)
+					?.overlayer?.hitTest({ x: e.clientX, y: e.clientY }) ?? [];
+			if (key && range && marks.has(key)) {
+				const box = boxOf(doc, range);
+				return markListeners.forEach((l) => l(key, box));
+			}
 			const frame = doc.defaultView?.frameElement;
 			if (!frame || !host) return;
 			const x = frame.getBoundingClientRect().left + e.clientX - host.getBoundingClientRect().left;
 			emitAction(actionForTap(x, host.getBoundingClientRect().width, rtl));
 		});
 	}
+
+	// --- read aloud ---
+
+	function speakRange(range: Range): void {
+		const content = contents().find((c) => c.doc === range.startContainer.ownerDocument);
+		if (!content?.overlayer || !view) return;
+		content.overlayer.add(SPEECH_KEY, range, Overlayer.highlight, { color: cssValue('--accent') });
+		void view.renderer.scrollToAnchor(range);
+	}
+
+	/** foliate splits sentences with `Intl.Segmenter`, which needs a language it accepts. */
+	function ensureLanguage(doc: Document): void {
+		try {
+			if (Intl.getCanonicalLocales(doc.documentElement.lang).length > 0) return;
+		} catch {
+			// not a language tag
+		}
+		doc.documentElement.lang = view?.language.canonical ?? 'en';
+	}
+
+	function sentences(ssml: string | undefined): Sentence[] {
+		const tts = view?.tts;
+		if (!ssml || !tts) return [];
+		return sentencesFromSsml(ssml).map(({ mark, text }) => ({
+			text,
+			show: () => {
+				if (mark !== null) tts.setMark(mark);
+			}
+		}));
+	}
+
+	async function firstSentences(): Promise<Sentence[] | null> {
+		const v = view;
+		const content = contents()[0];
+		if (!v || !content) return null;
+		ensureLanguage(content.doc);
+		await v.initTTS('sentence', speakRange);
+		const tts = v.tts;
+		if (!tts) return null;
+		const visible = v.lastLocation?.range;
+		let ssml: string | undefined;
+		try {
+			ssml =
+				visible?.startContainer.ownerDocument === content.doc ? tts.from(visible) : tts.start();
+		} catch {
+			ssml = tts.start(); // nothing starts after the top of the page: the chapter's start
+		}
+		const found = sentences(ssml);
+		return found.length > 0 ? found : nextSentences();
+	}
+
+	async function nextSentences(): Promise<Sentence[] | null> {
+		for (;;) {
+			const v = view;
+			const content = contents()[0];
+			if (!v?.tts || !content) return null;
+			// The reader went to another chapter meanwhile: go on from what is on screen.
+			if (v.tts.doc !== content.doc) return firstSentences();
+			let ssml = v.tts.next();
+			if (!ssml) {
+				await v.renderer.nextSection();
+				const after = contents()[0];
+				if (!after || after.index === content.index) return null; // the end of the book
+				ensureLanguage(after.doc);
+				await v.initTTS('sentence', speakRange);
+				ssml = v.tts?.start();
+			}
+			const found = sentences(ssml);
+			if (found.length > 0) return found;
+		}
+	}
+
+	const speechSource: SpeechSource = {
+		first: firstSentences,
+		next: nextSentences,
+		clear: () => {
+			for (const { overlayer } of contents()) overlayer?.remove(SPEECH_KEY);
+		}
+	};
 
 	function relocation(
 		v: View,
@@ -187,6 +480,18 @@ export function createEpubEngine(): EpubEngine {
 			rtl = book.dir === 'rtl';
 			fixed = v.isFixedLayout;
 
+			// Search reads its own parse of each chapter: clean it like the shown one, so that the
+			// places (CFIs) it finds are the places on screen.
+			for (const section of book.sections) {
+				const create = section.createDocument?.bind(section);
+				if (!create) continue;
+				section.createDocument = async () => {
+					const doc = await create();
+					stripActiveContent(doc);
+					return doc;
+				};
+			}
+
 			// Layer 1 of 2 (the CSP is the other): refuse script files, clean every chapter.
 			book.transformTarget?.addEventListener('load', (event) => {
 				const detail = (event as FoliateTransformEvent).detail;
@@ -205,6 +510,8 @@ export function createEpubEngine(): EpubEngine {
 				const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
 				onSectionLoaded(doc);
 			});
+			// The chapter's overlay is attached right after this event.
+			v.addEventListener('create-overlay', () => setTimeout(drawMarks, 0));
 			v.addEventListener('external-link', (event) => {
 				event.preventDefault();
 				const { href_ } = (event as CustomEvent<{ href_: string }>).detail;
@@ -218,7 +525,11 @@ export function createEpubEngine(): EpubEngine {
 				const loc = v.lastLocation;
 				if (!loc) return;
 				const r = relocation(v, detail.fraction, loc);
+				sectionIndex = r.sectionIndex;
 				relocateListeners.forEach((l) => l(r));
+				// What was selected moved with the page.
+				clearTimeout(selectionTimer);
+				selectionTimer = setTimeout(emitSelection, SELECTION_DELAY_MS);
 			});
 
 			return {
@@ -278,9 +589,159 @@ export function createEpubEngine(): EpubEngine {
 			actionListeners.push(listener);
 		},
 
+		onCommand(listener) {
+			commandListeners.push(listener);
+		},
+
+		onSelection(listener) {
+			selectionListeners.push(listener);
+		},
+
+		clearSelection() {
+			for (const { doc } of contents()) doc.defaultView?.getSelection()?.removeAllRanges();
+		},
+
+		onMarkClick(listener) {
+			markListeners.push(listener);
+		},
+
+		setMarks(list) {
+			marks = new Map(list.map((m) => [m.id, m]));
+			drawMarks();
+		},
+
+		pagePosition() {
+			const v = view;
+			const location = v?.lastLocation;
+			if (!v || !location) return null;
+			const content = contents().find((c) => c.index === sectionIndex);
+			const visible = location.range;
+			if (content && visible && visible.startContainer.ownerDocument === content.doc) {
+				const start = visible.cloneRange();
+				start.collapse(true);
+				const described = describe(content.doc, content.index, start);
+				if (described) {
+					const nodes = textNodes(content.doc.body);
+					const span = spanOfRange(nodes, visible);
+					const snippet = span
+						? quoteOf(
+								textsOf(nodes),
+								{ ...span, endIndex: span.startIndex, endOffset: span.startOffset },
+								100
+							).after
+						: '';
+					return annotationLocator(
+						{ ...described.position, cfi: v.getCFI(content.index, start) },
+						{ after: snippet.trim() }
+					);
+				}
+			}
+			// A fixed-layout page, or a page without text.
+			return annotationLocator(
+				{
+					href: sectionHref(sectionIndex),
+					type: EPUB_TYPE,
+					title: location.tocItem?.label ?? null,
+					progression: 0,
+					totalProgression: location.fraction,
+					cfi: location.cfi ?? null
+				},
+				{}
+			);
+		},
+
+		onPage(locator) {
+			const v = view;
+			if (!v || sectionOf(locator) !== sectionIndex) return false;
+			const content = contents().find((c) => c.index === sectionIndex);
+			const visible = v.lastLocation?.range;
+			if (!content || !visible) return locator.locations?.cfi === v.lastLocation?.cfi;
+			const range = rangeIn(content.doc, sectionIndex, locator);
+			if (!range) {
+				// No CFI and no words (another program's bookmark): its place in the chapter.
+				const at = locator.locations?.progression;
+				const nodes = textNodes(content.doc.body);
+				const span = spanOfRange(nodes, visible);
+				if (at === undefined || !span) return false;
+				const strs = textsOf(nodes);
+				const start = quoteOf(strs, span).progression;
+				const end = quoteOf(strs, {
+					...span,
+					startIndex: span.endIndex,
+					startOffset: span.endOffset
+				}).progression;
+				return at >= start && at < end;
+			}
+			try {
+				return visible.comparePoint(range.startContainer, range.startOffset) === 0;
+			} catch {
+				return false;
+			}
+		},
+
+		async show(locator) {
+			const v = view;
+			if (!v) return;
+			const index = sectionOf(locator);
+			if (index === null) {
+				const fraction = locator.locations?.totalProgression;
+				if (fraction !== undefined) await v.goToFraction(fraction);
+				return;
+			}
+			await v.renderer.goTo({
+				index,
+				anchor: (doc: Document) =>
+					rangeIn(doc, index, locator) ?? locator.locations?.progression ?? 0
+			});
+			const content = contents().find((c) => c.index === index);
+			const range = content && rangeIn(content.doc, index, locator);
+			if (!content?.overlayer || !range || range.collapsed) return;
+			content.overlayer.add(FLASH_KEY, range, Overlayer.outline, { color: cssValue('--accent') });
+			clearTimeout(flashTimer);
+			const overlayer = content.overlayer;
+			flashTimer = setTimeout(() => overlayer.remove(FLASH_KEY), FLASH_MS);
+		},
+
+		async *search(query, signal) {
+			const v = view;
+			if (!v) return;
+			const mine = (searchRun += 1);
+			try {
+				for await (const result of v.search({
+					query,
+					defaultLocale: v.language.canonical ?? 'en',
+					drawOptions: { color: cssValue('--accent') }
+				})) {
+					if (signal.aborted) return;
+					const update = fromFoliate(result);
+					if (update) yield update;
+					// Let the page breathe between chapters.
+					await new Promise((resolve) => setTimeout(resolve, 0));
+					if (signal.aborted) return;
+				}
+			} finally {
+				// A cancelled search may have outlined one more chapter before it noticed.
+				if (signal.aborted && mine === searchRun) v.clearSearch();
+			}
+		},
+
+		clearSearch() {
+			view?.clearSearch();
+		},
+
+		speech: () => (view && !fixed ? speechSource : null),
+
+		language: () => view?.language.canonical ?? null,
+
 		destroy() {
+			clearTimeout(selectionTimer);
+			clearTimeout(flashTimer);
 			relocateListeners.length = 0;
 			actionListeners.length = 0;
+			commandListeners.length = 0;
+			selectionListeners.length = 0;
+			markListeners.length = 0;
+			marks.clear();
 			try {
 				view?.close();
 			} catch {

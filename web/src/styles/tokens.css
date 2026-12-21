@@ -33,6 +33,12 @@
 	--comic-bg: #120d0c;
 	--comic-fg: #f6ede7;
 	--comic-link: #ff8fb0;
+	/* Highlighter pens (ADR 0020). Drawn translucent over the page, so one set serves every theme. */
+	--highlight-yellow: #f2c200;
+	--highlight-green: #3fae62;
+	--highlight-blue: #2f8fdc;
+	--highlight-pink: #ee4f8b;
+	--highlight-purple: #9160d8;
 	--shadow-color: 33 24 23;
 	--cover-bg-s: 35%;
 	--cover-bg-l: 88%;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { ApiError } from '../../../lib/api/client';
@@ -9,6 +10,8 @@
 		type ProgressInfo
 	} from '../../../lib/api/progress';
 	import { fileContentUrl, getWork, listItemFiles, type FileInfo } from '../../../lib/api/works';
+	import { reader2Supported } from '../../../lib/api/reader2';
+	import { session } from '../../../lib/session.svelte';
 	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
 	import ComicReader from '../../../lib/components/ComicReader.svelte';
 	import EpubReader from '../../../lib/components/EpubReader.svelte';
@@ -24,6 +27,8 @@
 	/** For a comic: its work (reading direction) and series (the next volume). Best effort. */
 	let comicWork = $state<ComicWorkDetail | null>(null);
 	let series = $state<SeriesDetail | null>(null);
+	/** For ebooks and PDFs: the work's language (dictionary, read aloud). Best effort. */
+	let workLanguage = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
@@ -36,6 +41,7 @@
 		initial = null;
 		comicWork = null;
 		series = null;
+		workLanguage = null;
 		error = null;
 		notFound = false;
 		loading = true;
@@ -54,6 +60,15 @@
 				if (!current) return;
 				let loadedWork: ComicWorkDetail | null = null;
 				let loadedSeries: SeriesDetail | null = null;
+				let language: string | null = null;
+				const reader = readerFor(detail.kind);
+				if (reader === 'ebook' || reader === 'pdf') {
+					// Only a reader-2 server has something that needs it.
+					if (untrack(() => reader2Supported(session.info))) {
+						language = (await getWork(detail.work_id).catch(() => null))?.language ?? null;
+						if (!current) return;
+					}
+				}
 				if (readerFor(detail.kind) === 'comic') {
 					loadedWork = await getWork(detail.work_id).catch(() => null);
 					if (loadedWork?.series)
@@ -65,6 +80,7 @@
 				initial = progress;
 				comicWork = loadedWork;
 				series = loadedSeries;
+				workLanguage = language;
 			} catch (e) {
 				if (!current) return;
 				if (e instanceof ApiError && e.status === 404) notFound = true;
@@ -125,6 +141,8 @@
 				title={item.work_title}
 				{backHref}
 				{initial}
+				workId={item.work_id}
+				{workLanguage}
 			/>
 		{/key}
 	{:else if reader === 'comic'}
@@ -149,6 +167,8 @@
 				title={item.work_title}
 				{backHref}
 				{initial}
+				workId={item.work_id}
+				{workLanguage}
 			/>
 		{/key}
 	{:else if reader === 'unsupported'}

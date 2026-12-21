@@ -1,8 +1,19 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import type { ProgressInfo } from '../api/progress';
+	import { annotationsExportUrl, type Annotation } from '../api/reader2';
+	import { annotationLocator, highlightColor, textOf } from '../annotations/list';
 	import { errorMessage } from '../format';
-	import { pdfLocator, pdfPageOf, pdfPercent, parseLocator } from '../reader/locator';
+	import { rangeOfQuote, spanOfRange, textNodes } from '../reader/domText';
+	import { PDF_TYPE, pdfLocator, pdfPageOf, pdfPercent, parseLocator } from '../reader/locator';
+	import type { Box } from '../reader/popover';
+	import { quoteOf, type TextQuote } from '../reader/textAnchor';
+	import { ReaderTools } from '../reader/tools.svelte';
+	import type { SearchHit } from '../search/results';
+	import { session } from '../session.svelte';
+	import AnnotationsPanel from './AnnotationsPanel.svelte';
+	import SearchPanel from './SearchPanel.svelte';
+	import SelectionPopup from './SelectionPopup.svelte';
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
@@ -13,9 +24,12 @@
 		title: string;
 		backHref: string;
 		initial: ProgressInfo | null;
+		/** For the annotation export, and the language of the dictionary. */
+		workId: number;
+		workLanguage?: string | null;
 	}
 
-	let { itemId, fileUrl, title, backHref, initial }: Props = $props();
+	let { itemId, fileUrl, title, backHref, initial, workId, workLanguage = null }: Props = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let scroller: HTMLElement | undefined = $state();
@@ -37,17 +51,223 @@
 
 	const percent = $derived(pages > 0 ? Math.round(pdfPercent(page, pages)) : 0);
 
+	// --- annotations and search (ADR 0020), on the text layer over the page ---
+	const tools = new ReaderTools({
+		itemId: untrack(() => itemId),
+		info: session.info,
+		language: () => workLanguage,
+		clearSelection: () => window.getSelection()?.removeAllRanges()
+	});
+	let sheet: HTMLElement | undefined = $state();
+	let textEl: HTMLElement | undefined = $state();
+	let stage: HTMLElement | undefined = $state();
+	let stageWidth = $state(0);
+	let stageHeight = $state(0);
+	/** The page whose text layer is in place (0: none). */
+	let textPage = $state(0);
+	let panel = $state<'none' | 'notes' | 'search'>('none');
+	let searching = $state(false);
+	let searchPanel: SearchPanel | undefined = $state();
+	/** Rectangles over the page, relative to it: highlights and the found match. */
+	let boxes = $state.raw<(Box & { id: string; color: string })[]>([]);
+	let flash = $state.raw<Box[]>([]);
+	/** A passage to outline once its page's text is there. */
+	let wanted: { page: number; quote: Partial<TextQuote> } | null = null;
+	let flashTimer: ReturnType<typeof setTimeout> | undefined;
+	let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const bookmarksHere = $derived(
+		tools.bookmarks.filter((a) => parseLocator(a.locator)?.locations?.position === page)
+	);
+
+	/** Where a quoted passage is on the page, one rectangle per line. */
+	function rectsOf(quote: Partial<TextQuote>, progression?: number): Box[] {
+		if (!textEl || !sheet) return [];
+		const range = rangeOfQuote(textEl, quote, progression);
+		if (!range) return [];
+		const origin = sheet.getBoundingClientRect();
+		return [...range.getClientRects()]
+			.filter((r) => r.width > 0 && r.height > 0)
+			.map((r) => ({
+				left: r.left - origin.left,
+				top: r.top - origin.top,
+				width: r.width,
+				height: r.height
+			}));
+	}
+
+	function paint() {
+		if (textPage !== page) {
+			boxes = [];
+			return;
+		}
+		boxes = tools.store.list.flatMap((a) => {
+			const locator = a.kind === 'highlight' ? parseLocator(a.locator) : null;
+			if (locator?.locations?.position !== page) return [];
+			return rectsOf(textOf(a), locator.locations.progression).map((r) => ({
+				...r,
+				id: a.id,
+				color: highlightColor(a.color)
+			}));
+		});
+		if (wanted?.page === page) {
+			flash = rectsOf(wanted.quote);
+			wanted = null;
+			clearTimeout(flashTimer);
+			flashTimer = setTimeout(() => (flash = []), 2500);
+			if (flash[0] && scroller && sheet) {
+				scroller.scrollTop = Math.max(
+					0,
+					sheet.offsetTop + flash[0].top - scroller.clientHeight / 3
+				);
+			}
+		}
+	}
+
+	$effect(() => {
+		void tools.store.list;
+		void textPage;
+		untrack(paint);
+	});
+
+	async function layText(n: number, atScale: number) {
+		await tick();
+		if (!engine || !textEl) return;
+		try {
+			if (await engine.renderText(textEl, n, atScale)) {
+				textPage = n;
+				paint();
+			}
+		} catch {
+			// The page is still readable; only selecting and highlighting on it is not possible.
+		}
+	}
+
+	/** The words selected on the page, for the popup. */
+	function readSelection() {
+		const selection = window.getSelection();
+		// Selecting words of the popup itself (a definition) keeps it open.
+		if (selection?.anchorNode?.parentElement?.closest('.popup')) return;
+		if (!textEl || !stage || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+			return tools.select(null);
+		}
+		const range = selection.getRangeAt(0);
+		if (!textEl.contains(range.commonAncestorContainer)) return tools.select(null);
+		const text = selection.toString().replace(/\s+/g, ' ').trim();
+		const nodes = textNodes(textEl);
+		const span = spanOfRange(nodes, range);
+		if (!text || !span) return tools.select(null);
+		// pdf.js ends a line with <br>: keep the words of two lines apart.
+		const strs = nodes.map(
+			(node) => node.data + (node.parentElement?.nextElementSibling?.localName === 'br' ? '\n' : '')
+		);
+		const quote = quoteOf(strs, span);
+		const r = range.getBoundingClientRect();
+		const origin = stage.getBoundingClientRect();
+		tools.select({
+			text,
+			rect: {
+				left: r.left - origin.left,
+				top: r.top - origin.top,
+				width: r.width,
+				height: r.height
+			},
+			locator: annotationLocator(
+				{
+					href: 'pdf',
+					type: PDF_TYPE,
+					page,
+					progression: quote.progression,
+					totalProgression: (page - 1 + quote.progression) / Math.max(1, pages)
+				},
+				{ before: quote.before, highlight: text, after: quote.after }
+			)
+		});
+	}
+
+	function onSelectionChange() {
+		clearTimeout(selectionTimer);
+		selectionTimer = setTimeout(readSelection, 150);
+	}
+
+	function onPageClick(event: MouseEvent) {
+		if (!sheet || !stage || !window.getSelection()?.isCollapsed) return;
+		const origin = sheet.getBoundingClientRect();
+		const x = event.clientX - origin.left;
+		const y = event.clientY - origin.top;
+		const hit = [...boxes]
+			.reverse()
+			.find((b) => x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height);
+		if (!hit) return void tools.close();
+		const outer = stage.getBoundingClientRect();
+		tools.openMark(hit.id, {
+			...hit,
+			left: hit.left + origin.left - outer.left,
+			top: hit.top + origin.top - outer.top
+		});
+	}
+
+	async function toggleBookmark() {
+		if (phase !== 'ready' || !engine) return;
+		const at = page;
+		const snippet = (await engine.pageText(at).catch(() => ''))
+			.replace(/\s+/g, ' ')
+			.trim()
+			.slice(0, 100);
+		void tools.toggleBookmark(bookmarksHere, () => ({
+			...pdfLocator(at, pages),
+			...(snippet ? { text: { after: snippet } } : {})
+		}));
+	}
+
+	/** Go to a page and outline the passage there. */
+	function showOn(n: number, quote: Partial<TextQuote>) {
+		if (window.matchMedia('(max-width: 36rem)').matches) panel = 'none';
+		tools.close();
+		flash = [];
+		wanted = quote.highlight ? { page: n, quote } : null;
+		if (n === page) paint();
+		else goTo(n);
+	}
+
+	function jumpToAnnotation(a: Annotation) {
+		const n = pdfPageOf(parseLocator(a.locator), pages);
+		if (n !== null) showOn(n, textOf(a));
+	}
+
+	function jumpToHit(hit: SearchHit) {
+		if (hit.page) showOn(hit.page, { before: hit.before, highlight: hit.match, after: hit.after });
+	}
+
+	function openSearch() {
+		searching = true;
+		panel = 'search';
+		void tick().then(() => searchPanel?.focus());
+	}
+
+	function closeSearch() {
+		searching = false;
+		if (panel === 'search') panel = 'none';
+	}
+
 	async function draw() {
 		if (!engine || !canvas || pages === 0 || box.width === 0) return;
 		rendering = true;
+		// The old page's text and highlights must not sit over the new one.
+		textPage = 0;
+		boxes = [];
+		const shown = page;
 		try {
-			const result = await engine.render(canvas, page, {
+			const result = await engine.render(canvas, shown, {
 				fit,
 				zoom,
 				boxWidth: box.width,
 				boxHeight: box.height
 			});
-			if (result) scale = result.scale;
+			if (result) {
+				scale = result.scale;
+				void layText(shown, result.scale);
+			}
 			if (scroller) scroller.scrollTop = 0;
 		} catch (e) {
 			failure = errorMessage(e);
@@ -61,6 +281,8 @@
 		const clamped = clampPage(next, pages);
 		pageText = String(clamped);
 		if (clamped === page) return;
+		tools.close();
+		flash = [];
 		page = clamped;
 		tracking = true;
 		void draw();
@@ -96,7 +318,23 @@
 
 	function onKeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
+		if (event.key === 'Escape') {
+			if (tools.close()) return;
+			if (panel === 'search') closeSearch();
+			else panel = 'none';
+			return;
+		}
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+			event.preventDefault();
+			openSearch();
+			return;
+		}
 		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+		// Keys inside a panel or popup are theirs; other shortcuts belong to the browser.
+		if (target?.closest('.panel, .popup')) return;
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		// Shift with the arrows extends a selection.
+		if (event.shiftKey && event.key.startsWith('Arrow')) return;
 		switch (event.key) {
 			case 'ArrowRight':
 			case 'PageDown':
@@ -132,7 +370,8 @@
 	function onPointerUp(event: PointerEvent) {
 		const start = swipe;
 		swipe = null;
-		if (!start || !scroller) return;
+		// Dragging a selection is not a swipe.
+		if (!start || !scroller || !window.getSelection()?.isCollapsed) return;
 		const dx = event.clientX - start.x;
 		const dy = event.clientY - start.y;
 		const fitsWidth = scroller.scrollWidth <= scroller.clientWidth + 1;
@@ -197,12 +436,16 @@
 	});
 
 	onDestroy(() => {
+		tools.dispose();
+		clearTimeout(flashTimer);
+		clearTimeout(selectionTimer);
 		saver?.dispose();
 		void engine?.destroy();
 	});
 </script>
 
 <svelte:window onkeydown={onKeydown} />
+<svelte:document onselectionchange={onSelectionChange} />
 
 <div class="reader" data-testid="pdf-reader">
 	<header class="bar top">
@@ -242,6 +485,37 @@
 			</button>
 		</form>
 
+		<div class="actions">
+			{#if tools.enabled}
+				<button
+					class="btn small secondary"
+					aria-pressed={bookmarksHere.length > 0}
+					aria-label={bookmarksHere.length > 0 ? 'Remove the bookmark' : 'Bookmark this page'}
+					disabled={phase !== 'ready'}
+					onclick={() => void toggleBookmark()}
+					data-testid="bookmark-toggle"
+				>
+					Bookmark
+				</button>
+				<button
+					class="btn small secondary"
+					aria-expanded={panel === 'notes'}
+					onclick={() => (panel = panel === 'notes' ? 'none' : 'notes')}
+				>
+					Notes
+				</button>
+			{/if}
+			<button
+				class="btn small secondary"
+				aria-expanded={panel === 'search'}
+				aria-label="Search in this book"
+				disabled={phase !== 'ready'}
+				onclick={() => (panel === 'search' ? closeSearch() : openSearch())}
+			>
+				Search
+			</button>
+		</div>
+
 		<div class="zoom">
 			<button
 				class="btn small secondary"
@@ -280,23 +554,91 @@
 	</header>
 
 	<div
-		class="scroller"
-		bind:this={scroller}
-		onpointerdown={onPointerDown}
-		onpointerup={onPointerUp}
-		role="document"
+		class="stage"
+		bind:this={stage}
+		bind:clientWidth={stageWidth}
+		bind:clientHeight={stageHeight}
 	>
-		{#if phase === 'error'}
-			<div class="center" role="alert">
-				<p>{failure}</p>
-				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-				<a class="btn" href={backHref}>Back to the book</a>
-			</div>
-		{:else if phase === 'loading'}
-			<p class="center" role="status">Opening the PDF…</p>
-		{:else}
-			<canvas bind:this={canvas} class={{ busy: rendering }} aria-label={`Page ${page} of ${pages}`}
-			></canvas>
+		<div
+			class="scroller"
+			bind:this={scroller}
+			onpointerdown={onPointerDown}
+			onpointerup={onPointerUp}
+			onscroll={() => tools.selection && onSelectionChange()}
+			role="document"
+		>
+			{#if phase === 'error'}
+				<div class="center" role="alert">
+					<p>{failure}</p>
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
+					<a class="btn" href={backHref}>Back to the book</a>
+				</div>
+			{:else if phase === 'loading'}
+				<p class="center" role="status">Opening the PDF…</p>
+			{:else}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="sheet" bind:this={sheet} onclick={onPageClick}>
+					<canvas
+						bind:this={canvas}
+						class={{ busy: rendering }}
+						aria-label={`Page ${page} of ${pages}`}
+					></canvas>
+					{#each boxes as b, i (i)}
+						<div
+							class={['box', b.color]}
+							style:left="{b.left}px"
+							style:top="{b.top}px"
+							style:width="{b.width}px"
+							style:height="{b.height}px"
+						></div>
+					{/each}
+					{#each flash as b, i (i)}
+						<div
+							class="box found"
+							style:left="{b.left}px"
+							style:top="{b.top}px"
+							style:width="{b.width}px"
+							style:height="{b.height}px"
+						></div>
+					{/each}
+					<div
+						class="textLayer"
+						bind:this={textEl}
+						style:visibility={textPage === page ? 'visible' : 'hidden'}
+					></div>
+				</div>
+			{/if}
+		</div>
+
+		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
+		{#if tools.message && !tools.open}
+			<p class="toast" role="status">{tools.message}</p>
+		{/if}
+
+		{#if searching}
+			<aside class="panel" aria-label="Search" hidden={panel !== 'search'}>
+				<SearchPanel
+					bind:this={searchPanel}
+					search={(query, signal) => engine!.search(query, signal)}
+					onjump={jumpToHit}
+					onclear={() => (flash = [])}
+					onclose={closeSearch}
+				/>
+			</aside>
+		{/if}
+		{#if panel === 'notes'}
+			<aside class="panel" aria-label="Highlights and bookmarks">
+				<AnnotationsPanel
+					list={tools.store.list}
+					loading={tools.store.loading}
+					error={tools.store.error}
+					exportHref={annotationsExportUrl(workId)}
+					empty="Nothing yet. Select words to highlight them, or bookmark a page."
+					onjump={jumpToAnnotation}
+					onupdate={(a, patch) => void tools.store.update(a.id, patch)}
+					ondelete={(a) => void tools.store.remove(a.id)}
+				/>
+			</aside>
 		{/if}
 	</div>
 
@@ -373,7 +715,8 @@
 	}
 
 	.pager,
-	.zoom {
+	.zoom,
+	.actions {
 		display: flex;
 		align-items: center;
 		gap: 0.3rem;
@@ -402,9 +745,136 @@
 		color: var(--accent-text);
 	}
 
-	.scroller {
+	.stage {
+		position: relative;
 		flex: 1 1 auto;
 		min-height: 0;
+	}
+
+	.sheet {
+		position: relative;
+	}
+
+	.box {
+		position: absolute;
+		pointer-events: none;
+		/* The page is white: the ink shows through the colour. */
+		mix-blend-mode: multiply;
+		opacity: 0.45;
+	}
+
+	.box.yellow {
+		background: var(--highlight-yellow);
+	}
+	.box.green {
+		background: var(--highlight-green);
+	}
+	.box.blue {
+		background: var(--highlight-blue);
+	}
+	.box.pink {
+		background: var(--highlight-pink);
+	}
+	.box.purple {
+		background: var(--highlight-purple);
+	}
+
+	.box.found {
+		background: var(--highlight-yellow);
+		outline: 2px solid var(--focus);
+	}
+
+	/* The text layer of pdf.js: the page's words, transparent, where they are drawn. These are the
+	   rules of its pdf_viewer.css that positioning and selecting need. */
+	.textLayer {
+		position: absolute;
+		inset: 0;
+		overflow: clip;
+		line-height: 1;
+		text-align: initial;
+		transform-origin: 0 0;
+		-webkit-text-size-adjust: none;
+		text-size-adjust: none;
+		forced-color-adjust: none;
+		--min-font-size: 1;
+		--text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+		--min-font-size-inv: calc(1 / var(--min-font-size));
+	}
+
+	.textLayer :global(span),
+	.textLayer :global(br) {
+		position: absolute;
+		color: transparent;
+		white-space: pre;
+		cursor: text;
+		transform-origin: 0% 0%;
+		-webkit-user-select: text;
+		user-select: text;
+	}
+
+	.textLayer > :global(:not(.markedContent)),
+	.textLayer :global(.markedContent span:not(.markedContent)) {
+		z-index: 1;
+		--font-height: 0;
+		--scale-x: 1;
+		--rotate: 0deg;
+		font-size: calc(var(--text-scale-factor) * var(--font-height));
+		transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+	}
+
+	.textLayer :global(.markedContent) {
+		display: contents;
+	}
+
+	.textLayer :global(::selection) {
+		background: color-mix(in srgb, var(--accent) 30%, transparent);
+		color: transparent;
+	}
+
+	.textLayer:global([data-main-rotation='90']) {
+		transform: rotate(90deg) translateY(-100%);
+	}
+	.textLayer:global([data-main-rotation='180']) {
+		transform: rotate(180deg) translate(-100%, -100%);
+	}
+	.textLayer:global([data-main-rotation='270']) {
+		transform: rotate(270deg) translateX(-100%);
+	}
+
+	.panel {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: min(22rem, 100%);
+		overflow-y: auto;
+		padding: 0.75rem 1rem;
+		background: var(--surface);
+		border-left: 1px solid var(--border);
+		box-shadow: var(--shadow-lg);
+		z-index: 3;
+	}
+
+	.panel[hidden] {
+		display: none;
+	}
+
+	.toast {
+		position: absolute;
+		left: 50%;
+		bottom: 1rem;
+		transform: translateX(-50%);
+		margin: 0;
+		padding: 0.4rem 0.8rem;
+		border-radius: var(--radius-sm);
+		background: var(--surface-raised);
+		border: 1px solid var(--border);
+		box-shadow: var(--shadow-md);
+	}
+
+	.scroller {
+		position: absolute;
+		inset: 0;
 		overflow: auto;
 		display: grid;
 		justify-content: safe center;
