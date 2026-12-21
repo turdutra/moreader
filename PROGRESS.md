@@ -91,16 +91,21 @@
   Android background downloads (VPN-safe Wi-Fi rule, expedited, Android 15 timeout).
 - 2026-12-21: #6/#9/#10 + scanner follow-ups merged (page memory caps, provider caps, lookup
   opt-out, rss-check in CI). All ten review items + Android download hardening are done.
-- Next: reader 2 (ADR 0020): annotations + Markdown export, search in book, read aloud,
-  dictionary/translation with phrase selection (ADR 0007 amendment; no whole-sentence line).
-- Superseded note: Agent B hit a usage limit with the work nearly
-  done; its uncommitted work is saved as logs/agentB-wip/agentB-wip.patch (base fff8107) and a
-  new agent is applying and finishing it.
-- Then: fix the admin nav bar that does not wrap on phones; triage the 9 Dependabot PRs; check
-  every review item against logs/fable-review.md.
-- Then: deploy on TrueNAS.
-- Deploy needs from Arthur: dataset paths for `compose.yaml`; ghcr.io access (registry login with
-  a `read:packages` token, or a public package); optionally SMTP settings for send to e-reader.
+- 2026-12-21: Reader 2 merged (server, web, Android): annotations + Markdown export, search in
+  book, read aloud, dictionary/translation with phrase selection. Matcher fix (Google Books off
+  without a key, provider cooldown). Released v0.1.1.
+- 2026-12-21: Book page redesign (one gear menu for everyone, read/download button with a
+  dropdown, hollow stars that prompt a review), reviews always private, Inbox page removed
+  (needs-review badge + filter), per-user visible libraries (`library_ids` on works; Android
+  Room v6), phone header wraps. Released v0.1.2. Deployed on TrueNAS by Arthur.
+- 2026-12-21: Dependabot PRs #1-#4, #6, #7 merged. CI cut down: Android in its own path-filtered
+  `android.yml`, Docker test build only on PRs, doc-only changes skipped, superseded runs
+  cancelled.
+- Next: Arthur chooses how CI gets minutes (spending limit, self-hosted runner on the NAS,
+  public repo, or wait); ML Kit vs LibreTranslate on the NAS; confirm nginx (port line
+  `172.16.0.1:6767:8080`) works.
+- Then: Dependabot #9 (ktlint 15, needs a format pass), #10 (Gradle group), #5 (setup-gradle);
+  check every review item against logs/fable-review.md.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
   gestures); RAR support against real `.cbr` files (`MOREADER_TEST_COMICS`).
 - Final step (Arthur, 2026-12-20): after phase 7 is merged, a Claude Fable 5.2 agent reviews the
@@ -112,3 +117,7 @@
 - Agents share one CARGO_TARGET_DIR (low RAM); the orchestrator verifies merges with its own
   `server/target-orch` to avoid half-rebuilt crates from parallel agents. Stale-build symptom: impossible unresolved
   imports of workspace crates; fix with `touch server/crates/*/src/lib.rs`.
+- GitHub Actions stopped on 2026-12-21: "recent account payments have failed or your spending
+  limit needs to be increased" (private repo minutes used up). Not a code failure.
+- `just test` can get the linker OOM-killed when RAM is short (~6 GB free); rerun with
+  `CARGO_BUILD_JOBS=3`.
