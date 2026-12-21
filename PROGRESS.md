@@ -116,6 +116,11 @@
   linking of new items to an existing work by title + author, accent/case/punctuation-insensitive
   ("A Cancao de Aquiles" EPUB and "A canção de Aquiles" MOBI became two works on Arthur's NAS),
   plus a one-off pass over existing works; never re-merge works a user split.
+- Queued: "Identify" (search the providers, pick the right book, apply) in the Android app, and
+  for non-admins too (Arthur, 2026-12-21): today identify/edit routes are AdminUser-only and the
+  app has no identify at all. Plan: a per-user permission "may identify books" (on by default,
+  admin can turn it off), only for works the user can see (404 otherwise), who/when recorded;
+  new ADR (changes ADR 0014's admin-only metadata editing).
 - Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
