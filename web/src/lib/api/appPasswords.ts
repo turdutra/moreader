@@ -1,4 +1,5 @@
 // App passwords: secrets for third-party apps (OPDS readers, KOReader sync).
+import type { MessageKey } from '../i18n/index.svelte';
 import { api, call, type Api } from './client';
 import type { components } from './schema';
 
@@ -26,8 +27,8 @@ export function appUrls(origin: string): { opds: string; kosync: string } {
 }
 
 /** What an app password may be used for, in words. */
-export const PURPOSE_LABELS: Record<AppPurpose, string> = {
-	any: 'OPDS and KOReader sync',
-	opds: 'OPDS catalogue only',
-	kosync: 'KOReader sync only'
+export const PURPOSE_LABELS: Record<AppPurpose, MessageKey> = {
+	any: 'web.appPasswords.any',
+	opds: 'web.appPasswords.opds',
+	kosync: 'web.appPasswords.kosync'
 };

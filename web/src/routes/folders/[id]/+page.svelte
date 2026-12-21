@@ -22,6 +22,7 @@
 	import MoveDialog from '../../../lib/components/MoveDialog.svelte';
 	import WorkGrid from '../../../lib/components/WorkGrid.svelte';
 	import { errorMessage, groupCredits, joinNames } from '../../../lib/format';
+	import { t, type MessageKey } from '../../../lib/i18n/index.svelte';
 	import { describeCondition, parseFilter } from '../../../lib/organise/filter';
 	import { loadFolders, refreshFolders } from '../../../lib/organise/folders.svelte';
 	import { canMoveBy, moveAnnouncement, moveItem, sameOrder } from '../../../lib/organise/reorder';
@@ -32,15 +33,15 @@
 	const LIST_SIZE = 200;
 	const LIST_CAP = 500;
 
-	const SORTS: readonly { value: string; label: string }[] = [
-		{ value: '', label: 'Default order' },
-		{ value: 'title', label: 'Title A to Z' },
-		{ value: '-title', label: 'Title Z to A' },
-		{ value: 'added', label: 'Newest first' },
-		{ value: '-added', label: 'Oldest first' },
-		{ value: 'series', label: 'Series order' },
-		{ value: 'rating', label: 'My rating' },
-		{ value: 'last_read', label: 'Last read' }
+	const SORTS: readonly { value: string; label: MessageKey }[] = [
+		{ value: '', label: 'web.folder.defaultOrder' },
+		{ value: 'title', label: 'web.library.sorts.titleAz' },
+		{ value: '-title', label: 'web.library.sorts.titleZa' },
+		{ value: 'added', label: 'web.library.sorts.newest' },
+		{ value: '-added', label: 'web.library.sorts.oldest' },
+		{ value: 'series', label: 'web.library.sorts.series' },
+		{ value: 'rating', label: 'web.library.sorts.rating' },
+		{ value: 'last_read', label: 'web.library.sorts.lastRead' }
 	];
 
 	let folder = $state<CollectionInfo | null>(null);
@@ -209,7 +210,7 @@
 			await removeCollectionWork(folder.id, work.id);
 			works = works.filter((w) => w.id !== work.id);
 			total = Math.max(0, total - 1);
-			note = `“${work.title}” is no longer in this folder.`;
+			note = t('web.folder.gone', { title: work.title });
 			void refreshFolders();
 		} catch (e) {
 			error = errorMessage(e);
@@ -244,16 +245,18 @@
 </script>
 
 <svelte:head>
-	<title>{folder ? `${folder.name} · moreader` : 'Folder · moreader'}</title>
+	<title
+		>{t('web.pageTitle.suffix', { page: folder ? folder.name : t('common.folderTitle') })}</title
+	>
 </svelte:head>
 
 {#if loading && !folder}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if notFound}
 	<div class="card">
-		<h1>Folder not found</h1>
-		<p class="muted">It may have been deleted, or it is no longer shared with you.</p>
-		<a class="btn secondary" href={resolve('/folders')}>Back to folders</a>
+		<h1>{t('web.folder.notFound')}</h1>
+		<p class="muted">{t('web.folder.notFoundBody')}</p>
+		<a class="btn secondary" href={resolve('/folders')}>{t('web.folder.back')}</a>
 	</div>
 {:else if error && !folder}
 	<p class="alert" role="alert">{error}</p>
@@ -262,33 +265,41 @@
 		<div class="title">
 			<h1>{folder.name}</h1>
 			<p class="badges">
-				{#if smart}<span class="badge">smart folder</span>{/if}
-				{#if folder.ordered}<span class="badge">reading list</span>{/if}
-				{#if folder.visibility === 'shared'}<span class="badge">shared</span>{/if}
-				{#if !mine}<span class="muted">by {folder.owner ?? 'someone'} · read-only</span>{/if}
+				{#if smart}<span class="badge">{t('web.folder.smartBadge')}</span>{/if}
+				{#if folder.ordered}<span class="badge">{t('web.folder.listBadge')}</span>{/if}
+				{#if folder.visibility === 'shared'}<span class="badge">
+						{t('web.folder.sharedBadge')}
+					</span>{/if}
+				{#if !mine}<span class="muted">
+						{t('web.folder.byOwner', { owner: folder.owner ?? t('web.tree.someone') })}
+					</span>{/if}
 			</p>
 			{#if folder.description}<p class="description">{folder.description}</p>{/if}
 		</div>
 		{#if mine}
 			<div class="row actions">
 				<button class="btn secondary small" type="button" onclick={() => (editing = true)}>
-					Edit
+					{t('common.edit')}
 				</button>
 				<button class="btn secondary small" type="button" onclick={() => (moving = true)}>
-					Move to…
+					{t('web.folder.moveTo')}
 				</button>
 				{#if confirmingDelete}
-					<div class="row" role="group" aria-label="Confirm deleting {folder.name}">
-						<span>Delete “{folder.name}”? Its books stay in the library.</span>
+					<div
+						class="row"
+						role="group"
+						aria-label={t('web.folder.confirmGroup', { name: folder.name })}
+					>
+						<span>{t('web.folder.confirmQuestion', { name: folder.name })}</span>
 						<button class="btn danger small" type="button" disabled={busy} onclick={destroy}>
-							Delete
+							{t('common.delete')}
 						</button>
 						<button
 							class="btn secondary small"
 							type="button"
 							onclick={() => (confirmingDelete = false)}
 						>
-							Cancel
+							{t('common.cancel')}
 						</button>
 					</div>
 				{:else}
@@ -297,7 +308,7 @@
 						type="button"
 						onclick={() => (confirmingDelete = true)}
 					>
-						Delete
+						{t('common.delete')}
 					</button>
 				{/if}
 			</div>
@@ -306,7 +317,7 @@
 
 	{#if smart && filterText.length > 0}
 		<p class="muted filter-line" data-testid="smart-filter">
-			Shows books matching {filterMatch === 'any' ? 'any' : 'all'} of:
+			{filterMatch === 'any' ? t('web.folder.matchingAny') : t('web.folder.matchingAll')}
 			{#each filterText as text, i (i)}
 				<span class="chip">{text}</span>
 			{/each}
@@ -314,22 +325,22 @@
 	{/if}
 
 	<div class="toolbar">
-		<label class="visually-hidden" for="folder-sort">Sort</label>
+		<label class="visually-hidden" for="folder-sort">{t('common.sort')}</label>
 		<select id="folder-sort" bind:value={sort} onchange={() => void reloadWorks()}>
 			{#each SORTS as s (s.value)}
 				<option value={s.value}>
-					{s.value === '' ? (folder.ordered ? 'My order' : 'Default order') : s.label}
+					{s.value === '' && folder.ordered ? t('web.folder.myOrder') : t(s.label)}
 				</option>
 			{/each}
 		</select>
 		{#if smart}
 			<label class="check">
 				<input type="checkbox" bind:checked={showHidden} onchange={() => void reloadWorks()} />
-				Show hidden
+				{t('common.showHidden')}
 			</label>
 		{/if}
 		{#if !loading}
-			<span class="muted count" role="status">{total} {total === 1 ? 'book' : 'books'}</span>
+			<span class="muted count" role="status">{t('common.books', { count: total })}</span>
 		{/if}
 	</div>
 
@@ -337,21 +348,19 @@
 	{#if note}<p class="alert ok" role="status">{note}</p>{/if}
 
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if works.length === 0}
 		<div class="card empty">
-			<h2>Nothing here yet</h2>
+			<h2>{t('web.folder.emptyTitle')}</h2>
 			{#if smart}
-				<p class="muted">No book matches this filter right now.</p>
+				<p class="muted">{t('web.folder.emptySmart')}</p>
 			{:else}
-				<p class="muted">
-					Add books from the library: use “Select” there, or the “…” menu on a book.
-				</p>
-				<a class="btn secondary" href={resolve('/')}>Open the library</a>
+				<p class="muted">{t('web.folder.emptyFolder')}</p>
+				<a class="btn secondary" href={resolve('/')}>{t('web.folder.openLibrary')}</a>
 			{/if}
 		</div>
 	{:else if listView}
-		<ol class="reading-list" aria-label="{folder.name}, in reading order">
+		<ol class="reading-list" aria-label={t('web.folder.readingOrder', { name: folder.name })}>
 			{#each works as work, i (work.id)}
 				<li>
 					<span class="num" aria-hidden="true">{i + 1}</span>
@@ -372,7 +381,7 @@
 							<span class="visually-hidden">{i + 1}. </span>{work.title}
 						</a>
 						{#if credit(work)}<span class="muted">{credit(work)}</span>{/if}
-						{#if work.hidden}<span class="badge">hidden</span>{/if}
+						{#if work.hidden}<span class="badge">{t('web.folder.hiddenBadge')}</span>{/if}
 					</span>
 					{#if mine}
 						<span class="row buttons">
@@ -380,7 +389,7 @@
 								class="btn secondary small"
 								type="button"
 								disabled={busy || !canMoveBy(works.length, i, -1)}
-								aria-label="Move {work.title} up"
+								aria-label={t('web.folder.moveUp', { title: work.title })}
 								onclick={() => reorder(i, i - 1)}
 							>
 								↑
@@ -389,13 +398,13 @@
 								class="btn secondary small"
 								type="button"
 								disabled={busy || !canMoveBy(works.length, i, 1)}
-								aria-label="Move {work.title} down"
+								aria-label={t('web.folder.moveDown', { title: work.title })}
 								onclick={() => reorder(i, i + 1)}
 							>
 								↓
 							</button>
 							<button class="btn secondary small" type="button" onclick={() => removeWork(work)}>
-								Remove<span class="visually-hidden"> {work.title}</span>
+								{t('common.remove')}<span class="visually-hidden"> {work.title}</span>
 							</button>
 						</span>
 					{/if}
@@ -404,7 +413,7 @@
 		</ol>
 		<span class="visually-hidden" role="status" aria-live="polite">{announce}</span>
 		{#if hasMore}
-			<p class="muted">Showing the first {works.length} of {total}.</p>
+			<p class="muted">{t('web.folder.showingFirst', { shown: works.length, total })}</p>
 		{/if}
 	{:else}
 		<WorkGrid
@@ -426,9 +435,9 @@
 		{#if hasMore}
 			<div class="more">
 				{#if loadingMore}
-					<p class="muted" role="status">Loading more…</p>
+					<p class="muted" role="status">{t('common.loadingMore')}</p>
 				{:else}
-					<button class="btn secondary" type="button" onclick={more}>Load more</button>
+					<button class="btn secondary" type="button" onclick={more}>{t('common.loadMore')}</button>
 				{/if}
 			</div>
 		{/if}

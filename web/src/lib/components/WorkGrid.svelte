@@ -4,6 +4,7 @@
 	// says what happened (through `onnote` / `onerror`).
 	import { hideWorks, unhideWork, type OrganisedWork } from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { afterHiddenChange } from '../organise/hidden';
 	import AddToFolderDialog from './AddToFolderDialog.svelte';
 	import WorkCard from './WorkCard.svelte';
@@ -45,7 +46,7 @@
 		try {
 			await hideWorks([work.id]);
 			onchange(afterHiddenChange({ works, total }, [work.id], true, showHidden));
-			onnote(`“${work.title}” is hidden from your library.`);
+			onnote(t('web.work.hiddenNote', { title: work.title }));
 		} catch (e) {
 			onerror(errorMessage(e));
 		}
@@ -55,7 +56,7 @@
 		try {
 			await unhideWork(work.id);
 			onchange(afterHiddenChange({ works, total }, [work.id], false, showHidden));
-			onnote(`“${work.title}” is back in your library.`);
+			onnote(t('web.work.unhiddenNote', { title: work.title }));
 		} catch (e) {
 			onerror(errorMessage(e));
 		}

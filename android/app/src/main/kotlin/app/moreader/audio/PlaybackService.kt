@@ -1,6 +1,7 @@
 package app.moreader.audio
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
@@ -15,6 +16,7 @@ import androidx.media3.session.MediaSessionService
 import app.moreader.MainActivity
 import app.moreader.MoreaderApplication
 import app.moreader.R
+import app.moreader.i18n.AppLocales
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +45,8 @@ class PlaybackService : MediaSessionService() {
         val exo = manager.player()
         return book?.takeIf { it.first === exo }?.second ?: BookPlayer(exo, manager).also { book = exo to it }
     }
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLocales.wrap(newBase))
 
     override fun onCreate() {
         super.onCreate()

@@ -3,6 +3,7 @@
 	// there are none.
 	import { listQuarantined, retryQuarantined, type QuarantinedFile } from '../api/admin';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import QuarantineList from './QuarantineList.svelte';
 
 	/** Change it to read the list again. */
@@ -32,7 +33,7 @@
 		note = null;
 		try {
 			await retryQuarantined(file.id);
-			note = `“${file.path}” will be read again: a scan of ${file.library} was requested.`;
+			note = t('web.quarantine.retried', { path: file.path, library: file.library });
 			await load();
 		} catch (e) {
 			error = errorMessage(e);
@@ -44,11 +45,8 @@
 
 {#if files.length > 0 || error || note}
 	<section class="card" aria-labelledby="quarantine-h">
-		<h2 id="quarantine-h">Files set aside</h2>
-		<p class="muted">
-			Scans skip these files because reading them crashed or hung the server. They stay untouched on
-			disk. Retry after replacing a broken file, or if the crash was not the file’s fault.
-		</p>
+		<h2 id="quarantine-h">{t('web.quarantine.heading')}</h2>
+		<p class="muted">{t('web.quarantine.intro')}</p>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		{#if note}<p class="alert ok" role="status">{note}</p>{/if}
 		<QuarantineList {files} {busy} onretry={retry} />

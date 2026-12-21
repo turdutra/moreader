@@ -54,6 +54,7 @@ sealed interface LoginProblem {
 
     data class Other(
         val message: String,
+        val code: String? = null,
     ) : LoginProblem
 
     data object Unexpected : LoginProblem
@@ -195,7 +196,7 @@ class OnboardingViewModel(
                         e.code == "invalid_credentials" -> LoginProblem.WrongCredentials
                         e.status == 429 || e.code == "too_many_attempts" -> LoginProblem.TooManyAttempts(e.retryAfterSeconds)
                         e.status == 503 || e.code == "server_busy" -> LoginProblem.ServerBusy
-                        else -> LoginProblem.Other(e.message.orEmpty())
+                        else -> LoginProblem.Other(e.message.orEmpty(), e.code)
                     }
                 } catch (e: BadResponseException) {
                     LoginProblem.Unexpected

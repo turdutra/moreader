@@ -25,6 +25,7 @@ lint: _web-deps web-check
     cd {{server}} && cargo fmt --all --check
     cd {{server}} && cargo clippy --workspace --all-targets --locked -- -D warnings
     just openapi-check
+    just i18n-check
 
 # Supply chain checks, as CI runs them (needs network): cargo-deny (deny.toml) and npm audit
 audit:
@@ -48,6 +49,19 @@ openapi-check: _web-deps
     cd {{server}} && cargo run -q -p moreader -- openapi | diff -u ../openapi.json - \
         || (echo "openapi.json is out of date: run 'just openapi'" && exit 1)
     cd {{web}} && npm run gen:api:check
+
+# Write the web messages module and the Android strings.xml files from i18n/*.json (i18n/README.md)
+i18n:
+    node scripts/i18n.mjs
+
+# Fail if those files are stale, a language misses a message, or either client has text outside the catalog
+i18n-check: _web-deps
+    #!/usr/bin/env bash
+    # Both checks run even when the first fails: every string to migrate is named at once.
+    status=0
+    node scripts/i18n.mjs --check || status=1
+    node web/scripts/i18n-hardcoded.mjs || status=1
+    exit $status
 
 # Install the web client dependencies exactly as in package-lock.json
 web-install:

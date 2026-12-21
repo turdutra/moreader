@@ -18,6 +18,7 @@
 	import type { LibrarySummary } from '../api/libraries';
 	import { validateFilter } from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t, type MessageKey } from '../i18n/index.svelte';
 	import { folders, loadFolders } from '../organise/folders.svelte';
 	import {
 		FIELDS,
@@ -27,6 +28,7 @@
 		TEXT_FIELDS,
 		emptyModel,
 		fieldLabel,
+		kindName,
 		locateIssue,
 		newCondition,
 		parseFilter,
@@ -102,7 +104,7 @@
 		untrack(() => {
 			networkError = null;
 			if (current === undefined) {
-				issues = [{ index: null, message: 'That is not valid JSON.' }];
+				issues = [{ index: null, message: t('web.filter.invalidJson') }];
 				matches = null;
 				checking = false;
 				report(false, null);
@@ -133,7 +135,7 @@
 						matches = result.matches ?? null;
 						report(true, current);
 					} else {
-						issues = [locateIssue(result.path, result.message ?? 'The filter is not valid.')];
+						issues = [locateIssue(result.path, result.message ?? t('web.builder.invalid'))];
 						matches = null;
 						report(false, current);
 					}
@@ -215,18 +217,22 @@
 		jsonView = false;
 	}
 
+	// The field names of the filter language are the same in every language.
+	const FILTER_FIELDS =
+		// i18n-ignore
+		'kind, library_id, author, narrator, series, genre, tag, language, age_rating, read_status, rating, finished_on, added_at, has_progress, in_collection, text';
 	const HALF_STARS = Array.from({ length: 10 }, (_, i) => i + 1);
-	const AGE_MODES: readonly { value: AgeMode; label: string }[] = [
-		{ value: 'max', label: 'up to' },
-		{ value: 'exact', label: 'exactly' },
-		{ value: 'unrated', label: 'unrated' }
+	const AGE_MODES: readonly { value: AgeMode; label: MessageKey }[] = [
+		{ value: 'max', label: 'web.builder.upTo' },
+		{ value: 'exact', label: 'web.builder.exactly' },
+		{ value: 'unrated', label: 'web.builder.unrated' }
 	];
 </script>
 
 <div class="builder" data-testid="filter-builder">
 	{#if jsonView}
 		<label class="field">
-			Filter (JSON)
+			{t('web.builder.json')}
 			<textarea
 				rows="10"
 				spellcheck="false"
@@ -236,51 +242,57 @@
 		</label>
 		{#if jsonNote}<p class="issue">{jsonNote}</p>{/if}
 		<p class="muted small">
-			For filters the rows cannot show, such as groups inside groups. Fields: kind, library_id,
-			author, narrator, series, genre, tag, language, age_rating, read_status, rating, finished_on,
-			added_at, has_progress, in_collection, text.
+			{t('web.builder.jsonHelp')}
+			<code>{FILTER_FIELDS}</code>.
 		</p>
 		<div>
-			<button class="btn secondary small" type="button" onclick={showRows}>Show as rows</button>
+			<button class="btn secondary small" type="button" onclick={showRows}>
+				{t('web.builder.showRows')}
+			</button>
 		</div>
 	{:else}
 		<div class="row match">
-			<label for="fb-match">Show books that match</label>
+			<label for="fb-match">{t('web.builder.match')}</label>
 			<select id="fb-match" value={model.match} onchange={setMatch}>
-				<option value="all">all</option>
-				<option value="any">any</option>
+				<option value="all">{t('web.builder.all')}</option>
+				<option value="any">{t('web.builder.any')}</option>
 			</select>
-			<span>of these conditions:</span>
+			<span>{t('web.builder.ofThese')}</span>
 		</div>
 
 		{#if model.conditions.length === 0}
-			<p class="muted">No conditions yet: every book matches. Add one below.</p>
+			<p class="muted">{t('web.builder.none')}</p>
 		{/if}
 
 		<ol class="conditions">
 			{#each model.conditions as c, i (i)}
 				<li class={{ bad: issueFor(i) !== null }} data-testid="condition">
 					<div class="cond-head">
-						<label class="visually-hidden" for="fb-field-{i}">Condition {i + 1}</label>
+						<label class="visually-hidden" for="fb-field-{i}">
+							{t('web.builder.condition', { number: i + 1 })}
+						</label>
 						<select id="fb-field-{i}" value={c.field} onchange={(e) => changeField(i, e)}>
 							{#each FIELDS as f (f.field)}
-								<option value={f.field}>{f.label}</option>
+								<option value={f.field}>{t(f.label)}</option>
 							{/each}
 						</select>
 						<button
 							class="btn secondary small"
 							type="button"
 							onclick={() => remove(i)}
-							aria-label="Remove condition {i + 1}: {fieldLabel(c.field)}"
+							aria-label={t('web.builder.removeCondition', {
+								number: i + 1,
+								field: fieldLabel(c.field)
+							})}
 						>
-							Remove
+							{t('common.remove')}
 						</button>
 					</div>
 
 					<div class="cond-body">
 						{#if c.field === 'kind'}
 							<fieldset class="checks">
-								<legend class="visually-hidden">Formats</legend>
+								<legend class="visually-hidden">{t('web.builder.formats')}</legend>
 								{#each KINDS as k (k.value)}
 									<label>
 										<input
@@ -292,13 +304,13 @@
 													values: toggle(c.values, k.value, e.currentTarget.checked)
 												})}
 										/>
-										{k.label}
+										{kindName(k.value)}
 									</label>
 								{/each}
 							</fieldset>
 						{:else if c.field === 'library_id'}
 							<fieldset class="checks">
-								<legend class="visually-hidden">Libraries</legend>
+								<legend class="visually-hidden">{t('common.libraries')}</legend>
 								{#each libraries as lib (lib.id)}
 									<label>
 										<input
@@ -310,11 +322,13 @@
 										{lib.name}
 									</label>
 								{/each}
-								{#if libraries.length === 0}<span class="muted">No libraries to pick.</span>{/if}
+								{#if libraries.length === 0}<span class="muted">
+										{t('common.libraryNone')}
+									</span>{/if}
 							</fieldset>
 						{:else if c.field === 'read_status'}
 							<fieldset class="checks">
-								<legend class="visually-hidden">Reading status</legend>
+								<legend class="visually-hidden">{t('web.builder.readingStatus')}</legend>
 								{#each READ_STATUSES as s (s.value)}
 									<label>
 										<input
@@ -326,7 +340,7 @@
 													values: toggle(c.values, s.value, e.currentTarget.checked)
 												})}
 										/>
-										{s.label}
+										{t(s.label)}
 									</label>
 								{/each}
 							</fieldset>
@@ -336,72 +350,72 @@
 								id="fb-text-{i}"
 								value={c.value}
 								maxlength={MAX_TEXT}
-								placeholder={c.field === 'language' ? 'en' : 'Type a word or a name'}
+								placeholder={c.field === 'language' ? 'en' : t('web.builder.typeWord')}
 								oninput={(e) => set(i, { ...c, value: e.currentTarget.value } as Condition)}
 							/>
 						{:else if c.field === 'age_rating'}
 							<select
-								aria-label="How to compare the age rating"
+								aria-label={t('web.builder.compareAge')}
 								value={c.mode}
 								onchange={(e) => set(i, { ...c, mode: e.currentTarget.value as AgeMode })}
 							>
 								{#each AGE_MODES as m (m.value)}
-									<option value={m.value}>{m.label}</option>
+									<option value={m.value}>{t(m.label)}</option>
 								{/each}
 							</select>
 							{#if c.mode !== 'unrated'}
 								{#if ageRatings.length > 0}
 									<select
-										aria-label="Age rating"
+										aria-label={t('web.builder.ageRating')}
 										value={c.value}
 										onchange={(e) => set(i, { ...c, value: e.currentTarget.value })}
 									>
-										<option value="">Pick a rating…</option>
+										<option value="">{t('web.builder.pickRating')}</option>
 										{#each ageRatings as r (r)}
 											<option value={r}>{r}</option>
 										{/each}
 									</select>
 								{:else}
 									<input
-										aria-label="Age rating"
+										aria-label={t('web.builder.ageRating')}
 										value={c.value}
-										placeholder="Teen"
+										placeholder={t('web.builder.teen')}
 										oninput={(e) => set(i, { ...c, value: e.currentTarget.value })}
 									/>
 								{/if}
 							{/if}
 						{:else if c.field === 'rating'}
 							<select
-								aria-label="My rating"
+								aria-label={t('web.builder.myRating')}
 								value={c.mode}
 								onchange={(e) =>
 									set(i, { ...c, mode: e.currentTarget.value === 'none' ? 'none' : 'range' })}
 							>
-								<option value="range">between</option>
-								<option value="none">not rated</option>
+								<option value="range">{t('web.builder.between')}</option>
+								<option value="none">{t('web.builder.notRated')}</option>
 							</select>
 							{#if c.mode === 'range'}
 								<select
-									aria-label="Lowest rating"
+									aria-label={t('web.builder.lowest')}
 									value={c.min === null ? '' : String(c.min)}
 									onchange={(e) => set(i, { ...c, min: toNumber(e.currentTarget.value) })}
 								>
-									<option value="">any</option>
+									<option value="">{t('web.builder.anyValue')}</option>
 									{#each HALF_STARS as h (h)}<option value={String(h)}>{h / 2} ★</option>{/each}
 								</select>
-								<span>and</span>
+								<span>{t('web.builder.and')}</span>
 								<select
-									aria-label="Highest rating"
+									aria-label={t('web.builder.highest')}
 									value={c.max === null ? '' : String(c.max)}
 									onchange={(e) => set(i, { ...c, max: toNumber(e.currentTarget.value) })}
 								>
-									<option value="">any</option>
+									<option value="">{t('web.builder.anyValue')}</option>
 									{#each HALF_STARS as h (h)}<option value={String(h)}>{h / 2} ★</option>{/each}
 								</select>
 							{/if}
 						{:else if c.field === 'finished_on' || c.field === 'added_at'}
 							<label>
-								<span class="muted small">From</span>
+								<span class="muted small">{t('web.builder.fromDate')}</span>
 								<input
 									type="date"
 									value={c.from}
@@ -409,7 +423,7 @@
 								/>
 							</label>
 							<label>
-								<span class="muted small">To</span>
+								<span class="muted small">{t('web.builder.toDate')}</span>
 								<input
 									type="date"
 									value={c.to}
@@ -418,23 +432,23 @@
 							</label>
 						{:else if c.field === 'has_progress'}
 							<select
-								aria-label="Started"
+								aria-label={t('web.builder.started')}
 								value={c.value ? 'yes' : 'no'}
 								onchange={(e) => set(i, { ...c, value: e.currentTarget.value === 'yes' })}
 							>
-								<option value="yes">I have started it</option>
-								<option value="no">I have not started it</option>
+								<option value="yes">{t('web.builder.haveStarted')}</option>
+								<option value="no">{t('web.builder.notStarted')}</option>
 							</select>
 						{:else if c.field === 'in_collection'}
 							<select
-								aria-label="Folder"
+								aria-label={t('web.builder.folder')}
 								value={c.id === null ? '' : String(c.id)}
 								onchange={(e) => set(i, { ...c, id: toNumber(e.currentTarget.value) })}
 							>
-								<option value="">Pick a folder…</option>
+								<option value="">{t('web.builder.pickFolder')}</option>
 								{#each pickableFolders as f (f.id)}
 									<option value={String(f.id)}>
-										{f.name}{f.mine ? '' : ` (${f.owner ?? 'shared'})`}
+										{f.name}{f.mine ? '' : ` (${f.owner ?? t('web.builder.sharedOwner')})`}
 									</option>
 								{/each}
 							</select>
@@ -446,14 +460,16 @@
 		</ol>
 
 		<div class="row">
-			<label class="visually-hidden" for="fb-add">Add a condition</label>
+			<label class="visually-hidden" for="fb-add">{t('web.builder.add')}</label>
 			<select id="fb-add" onchange={add}>
-				<option value="">Add a condition…</option>
+				<option value="">{t('web.builder.addOption')}</option>
 				{#each FIELDS as f (f.field)}
-					<option value={f.field}>{f.label}</option>
+					<option value={f.field}>{t(f.label)}</option>
 				{/each}
 			</select>
-			<button class="btn secondary small" type="button" onclick={showJson}>Edit as JSON</button>
+			<button class="btn secondary small" type="button" onclick={showJson}>
+				{t('web.builder.editJson')}
+			</button>
 		</div>
 	{/if}
 
@@ -464,9 +480,9 @@
 
 	<p class="preview" role="status" aria-live="polite" data-testid="preview">
 		{#if checking}
-			Checking…
+			{t('web.builder.checking')}
 		{:else if matches !== null}
-			{matches} {matches === 1 ? 'book matches' : 'books match'} now.
+			{t('web.builder.matches', { count: matches })}
 		{/if}
 	</p>
 </div>

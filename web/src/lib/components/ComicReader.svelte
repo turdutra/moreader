@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '../i18n/index.svelte';
 	// The comic and manga reader (ADR 0012): single page, double page spread and webtoon modes,
 	// left-to-right or right-to-left, with fit, zoom, a page slider and thumbnails. Pages are
 	// images served one at a time by the server. The logic is in lib/reader/comic.ts (tested).
@@ -437,7 +438,7 @@
 			try {
 				const list = await getPages(itemId);
 				if (!current) return;
-				if (list.length === 0) throw new Error('This comic has no pages the server can read.');
+				if (list.length === 0) throw new Error(t('web.comic.noPages'));
 				pages = list;
 				const start = comicStartIndex(initial?.locator, list.length) ?? 0;
 				pos = start;
@@ -469,16 +470,18 @@
 		return w ? `${Math.round(w * zoom)}px` : null;
 	}
 
-	const where = $derived(count > 0 ? `Page ${shownPage} of ${count}` : '');
+	const where = $derived(count > 0 ? t('common.pageOf', { page: shownPage, total: count }) : '');
 	const percentText = $derived(count > 0 ? `${shownPage} / ${count}` : '');
 	/** Pages on screen now (0-based), for the thumbnail strip. */
 	const onScreen = $derived(shown);
 	const workDirectionText = $derived(
-		workDirection === 'rtl'
-			? 'right to left'
-			: workDirection === 'webtoon'
-				? 'webtoon'
-				: 'left to right'
+		t(
+			workDirection === 'rtl'
+				? 'web.comic.readsRtl'
+				: workDirection === 'webtoon'
+					? 'web.comic.readsWebtoon'
+					: 'web.comic.readsLtr'
+		)
 	);
 </script>
 
@@ -487,14 +490,14 @@
 <div class="reader" data-testid="comic-reader" data-mode={mode} data-direction={dir}>
 	<header class="bar top" hidden={!chrome}>
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-		<a class="back" href={backHref} aria-label="Back to the book">←</a>
+		<a class="back" href={backHref} aria-label={t('web.reader.backToBook')}>←</a>
 		<h1 class="title">{title}</h1>
 		{#if bookmarksOn}
 			<button
 				class="btn mark"
 				aria-pressed={currentMark !== null}
-				aria-label={currentMark ? 'Remove the bookmark on this page' : 'Bookmark this page'}
-				title="Bookmark this page (B)"
+				aria-label={currentMark ? t('web.comic.removeHere') : t('web.reader.bookmarkPage')}
+				title={t('web.comic.bookmarkTitle')}
 				disabled={phase !== 'ready' || bookmarkBusy}
 				onclick={toggleBookmark}
 				data-testid="bookmark-toggle"
@@ -510,7 +513,9 @@
 				disabled={phase !== 'ready'}
 				onclick={(e) => togglePanel('bookmarks', e)}
 			>
-				Bookmarks{bookmarks.length > 0 ? ` (${bookmarks.length})` : ''}
+				{bookmarks.length > 0
+					? t('web.comic.bookmarksCount', { count: bookmarks.length })
+					: t('common.bookmarks')}
 			</button>
 		{/if}
 		<button
@@ -520,7 +525,7 @@
 			disabled={phase !== 'ready'}
 			onclick={(e) => togglePanel('pages', e)}
 		>
-			Pages
+			{t('web.comic.pagesButton')}
 		</button>
 		<button
 			class="btn"
@@ -528,7 +533,7 @@
 			aria-controls="comic-panel"
 			onclick={(e) => togglePanel('settings', e)}
 		>
-			Settings
+			{t('common.settingsButton')}
 		</button>
 	</header>
 
@@ -558,7 +563,7 @@
 				ontouchend={onTouchEnd}
 				onclick={onPagerClick}
 				role="region"
-				aria-label="Comic page"
+				aria-label={t('web.comic.page')}
 				tabindex="-1"
 			>
 				{#key `${cur}:${retryTick}`}
@@ -574,7 +579,7 @@
 						{#each shownOrdered as i (i)}
 							{#if failedPages[i]}
 								<p class="fail" role="alert">
-									Page {i + 1} did not load.
+									{t('web.comic.notLoaded', { page: i + 1 })}
 									<button
 										class="btn small"
 										onclick={() => {
@@ -582,13 +587,13 @@
 											retryTick += 1;
 										}}
 									>
-										Try again
+										{t('common.retry')}
 									</button>
 								</p>
 							{:else}
 								<img
 									src={pageUrl(itemId, pages[i].index, imgWidth)}
-									alt="Page {i + 1}"
+									alt={t('common.pageN', { page: i + 1 })}
 									draggable="false"
 									decoding="async"
 									style:aspect-ratio={aspectRatioOf(pages[i])}
@@ -607,20 +612,22 @@
 		{/if}
 
 		{#if phase === 'loading'}
-			<p class="center" role="status">Opening the comic…</p>
+			<p class="center" role="status">{t('web.comic.opening')}</p>
 		{:else if phase === 'error'}
 			<div class="center" role="alert">
 				<p>{failure}</p>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-				<a class="btn" href={backHref}>Back to the book</a>
+				<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 			</div>
 		{/if}
 
 		{#if conflict}
 			<div class="banner" role="status">
-				Another device is further along ({Math.round(conflict.percent)}%).
-				<button class="btn small" onclick={jumpToConflict}>Jump there</button>
-				<button class="btn small secondary" onclick={() => (conflict = null)}>Stay here</button>
+				{t('web.reader.behind', { percent: Math.round(conflict.percent) })}
+				<button class="btn small" onclick={jumpToConflict}>{t('reader.jumpThere')}</button>
+				<button class="btn small secondary" onclick={() => (conflict = null)}>
+					{t('reader.stayHere')}
+				</button>
 			</div>
 		{/if}
 
@@ -628,36 +635,36 @@
 			<aside
 				class="panel settings"
 				id="comic-panel"
-				aria-label="Bookmarks"
+				aria-label={t('common.bookmarks')}
 				bind:this={panelEl}
 				data-testid="bookmarks-panel"
 			>
 				{#if bookmarkError}<p class="alert" role="alert">{bookmarkError}</p>{/if}
 				{#if bookmarks.length === 0}
-					<p class="muted small">
-						No bookmarks yet. Use the bookmark button (or B) to mark the page you are on.
-					</p>
+					<p class="muted small">{t('web.comic.noBookmarks')}</p>
 				{:else}
 					<ul class="marks">
 						{#each bookmarks as mark (mark.id)}
 							<li>
 								<div class="markrow">
 									<button class="btn small" onclick={() => jumpToBookmark(mark)}>
-										Page {mark.page ?? '?'}
+										{t('common.pageN', { page: mark.page ?? '?' })}
 									</button>
 									<button
 										class="btn small secondary"
-										aria-label="Remove the bookmark on page {mark.page ?? ''}"
+										aria-label={t('web.comic.removeAt', { page: mark.page ?? '' })}
 										onclick={() => removeBookmark(mark)}
 									>
-										Remove
+										{t('common.removeButton')}
 									</button>
 								</div>
 								<label class="note">
-									<span class="visually-hidden">Note for page {mark.page ?? ''}</span>
+									<span class="visually-hidden">
+										{t('web.comic.noteFor', { page: mark.page ?? '' })}
+									</span>
 									<input
 										value={mark.note ?? ''}
-										placeholder="Add a note"
+										placeholder={t('web.reader.addNote')}
 										maxlength="2000"
 										onchange={(e) => saveNote(mark, e.currentTarget.value)}
 									/>
@@ -671,58 +678,58 @@
 			<aside
 				class="panel settings"
 				id="comic-panel"
-				aria-label="Reading settings"
+				aria-label={t('reader.settings')}
 				bind:this={panelEl}
 			>
 				<div class="group">
-					<span class="label" id="lbl-mode">Layout</span>
+					<span class="label" id="lbl-mode">{t('web.reader.layout')}</span>
 					<div class="seg" role="group" aria-labelledby="lbl-mode">
-						{#each [['auto', 'Auto'], ['single', 'Single'], ['double', 'Double'], ['webtoon', 'Webtoon']] as const as [value, text] (value)}
+						{#each ['auto', 'single', 'double', 'webtoon'] as const as value (value)}
 							<button
 								aria-pressed={settings.mode === value}
 								onclick={() => update({ mode: value })}
 							>
-								{text}
+								{t(`common.${value}`)}
 							</button>
 						{/each}
 					</div>
 				</div>
 				<div class="group">
-					<span class="label" id="lbl-dir">Reading direction</span>
+					<span class="label" id="lbl-dir">{t('common.readingDirection')}</span>
 					<div class="seg" role="group" aria-labelledby="lbl-dir">
 						<button
 							aria-pressed={settings.direction === 'auto'}
 							onclick={() => update({ direction: 'auto' })}
 						>
-							Auto
+							{t('common.auto')}
 						</button>
 						<button
 							aria-pressed={settings.direction === 'ltr'}
 							onclick={() => update({ direction: 'ltr' })}
 						>
-							Left to right
+							{t('common.leftToRight')}
 						</button>
 						<button
 							aria-pressed={settings.direction === 'rtl'}
 							onclick={() => update({ direction: 'rtl' })}
 						>
-							Right to left
+							{t('common.rightToLeft')}
 						</button>
 					</div>
 					{#if settings.direction === 'auto'}
-						<span class="label">This book reads {workDirectionText}.</span>
+						<span class="label">{t('web.comic.reads', { direction: workDirectionText })}</span>
 					{/if}
 				</div>
 				<div class="group">
-					<span class="label" id="lbl-fit">Fit</span>
+					<span class="label" id="lbl-fit">{t('common.fit')}</span>
 					<div class="seg" role="group" aria-labelledby="lbl-fit">
-						{#each [['width', 'Width'], ['height', 'Height'], ['original', 'Original']] as const as [value, text] (value)}
+						{#each ['width', 'height', 'original'] as const as value (value)}
 							<button
 								aria-pressed={settings.fit === value}
 								disabled={mode === 'webtoon'}
 								onclick={() => update({ fit: value })}
 							>
-								{text}
+								{t(`common.${value}`)}
 							</button>
 						{/each}
 					</div>
@@ -734,35 +741,39 @@
 							checked={settings.coverAlone}
 							onchange={(e) => update({ coverAlone: e.currentTarget.checked })}
 						/>
-						First page alone (cover)
+						{t('web.comic.coverAlone')}
 					</label>
 				{/if}
 				{#if mode !== 'webtoon'}
 					<div class="group">
-						<span class="label" id="lbl-zoom">Zoom {Math.round(zoom * 100)}%</span>
+						<span class="label" id="lbl-zoom">
+							{t('web.comic.zoom', { percent: Math.round(zoom * 100) })}
+						</span>
 						<div class="seg" role="group" aria-labelledby="lbl-zoom">
 							<button
-								aria-label="Zoom out"
+								aria-label={t('web.reader.zoomOut')}
 								disabled={zoom <= 1}
 								onclick={() => (zoom = stepZoom(zoom, -1))}
 							>
 								−
 							</button>
 							<button
-								aria-label="Reset zoom"
+								aria-label={t('web.comic.resetZoom')}
 								disabled={zoom === 1}
 								onclick={() => (zoom = clampZoom(1))}
 							>
 								1:1
 							</button>
-							<button aria-label="Zoom in" onclick={() => (zoom = stepZoom(zoom, 1))}>+</button>
+							<button
+								aria-label={t('web.reader.zoomIn')}
+								onclick={() => (zoom = stepZoom(zoom, 1))}
+							>
+								+
+							</button>
 						</div>
 					</div>
 				{/if}
-				<p class="muted small">
-					Arrows, Space and Page keys turn pages; Home and End jump; + and − zoom. Swipe or tap the
-					sides on a touch screen.
-				</p>
+				<p class="muted small">{t('web.comic.keys')}</p>
 			</aside>
 		{/if}
 	</div>
@@ -784,7 +795,7 @@
 		{#snippet stepButton(action: 'prev' | 'next')}
 			<button
 				class="btn step"
-				aria-label={action === 'next' ? 'Next page' : 'Previous page'}
+				aria-label={action === 'next' ? t('common.nextPage') : t('common.previousPage')}
 				disabled={phase !== 'ready'}
 				onclick={() => act(action)}
 			>
@@ -794,7 +805,7 @@
 		{@render stepButton(rtl ? 'next' : 'prev')}
 		<input
 			type="range"
-			aria-label="Page"
+			aria-label={t('common.page1')}
 			aria-valuetext={where}
 			min="1"
 			max={Math.max(1, count)}
@@ -812,19 +823,19 @@
 </div>
 
 {#snippet endCard()}
-	<div class="end" bind:this={endEl} role="region" aria-label="End of {title}">
-		<p>You reached the end of {title}.</p>
+	<div class="end" bind:this={endEl} role="region" aria-label={t('web.comic.endOf', { title })}>
+		<p>{t('web.comic.reachedEnd', { title })}</p>
 		<div class="actions">
 			{#if next}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-				<a class="btn" href={next.href}>Next: {next.label}</a>
+				<a class="btn" href={next.href}>{t('web.comic.next', { label: next.label })}</a>
 			{/if}
 			{#if seriesHref}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-				<a class="btn secondary" href={seriesHref}>Back to the series</a>
+				<a class="btn secondary" href={seriesHref}>{t('web.comic.backToSeries')}</a>
 			{/if}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-			<a class="btn secondary" href={backHref}>Back to the book</a>
+			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	</div>
 {/snippet}

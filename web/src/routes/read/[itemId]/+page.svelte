@@ -17,6 +17,7 @@
 	import EpubReader from '../../../lib/components/EpubReader.svelte';
 	import PdfReader from '../../../lib/components/PdfReader.svelte';
 	import { errorMessage } from '../../../lib/format';
+	import { t } from '../../../lib/i18n/index.svelte';
 	import { openAudio } from '../../../lib/player/player.svelte';
 	import { bookFileHint, readerFor } from '../../../lib/reader/route';
 	import { entryLabel, nextWork } from '../../../lib/series';
@@ -118,24 +119,26 @@
 </script>
 
 <svelte:head>
-	<title>{item ? `${item.work_title} · moreader` : 'Reader · moreader'}</title>
+	<title
+		>{t('web.pageTitle.suffix', { page: item ? item.work_title : t('common.readerTitle') })}</title
+	>
 </svelte:head>
 
 {#if loading}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if notFound}
 	<div class="card">
-		<h1>Book not found</h1>
-		<p class="muted">It may have been removed from the library.</p>
-		<a class="btn" href={resolve('/')}>Back to the library</a>
+		<h1>{t('web.book.notFound')}</h1>
+		<p class="muted">{t('web.series.removed')}</p>
+		<a class="btn" href={resolve('/')}>{t('web.reader.backToLibrary')}</a>
 	</div>
 {:else if error}
 	<p class="alert" role="alert">{error}</p>
 {:else if item && !file}
 	<div class="card">
 		<h1>{item.work_title}</h1>
-		<p class="muted">The file is not on disk right now. Ask an administrator to run a scan.</p>
-		<a class="btn" href={backHref}>Back to the book</a>
+		<p class="muted">{t('web.reader.fileGone')}</p>
+		<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 	</div>
 {:else if item && file}
 	{#if reader === 'ebook'}
@@ -181,17 +184,17 @@
 	{:else if reader === 'unsupported'}
 		<div class="card">
 			<h1>{item.work_title}</h1>
-			<p class="muted">This version of moreader cannot open this kind of file yet.</p>
-			<a class="btn secondary" href={backHref}>Back to the book</a>
+			<p class="muted">{t('web.reader.unsupported')}</p>
+			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	{:else}
 		<div class="card">
 			<h1>{item.work_title}</h1>
-			<p class="muted">This is an audiobook: listen to it instead of reading it.</p>
+			<p class="muted">{t('web.reader.audiobook')}</p>
 			<button class="btn" onclick={() => item && openAudio(item.id, { autoplay: true })}>
-				Listen
+				{t('common.listen')}
 			</button>
-			<a class="btn secondary" href={backHref}>Back to the book</a>
+			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	{/if}
 {/if}

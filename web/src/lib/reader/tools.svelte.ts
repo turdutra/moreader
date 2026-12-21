@@ -1,5 +1,6 @@
 // What the ebook and PDF readers share around the text: the annotations of the item, the current
 // selection with its dictionary entries, the highlight being edited, and the bookmark button.
+import { t } from '../i18n/index.svelte';
 import { api, type Api } from '../api/client';
 import type { ServerInfo } from '../api/info';
 import {
@@ -151,7 +152,7 @@ export class ReaderTools {
 		const selected = this.selection;
 		if (!selected || this.busy) return;
 		if (byteLength(selected.locator.text?.highlight ?? selected.text) > MAX_HIGHLIGHT_BYTES) {
-			this.message = 'That is too much text for one highlight. Select less.';
+			this.message = t('web.reader.tooMuchText');
 			return;
 		}
 		this.busy = true;
@@ -181,7 +182,7 @@ export class ReaderTools {
 		const edited = this.edited;
 		const text = this.selection?.text ?? (edited ? textOf(edited).highlight : undefined);
 		if (!text) return;
-		this.say((await copyText(text)) ? 'Copied.' : 'The browser did not allow copying.');
+		this.say((await copyText(text)) ? t('web.reader.copied') : t('web.reader.copyRefused'));
 	}
 
 	say(message: string): void {

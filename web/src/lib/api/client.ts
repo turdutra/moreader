@@ -4,6 +4,7 @@
 // cookie-authenticated writes without it, `csrf`). Errors become `ApiError`; a 401 on a call that
 // needs a session calls the unauthorized handler (the app clears its session and the layout
 // redirects to /login).
+import { t } from '../i18n/index.svelte';
 import createClient from 'openapi-fetch';
 import type { components, paths } from './schema';
 
@@ -81,7 +82,7 @@ export async function call<D>(request: Promise<Result<D>>): Promise<D> {
 		result = await request;
 	} catch (e) {
 		if (e instanceof ApiError) throw e;
-		throw new ApiError(0, 'network', 'Cannot reach the server.');
+		throw new ApiError(0, 'network', t('common.error.cannotReach'));
 	}
 	if (!result.response.ok) throw toApiError(result.response, result.error);
 	return result.data as D;

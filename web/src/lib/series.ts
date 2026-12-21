@@ -1,4 +1,5 @@
 // Series, volumes and chapters (ADR 0012): the labels and the choices the pages make. Pure.
+import { t } from './i18n/index.svelte';
 import type { SeriesWork } from './api/comics';
 import { buildQuery } from './url';
 
@@ -19,8 +20,10 @@ function isNumber(n: number | null | undefined): n is number {
 /** "Vol. 2 Ch. 10", "Vol. 2", "Ch. 10", or null when the work has neither. */
 export function volumeLabel(work: Numbered): string | null {
 	const parts: string[] = [];
-	if (isNumber(work.volume_number)) parts.push(`Vol. ${formatNumber(work.volume_number)}`);
-	if (isNumber(work.chapter_number)) parts.push(`Ch. ${formatNumber(work.chapter_number)}`);
+	if (isNumber(work.volume_number))
+		parts.push(t('common.volume', { number: formatNumber(work.volume_number) }));
+	if (isNumber(work.chapter_number))
+		parts.push(t('common.chapter', { number: formatNumber(work.chapter_number) }));
 	return parts.length > 0 ? parts.join(' ') : null;
 }
 
@@ -58,7 +61,7 @@ export function isSpecial(work: Numbered): boolean {
 
 /** The text of an entry on the series page: its numbers, or "Special". */
 export function entryLabel(work: SeriesWork): string {
-	return volumeLabel(work) ?? (isSpecial(work) ? 'Special' : '');
+	return volumeLabel(work) ?? (isSpecial(work) ? t('web.series.special') : '');
 }
 
 export type SeriesGroupKey = 'volumes' | 'chapters' | 'specials';
@@ -69,11 +72,11 @@ export interface SeriesGroup {
 	works: SeriesWork[];
 }
 
-const GROUP_TITLES: Record<SeriesGroupKey, string> = {
-	volumes: 'Volumes',
-	chapters: 'Chapters',
-	specials: 'Specials'
-};
+const GROUP_TITLES = {
+	volumes: 'web.series.volumes',
+	chapters: 'web.series.chapters',
+	specials: 'web.series.specials'
+} as const;
 
 /**
  * Split a series into volumes (has a volume number), chapters (a chapter number only) and
@@ -89,7 +92,7 @@ export function groupSeriesWorks(works: SeriesWork[]): SeriesGroup[] {
 	}
 	return (['volumes', 'chapters', 'specials'] as const)
 		.filter((key) => buckets[key].length > 0)
-		.map((key) => ({ key, title: GROUP_TITLES[key], works: buckets[key] }));
+		.map((key) => ({ key, title: t(GROUP_TITLES[key]), works: buckets[key] }));
 }
 
 /** Same threshold as the server's Continue row (db::progress::FINISHED_PERCENT). */
@@ -129,22 +132,24 @@ export function nextWork(works: SeriesWork[], workId: number): SeriesWork | null
 /** The label of the main button of the series page. */
 export function continueLabel(works: SeriesWork[]): string {
 	const target = firstUnfinished(works);
-	if (!target) return 'Read again';
+	if (!target) return t('web.series.readAgain');
 	const name = entryLabel(target) || target.title;
 	const percent = workPercent(target);
-	if (percent > 0) return `Continue ${name} (${Math.round(percent)}%)`;
-	return finishedCount(works) > 0 ? `Continue with ${name}` : `Start ${name}`;
+	if (percent > 0) return t('web.series.continuePercent', { name, percent: Math.round(percent) });
+	return finishedCount(works) > 0
+		? t('web.series.continueWith', { name })
+		: t('web.series.start', { name });
 }
 
 /** "Left to right", "Right to left (manga)" or "Webtoon (vertical scroll)". */
 export function readingDirectionLabel(direction: string): string {
 	switch (direction) {
 		case 'rtl':
-			return 'Right to left (manga)';
+			return t('common.rightToLeftManga');
 		case 'webtoon':
-			return 'Webtoon (vertical scroll)';
+			return t('common.webtoonVertical');
 		default:
-			return 'Left to right';
+			return t('common.leftToRight');
 	}
 }
 

@@ -34,6 +34,7 @@
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
 	import SearchPanel from './SearchPanel.svelte';
+	import { t } from '../i18n/index.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
 
 	interface Props {
@@ -304,14 +305,16 @@
 >
 	<header class="bar top" hidden={!chrome}>
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-		<a class="back" href={backHref} aria-label="Back to the book">←</a>
+		<a class="back" href={backHref} aria-label={t('web.reader.backToBook')}>←</a>
 		<h1 class="title">{book?.title || title}</h1>
 		{#if tools.enabled}
 			<button
 				class="btn icon"
 				aria-pressed={bookmarksHere.length > 0}
-				aria-label={bookmarksHere.length > 0 ? 'Remove the bookmark' : 'Bookmark this page'}
-				title="Bookmark"
+				aria-label={bookmarksHere.length > 0
+					? t('web.reader.removeBookmark')
+					: t('web.reader.bookmarkPage')}
+				title={t('common.bookmark')}
 				disabled={phase !== 'ready'}
 				onclick={toggleBookmark}
 				data-testid="bookmark-toggle"
@@ -327,8 +330,8 @@
 		<button
 			class="btn icon"
 			aria-expanded={panel === 'search'}
-			aria-label="Search in this book"
-			title="Search (Ctrl+F)"
+			aria-label={t('reader.searchInBook')}
+			title={t('web.reader.searchShortcut')}
 			disabled={phase !== 'ready'}
 			onclick={() => (panel === 'search' ? closeSearch() : openSearch())}
 		>
@@ -338,7 +341,12 @@
 			</svg>
 		</button>
 		{#if speech}
-			<button class="btn icon" aria-pressed={aloud} aria-label="Read aloud" onclick={toggleAloud}>
+			<button
+				class="btn icon"
+				aria-pressed={aloud}
+				aria-label={t('reader.readAloud')}
+				onclick={toggleAloud}
+			>
 				<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 					<path d="M4 10v4h4l5 4V6l-5 4z" fill="none" />
 					<path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11" fill="none" />
@@ -351,7 +359,7 @@
 				aria-expanded={panel === 'notes'}
 				onclick={() => (panel = panel === 'notes' ? 'none' : 'notes')}
 			>
-				Notes
+				{t('common.notes')}
 			</button>
 		{/if}
 		<button
@@ -359,7 +367,7 @@
 			aria-expanded={panel === 'toc'}
 			onclick={() => (panel = panel === 'toc' ? 'none' : 'toc')}
 		>
-			Contents
+			{t('common.contents')}
 		</button>
 		<button
 			class="btn"
@@ -378,25 +386,27 @@
 		{/if}
 
 		{#if phase === 'loading'}
-			<p class="center" role="status">Opening the book…</p>
+			<p class="center" role="status">{t('reader.opening')}</p>
 		{:else if phase === 'error'}
 			<div class="center" role="alert">
 				<p>{failure}</p>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-				<a class="btn" href={backHref}>Back to the book</a>
+				<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 			</div>
 		{/if}
 
 		{#if conflict}
 			<div class="banner" role="status">
-				Another device is further along ({Math.round(conflict.percent)}%).
-				<button class="btn small" onclick={jumpToConflict}>Jump there</button>
-				<button class="btn small secondary" onclick={() => (conflict = null)}>Stay here</button>
+				{t('web.reader.behind', { percent: Math.round(conflict.percent) })}
+				<button class="btn small" onclick={jumpToConflict}>{t('reader.jumpThere')}</button>
+				<button class="btn small secondary" onclick={() => (conflict = null)}>
+					{t('reader.stayHere')}
+				</button>
 			</div>
 		{/if}
 
 		{#if searching}
-			<aside class="panel" aria-label="Search" hidden={panel !== 'search'}>
+			<aside class="panel" aria-label={t('web.reader.search')} hidden={panel !== 'search'}>
 				<SearchPanel
 					bind:this={searchPanel}
 					search={(query, signal) => engine!.search(query, signal)}
@@ -408,20 +418,20 @@
 		{/if}
 
 		{#if panel === 'notes'}
-			<aside class="panel" aria-label="Highlights and bookmarks">
+			<aside class="panel" aria-label={t('reader.highlightsBookmarks')}>
 				<AnnotationsPanel
 					list={tools.store.list}
 					loading={tools.store.loading}
 					error={tools.store.error}
 					exportHref={annotationsExportUrl(workId)}
-					empty="Nothing yet. Select words to highlight them, or bookmark a page."
+					empty={t('web.reader.emptyMarks')}
 					onjump={jumpToAnnotation}
 					onupdate={(a, patch) => void tools.store.update(a.id, patch)}
 					ondelete={(a) => void tools.store.remove(a.id)}
 				/>
 			</aside>
 		{:else if panel === 'toc'}
-			<aside class="panel" aria-label="Table of contents">
+			<aside class="panel" aria-label={t('reader.tableOfContents')}>
 				{#snippet entries(items: TocItem[], depth: number)}
 					<ul style:--depth={depth}>
 						{#each items as item, i (i)}
@@ -437,40 +447,40 @@
 				{#if book && book.toc.length > 0}
 					{@render entries(book.toc, 0)}
 				{:else}
-					<p class="muted">This book has no table of contents.</p>
+					<p class="muted">{t('reader.noContents')}</p>
 				{/if}
 			</aside>
 		{:else if panel === 'settings'}
-			<aside class="panel settings" aria-label="Reading settings">
+			<aside class="panel settings" aria-label={t('reader.settings')}>
 				<div class="group">
-					<span class="label">Layout</span>
+					<span class="label">{t('web.reader.layout')}</span>
 					<div class="seg">
 						<button
 							aria-pressed={settings.flow === 'paginated'}
 							onclick={() => update({ flow: 'paginated' })}
 						>
-							Pages
+							{t('common.pagesMode')}
 						</button>
 						<button
 							aria-pressed={settings.flow === 'scrolled'}
 							onclick={() => update({ flow: 'scrolled' })}
 						>
-							Scroll
+							{t('common.scroll')}
 						</button>
 					</div>
 				</div>
 				<div class="group">
-					<span class="label">Text size {settings.fontPercent}%</span>
+					<span class="label">{t('web.reader.textSize', { percent: settings.fontPercent })}</span>
 					<div class="seg">
 						<button
-							aria-label="Smaller text"
+							aria-label={t('reader.smallerText')}
 							disabled={settings.fontPercent <= FONT_PERCENT_MIN}
 							onclick={() => update({ fontPercent: settings.fontPercent - FONT_PERCENT_STEP })}
 						>
 							A−
 						</button>
 						<button
-							aria-label="Larger text"
+							aria-label={t('reader.largerText')}
 							disabled={settings.fontPercent >= FONT_PERCENT_MAX}
 							onclick={() => update({ fontPercent: settings.fontPercent + FONT_PERCENT_STEP })}
 						>
@@ -479,17 +489,17 @@
 					</div>
 				</div>
 				<div class="group">
-					<span class="label">Line spacing {settings.lineHeight}</span>
+					<span class="label">{t('web.reader.lineSpacing', { value: settings.lineHeight })}</span>
 					<div class="seg">
 						<button
-							aria-label="Tighter lines"
+							aria-label={t('web.reader.tighter')}
 							disabled={settings.lineHeight <= LINE_HEIGHT_MIN}
 							onclick={() => update({ lineHeight: settings.lineHeight - LINE_HEIGHT_STEP })}
 						>
 							−
 						</button>
 						<button
-							aria-label="Looser lines"
+							aria-label={t('web.reader.looser')}
 							disabled={settings.lineHeight >= LINE_HEIGHT_MAX}
 							onclick={() => update({ lineHeight: settings.lineHeight + LINE_HEIGHT_STEP })}
 						>
@@ -498,27 +508,30 @@
 					</div>
 				</div>
 				<div class="group">
-					<span class="label">Margins</span>
+					<span class="label">{t('common.margins')}</span>
 					<div class="seg">
 						{#each ['narrow', 'normal', 'wide'] as const as m (m)}
 							<button aria-pressed={settings.margin === m} onclick={() => update({ margin: m })}>
-								{m}
+								{t(`reader.margin.${m}`)}
 							</button>
 						{/each}
 					</div>
 				</div>
 				<div class="group">
-					<span class="label">Theme</span>
+					<span class="label">{t('common.theme')}</span>
 					<div class="seg">
-						{#each ['auto', 'light', 'sepia', 'dark'] as const as t (t)}
-							<button aria-pressed={settings.theme === t} onclick={() => update({ theme: t })}>
-								{t}
+						{#each ['auto', 'light', 'sepia', 'dark'] as const as name (name)}
+							<button
+								aria-pressed={settings.theme === name}
+								onclick={() => update({ theme: name })}
+							>
+								{t(`reader.themeName.${name}`)}
 							</button>
 						{/each}
 					</div>
 				</div>
 				{#if book?.fixedLayout}
-					<p class="muted">This book has a fixed layout: size and margins do not apply.</p>
+					<p class="muted">{t('web.reader.fixedLayout')}</p>
 				{/if}
 			</aside>
 		{/if}
@@ -537,7 +550,7 @@
 		<span class="where" title={where}>{where}</span>
 		<input
 			type="range"
-			aria-label="Position in the book"
+			aria-label={t('reader.positionInBook')}
 			min="0"
 			max="1000"
 			step="1"

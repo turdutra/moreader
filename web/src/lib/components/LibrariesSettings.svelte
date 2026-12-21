@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { listLibrarySummaries, setHiddenLibraries, type LibrarySummary } from '../api/libraries';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 
 	let libraries = $state<LibrarySummary[] | null>(null);
 	let busy = $state(false);
@@ -39,16 +40,13 @@
 </script>
 
 <section class="card" aria-labelledby="my-libraries-h">
-	<h2 id="my-libraries-h">Libraries</h2>
-	<p class="muted">
-		Untick a library to leave its books out of your library, series, search and feeds. The choice
-		follows you to your other devices.
-	</p>
+	<h2 id="my-libraries-h">{t('common.libraries')}</h2>
+	<p class="muted">{t('web.myLibraries.intro')}</p>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if libraries === null}
-		{#if !error}<p class="muted" role="status">Loading…</p>{/if}
+		{#if !error}<p class="muted" role="status">{t('common.loading')}</p>{/if}
 	{:else if libraries.length === 0}
-		<p class="muted">No library yet.</p>
+		<p class="muted">{t('web.myLibraries.none')}</p>
 	{:else}
 		<ul>
 			{#each libraries as library (library.id)}
@@ -66,7 +64,7 @@
 				</li>
 			{/each}
 		</ul>
-		{#if saved}<p class="alert ok" role="status">Saved.</p>{/if}
+		{#if saved}<p class="alert ok" role="status">{t('web.myLibraries.saved')}</p>{/if}
 	{/if}
 </section>
 

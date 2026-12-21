@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { addCollectionWorks, createCollection, type CollectionInfo } from '../api/organise';
 	import { errorMessage } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
 	import { buildTree, workFolderChoices } from '../organise/tree';
 	import Modal from './Modal.svelte';
@@ -31,6 +32,23 @@
 	const choices = $derived(workFolderChoices(buildTree(folders.list)));
 	const ready = $derived(choice === NEW ? newName.trim() !== '' : choice !== '');
 
+	/** The sentence for the page after the works went in. */
+	function addedMessage(added: number, already: number, folder: string): string {
+		if (added === 0)
+			return t(
+				workIds.length === 1
+					? 'web.folderDialog.addedAlreadyOne'
+					: 'web.folderDialog.addedAlreadyMany',
+				{ what, folder }
+			);
+		if (added === 1 && workIds.length === 1)
+			return t('web.folderDialog.addedOne', { what, folder });
+		const books = t('common.books', { count: added });
+		return already > 0
+			? t('web.folderDialog.addedManySome', { books, folder, count: already })
+			: t('web.folderDialog.addedMany', { books, folder });
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!ready || busy) return;
@@ -43,17 +61,15 @@
 				target = { id: made.id, name: made.name };
 			} else {
 				const id = Number(choice);
-				target = { id, name: choices.find((c) => c.id === id)?.name ?? 'the folder' };
+				target = {
+					id,
+					name: choices.find((c) => c.id === id)?.name ?? t('web.folderDialog.theFolder')
+				};
 			}
 			const added = await addCollectionWorks(target.id, workIds);
 			void refreshFolders();
 			const already = workIds.length - added;
-			ondone(
-				added === 0
-					? `${what} ${workIds.length === 1 ? 'is' : 'are'} already in ${target.name}.`
-					: `Added ${added === 1 && workIds.length === 1 ? what : `${added} ${added === 1 ? 'book' : 'books'}`} to ${target.name}${already > 0 ? ` (${already} already there)` : ''}.`,
-				target
-			);
+			ondone(addedMessage(added, already, target.name), target);
 			onclose();
 		} catch (e) {
 			error = errorMessage(e);
@@ -63,32 +79,34 @@
 	}
 </script>
 
-<Modal title="Add {what} to a folder" {onclose}>
+<Modal title={t('web.folderDialog.addTitle', { what })} {onclose}>
 	<form onsubmit={submit}>
 		{#if folders.loading && !folders.loaded}
-			<p class="muted" role="status">Loading your folders…</p>
+			<p class="muted" role="status">{t('common.loadingFolders')}</p>
 		{:else if folders.error}
 			<p class="alert" role="alert">{folders.error}</p>
 		{/if}
 
 		<fieldset>
-			<legend class="visually-hidden">Folder</legend>
+			<legend class="visually-hidden">{t('common.folder')}</legend>
 			{#each choices as folder (folder.id)}
 				<label class="opt" style:padding-left="{(folder.depth - 1) * 1.1}rem">
 					<input type="radio" name="folder" value={String(folder.id)} bind:group={choice} />
 					<span>{folder.name}</span>
-					{#if containing.includes(folder.id)}<span class="muted small">(already in)</span>{/if}
+					{#if containing.includes(folder.id)}<span class="muted small">
+							{t('web.folderDialog.alreadyIn')}
+						</span>{/if}
 				</label>
 			{/each}
 			<label class="opt">
 				<input type="radio" name="folder" value={NEW} bind:group={choice} />
-				<span>New folder…</span>
+				<span>{t('web.folderDialog.newOption')}</span>
 			</label>
 		</fieldset>
 
 		{#if choice === NEW}
 			<label class="field">
-				Name of the new folder
+				{t('web.folderDialog.newName')}
 				<input bind:value={newName} maxlength="200" required />
 			</label>
 		{/if}
@@ -96,8 +114,8 @@
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 
 		<div class="row">
-			<button class="btn" type="submit" disabled={!ready || busy}>Add</button>
-			<button class="btn secondary" type="button" onclick={onclose}>Cancel</button>
+			<button class="btn" type="submit" disabled={!ready || busy}>{t('common.add')}</button>
+			<button class="btn secondary" type="button" onclick={onclose}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Modal>

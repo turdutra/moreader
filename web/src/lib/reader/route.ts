@@ -1,5 +1,7 @@
 // Which reader opens an item (ADR 0012). Pure.
 
+import { t } from '../i18n/index.svelte';
+
 /**
  * - `ebook`: the foliate-js reader (EPUB, and MOBI/AZW3 and FB2, which foliate-js also renders);
  * - `pdf`: PDF.js; `comic`: the comic reader; `audio`: the player;
@@ -32,9 +34,9 @@ export function kindLabel(kind: string): string {
 		case 'pdf':
 			return 'PDF';
 		case 'audio':
-			return 'Audiobook';
+			return t('common.audiobook');
 		case 'comic':
-			return 'Comic';
+			return t('common.comic');
 		case 'mobi':
 			return 'MOBI';
 		case 'fb2':

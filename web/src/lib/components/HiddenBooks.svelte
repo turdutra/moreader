@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import { listHiddenWorks, unhideWork, type OrganisedWork } from '../api/organise';
 	import { errorMessage, groupCredits, joinNames } from '../format';
+	import { t } from '../i18n/index.svelte';
 
 	const PAGE_SIZE = 50;
 
@@ -52,16 +53,13 @@
 </script>
 
 <section class="card" aria-labelledby="hidden-h" data-testid="hidden-books">
-	<h2 id="hidden-h">Hidden books</h2>
-	<p class="muted">
-		Books you hid from your library. Nobody else is affected and no file is touched. To see them in
-		the library, turn on “Show hidden” there.
-	</p>
+	<h2 id="hidden-h">{t('web.hidden.heading')}</h2>
+	<p class="muted">{t('web.hidden.intro')}</p>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if works.length === 0}
-		<p class="muted">You have not hidden any book.</p>
+		<p class="muted">{t('web.hidden.none')}</p>
 	{:else}
 		<ul class="list">
 			{#each works as work (work.id)}
@@ -76,7 +74,7 @@
 						disabled={busy === work.id}
 						onclick={() => unhide(work)}
 					>
-						Unhide<span class="visually-hidden"> {work.title}</span>
+						{t('common.unhide')}<span class="visually-hidden"> {work.title}</span>
 					</button>
 				</li>
 			{/each}
@@ -91,7 +89,7 @@
 					void load(works.length);
 				}}
 			>
-				Show more ({total - works.length} left)
+				{t('web.hidden.more', { count: total - works.length })}
 			</button>
 		{/if}
 	{/if}

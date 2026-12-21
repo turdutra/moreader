@@ -99,6 +99,12 @@
   linking), Room 8. Not run
   on a real device or against live providers.
 
+- 2026-12-21: English and Brazilian Portuguese everywhere (branch `t3/add-web-android-i18n`, not
+  merged): one catalog in `i18n/` for web and Android (`just i18n`, `i18n/README.md`), language
+  picker in web Settings and on the Android Languages screen (per-app language), known server error
+  codes worded by the clients, checks against hard-coded text. Server messages, OPDS and e-mails
+  stay English. Not tried by a human on a device or browser; the Portuguese needs Arthur's read.
+
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
   (the deep link and `launchMode="singleTask"` were only tested with Robolectric).
@@ -179,8 +185,8 @@
   Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
 - (merged into v0.1.7) books from the phone (ADR 0024): import or "Open with moreader", shown in Library with an
   "On this phone" chip, same readers, linked to the server copy when the fingerprint matches, else local.
-- (started) full Brazilian Portuguese translation of web + Android with tests that
-  every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
+- After merging the other branches in flight: run `just i18n-check`, which names their strings that
+  are not in the catalog; add them to both JSON files, then `just i18n` (i18n/README.md).
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
   Stored per account on the server (not per device): a new device or a web login uses the saved
   language at once and offers the saved dictionaries pre-ticked; the setup shows only on the

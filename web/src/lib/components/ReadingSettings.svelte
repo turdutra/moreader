@@ -7,20 +7,21 @@
 		safeStorage,
 		saveTargetLanguage
 	} from '../dictionary/language';
+	import { locale, t } from '../i18n/index.svelte';
 
 	const browser = typeof navigator === 'undefined' ? [] : navigator.languages;
 	let target = $state(loadTargetLanguage(safeStorage(), browser));
 	const choices = $derived(
 		[...new Set([...TARGET_LANGUAGES, target])].sort((a, b) =>
-			languageName(a).localeCompare(languageName(b))
+			languageName(a).localeCompare(languageName(b), locale())
 		)
 	);
 </script>
 
 <section class="card">
-	<h2>Reading</h2>
+	<h2>{t('common.readingSettingsHeading')}</h2>
 	<label class="field">
-		Translate into
+		{t('common.translateInto')}
 		<select
 			value={target}
 			onchange={(e) => {
@@ -32,10 +33,7 @@
 				<option value={code}>{languageName(code)}</option>
 			{/each}
 		</select>
-		<span class="hint">
-			Used when you select words in a book. Your browser's language is the default. Saved on this
-			device only.
-		</span>
+		<span class="hint">{t('web.settings.translateHelp')}</span>
 	</label>
 </section>
 

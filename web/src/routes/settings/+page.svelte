@@ -17,6 +17,8 @@
 		type DeviceInfo
 	} from '../../lib/api/auth';
 	import { errorMessage, formatTimestamp, passwordErrorMessage } from '../../lib/format';
+	import LanguagePicker from '../../lib/components/LanguagePicker.svelte';
+	import { t } from '../../lib/i18n/index.svelte';
 	import { session, signOutEverywhere } from '../../lib/session.svelte';
 
 	let current = $state('');
@@ -57,7 +59,7 @@
 		passwordDone = false;
 		passwordError = null;
 		if (next !== confirm) {
-			passwordError = 'The new passwords do not match.';
+			passwordError = t('web.settings.mismatch');
 			return;
 		}
 		busy = true;
@@ -106,36 +108,40 @@
 </script>
 
 <svelte:head>
-	<title>Settings · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('common.settings') })}</title>
 </svelte:head>
 
-<h1>Settings</h1>
-<p class="muted">Signed in as <strong>{session.user?.username}</strong>.</p>
+<h1>{t('common.settings')}</h1>
+<p class="muted">{t('web.settings.signedInAs')} <strong>{session.user?.username}</strong>.</p>
 
 <section class="card">
-	<h2>Appearance</h2>
-	<p class="muted">Light, dark, or follow the system. Saved on this device only.</p>
+	<h2>{t('web.settings.appearance')}</h2>
+	<p class="muted">{t('web.settings.appearanceHelp')}</p>
 	<ThemePicker />
+</section>
+
+<section class="card" aria-labelledby="language-h">
+	<h2 id="language-h">{t('common.language')}</h2>
+	<p class="muted">{t('web.language.help')}</p>
+	<LanguagePicker />
 </section>
 
 {#if reader2Supported(session.info)}<ReadingSettings />{/if}
 
 <section class="card">
-	<h2>Change password</h2>
+	<h2>{t('web.settings.changePassword')}</h2>
 	<form onsubmit={submitPassword}>
 		<label class="field">
-			Current password
+			{t('common.currentPassword')}
 			<input type="password" autocomplete="current-password" required bind:value={current} />
 		</label>
 		<label class="field">
-			New password
+			{t('common.newPassword')}
 			<input type="password" autocomplete="new-password" minlength="8" required bind:value={next} />
-			<span class="hint">
-				At least 8 characters. Your other devices are signed out; app passwords keep working.
-			</span>
+			<span class="hint">{t('web.settings.passwordHelp')}</span>
 		</label>
 		<label class="field">
-			Repeat the new password
+			{t('web.settings.repeatPassword')}
 			<input
 				type="password"
 				autocomplete="new-password"
@@ -144,54 +150,55 @@
 				bind:value={confirm}
 			/>
 		</label>
-		{#if mismatch}<p class="alert" role="alert">The new passwords do not match.</p>{/if}
+		{#if mismatch}<p class="alert" role="alert">{t('web.settings.mismatch')}</p>{/if}
 		<div>
-			<button class="btn" type="submit" disabled={busy || mismatch}>Change password</button>
+			<button class="btn" type="submit" disabled={busy || mismatch}>
+				{t('web.settings.changePassword')}
+			</button>
 		</div>
 		{#if passwordError}<p class="alert" role="alert">{passwordError}</p>{/if}
-		{#if passwordDone}<p class="alert ok" role="status">Password changed.</p>{/if}
+		{#if passwordDone}<p class="alert ok" role="status">{t('web.settings.changed')}</p>{/if}
 	</form>
 </section>
 
 <section class="card">
-	<h2>My devices</h2>
-	<p class="muted">
-		Every browser or app you signed in with. Remove one to sign it out. To end this session, use
-		“Log out” in the menu.
-	</p>
+	<h2>{t('web.settings.devices')}</h2>
+	<p class="muted">{t('web.settings.devicesHelp')}</p>
 	{#if devicesError}<p class="alert" role="alert">{devicesError}</p>{/if}
 	{#if devicesLoading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else}
 		<ul class="devices">
 			{#each devices as device (device.id)}
 				<li>
 					<div class="what">
 						<strong>{device.name}</strong>
-						{#if device.current}<span class="badge">this device</span>{/if}
+						{#if device.current}<span class="badge">{t('web.settings.thisDevice')}</span>{/if}
 						<div class="muted small">
-							Last seen {formatTimestamp(device.last_seen)} · signed in
-							{formatTimestamp(device.created_at)}
+							{t('web.settings.lastSeen', {
+								seen: formatTimestamp(device.last_seen),
+								created: formatTimestamp(device.created_at)
+							})}
 						</div>
 					</div>
 					<button
 						class="btn secondary small"
 						disabled={device.current || removing === device.id}
-						title={device.current ? 'This is the session you are using' : undefined}
+						title={device.current ? t('web.settings.currentSession') : undefined}
 						onclick={() => remove(device)}
 					>
-						Remove<span class="visually-hidden"> {device.name}</span>
+						{t('common.remove')}<span class="visually-hidden"> {device.name}</span>
 					</button>
 				</li>
 			{/each}
 		</ul>
 		{#if confirming}
-			<div class="row" role="group" aria-label="Confirm signing out">
+			<div class="row" role="group" aria-label={t('web.settings.confirmSignOut')}>
 				<span>
 					{confirming === 'all'
-						? 'Sign out every device, this one too?'
-						: 'Sign out every device except this one?'}
-					App passwords keep working.
+						? t('web.settings.signOutAllQuestion')
+						: t('web.settings.signOutOthersQuestion')}
+					{t('web.settings.appsKeep')}
 				</span>
 				<button
 					class="btn danger small"
@@ -199,10 +206,10 @@
 					disabled={signingOut}
 					onclick={() => signOutMany(confirming!)}
 				>
-					Sign out
+					{t('common.signOut')}
 				</button>
 				<button class="btn secondary small" type="button" onclick={() => (confirming = null)}>
-					Cancel
+					{t('common.cancel')}
 				</button>
 			</div>
 		{:else}
@@ -213,10 +220,10 @@
 					disabled={devices.every((d) => d.current)}
 					onclick={() => (confirming = 'others')}
 				>
-					Sign out other devices
+					{t('web.settings.signOutOthers')}
 				</button>
 				<button class="btn secondary small" type="button" onclick={() => (confirming = 'all')}>
-					Sign out everywhere
+					{t('web.settings.signOutEverywhere')}
 				</button>
 			</div>
 		{/if}

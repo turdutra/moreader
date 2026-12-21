@@ -11,6 +11,7 @@
 		type CreatedAppPassword
 	} from '../api/appPasswords';
 	import { errorMessage, formatTimestamp } from '../format';
+	import { t } from '../i18n/index.svelte';
 	import { session } from '../session.svelte';
 
 	let passwords = $state<AppPasswordInfo[]>([]);
@@ -84,28 +85,28 @@
 </script>
 
 <section class="card" aria-labelledby="apps-h">
-	<h2 id="apps-h">Apps and devices</h2>
+	<h2 id="apps-h">{t('web.apps.heading')}</h2>
 	<p class="muted">
-		KOReader, Moon+ Reader and other reading apps cannot sign in like the website. Give each one its
-		own <strong>app password</strong>: it only works for those apps (not for your account), and you
-		can revoke it here at any time.
+		{t('web.apps.intro1')} <strong>{t('common.appPassword')}</strong>{t('web.apps.intro2')}
 	</p>
 
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
 	{#if loading}
-		<p class="muted" role="status">Loading…</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if passwords.length === 0}
-		<p class="muted">No app passwords yet.</p>
+		<p class="muted">{t('web.apps.none')}</p>
 	{:else}
 		<ul class="list">
 			{#each passwords as password (password.id)}
 				<li>
 					<div class="what">
 						<strong>{password.name}</strong>
-						<span class="badge">{PURPOSE_LABELS[password.purpose]}</span>
+						<span class="badge">{t(PURPOSE_LABELS[password.purpose])}</span>
 						<div class="muted small">
-							Created {formatTimestamp(password.created_at)} · last used
-							{formatTimestamp(password.last_used, 'never')}
+							{t('web.apps.created', {
+								when: formatTimestamp(password.created_at),
+								used: formatTimestamp(password.last_used)
+							})}
 						</div>
 					</div>
 					<button
@@ -113,7 +114,7 @@
 						disabled={removing === password.id}
 						onclick={() => revoke(password)}
 					>
-						Revoke<span class="visually-hidden"> {password.name}</span>
+						{t('web.apps.revoke')}<span class="visually-hidden"> {password.name}</span>
 					</button>
 				</li>
 			{/each}
@@ -123,32 +124,33 @@
 	{#if fresh}
 		<div class="fresh" role="status">
 			<p>
-				<strong>Password for “{fresh.name}”.</strong> Copy it now: it is shown only once.
+				<strong>{t('web.apps.fresh', { name: fresh.name })}</strong>
+				{t('web.apps.copyNow')}
 			</p>
 			<dl>
-				<dt>Username</dt>
+				<dt>{t('common.username')}</dt>
 				<dd><code>{fresh.username}</code></dd>
-				<dt>Password</dt>
+				<dt>{t('common.password')}</dt>
 				<dd><code class="secret">{fresh.secret}</code></dd>
 			</dl>
 			<div class="row">
 				<button class="btn secondary small" type="button" onclick={() => copy(fresh!.secret)}>
-					{copied ? 'Copied' : 'Copy password'}
+					{copied ? t('web.security.copiedShort') : t('web.security.copyPassword')}
 				</button>
 				<button class="btn secondary small" type="button" onclick={() => (fresh = null)}>
-					Done, hide it
+					{t('web.apps.doneHide')}
 				</button>
 			</div>
 		</div>
 	{/if}
 
 	<form onsubmit={create}>
-		<h3>New app password</h3>
+		<h3>{t('web.apps.newHeading')}</h3>
 		<div class="fields">
 			<label class="field">
-				Name
+				{t('common.name')}
 				<input
-					placeholder="Kobo, Moon+ Reader…"
+					placeholder={t('web.apps.namePlaceholder')}
 					maxlength="100"
 					autocomplete="off"
 					required
@@ -156,38 +158,45 @@
 				/>
 			</label>
 			<label class="field">
-				Works for
+				{t('web.apps.worksFor')}
 				<select bind:value={purpose}>
 					{#each Object.entries(PURPOSE_LABELS) as [value, label] (value)}
-						<option {value}>{label}</option>
+						<option {value}>{t(label)}</option>
 					{/each}
 				</select>
 			</label>
 		</div>
-		<div><button class="btn" type="submit" disabled={creating}>Create app password</button></div>
+		<div><button class="btn" type="submit" disabled={creating}>{t('web.apps.create')}</button></div>
 		{#if createError}<p class="alert" role="alert">{createError}</p>{/if}
 	</form>
 
-	<h3>How to use it</h3>
+	<h3>{t('web.apps.howTo')}</h3>
+	<!-- The names in <em> are KOReader's own menus: they stay as KOReader writes them. -->
 	<p>
-		<strong>KOReader, sync progress</strong>: open
+		<strong>{t('web.apps.koSync')}</strong>{t('web.apps.koSyncOpen')}
+		<!-- i18n-ignore -->
 		<em>Tools → Progress sync → Custom sync server</em>
-		and enter <code>{urls.kosync}</code>. Then <em>Register / Login</em> with your username{session.user
-			? ` (${session.user.username})`
-			: ''} and the app password, and press
-		<em>Login</em>. (Do not press Register: moreader makes no accounts there.) Use
-		<em>Settings → Document matching method → Binary</em> (the default) and turn on automatic sync if
-		you like.
+		{t('web.apps.koSyncEnter')} <code>{urls.kosync}</code>{t('web.apps.koSyncThen')}
+		<!-- i18n-ignore -->
+		<em>Register / Login</em>
+		{t('web.apps.koSyncUser', { user: session.user ? ` (${session.user.username})` : '' })}
+		<!-- i18n-ignore -->
+		<em>Login</em>{t('web.apps.koSyncNoRegister')}
+		<!-- i18n-ignore -->
+		<em>Settings → Document matching method → Binary</em>
+		{t('web.apps.koSyncEnd')}
 	</p>
 	<p>
-		<strong>KOReader, browse the library</strong>: in the file browser open
-		<em>Search → OPDS catalog</em>, add a catalog with the address <code>{urls.opds}</code>, your
-		username and an app password.
+		<strong>{t('web.apps.koBrowse')}</strong>{t('web.apps.koBrowseOpen')}
+		<!-- i18n-ignore -->
+		<em>Search → OPDS catalog</em>{t('web.apps.koBrowseAdd')} <code>{urls.opds}</code>{t(
+			'web.apps.koBrowseEnd'
+		)}
 	</p>
 	<p>
-		<strong>Moon+ Reader and other OPDS apps</strong>: add a custom OPDS catalogue with the address
+		<strong>{t('web.apps.moon')}</strong>{t('web.apps.moonAdd')}
 		<code>{urls.opds}</code>
-		and sign in with the username and app password (HTTP Basic). Your account password does not work there.
+		{t('web.apps.moonEnd')}
 	</p>
 </section>
 

@@ -1,6 +1,8 @@
 // Pure helpers for calendar dates written `YYYY-MM-DD` (what the API uses for reads). They have
 // no time zone: a date is the reader's own day.
 
+import { locale, t } from './i18n/index.svelte';
+
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function daysInMonth(year: number, month: number): number {
@@ -41,35 +43,34 @@ export function yearOf(date: string | null | undefined): number | null {
 	return date && isValidDate(date) ? Number(date.slice(0, 4)) : null;
 }
 
-const MONTHS = [
-	'January',
-	'February',
-	'March',
-	'April',
-	'May',
-	'June',
-	'July',
-	'August',
-	'September',
-	'October',
-	'November',
-	'December'
-];
-
-/** `3` -> `March`; `''` outside 1 to 12. */
-export function monthName(month: number): string {
-	return MONTHS[month - 1] ?? '';
+/** The name of a month in the language in use; `''` outside 1 to 12. */
+function month(number: number, width: 'long' | 'short'): string {
+	if (!Number.isInteger(number) || number < 1 || number > 12) return '';
+	const tag = locale() === 'en' ? 'en-US' : locale();
+	return new Intl.DateTimeFormat(tag, { month: width, timeZone: 'UTC' }).format(
+		Date.UTC(2000, number - 1, 1)
+	);
 }
 
-/** `3` -> `Mar`. */
-export function monthShort(month: number): string {
-	return monthName(month).slice(0, 3);
+/** `3` -> `March` (`março`); `''` outside 1 to 12. */
+export function monthName(number: number): string {
+	return month(number, 'long');
 }
 
-/** `2024-03-09` -> `9 Mar 2024` (English, whatever the browser language, so tests are stable). */
+/** `3` -> `Mar` (`mar`). */
+export function monthShort(number: number): string {
+	return month(number, 'short').replace(/\.$/, '');
+}
+
+/** `2024-03-09` -> `9 Mar 2024` in English (whatever the browser, so tests are stable), `9 de
+ * mar. de 2024` in Portuguese. */
 export function formatDate(date: string | null | undefined): string {
 	if (!date || !isValidDate(date)) return '';
-	return `${Number(date.slice(8, 10))} ${monthShort(Number(date.slice(5, 7)))} ${date.slice(0, 4)}`;
+	const [year, monthNumber, day] = date.split('-').map(Number);
+	if (locale() === 'en') return `${day} ${monthShort(monthNumber)} ${date.slice(0, 4)}`;
+	return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeZone: 'UTC' }).format(
+		Date.UTC(year, monthNumber - 1, day)
+	);
 }
 
 /** `Started 1 Mar 2024 · finished 20 Mar 2024`-style text for the dates of a read. */
@@ -83,7 +84,7 @@ export function describeDates(
 			: `${formatDate(started)} → ${formatDate(finished)}`;
 	}
 	if (finished) return formatDate(finished);
-	if (started) return `since ${formatDate(started)}`;
+	if (started) return t('web.dates.since', { date: formatDate(started) });
 	return '';
 }
 

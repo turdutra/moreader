@@ -8,6 +8,7 @@
 	import Cover from '../../lib/components/Cover.svelte';
 	import LibraryTabs from '../../lib/components/LibraryTabs.svelte';
 	import { errorMessage } from '../../lib/format';
+	import { t } from '../../lib/i18n/index.svelte';
 	import { parseSeriesFilter, seriesHref } from '../../lib/series';
 
 	const PAGE_SIZE = 48;
@@ -123,63 +124,60 @@
 	});
 
 	function countText(s: SeriesSummary): string {
-		const n = s.work_count;
-		const base = `${n} ${n === 1 ? 'book' : 'books'}`;
+		const base = t('common.books', { count: s.work_count });
 		return typeof s.finished_count === 'number' && s.finished_count > 0
-			? `${base} · ${s.finished_count} read`
+			? `${base} · ${t('web.series.readCount', { count: s.finished_count })}`
 			: base;
 	}
 </script>
 
 <svelte:head>
-	<title>Series · moreader</title>
+	<title>{t('web.pageTitle.suffix', { page: t('common.series') })}</title>
 </svelte:head>
 
-<h1 class="visually-hidden">Series</h1>
+<h1 class="visually-hidden">{t('common.series')}</h1>
 
 <LibraryTabs active="series" q={filter.q} library={filter.library} />
 
 <form class="toolbar" role="search" onsubmit={(e) => e.preventDefault()}>
-	<label class="visually-hidden" for="search">Search series</label>
+	<label class="visually-hidden" for="search">{t('common.searchSeries')}</label>
 	<input
 		id="search"
 		type="search"
-		placeholder="Search series…"
+		placeholder={t('common.searchSeriesPlaceholder')}
 		autocomplete="off"
 		bind:this={searchInput}
 		bind:value={searchText}
 		oninput={onSearchInput}
 	/>
 	{#if libraries.length > 1}
-		<label class="visually-hidden" for="library">Library</label>
+		<label class="visually-hidden" for="library">{t('common.library')}</label>
 		<select id="library" value={filter.library ?? ''} onchange={onLibraryChange}>
-			<option value="">All libraries</option>
+			<option value="">{t('common.allLibraries')}</option>
 			{#each libraries as library (library.id)}
 				<option value={library.id}>{library.name}</option>
 			{/each}
 		</select>
 	{/if}
 	{#if !loading && !error}
-		<span class="count muted" role="status">{total} series</span>
+		<span class="count muted" role="status">{t('common.seriesCount', { count: total })}</span>
 	{/if}
 </form>
 
 {#if error}
 	<p class="alert" role="alert">{error}</p>
-	<p><button class="btn secondary" onclick={reload}>Try again</button></p>
+	<p><button class="btn secondary" onclick={reload}>{t('common.retry')}</button></p>
 {:else if loading}
-	<p class="muted" role="status">Loading…</p>
+	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if list.length === 0}
 	<div class="card empty" data-testid="empty">
 		{#if filtered}
-			<h2>No matches</h2>
-			<p class="muted">No series fits this search.</p>
-			<button class="btn secondary" onclick={clearFilter}>Clear search</button>
+			<h2>{t('web.series.noMatches')}</h2>
+			<p class="muted">{t('web.series.noMatchesBody')}</p>
+			<button class="btn secondary" onclick={clearFilter}>{t('common.clearSearch')}</button>
 		{:else}
-			<h2>No series yet</h2>
-			<p class="muted">
-				Comics and manga, and books that belong to a series, are grouped here after a scan.
-			</p>
+			<h2>{t('common.noSeries')}</h2>
+			<p class="muted">{t('web.series.emptyBody')}</p>
 		{/if}
 	</div>
 {:else}
@@ -200,9 +198,9 @@
 	</ul>
 	<div bind:this={sentinel} class="sentinel">
 		{#if loadingMore}
-			<p class="muted" role="status">Loading more…</p>
+			<p class="muted" role="status">{t('common.loadingMore')}</p>
 		{:else if hasMore}
-			<button class="btn secondary" onclick={loadMore}>Load more</button>
+			<button class="btn secondary" onclick={loadMore}>{t('common.loadMore')}</button>
 		{/if}
 	</div>
 {/if}

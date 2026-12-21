@@ -3,7 +3,9 @@
 package app.moreader.feature.reader.readium
 
 import android.content.Context
+import androidx.annotation.StringRes
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.R
 import app.moreader.feature.reader.safety.MarkupSanitizer
 import app.moreader.feature.reader.safety.RemoteReferences
 import app.moreader.feature.reader.web.TocEntry
@@ -49,21 +51,24 @@ internal object NoNetworkHttpClient : HttpClient {
         Try.failure(HttpError.Unreachable(DebugError("moreader never loads remote resources of a book")))
 }
 
-/** Why a book did not open. The text is for the user ([message]) and for the log. */
+/** Why a book did not open: [message] is for the log, [textRes] (with [args]) is what the user reads. */
 sealed class BookOpenError(
     val message: String,
+    @param:StringRes val textRes: Int,
+    val args: List<Any> = emptyList(),
 ) {
     /** The file is not an EPUB or PDF Readium recognises (corrupt, or another format). */
     class NotSupported(
         message: String,
-    ) : BookOpenError(message)
+        format: String,
+    ) : BookOpenError(message, R.string.reader_error_not_valid, listOf(format))
 
     /** The file is protected by DRM: moreader does not open those. */
-    class Protected : BookOpenError("This book is protected by DRM.")
+    class Protected : BookOpenError("This book is protected by DRM.", R.string.reader_error_protected)
 
     class Unreadable(
         message: String,
-    ) : BookOpenError(message)
+    ) : BookOpenError(message, R.string.reader_error_unreadable)
 }
 
 /** An opened EPUB or PDF: the Readium publication, plus what the reader chrome needs. */
@@ -145,7 +150,7 @@ class ReadiumBook internal constructor(
                             if (result.value is AssetRetriever.RetrieveError.Reading) {
                                 BookOpenError.Unreadable("The book file cannot be read.")
                             } else {
-                                BookOpenError.NotSupported("This file is not a valid ${format.name.uppercase()}.")
+                                BookOpenError.NotSupported("This file is not a valid ${format.name.uppercase()}.", format.name.uppercase())
                             },
                         )
                     }
@@ -162,7 +167,11 @@ class ReadiumBook internal constructor(
                         opener.open(
                             asset,
                             allowUserInteraction = false,
-                            onCreatePublication = { if (format == BookFormat.Epub) sanitizingContainer() },
+                            onCreatePublication = {
+                                if (format == BookFormat.Epub) {
+                                    sanitizingContainer(context.getString(R.string.reader_unsafe_section))
+                                }
+                            },
                         )
                 ) {
                     is Try.Success -> {
@@ -177,7 +186,10 @@ class ReadiumBook internal constructor(
                                 }
 
                                 is PublicationOpener.OpenError.FormatNotSupported -> {
-                                    BookOpenError.NotSupported("This file is not a valid ${format.name.uppercase()}.")
+                                    BookOpenError.NotSupported(
+                                        "This file is not a valid ${format.name.uppercase()}.",
+                                        format.name.uppercase(),
+                                    )
                                 }
                             },
                         )
@@ -196,7 +208,7 @@ class ReadiumBook internal constructor(
          * sanitized (and gets [PAGE_CSP] when it is an (X)HTML page), style sheets lose their references to other
          * hosts, and script files are served empty (a book's scripts never run, so they are never needed).
          */
-        internal fun Publication.Builder.sanitizingContainer() {
+        internal fun Publication.Builder.sanitizingContainer(note: String = MarkupSanitizer.PLACEHOLDER_NOTE) {
             val manifest = this.manifest
             container =
                 TransformingContainer(container) { url: Url, resource: Resource ->
@@ -204,7 +216,7 @@ class ReadiumBook internal constructor(
                     val path = url.path.orEmpty()
                     val kind = MarkupSanitizer.kindOfMediaType(mediaType) ?: MarkupSanitizer.kindOfPath(path)
                     when {
-                        kind != null -> sanitizing(resource, kind)
+                        kind != null -> sanitizing(resource, kind, note)
                         isScript(mediaType, path) -> emptied(resource)
                         isStyleSheet(mediaType, path) -> scrubbing(resource)
                         else -> resource
@@ -215,6 +227,7 @@ class ReadiumBook internal constructor(
         private fun sanitizing(
             resource: Resource,
             kind: MarkupSanitizer.Kind,
+            note: String,
         ): Resource =
             TransformingResource(resource) { bytes ->
                 if (bytes.size > MAX_MARKUP_BYTES) {
@@ -222,7 +235,7 @@ class ReadiumBook internal constructor(
                 } else {
                     // The policy goes into every (X)HTML page; a standalone SVG or other XML has no head for it
                     // (the sanitizer skips them) and gets its remote references removed instead.
-                    Try.success(MarkupSanitizer.sanitizeBytes(bytes, kind, PAGE_CSP, blockRemote = true))
+                    Try.success(MarkupSanitizer.sanitizeBytes(bytes, kind, PAGE_CSP, blockRemote = true, note = note))
                 }
             }
 
