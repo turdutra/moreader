@@ -605,6 +605,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/by-fingerprint/{fingerprint}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The item that has a file with this content fingerprint, among those the user may see. */
+		get: operations['get_item_by_fingerprint'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}': {
 		parameters: {
 			query?: never;
@@ -2596,6 +2613,18 @@ export interface components {
 			 * @description Position of the track in an audiobook that has several files.
 			 */
 			track_no?: number | null;
+		};
+		/** @description A file of the library with the fingerprint that was asked for, and its item. */
+		FingerprintMatch: {
+			/** Format: int64 */
+			file_id: number;
+			/**
+			 * Format: int64
+			 * @description The size of the server's file in bytes (an MP3 with other tags has the same fingerprint and
+			 *     another size).
+			 */
+			file_size: number;
+			item: components['schemas']['ItemDetail'];
 		};
 		/** @description Liveness check, used by Docker/TrueNAS. */
 		Health: {
@@ -6471,6 +6500,46 @@ export interface operations {
 			};
 			/** @description An account was already made with it (`invite_used`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_item_by_fingerprint: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Content fingerprint, `v2:...` (ADR 0004) */
+				fingerprint: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FingerprintMatch'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such file */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

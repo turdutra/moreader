@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.OutboxEntity
+import app.moreader.data.db.PhoneBookEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -93,6 +94,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -131,6 +133,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -176,6 +179,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -223,6 +227,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -262,6 +267,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -306,8 +312,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_6_7, MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_6_7,
+                    MoreaderDatabase.MIGRATION_7_8,
+                    MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                ).allowMainThreadQueries()
                 .build()
         try {
             val row = runBlocking { db.downloads().get(1, 7, 21) }!!
@@ -333,7 +343,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9)
+                .addMigrations(MoreaderDatabase.MIGRATION_7_8, MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -364,6 +374,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_6_7,
                     MoreaderDatabase.MIGRATION_7_8,
                     MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -374,9 +385,36 @@ class MigrationTest {
         }
     }
 
-    @Test fun `version 8 gains the journal and clippings and pulls the changes again from the start`() {
+    @Test fun `version 8 gains the table of books from the phone and keeps what it had`() {
         val file = folder.newFile("moreader8.db").also { it.delete() }
         createVersion(file, 8)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL(
+                "INSERT INTO progress (serverId, itemId, locatorJson, percent, updatedAt, changedAt) VALUES (1, 5, '{}', 40.0, 10, 10)",
+            )
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            assertEquals(40.0, runBlocking { db.personal().progress(1, 5) }!!.percent, 0.0)
+            val id = runBlocking { db.phone().insert(PhoneBookEntity(0, "epub", "Dune", "", 10, "v2:1-a", 1)) }
+            assertEquals("Dune", runBlocking { db.phone().get(id) }!!.title)
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun journalFrom(
+        version: Int,
+        migrations: Array<androidx.room.migration.Migration>,
+    ) {
+        val file = folder.newFile("moreader$version-journal.db").also { it.delete() }
+        createVersion(file, version)
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
             raw.execSQL("INSERT INTO sync_state (serverId, userId, changesSince, progressSince, lastSyncAt) VALUES (1, 7, 500, 600, 1)")
             raw.execSQL(
@@ -384,16 +422,15 @@ class MigrationTest {
                     "VALUES (1, 3, 5, 'finished', NULL, '2025-01-02', NULL, 1, 2, 0)",
             )
         }
-
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_8_9)
+                .addMigrations(*migrations)
                 .allowMainThreadQueries()
                 .build()
         try {
-            // Room checks the new tables against the exported version 9 schema as it opens.
+            // Room checks the new tables against the exported version 10 schema as it opens.
             val read = runBlocking { db.personal().read(1, 3) }!!
             assertEquals("2025-01-02", read.finishedOn)
             assertNull(read.datePrecision)
@@ -402,8 +439,18 @@ class MigrationTest {
             assertEquals(600L, state.progressSince)
             assertEquals(0, runBlocking { db.journal().observeClippings(1).first() }.size)
             assertEquals(0, runBlocking { db.journal().observeJournalWorks(1).first() }.size)
+            // Both halves are there: the books from the phone as well.
+            assertEquals(0, runBlocking { db.phone().all() }.size)
         } finally {
             db.close()
         }
+    }
+
+    @Test fun `version 9 gains the journal and clippings and pulls the changes again from the start`() {
+        journalFrom(9, arrayOf(MoreaderDatabase.MIGRATION_9_10))
+    }
+
+    @Test fun `version 8 reaches the journal through the phone books`() {
+        journalFrom(8, arrayOf(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10))
     }
 }

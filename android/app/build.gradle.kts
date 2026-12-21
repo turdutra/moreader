@@ -162,6 +162,8 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = 1
     // The API contract test reads the server's OpenAPI document: rerun when it changes.
     inputs.file(rootProject.file("../openapi.json")).withPropertyName("openapiJson")
+    // Books from the phone are tested against files the server's scanner is tested against too (ADR 0024).
+    inputs.dir(rootProject.file("../fixtures/phone")).withPropertyName("phoneFixtures")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -194,6 +196,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.inspector)
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(project(":feature:comic"))
 
@@ -201,6 +204,9 @@ dependencies {
     implementation(libs.mlkit.translate)
     implementation(libs.play.services.base)
     implementation(libs.okhttp)
+    // Books from the phone (ADR 0024).
+    implementation(libs.commons.codec)
+    implementation(libs.junrar)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)

@@ -8,6 +8,7 @@ import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.data.download.LocalDownloads
 import app.moreader.data.model.ItemKind
+import app.moreader.data.phone.PhoneIds
 import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.locator.BookPosition
@@ -110,6 +111,8 @@ class BookRepository(
         val format = kind.toBookFormat() ?: throw IOException("This is not a book the reader opens.")
         // A downloaded book is the book: it opens at once, with or without a server (the downloads check it for changes).
         downloads?.bookFile(itemId)?.let { return LocalBook(it.file, format, it.sourceName) }
+        // A book from the phone (ADR 0024) is only on the phone.
+        if (PhoneIds.isPhone(itemId)) throw NoReadableFileException()
         val file =
             try {
                 guarded { api.itemFiles(itemId) }.firstOrNull { !it.missing } ?: throw NoReadableFileException()

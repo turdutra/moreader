@@ -201,6 +201,16 @@ class MoreaderApi(
 
     suspend fun item(id: Long): ItemDetailDto = get(Endpoints.getItem, ItemDetailDto.serializer(), pathArgs = idArg(id))
 
+    /** The file this account may see that has this content [fingerprint] (ADR 0024), or null. */
+    suspend fun itemByFingerprint(fingerprint: String): FingerprintMatchDto? =
+        try {
+            get(Endpoints.getItemByFingerprint, FingerprintMatchDto.serializer(), pathArgs = mapOf("fingerprint" to fingerprint))
+        } catch (e: ApiException) {
+            // Also what an older server without the route answers.
+            if (e.status != 404) throw e
+            null
+        }
+
     suspend fun itemFiles(id: Long): List<FileDto> =
         get(Endpoints.listItemFiles, ListSerializer(FileDto.serializer()), pathArgs = idArg(id))
 
@@ -436,6 +446,10 @@ class MoreaderApi(
         )
 
     suspend fun deleteReview(workId: Long) = sendNoContent(Endpoints.deleteMyReview, pathArgs = idArg(workId))
+
+    /** The user's reads of one work. */
+    suspend fun workReads(workId: Long): List<ReadInfoDto> =
+        get(Endpoints.listWorkReads, ListSerializer(ReadInfoDto.serializer()), pathArgs = idArg(workId))
 
     suspend fun createRead(
         workId: Long,

@@ -20,4 +20,7 @@ class SyncWriter(
         outbox.enqueue(serverId, userId, kind, ApiJson.encodeToString(serializer, op), dedupeKey)
         kick()
     }
+
+    /** Wakes the sender again: rows queued inside a database transaction are only there once it has ended. */
+    fun wake() = kick()
 }

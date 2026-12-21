@@ -188,6 +188,15 @@ data class ItemDetailDto(
     val pages: Long? = null,
 )
 
+/** The file of the library with the content fingerprint that was asked for, and its item (ADR 0024). */
+@Serializable
+data class FingerprintMatchDto(
+    @SerialName("file_id") val fileId: Long,
+    /** The size of the server's file (an MP3 with other tags has the same fingerprint and another size). */
+    @SerialName("file_size") val fileSize: Long,
+    val item: ItemDetailDto,
+)
+
 @Serializable
 data class ChapterDto(
     val position: Long,

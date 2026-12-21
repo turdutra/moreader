@@ -8,6 +8,7 @@ import app.moreader.data.db.ClippingEntity
 import app.moreader.data.db.JournalWorkEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ClippingKind
+import app.moreader.data.phone.PhoneIds
 import app.moreader.data.sync.ClippingCreateOp
 import app.moreader.data.sync.ClippingIdOp
 import app.moreader.data.sync.ClippingUpdateOp
@@ -65,6 +66,15 @@ class ClippingRepository(
     private val journal = db.journal()
     private val serverId get() = writer.serverId
 
+    /**
+     * Whose rows an item's clippings are: a book from the phone (ADR 0024) keeps its own, under the owner every phone
+     * book has, and nothing about it is sent until the book is linked to the server's copy.
+     */
+    private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
+
+    /** A clipping of the server's books or of the phone's. */
+    private suspend fun find(id: String): ClippingEntity? = journal.clipping(serverId, id) ?: journal.clipping(PhoneIds.SERVER_ID, id)
+
     private val _saved = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
     /** The id of each clipping the user just saved: the snackbar "Saved to your Journal" listens. */
@@ -73,9 +83,9 @@ class ClippingRepository(
     fun observeAll(): Flow<List<Clipping>> = journal.observeClippings(serverId).map { rows -> rows.map { it.toClipping() } }
 
     fun observeItem(itemId: Long): Flow<List<Clipping>> =
-        journal.observeItemClippings(serverId, itemId).map { rows -> rows.map { it.toClipping() } }
+        journal.observeItemClippings(ownerOf(itemId), itemId).map { rows -> rows.map { it.toClipping() } }
 
-    suspend fun get(id: String): Clipping? = journal.clipping(serverId, id)?.takeIf { !it.deleted }?.toClipping()
+    suspend fun get(id: String): Clipping? = find(id)?.takeIf { !it.deleted }?.toClipping()
 
     /** Selected text, or a highlight copied into a clipping ([highlightId]: a second save returns the first). */
     suspend fun saveQuote(
@@ -85,7 +95,7 @@ class ClippingRepository(
         note: String? = null,
     ): ClipResult {
         if (highlightId != null) {
-            journal.clippingOfHighlight(serverId, itemId, highlightId)?.let {
+            journal.clippingOfHighlight(ownerOf(itemId), itemId, highlightId)?.let {
                 _saved.tryEmit(it.id)
                 return ClipResult.Saved(it.id)
             }
@@ -128,17 +138,19 @@ class ClippingRepository(
         id: String,
         note: String?,
     ) {
-        val row = journal.clipping(serverId, id)?.takeIf { !it.deleted } ?: return
+        val row = find(id)?.takeIf { !it.deleted } ?: return
         val text = note.clean()
         if (text == row.note) return
         journal.upsertClipping(row.copy(note = text, updatedAt = clock()))
+        if (row.serverId == PhoneIds.SERVER_ID) return
         val fields: JsonObject = buildJsonObject { put("note", text?.let(::JsonPrimitive) ?: JsonNull) }
         writer.queue(OutboxKinds.CLIPPING_UPDATE, ClippingUpdateOp.serializer(), ClippingUpdateOp(id, fields))
     }
 
     suspend fun remove(id: String) {
-        val row = journal.clipping(serverId, id)?.takeIf { !it.deleted } ?: return
+        val row = find(id)?.takeIf { !it.deleted } ?: return
         journal.upsertClipping(row.copy(deleted = true, updatedAt = clock()))
+        if (row.serverId == PhoneIds.SERVER_ID) return
         writer.queue(OutboxKinds.CLIPPING_DELETE, ClippingIdOp.serializer(), ClippingIdOp(id))
     }
 
@@ -154,14 +166,15 @@ class ClippingRepository(
         positionS: Double? = null,
         spanS: Double? = null,
     ): ClipResult {
-        if (journal.countItemClippings(serverId, itemId) >= MAX_PER_ITEM) return ClipResult.Refused(ClipRefusal.TooMany)
+        val owner = ownerOf(itemId)
+        if (journal.countItemClippings(owner, itemId) >= MAX_PER_ITEM) return ClipResult.Refused(ClipRefusal.TooMany)
         val (workId, itemKind) = itemOf(itemId) ?: return ClipResult.Refused(ClipRefusal.UnknownBook)
         val id = newId()
         val now = clock()
         val text = note.clean()
         journal.upsertClipping(
             ClippingEntity(
-                serverId = serverId,
+                serverId = owner,
                 id = id,
                 workId = workId,
                 itemId = itemId,
@@ -183,6 +196,11 @@ class ClippingRepository(
                 deleted = false,
             ),
         )
+        if (owner == PhoneIds.SERVER_ID) {
+            // Stays on the phone, with its book: the linker sends it when (and if) the book becomes the server's.
+            _saved.tryEmit(id)
+            return ClipResult.Saved(id)
+        }
         rememberBook(workId)
         writer.queue(
             OutboxKinds.CLIPPING_CREATE,
@@ -206,6 +224,8 @@ class ClippingRepository(
 
     /** The book of an item and the item's kind: from the library cache, the downloads, or else the server. */
     private suspend fun itemOf(itemId: Long): Pair<Long, String>? {
+        // A book from the phone has no work: its clippings are filed under its own (negative) item id.
+        if (PhoneIds.isPhone(itemId)) return db.phone().get(PhoneIds.rowId(itemId))?.let { itemId to it.kind }
         db.library().item(serverId, itemId)?.let { return it.workId to it.kind }
         db.downloads().get(serverId, userId, itemId)?.let { return it.workId to it.kind }
         return try {

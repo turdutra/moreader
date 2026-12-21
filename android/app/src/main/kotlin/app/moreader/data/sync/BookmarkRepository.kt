@@ -2,6 +2,7 @@ package app.moreader.data.sync
 
 import app.moreader.data.db.AnnotationEntity
 import app.moreader.data.db.PersonalDao
+import app.moreader.data.phone.PhoneIds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonNull
@@ -26,8 +27,14 @@ class BookmarkRepository(
 ) {
     private val serverId get() = writer.serverId
 
+    private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
+
+    private suspend fun rowOf(id: String) = personal.annotation(serverId, id) ?: personal.annotation(PhoneIds.SERVER_ID, id)
+
     fun observe(itemId: Long): Flow<List<Bookmark>> =
-        personal.observeBookmarks(serverId, itemId).map { rows -> rows.mapNotNull { r -> r.page?.let { Bookmark(r.id, it, r.note) } } }
+        personal.observeBookmarks(ownerOf(itemId), itemId).map { rows ->
+            rows.mapNotNull { r -> r.page?.let { Bookmark(r.id, it, r.note) } }
+        }
 
     /** Adds a bookmark on [page] (1-based) unless the page has one, in which case it is removed. Returns true when added. */
     suspend fun toggle(
@@ -35,7 +42,7 @@ class BookmarkRepository(
         page: Int,
         pages: Int,
     ): Boolean {
-        val existing = personal.bookmarks(serverId, itemId).firstOrNull { it.page == page }
+        val existing = personal.bookmarks(ownerOf(itemId), itemId).firstOrNull { it.page == page }
         if (existing != null) {
             remove(existing.id)
             return false
@@ -44,15 +51,17 @@ class BookmarkRepository(
         val now = clock()
         val locator = JsonObject(mapOf("type" to JsonPrimitive("comic"), "page" to JsonPrimitive(page), "pages" to JsonPrimitive(pages)))
         personal.upsertAnnotation(
-            AnnotationEntity(serverId, id, itemId, "bookmark", locator.toString(), page, null, null, now, now, deleted = false),
+            AnnotationEntity(ownerOf(itemId), id, itemId, "bookmark", locator.toString(), page, null, null, now, now, deleted = false),
         )
+        if (PhoneIds.isPhone(itemId)) return true
         writer.queue(OutboxKinds.BOOKMARK_CREATE, BookmarkCreateOp.serializer(), BookmarkCreateOp(itemId, id, page, pages))
         return true
     }
 
     suspend fun remove(id: String) {
-        val row = personal.annotation(serverId, id) ?: return
+        val row = rowOf(id) ?: return
         personal.upsertAnnotation(row.copy(deleted = true, updatedAt = clock()))
+        if (row.serverId == PhoneIds.SERVER_ID) return
         writer.queue(OutboxKinds.BOOKMARK_DELETE, BookmarkIdOp.serializer(), BookmarkIdOp(id))
     }
 
@@ -60,8 +69,9 @@ class BookmarkRepository(
         id: String,
         note: String?,
     ) {
-        val row = personal.annotation(serverId, id) ?: return
+        val row = rowOf(id) ?: return
         personal.upsertAnnotation(row.copy(note = note?.ifBlank { null }, updatedAt = clock()))
+        if (row.serverId == PhoneIds.SERVER_ID) return
         writer.queue(
             OutboxKinds.BOOKMARK_UPDATE,
             BookmarkUpdateOp.serializer(),

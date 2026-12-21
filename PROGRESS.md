@@ -117,6 +117,14 @@
   "Earlier" (today `ShelfRepository.kt` and web `history.ts` fall back to `created_at`, so they land
   in the year the read was added); month reads show no day; an entry with `work.gone` has no book
   page to link to; `409 read_exists` needs its wording in `i18n/` (`common.serverError.*`).
+- 2026-12-21: Books from the phone, Android core (ADR 0024, see its amendment): import from the file picker and "Open
+  with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
+  (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
+  badge and "+" (after the three-tabs Library is merged). Not yet tried on a phone.
+- 2026-12-21: Review fixes on the same branch (linking keeps the phone copy until the server item has everything; a
+  pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
+  Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
+  Room version 9: whichever merges second renumbers its migration.
 
 - 2026-12-21: Journal, Clippings and three tabs, **Android** (branch `t3/android-journal-clippings-tabs`, not merged):
   Library · Journal · Downloads, Books/Series/Folders in the Library, the Journal (timeline built from Room, stats,

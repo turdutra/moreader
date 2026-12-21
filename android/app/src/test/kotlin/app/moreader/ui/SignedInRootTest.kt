@@ -11,12 +11,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.AccountServices
 import app.moreader.R
 import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
+import app.moreader.data.download.DownloadSettingsStore
+import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.repo.ActiveSession
@@ -34,6 +37,8 @@ import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.detail.DetailTags
 import app.moreader.ui.detail.PersonalTags
+import app.moreader.ui.downloads.DownloadSettingsTags
+import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.journal.JournalTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
@@ -50,6 +55,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -67,8 +73,8 @@ class SignedInRootTest {
     private lateinit var db: MoreaderDatabase
     private var signOuts = 0
 
-    /** Set before [show] by the tests that need the account's offline services (journal, downloads). */
-    private var account: AccountFixture? = null
+    @get:Rule val folder = TemporaryFolder()
+    private var fixture: AccountFixture? = null
     private val views = VolatileViewStore()
     private val playback = FakePlayback()
 
@@ -82,7 +88,7 @@ class SignedInRootTest {
     }
 
     @After fun tearDown() {
-        account?.close()
+        fixture?.close()
         db.close()
         fake.stop()
     }
@@ -93,11 +99,20 @@ class SignedInRootTest {
     ) = """{"id":$id,"title":"$title","authors":[{"id":1,"name":"Someone","role":"author"}],"items":[],"locked_fields":[],""" +
         """"created_at":1,"updated_at":2,"description":"About $title."}"""
 
-    private fun show() {
+    private fun show(withDownloads: Boolean = false) {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val context = ApplicationProvider.getApplicationContext<Context>()
+        // With an account there is a Downloads tab (and its settings).
+        val account = if (withDownloads) account() else null
+        val libraryDb = fixture?.db ?: db
+        val downloadSettings =
+            DownloadSettingsStore(
+                PreferenceDataStoreFactory.create(scope = scope) {
+                    File.createTempFile("downloads", ".preferences_pb").also { it.delete() }
+                },
+            )
         val deps =
             SignedInDeps(
                 api = http.api(fake.baseUrl),
@@ -116,15 +131,16 @@ class SignedInRootTest {
                 ),
                 saveScope = scope,
                 onUnauthorized = {},
-                account = account?.services(),
+                account = account,
                 viewStore = views,
+                downloadSettings = downloadSettings.takeIf { withDownloads },
             )
         rule.setContent {
             MoreaderTheme {
                 SignedInRoot(
                     session = session,
                     createRepository = {
-                        LibraryRepository(session, http.api(fake.baseUrl), account?.db ?: db, onUnauthorized = {})
+                        LibraryRepository(session, http.api(fake.baseUrl), libraryDb, onUnauthorized = {})
                     },
                     onSignOut = { signOuts++ },
                     deps = deps,
@@ -164,6 +180,33 @@ class SignedInRootTest {
 
         rule.onNodeWithTag("work-2").performClick()
         rule.waitForText("About Emma.")
+    }
+
+    /** The offline services of one login on the scripted server (also what the tests below put into Room). */
+    private fun fixture(): AccountFixture = fixture ?: AccountFixture(fake, folder.newFolder("files")).also { fixture = it }
+
+    private fun account(): AccountServices = fixture().services()
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the gear of the Downloads tab and the account menu open the download settings`() {
+        show(withDownloads = true)
+        rule.waitForText("Dune")
+
+        rule.onNodeWithTag("tab-${R.string.tab_downloads}").performClick()
+        rule.waitForText(string(R.string.downloads_empty))
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertDoesNotExist()
+        rule.onNodeWithTag(DownloadsTags.GEAR).performClick()
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
+        rule.onNodeWithTag(DownloadsTags.WIFI).assertIsDisplayed()
+        rule.onNodeWithTag(DownloadSettingsTags.BACK).performClick()
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertDoesNotExist()
+
+        rule.onNodeWithTag("tab-${R.string.tab_library}").performClick()
+        rule.waitForText("Dune")
+        rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).performClick()
+        rule.onNodeWithText(string(R.string.downloads_settings)).performClick()
+        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
     }
 
     @Test
@@ -287,15 +330,11 @@ class SignedInRootTest {
         rule.onNodeWithTag("tab-${R.string.tab_library}").assertDoesNotExist()
     }
 
-    private fun withAccount(): AccountFixture =
-        AccountFixture(fake, File.createTempFile("files", "").also { it.delete() }.also { it.mkdirs() }).also { account = it }
-
     @Test
     @Config(qualifiers = "w411dp-h891dp")
     fun `three tabs, with series and folders inside the library`() {
-        withAccount()
         fake.json("GET", "/api/v1/series", """{"total":0,"limit":50,"offset":0,"items":[]}""")
-        show()
+        show(withDownloads = true)
         rule.waitForText("Dune")
         for (tab in listOf(R.string.tab_library, R.string.tab_journal, R.string.tab_downloads)) {
             rule.onNodeWithTag("tab-$tab").assertIsDisplayed()
@@ -317,9 +356,8 @@ class SignedInRootTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp")
     fun `the book page leads to its journal entry with the editor open, and back returns`() {
-        val fixture = withAccount()
-        runBlocking { fixture.db.personal().upsertRead(ReadEntity(1, 4, 1, "finished", null, "2026-02-03", null, 1, 1, false)) }
-        show()
+        runBlocking { fixture().db.personal().upsertRead(ReadEntity(1, 4, 1, "finished", null, "2026-02-03", null, 1, 1, false)) }
+        show(withDownloads = true)
         rule.waitForText("Dune")
         rule.onNodeWithTag("work-1").performClick()
         rule.waitForText("About Dune.")

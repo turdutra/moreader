@@ -50,11 +50,12 @@ private val MIGRATION_3_4_TABLES: List<String> =
         DownloadEntity::class,
         HiddenLibraryEntity::class,
         LibraryEntity::class,
+        PhoneBookEntity::class,
         ClippingEntity::class,
         JournalWorkEntity::class,
         JournalCacheEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -71,6 +72,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
     abstract fun downloads(): DownloadDao
 
     abstract fun visibility(): VisibilityDao
+
+    abstract fun phone(): PhoneDao
 
     abstract fun journal(): JournalDao
 
@@ -173,12 +176,27 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** Books added from this phone (ADR 0024). */
+        val MIGRATION_8_9 =
+            object : Migration(8, 9) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `phone_books` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`kind` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `bytes` INTEGER NOT NULL, " +
+                            "`fingerprints` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `openedAt` INTEGER NOT NULL DEFAULT 0, " +
+                            "`finished` INTEGER NOT NULL DEFAULT 0, `removeWhenClosed` INTEGER NOT NULL DEFAULT 0, " +
+                            "`checkServer` INTEGER NOT NULL DEFAULT 0, `ownerServerId` INTEGER NOT NULL DEFAULT 0, " +
+                            "`ownerUserId` INTEGER NOT NULL DEFAULT 0, `finishedAt` INTEGER NOT NULL DEFAULT 0)",
+                    )
+                }
+            }
+
         /**
          * The Journal and clippings (ADR 0023). The changes cursor starts over: what a newer server already had (the
          * precision of a read's date, clippings made on the web) was skipped by the app that did not know it.
          */
-        val MIGRATION_8_9 =
-            object : Migration(8, 9) {
+        val MIGRATION_9_10 =
+            object : Migration(9, 10) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL("ALTER TABLE `reads` ADD COLUMN `datePrecision` TEXT")
                     db.execSQL(
@@ -214,6 +232,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

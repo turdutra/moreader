@@ -3224,6 +3224,65 @@
         ]
       }
     },
+    "/api/v1/items/by-fingerprint/{fingerprint}": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The item that has a file with this content fingerprint, among those the user may see.",
+        "operationId": "get_item_by_fingerprint",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "description": "Content fingerprint, `v2:...` (ADR 0004)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FingerprintMatch"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}": {
       "get": {
         "tags": [
@@ -11325,6 +11384,29 @@
             ],
             "format": "int64",
             "description": "Position of the track in an audiobook that has several files."
+          }
+        }
+      },
+      "FingerprintMatch": {
+        "type": "object",
+        "description": "A file of the library with the fingerprint that was asked for, and its item.",
+        "required": [
+          "file_id",
+          "file_size",
+          "item"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The size of the server's file in bytes (an MP3 with other tags has the same fingerprint and\nanother size)."
+          },
+          "item": {
+            "$ref": "#/components/schemas/ItemDetail"
           }
         }
       },

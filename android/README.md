@@ -50,11 +50,12 @@ What works now:
 
 - **Offline (phase 7, ADR 0015).** "Download" on a book, comic or audiobook (and "Download all" on a series or folder, after
   a size confirmation) keeps it in the app's private storage; the readers open the local copy first, so they work with no
-  server. A Downloads tab shows sizes, deletes one or all, and holds the settings (Wi-Fi only, storage limit, comic page
-  width). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
+  server. The Downloads tab shows the books with their sizes. Its gear (or "Download settings" in the account menu) opens
+  the settings (Wi-Fi only, storage limit, comic page width, after finishing a book, background downloads). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
   queued; they reach the server when there is a network, and the server's changes are pulled in (`resync` aware).
-- **Storage.** The Downloads tab shows the space used against the limit, sorts by last opened, size or title, and
-  removes one, the finished books or everything. "After finishing a book" asks (default), removes (with Undo) or keeps
+- **Storage.** One row above the books shows the space used against the limit and the sort order (last opened, size or
+  title); the top bar's ⋮ menu checks for changes and removes the finished books or everything. A line appears above the
+  books only when something stops downloads (waiting for Wi-Fi, storage full, the app restricted in the background). "After finishing a book" asks (default), removes (with Undo) or keeps
   the download. A book open in a reader or loaded in the player is removed only when it is closed (ADR 0015,
   amendment 2).
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
@@ -91,6 +92,22 @@ What works now:
 **Not tested without a device:** swipe detection over the Readium and foliate views (what ends a visit), the quote
 being scrolled to and marked for a moment, the crop frame under a real finger, long press against the pinch and swipe
 gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, chips hiding while scrolling.
+
+## Books from the phone (ADR 0024)
+
+- **Add:** Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
+  another app. The file is copied into `filesDir/phone/<n>/`; the copy shows progress, can be cancelled and counts
+  against the storage limit. "Check new phone books against my server" is in Download settings.
+- **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
+  album, folder or name pattern make one book). Not CB7, CBT or folders of images.
+- **Where:** listed on the Downloads tab (remove, mark as finished, look up on the server). Signing out keeps them
+  unless you tick "Also remove them".
+- **Server:** see the amendment of ADR 0024 for what is sent (only fingerprints) and how a match becomes a download.
+
+Code: `data/phone/` (`PhoneBooks` import and catalogue, `Fingerprint`, `Metadata`, `ComicArchive`, `PhoneLinker`),
+`ui/phone/`. **Not tested without a device:** the system file picker and what names and sizes real providers report,
+"Open with" / Share from real apps, `PdfRenderer` covers, tags and durations of real M4B/M4A/FLAC/Ogg files, large RAR
+files, and playback of imported audio.
 
 ## Reader 2 (ADR 0020)
 
@@ -327,7 +344,7 @@ app/src/main/kotlin/app/moreader/
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
   data/journal/          the Journal: timeline rules, clippings (Room + outbox), what is fetched and cached, crop math
-  data/db/               Room (version 9): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/db/               Room (version 10): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
                          sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
