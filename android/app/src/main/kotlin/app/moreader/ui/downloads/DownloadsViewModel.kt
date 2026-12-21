@@ -193,6 +193,10 @@ class DownloadsViewModel(
         linkResult.value = null
     }
 
+    fun dismissCheck() {
+        busy.value = busy.value.first to null
+    }
+
     fun setCheckPhoneBooks(value: Boolean) {
         viewModelScope.launch { settingsStore.setCheckPhoneBooks(value) }
     }

@@ -50,11 +50,12 @@ What works now:
 
 - **Offline (phase 7, ADR 0015).** "Download" on a book, comic or audiobook (and "Download all" on a series or folder, after
   a size confirmation) keeps it in the app's private storage; the readers open the local copy first, so they work with no
-  server. A Downloads tab shows sizes, deletes one or all, and holds the settings (Wi-Fi only, storage limit, comic page
-  width). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
+  server. The Downloads tab shows the books with their sizes. Its gear (or "Download settings" in the account menu) opens
+  the settings (Wi-Fi only, storage limit, comic page width, after finishing a book, background downloads). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
   queued; they reach the server when there is a network, and the server's changes are pulled in (`resync` aware).
-- **Storage.** The Downloads tab shows the space used against the limit, sorts by last opened, size or title, and
-  removes one, the finished books or everything. "After finishing a book" asks (default), removes (with Undo) or keeps
+- **Storage.** One row above the books shows the space used against the limit and the sort order (last opened, size or
+  title); the top bar's ⋮ menu checks for changes and removes the finished books or everything. A line appears above the
+  books only when something stops downloads (waiting for Wi-Fi, storage full, the app restricted in the background). "After finishing a book" asks (default), removes (with Undo) or keeps
   the download. A book open in a reader or loaded in the player is removed only when it is closed (ADR 0015,
   amendment 2).
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
@@ -69,7 +70,7 @@ What works now:
 
 - **Add:** Downloads → ⋮ → "Add books from this phone" (several files at once), or "Open with" / Share → moreader from
   another app. The file is copied into `filesDir/phone/<n>/`; the copy shows progress, can be cancelled and counts
-  against the storage limit. The same menu has "Check new phone books against my server".
+  against the storage limit. "Check new phone books against my server" is in Download settings.
 - **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
   album, folder or name pattern make one book). Not CB7, CBT or folders of images.
 - **Where:** listed on the Downloads tab (remove, mark as finished, look up on the server). Signing out keeps them

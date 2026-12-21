@@ -1,12 +1,8 @@
 package app.moreader.phone
 
 import android.app.Application
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -28,9 +24,9 @@ import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsState
 import app.moreader.ui.downloads.DownloadsTags
+import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.FinishedTags
-import app.moreader.ui.phone.AddBooksMenu
 import app.moreader.ui.phone.PhoneTags
 import app.moreader.ui.phone.SignOutDialog
 import app.moreader.ui.phone.SignOutTags
@@ -104,17 +100,10 @@ class PhoneUiTest {
                     coverUrl = { null },
                     actions =
                         DownloadsActions(
-                            onWifiOnly = {},
-                            onLimitGb = {},
-                            onComicWidth = {},
                             onDelete = { calls += "delete $it" },
-                            onDeleteAll = {},
                             onRetry = {},
-                            onCheck = {},
                             onOpen = { calls += "open ${it.itemId}" },
                             onSort = {},
-                            onAfterFinish = {},
-                            onRemoveFinished = {},
                             onPhoneFinished = { id, value -> calls += "finished $id $value" },
                             onLookUp = { calls += "look up $it" },
                         ),
@@ -166,17 +155,14 @@ class PhoneUiTest {
         rule.await { removed == false }
     }
 
-    @Test fun `the Downloads menu adds books and turns the server check off`() {
+    @Test fun `the Downloads menu adds books from the phone`() {
         val scope = CoroutineScope(SupervisorJob())
         val importer = PhoneImporter(scope, books, { DownloadSettings() }, { 0 }, { null }, { null })
-        var check by mutableStateOf(true)
-        rule.setContent { MoreaderTheme { AddBooksMenu(importer, check) { check = it } } }
+        rule.setContent { MoreaderTheme { Row { DownloadsTopActions(DownloadsState(), importer, {}, {}, {}, {}) } } }
 
-        rule.onNodeWithTag(PhoneTags.MENU).performClick()
-        rule.onNodeWithText(string(R.string.phone_add)).assertIsDisplayed()
-        rule.onNodeWithTag(PhoneTags.CHECK).assertIsOn().performClick()
+        rule.onNodeWithTag(DownloadsTags.MORE).performClick()
 
-        rule.onNodeWithTag(PhoneTags.CHECK).assertIsOff()
+        rule.onNodeWithTag(PhoneTags.ADD).assertIsDisplayed()
         scope.cancel()
     }
 }

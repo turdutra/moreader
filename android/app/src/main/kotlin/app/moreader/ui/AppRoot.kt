@@ -114,11 +114,12 @@ import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
-import app.moreader.ui.downloads.BackgroundDownloadsSection
 import app.moreader.ui.downloads.DownloadPromptDialog
 import app.moreader.ui.downloads.DownloadRequester
+import app.moreader.ui.downloads.DownloadSettingsDialog
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
+import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.downloads.DownloadsViewModel
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.NotificationPrompt
@@ -148,7 +149,6 @@ import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
-import app.moreader.ui.phone.AddBooksMenu
 import app.moreader.ui.phone.PhoneImportHost
 import app.moreader.ui.phone.SignOutDialog
 import app.moreader.ui.player.AudioBookmark
@@ -525,6 +525,12 @@ fun SignedInRoot(
         )
     }
     deps.phoneImporter?.let { PhoneImportHost(it, onOpen = ::openLocal) }
+    // "Download settings", from the account menu and the gear of the Downloads tab.
+    var downloadSettings by rememberSaveable { mutableStateOf(false) }
+    val settingsAccount = deps.account?.takeIf { deps.downloadSettings != null }
+    if (downloadSettings && settingsAccount != null) {
+        DownloadSettingsDialog(settingsAccount, deps.downloadSettings!!) { downloadSettings = false }
+    }
 
     fun openVolume(volume: SeriesVolume) {
         if (volume.isComic && volume.readable) readComic(volume.itemId!!) else navController.navigate("book/${volume.workId}")
@@ -553,6 +559,12 @@ fun SignedInRoot(
                                 { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
                             },
                         onCheckUpdates = deps.checkForUpdates,
+                        onDownloadSettings =
+                            if (deps.account != null && deps.downloadSettings != null) {
+                                { downloadSettings = true }
+                            } else {
+                                null
+                            },
                         detailPane = { id ->
                             if (id == null) {
                                 MessageState(stringResource(R.string.select_book), null)
@@ -753,9 +765,14 @@ fun SignedInRoot(
                                 TopAppBar(
                                     title = { Text(stringResource(R.string.tab_downloads)) },
                                     actions = {
-                                        deps.phoneImporter?.let {
-                                            AddBooksMenu(it, state.settings.checkPhoneBooks, viewModel::setCheckPhoneBooks)
-                                        }
+                                        DownloadsTopActions(
+                                            state,
+                                            deps.phoneImporter,
+                                            onSettings = { downloadSettings = true },
+                                            onCheck = viewModel::check,
+                                            onRemoveFinished = viewModel::removeFinished,
+                                            onRemoveAll = viewModel::deleteAll,
+                                        )
                                     },
                                 )
                             },
@@ -778,13 +795,8 @@ fun SignedInRoot(
                                 },
                                 actions =
                                     DownloadsActions(
-                                        onWifiOnly = viewModel::setWifiOnly,
-                                        onLimitGb = viewModel::setLimitGb,
-                                        onComicWidth = viewModel::setComicWidth,
                                         onDelete = viewModel::delete,
-                                        onDeleteAll = viewModel::deleteAll,
                                         onRetry = viewModel::retry,
-                                        onCheck = viewModel::check,
                                         onOpen = {
                                             if (PhoneIds.isPhone(it.itemId)) {
                                                 openLocal(it.itemId, it.kind, it.title)
@@ -793,14 +805,13 @@ fun SignedInRoot(
                                             }
                                         },
                                         onSort = viewModel::setSort,
-                                        onAfterFinish = viewModel::setAfterFinish,
-                                        onRemoveFinished = viewModel::removeFinished,
                                         onPhoneFinished = viewModel::setPhoneBookFinished,
                                         onLookUp = viewModel::lookUp,
                                         onDismissLinkResult = viewModel::dismissLinkResult,
+                                        onDismissCheck = viewModel::dismissCheck,
+                                        onOpenSettings = { downloadSettings = true },
                                     ),
                                 modifier = Modifier.padding(padding),
-                                background = { BackgroundDownloadsSection() },
                             )
                         }
                     }
@@ -1265,6 +1276,7 @@ private fun LibraryScaffold(
     onOpenLanguages: (() -> Unit)?,
     onOpenLibraries: (() -> Unit)?,
     onCheckUpdates: (() -> Unit)?,
+    onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -1304,6 +1316,15 @@ private fun LibraryScaffold(
                         onClick = {
                             menuOpen = false
                             onOpenLanguages()
+                        },
+                    )
+                }
+                if (onDownloadSettings != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.downloads_settings)) },
+                        onClick = {
+                            menuOpen = false
+                            onDownloadSettings()
                         },
                     )
                 }

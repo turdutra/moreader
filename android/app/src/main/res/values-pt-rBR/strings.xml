@@ -233,11 +233,17 @@
     <string name="downloads_delete_all_body">Isso libera %1$s. Sua biblioteca e seu progresso continuam.</string>
     <string name="downloads_storage_limited">%1$s de %2$s usados</string>
     <string name="downloads_storage_unlimited">%1$s usados · %2$s livres neste celular</string>
-    <string name="downloads_count">Downloads: %1$d</string>
     <string name="downloads_sort">Ordenar: %1$s</string>
     <string name="downloads_sort_opened">Abertos recentemente</string>
     <string name="downloads_sort_size">Tamanho</string>
     <string name="downloads_sort_title">Título</string>
+    <string name="downloads_settings">Configurações de download</string>
+    <string name="downloads_blocked_storage">Armazenamento cheio: novos downloads não podem terminar.</string>
+    <string name="downloads_blocked_wifi">Os downloads estão aguardando Wi-Fi.</string>
+    <string name="downloads_blocked_background">O Android restringe o moreader em segundo plano, então os downloads esperam.</string>
+    <string name="downloads_blocked_dismiss">Fechar</string>
+    <string name="background_restricted">O Android restringe este app em segundo plano: os downloads esperam até você abri-lo.</string>
+    <string name="background_app_settings">Abrir as configurações do app</string>
     <string name="downloads_more">Mais opções</string>
     <string name="downloads_remove_finished">Remover livros concluídos</string>
     <string name="downloads_remove_finished_title">Remover livros concluídos?</string>
@@ -522,7 +528,6 @@
     <string name="update_error_wrong_signature">A nova versão está assinada com uma chave diferente da atual, então não foi instalada. Uma versão de teste (debug) não pode ser atualizada por uma versão oficial.</string>
     <string name="update_error_not_newer">O arquivo baixado não é mais novo que o app instalado, então não foi instalado.</string>
     <string name="update_error_install">O Android não conseguiu instalar a atualização.</string>
-    <string name="phone_menu">Mais</string>
     <string name="phone_add">Adicionar livros deste celular</string>
     <string name="phone_importing">Copiando para o moreader…</string>
     <string name="phone_importing_file">Arquivo %1$d de %2$d: %3$s</string>

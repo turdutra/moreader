@@ -3,37 +3,21 @@ package app.moreader.ui.phone
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
@@ -45,58 +29,23 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.contentSources
 
 object PhoneTags {
-    const val MENU = "phone-menu"
     const val ADD = "phone-add"
-    const val CHECK = "phone-check"
     const val PROGRESS = "phone-import-progress"
     const val CANCEL = "phone-import-cancel"
     const val RESULT = "phone-import-result"
     const val OPEN = "phone-import-open"
 }
 
-/**
- * The top bar menu of the books from the phone: "Add books from this phone" (the system's file picker, several files at
- * once) and whether new ones are looked up on the server.
- */
+/** Opens the system's file picker (several files at once) and imports what is picked. */
 @Composable
-fun AddBooksMenu(
-    importer: PhoneImporter,
-    checkServer: Boolean,
-    onCheckServer: (Boolean) -> Unit,
-) {
+fun rememberBookPicker(importer: PhoneImporter): () -> Unit {
     val resolver = LocalContext.current.applicationContext.contentResolver
-    var open by remember { mutableStateOf(false) }
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) importer.start { contentSources(resolver, uris) }
         }
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.testTag(PhoneTags.MENU)) {
-            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.phone_menu))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.phone_add)) },
-                modifier = Modifier.testTag(PhoneTags.ADD),
-                onClick = {
-                    open = false
-                    // Many book formats have no registered type: every file can be picked, the app says what it cannot open.
-                    picker.launch(arrayOf("*/*"))
-                },
-            )
-            DropdownMenuItem(
-                text = {
-                    Column(Modifier.padding(vertical = 8.dp)) {
-                        Text(stringResource(R.string.phone_check_setting))
-                        Text(stringResource(R.string.phone_check_setting_hint), style = MaterialTheme.typography.bodySmall)
-                    }
-                },
-                trailingIcon = { Checkbox(checked = checkServer, onCheckedChange = null) },
-                modifier = Modifier.testTag(PhoneTags.CHECK).semantics { toggleableState = ToggleableState(checkServer) },
-                onClick = { onCheckServer(!checkServer) },
-            )
-        }
-    }
+    // Many book formats have no registered type: every file can be picked, the app says what it cannot open.
+    return { picker.launch(arrayOf("*/*")) }
 }
 
 /**

@@ -37,7 +37,7 @@ fingerprints. They are sent
 - for a **new** phone book when the setting **Check new phone books against my server** is on (the default) and somebody
   is signed in. The check belongs to the server and user who added the book: it is never made for another account, and a
   book added while signed out is never checked on its own. A check that could not be made (offline) is made at that
-  account's next sync; an answered one is not repeated. The setting is in the ⋮ menu of the Downloads screen, and turning
+  account's next sync; an answered one is not repeated. The setting is in Download settings, and turning
   it off also stops the look-up of an import that is still copying.
 
 With the setting off, nothing about a phone book leaves the phone unless the user asks. No file, name, title or position

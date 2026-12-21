@@ -119,6 +119,10 @@
   with"/Share, the phone catalogue (Room 9) on the Downloads tab, the existing readers and player, fingerprint linking
   (`GET /api/v1/items/by-fingerprint/{fp}`), sign-out keeps them. **Next:** the Library's "On this phone" chip, phone
   badge and "+" (after the three-tabs Library is merged). Not yet tried on a phone.
+- 2026-12-21: Review fixes on the same branch (linking keeps the phone copy until the server item has everything; a
+  pending check belongs to the account that added the book; limits for hostile files; finished carries over), and the
+  Downloads tab now opens on the books, with Download settings behind a gear and in the account menu. PR #19 also adds
+  Room version 9: whichever merges second renumbers its migration.
 
 ## Next
 - Invite links: merge the branch after review; try the link and "Open in the app" on a real phone
