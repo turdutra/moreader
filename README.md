@@ -83,7 +83,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_MATCH_THRESHOLD` | `0.85` | Score (0 to 1) a metadata candidate needs to be applied without asking. Below it, or when two different books are close, the book goes to the Inbox. See [Metadata matching](#metadata-matching). |
 | `MOREADER_AUTO_MATCH` | on | Set to `0`, `false` or `off` to stop the background job that asks the metadata providers about new books after each scan. Matching by hand still works. |
 | `MOREADER_HARDCOVER_TOKEN` | unset | Hardcover API token. Hardcover is off without it. |
-| `MOREADER_GOOGLE_BOOKS_KEY` | unset | Google Books API key. Without one Google Books is usually rate limited. Open Library and Audnexus need no key. |
+| `MOREADER_GOOGLE_BOOKS_KEY` | unset | Google Books API key. Google Books is off without it (anonymous requests are nearly always rate limited). Open Library and Audnexus need no key. |
 | `MOREADER_RESCAN_MINUTES` | `360` | Every library is scanned at startup and then every this many minutes. `0` turns the periodic rescan off (a scan can still be requested by an admin). See [Scanning](#scanning). |
 | `MOREADER_SMTP_HOST`, `MOREADER_SMTP_PORT`, `MOREADER_SMTP_USER`, `MOREADER_SMTP_PASSWORD`, `MOREADER_SMTP_FROM` | unset | The mail server for [Send to e-reader](#send-to-e-reader). Off without `MOREADER_SMTP_HOST`. `MOREADER_SMTP_FROM` (the sender, `books@example.org` or `Name <books@example.org>`) is required; user and password go together or not at all; the port defaults to 587. |
 | `MOREADER_SMTP_SECURITY` | `starttls` (`tls` on port 465) | `starttls`, `tls` (from the first byte) or `none` (a relay on your own network only). |
@@ -231,10 +231,11 @@ a match by hand (`409 lookups_disabled`). A book with files in another library t
 still looked up.
 
 After a scan the server looks up the books it has not matched yet at the metadata providers (Open
-Library, Google Books, Hardcover, Audnexus: [docs/providers.md](docs/providers.md)), one book at a
-time and slowly, in a background task that never delays a scan. Titles and authors of your books
-are sent to those services (no other data, a generic `User-Agent`); set `MOREADER_AUTO_MATCH=0` to
-keep that from happening on its own.
+Library and Audnexus; Google Books and Hardcover when you give them a key:
+[docs/providers.md](docs/providers.md)), one book at a time and slowly, in a background task that
+never delays a scan. If one of them fails or is rate limited, books are matched with what the others
+say. Titles and authors of your books are sent to those services (no other data, a generic
+`User-Agent`); set `MOREADER_AUTO_MATCH=0` to keep that from happening on its own.
 
 - An **ISBN or ASIN** found in the file is looked up first. Otherwise a title and author search
   runs across the providers and every candidate gets a score (0 to 1).

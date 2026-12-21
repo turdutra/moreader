@@ -20,6 +20,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 #[derive(Clone, Copy)]
 enum Failure {
     RateLimited(u64),
+    /// Rate limited without a `Retry-After`.
+    RateLimitedSilently,
     Auth,
 }
 
@@ -30,6 +32,8 @@ struct Fake {
     failing: Mutex<Option<Failure>>,
     searches: AtomicUsize,
     lookups: AtomicUsize,
+    /// Lookups work, searches are rate limited.
+    search_fails: bool,
     /// Something a person does while the providers are being asked.
     on_search: Option<(Db, SearchHook)>,
 }
@@ -51,11 +55,16 @@ impl Fake {
             failing: Mutex::new(None),
             searches: AtomicUsize::new(0),
             lookups: AtomicUsize::new(0),
+            search_fails: false,
             on_search: None,
         }
     }
     fn during_search(mut self, db: &Db, hook: SearchHook) -> Self {
         self.on_search = Some((db.clone(), hook));
+        self
+    }
+    fn searching_fails(mut self) -> Self {
+        self.search_fails = true;
         self
     }
     fn with_results(mut self, results: Vec<Candidate>) -> Self {
@@ -74,6 +83,10 @@ impl Fake {
             Failure::RateLimited(secs) => ProviderError::RateLimited {
                 provider: self.name,
                 retry_after: Some(Duration::from_secs(secs)),
+            },
+            Failure::RateLimitedSilently => ProviderError::RateLimited {
+                provider: self.name,
+                retry_after: None,
             },
             Failure::Auth => ProviderError::Auth {
                 provider: self.name,
@@ -99,6 +112,12 @@ impl MetadataProvider for Fake {
         self.searches.fetch_add(1, Ordering::SeqCst);
         if let Some(e) = self.failure() {
             return Err(e);
+        }
+        if self.search_fails {
+            return Err(ProviderError::RateLimited {
+                provider: self.name,
+                retry_after: None,
+            });
         }
         match &self.on_search {
             Some((db, SearchHook::EditAndLockTitle(id))) => {
@@ -737,6 +756,157 @@ async fn a_provider_that_always_refuses_us_does_not_hold_up_the_others() {
         .await
         .unwrap();
     assert!(matches!(out, MatchOutcome::Deferred { .. }), "{out:?}");
+}
+
+#[tokio::test]
+async fn one_rate_limited_provider_does_not_defer_what_another_answered() {
+    let rig = Rig::new().await;
+    let found = rig.work("Dune", "Frank Herbert", None).await;
+    let unknown = rig.work("Unknowable", "Nobody", None).await;
+    let limited = Arc::new(Fake::new("limited"));
+    limited.fail(Some(Failure::RateLimited(0)));
+    let good = Arc::new(Fake::new("good").with_results(vec![dune("good", None)]));
+    let m = rig.matcher(vec![limited.clone(), good]);
+
+    let out = m.match_work(found, false, 5).await.unwrap();
+    assert!(matches!(out, MatchOutcome::Applied { .. }), "{out:?}");
+    let row = matching::get_match(&rig.db, found).await.unwrap().unwrap();
+    assert_eq!(
+        (row.state, row.attempts, row.last_error, row.next_attempt_at),
+        (MatchState::AutoMatched, 0, None, None)
+    );
+    // Nothing good enough from the one that answered: a person decides, nobody waits.
+    let out = m.match_work(unknown, false, 5).await.unwrap();
+    assert!(matches!(out, MatchOutcome::NeedsReview { .. }), "{out:?}");
+
+    // Even when the one that answered found nothing at all.
+    let empty = rig.work("Nothing", "Nobody", None).await;
+    let m = rig.matcher(vec![limited, Arc::new(Fake::new("empty"))]);
+    assert_eq!(
+        m.match_work(empty, false, 5).await.unwrap(),
+        MatchOutcome::NeedsReview {
+            candidates: 0,
+            best: None
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_work_is_deferred_when_every_provider_failed() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let limited = Arc::new(Fake::new("limited"));
+    limited.fail(Some(Failure::RateLimited(0)));
+    let broken = Arc::new(Fake::new("broken"));
+    broken.fail(Some(Failure::Auth));
+    let m = rig.matcher(vec![limited, broken]);
+    let out = m.match_work(id, false, 100).await.unwrap();
+    let MatchOutcome::Deferred {
+        error,
+        retry_at: 400,
+        attempts: 1,
+    } = out
+    else {
+        panic!("{out:?}");
+    };
+    assert!(error.contains("limited: rate limited"), "{error}");
+    assert!(error.contains("broken: not authorised"), "{error}");
+}
+
+#[tokio::test]
+async fn an_unknown_identifier_is_no_answer_when_every_search_failed() {
+    let rig = Rig::new().await;
+    let id = rig
+        .work("Dune", "Frank Herbert", Some("9780441172719"))
+        .await;
+    // Answers the lookup with "unknown", then the search with an error.
+    let lookups_only = Arc::new(Fake::new("lookups").searching_fails());
+    let m = rig.matcher(vec![lookups_only]);
+    let out = m.match_work(id, false, 100).await.unwrap();
+    assert!(matches!(out, MatchOutcome::Deferred { .. }), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_rate_limited_provider_is_left_alone_until_its_cooldown_ends() {
+    let rig = Rig::new().await;
+    let a = rig.work("Dune", "Frank Herbert", None).await;
+    let b = rig.work("Dune", "Frank Herbert", None).await;
+    let c = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    p.fail(Some(Failure::RateLimited(1_000)));
+    let good = Arc::new(Fake::new("good").with_results(vec![dune("good", None)]));
+    let m = rig.matcher(vec![p.clone(), good]);
+    let searches = || p.searches.load(Ordering::SeqCst);
+
+    m.match_work(a, false, 10_000).await.unwrap();
+    assert_eq!(searches(), 1);
+    p.fail(None);
+    let out = m.match_work(b, false, 10_999).await.unwrap();
+    assert!(
+        matches!(out, MatchOutcome::Applied { ref provider, .. } if provider == "good"),
+        "{out:?}"
+    );
+    assert_eq!(searches(), 1, "skipped while cooling down");
+    let out = m.match_work(c, false, 11_000).await.unwrap();
+    assert!(matches!(out, MatchOutcome::Applied { .. }), "{out:?}");
+    assert_eq!(searches(), 2, "asked again");
+}
+
+#[tokio::test]
+async fn works_not_asked_about_because_of_a_cooldown_keep_their_attempts() {
+    let rig = Rig::new().await;
+    let first = rig.work("Dune", "Frank Herbert", None).await;
+    let waiting = rig.work("Dune", "Frank Herbert", None).await;
+    let p = Arc::new(Fake::new("fake").with_results(vec![dune("fake", None)]));
+    p.fail(Some(Failure::RateLimitedSilently));
+    let m = rig.matcher(vec![p.clone()]);
+
+    // No `Retry-After`: the work waits for the 15 minute cooldown, not just its 5 minutes.
+    let out = m.match_work(first, false, 1_000).await.unwrap();
+    assert!(
+        matches!(
+            out,
+            MatchOutcome::Deferred {
+                retry_at: 1_900,
+                attempts: 1,
+                ..
+            }
+        ),
+        "{out:?}"
+    );
+    for _ in 0..=matcher::plan::MAX_ATTEMPTS {
+        let out = m.match_work(waiting, false, 1_001).await.unwrap();
+        assert!(
+            matches!(
+                out,
+                MatchOutcome::Deferred {
+                    retry_at: 1_900,
+                    attempts: 0,
+                    ..
+                }
+            ),
+            "{out:?}"
+        );
+    }
+    assert_eq!(p.searches.load(Ordering::SeqCst), 1);
+    let row = matching::get_match(&rig.db, waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (row.state, row.attempts, row.next_attempt_at),
+        (MatchState::Unmatched, 0, Some(1_900))
+    );
+    assert!(row.last_error.unwrap().contains("rate limited"));
+
+    // A manual search says why it has nothing from that provider.
+    p.fail(Some(Failure::RateLimited(3_000_000_000)));
+    let other = rig.work("Dune", "Frank Herbert", None).await;
+    let m = rig.matcher(vec![p.clone()]);
+    assert_eq!(m.search(other, None, None).await.unwrap().errors.len(), 1);
+    let again = m.search(other, None, None).await.unwrap();
+    assert!(again.errors[0].contains("not asked again"), "{again:?}");
+    assert_eq!(p.searches.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

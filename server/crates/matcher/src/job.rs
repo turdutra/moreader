@@ -1,7 +1,7 @@
 //! The background job: after a library scan, match the works that are not matched yet, one at a
 //! time. It never blocks a scan (its own task, its own queue) and is resumable: what is left to
 //! do is in the database (`work_match`), so a restart picks up where it stopped, and a work whose
-//! providers failed waits for its back-off time.
+//! providers all failed waits for its back-off time.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -46,7 +46,7 @@ impl MatchTrigger {
     }
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))

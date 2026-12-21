@@ -10,15 +10,17 @@ All requests send `User-Agent: moreader/<version>` and nothing else about the us
 use rustls (no OpenSSL), a 5 s connect and 20 s total timeout, and a per-provider rate limiter
 (`governor`). Errors are `metadata::Error`: `RateLimited` (with `Retry-After` when sent),
 `NotFound`, `Http`, `Auth`, `Parse`, `Api` (GraphQL errors), `Unsupported`, `InvalidInput`.
-"Unknown book" is `Ok(None)` / an empty list, not an error. `Error::is_retryable()` tells the
-job queue what to retry.
+"Unknown book" is `Ok(None)` / an empty list, not an error.
 
 Keys and tokens come from environment variables only (`metadata::providers_from_env()` reads them):
 
 | Variable | Provider | Required |
 |----------|----------|----------|
-| `MOREADER_GOOGLE_BOOKS_KEY` | Google Books | no, but anonymous use is often rate limited |
+| `MOREADER_GOOGLE_BOOKS_KEY` | Google Books | yes: the provider is off without it |
 | `MOREADER_HARDCOVER_TOKEN` | Hardcover | yes: the provider is off without it |
+
+The server logs at startup which providers are on, and for each one that is off the variable it
+needs.
 
 ## Overview
 
@@ -43,12 +45,12 @@ Keys and tokens come from environment variables only (`metadata::providers_from_
   asks for a descriptive User-Agent. See <https://openlibrary.org/developers/api>.
 
 ### Google Books (`googlebooks`)
-- Optional key (`MOREADER_GOOGLE_BOOKS_KEY`, from the Google Cloud console: enable "Books API").
+- Needs a key (`MOREADER_GOOGLE_BOOKS_KEY`, from the Google Cloud console: enable "Books API").
   `GET /books/v1/volumes?q=isbn:...` and `q=intitle:"..." inauthor:"..."`. The key is sent as
   `?key=`; errors never include the URL, so the key is not logged.
 - **Without a key the shared anonymous quota is usually exhausted: while building this crate every
-  anonymous call returned HTTP 429** (`defaultPerDayPerProject`, limit 0). Treat Google Books as
-  needing a key.
+  anonymous call returned HTTP 429** (`defaultPerDayPerProject`, limit 0), and the first real
+  deployment saw the same. So the server does not use Google Books without a key.
 - With a key the default quota is 1000 requests/day. Covers: Google serves thumbnails (zoom 1)
   over http with a page-curl effect; we upgrade to https and drop `edge=curl`.
 - No narrators, no series name. Descriptions contain HTML, which we strip. Language is the
@@ -94,8 +96,8 @@ Keys and tokens come from environment variables only (`metadata::providers_from_
 - Cover URLs are Amazon CDN images: link or cache for the owner's own library; do not republish.
 
 ## How the server uses them (`server/crates/matcher`)
-- `metadata::providers_from_env()` builds the list once at startup. The matcher asks them in
-  order (Hardcover, Open Library, Google Books, Audnexus), one call at a time.
+- `metadata::providers_from_env()` builds the list once at startup. The matcher asks the enabled
+  ones in order (Hardcover, Open Library, Google Books, Audnexus), one call at a time.
 - A work with an ISBN/ASIN is looked up by it first; if a candidate scores at least
   `MOREADER_MATCH_THRESHOLD` (default 0.85) the search is skipped. Otherwise every provider is
   searched with the title and author, results are pooled, deduplicated by `(provider, id)` and
@@ -104,10 +106,18 @@ Keys and tokens come from environment variables only (`metadata::providers_from_
   that is a *different* book (the same book from two providers, by ISBN/ASIN or by title and first
   author, is not a rival). Otherwise the top 5 (score >= 0.2) are stored in `match_candidates` and
   the work is `needs_review`.
-- Errors: `Unsupported` and `InvalidInput` are ignored; `Error::is_retryable()` failures (rate
-  limit, network, 5xx) put the work back with a back-off (5 min, doubling, at most 24 h, or the
-  provider's `Retry-After` if longer) and after 6 failures the work goes to the Inbox. A failure
-  that is not retryable (a wrong key) is only retried when no provider answered at all.
+- Errors: `Unsupported` and `InvalidInput` are ignored. A failed provider does not hold a work
+  back: it is logged, and the work is decided (applied or `needs_review`, even with no
+  candidates) with what the others said. It is deferred only when there is nothing to go on: no
+  search was answered and no ISBN/ASIN lookup found anything. (An "unknown ISBN/ASIN" alone
+  counts as an answer only when no search could be made.) A deferred work waits with a back-off
+  (5 min, doubling, at most 24 h, or the rate limit's wait if longer) and after 6 failures goes
+  to the Inbox.
+- **Cooldown:** a provider that answers `RateLimited` is not asked again, for any work (manual
+  searches too), until its `Retry-After` has passed (at most 24 h) or, without one, for 15 min,
+  doubling each time it still refuses, up to 6 h. Any answer resets it. A work that could not be
+  decided because a provider was skipped waits for the cooldown and does not use up one of its 6
+  attempts. The cooldown is kept in memory: a restart forgets it.
 - The raw record is stored whole (`Candidate` JSON, including `raw`) in
   `metadata_sources.raw_json`, with `applied_at` set when it was applied.
 - Covers are downloaded by the server only (HTTP(S), 5 s connect / 30 s total timeout, 8 MB cap,

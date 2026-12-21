@@ -1,8 +1,9 @@
 //! Google Books API v1 (<https://developers.google.com/books/docs/v1/using>).
 //!
-//! The key is optional but recommended: without one, requests share a tiny anonymous quota and
-//! often get HTTP 429. Set `MOREADER_GOOGLE_BOOKS_KEY`. The key goes in the `key` query
-//! parameter (Google's only option), so errors never print URLs.
+//! Without a key, requests share a tiny anonymous quota and nearly always get HTTP 429, so
+//! [`crate::providers_from_env`] leaves this provider out unless `MOREADER_GOOGLE_BOOKS_KEY` is
+//! set. The key goes in the `key` query parameter (Google's only option), so errors never print
+//! URLs.
 //!
 //! Strong at descriptions and ISBN lookup, weak at series (the API has no series name) and
 //! it knows nothing about narrators. Default quota with a key is 1000 requests/day, so we

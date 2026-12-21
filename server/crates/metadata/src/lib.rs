@@ -24,5 +24,7 @@ pub use governor::Quota;
 pub use http::USER_AGENT;
 pub use model::{Candidate, Chapter, Kind, Query};
 pub use provider::MetadataProvider;
-pub use registry::{providers_from, providers_from_env};
+pub use registry::{
+    Disabled, disabled_from, disabled_from_env, providers_from, providers_from_env,
+};
 pub use score::{rank, score};
