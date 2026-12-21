@@ -115,6 +115,9 @@
 - Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
   every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
 - Then: first-login setup (web + app): app language, translation language, dictionaries to download.
+  Stored per account on the server (not per device): a new device or a web login uses the saved
+  language at once and offers the saved dictionaries pre-ticked; the setup shows only on the
+  account's first login.
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
