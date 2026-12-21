@@ -742,6 +742,7 @@ async fn shared_folders_show_each_viewer_only_what_they_may_access() {
         w.bob,
         &db::users::UserPatch {
             max_age_rating: Some(Some("Teen".into())),
+            allow_unrated: Some(true),
             ..Default::default()
         },
     )

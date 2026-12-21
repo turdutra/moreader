@@ -370,6 +370,13 @@ pub struct ChangesInfo {
     /// The server's clock 5 seconds back, unix seconds (the margin covers writes that were still
     /// waiting for the database). Use it as `since` of the next call (see the endpoint).
     pub server_time: i64,
+    /// True when an admin changed what you may see at or after the `since` you sent (libraries,
+    /// age limit, role). Entries that became forbidden are not sent as deletions, so a client must
+    /// **drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden
+    /// works, annotations; and its cached works, items, covers and downloads of books it can no
+    /// longer fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep
+    /// `server_time` as usual. Always false for `since=0`.
+    pub resync: bool,
     pub reviews: Vec<ReviewChange>,
     pub reads: Vec<ReadChange>,
     pub collections: Vec<CollectionChange>,
@@ -392,6 +399,11 @@ pub struct ChangesQuery {
 /// already 5 seconds behind the server's clock, so a write that was still in flight is not
 /// missed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for
 /// reviews and by `id` for reads; the newest `updated_at` wins).
+///
+/// **Access changes**: this feed only carries what you may see *now*. When an admin changes your
+/// access (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the
+/// answer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed
+/// and replace it. See `resync`.
 #[utoipa::path(
     get, path = "/api/v1/me/changes", operation_id = "get_my_changes", tag = "reviews",
     security(("bearer" = []), ("cookie" = [])),
@@ -416,6 +428,9 @@ pub(crate) async fn changes(
     }
     let server_time = sync_time();
     let access = &user.access;
+    // A change of access since the client's last read: answer as for `since=0` and say so.
+    let resync = access.resync_needed(since);
+    let since = if resync { 0 } else { since };
     let review_rows = reviews::changed_since(&state.db, access, since).await?;
     let read_rows = reads::changed_since(&state.db, access, since).await?;
     let collection_rows = collections::changed_since(&state.db, user.id, since).await?;
@@ -424,6 +439,7 @@ pub(crate) async fn changes(
     let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
     Ok(Json(ChangesInfo {
         server_time,
+        resync,
         collections: collection_rows
             .into_iter()
             .map(|c| CollectionChange {

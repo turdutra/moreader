@@ -226,3 +226,59 @@ async fn comics_are_left_out_of_the_book_matcher() {
     let anna = all.iter().find(|w| w.work.title == "Anna").unwrap();
     assert_eq!(pending, [anna.work.id], "only the book is looked up");
 }
+
+/// What a file's `ComicInfo.xml` says about the age rating is stored as a name of the scale, so
+/// that a spelling nobody anticipated cannot pass an age limit as "unrated" (ADR 0014, review
+/// fixes). Text that cannot be read is kept as it is and is restricted.
+#[tokio::test(flavor = "multi_thread")]
+async fn age_ratings_are_normalised_when_the_files_are_scanned() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (name, rating) in [
+        ("Adult", "R18 +"),
+        ("Grownup", "Adults Only 18 +"),
+        ("Mature", "Mature (17+)"),
+        ("Kids", "Everyone"),
+        ("Pending", "Rating Pending"),
+        ("Odd", "Spicy"),
+    ] {
+        let info = format!(
+            "<ComicInfo><Series>{name}</Series><Number>1</Number><AgeRating>{rating}</AgeRating></ComicInfo>"
+        );
+        write_cbz(&root.join(format!("{name} v01.cbz")), 2, Some(&info));
+    }
+    write_cbz(&root.join("Plain v01.cbz"), 2, None);
+    let env = Env::new(root).await;
+    let s = env.rescan(1_000).await;
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+
+    let rating_of = |name: &str| user_series_works(&env, name)[0].work.age_rating.clone();
+    assert_eq!(rating_of("Adult").as_deref(), Some("R18+"));
+    assert_eq!(rating_of("Grownup").as_deref(), Some("Adults Only 18+"));
+    assert_eq!(rating_of("Mature").as_deref(), Some("Mature 17+"));
+    assert_eq!(rating_of("Kids").as_deref(), Some("Everyone"));
+    assert_eq!(rating_of("Pending"), None, "an explicit unknown is unrated");
+    assert_eq!(
+        rating_of("Odd").as_deref(),
+        Some("Spicy"),
+        "kept for the admin"
+    );
+
+    // A user limited to Teen, with unrated allowed, sees only the kids' book and the unrated ones.
+    let limited = db::access::Access {
+        max_age_rank: Some(4),
+        allow_unrated: true,
+        ..db::access::Access::unrestricted(7)
+    };
+    let page = works::search(&env.db, &limited, &works::WorkFilter::default(), 100, 0)
+        .await
+        .unwrap();
+    let mut seen: Vec<String> = page.works.iter().map(|w| w.work.title.clone()).collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        ["Kids - Vol. 1", "Pending - Vol. 1", "Plain - Vol. 1"]
+            .map(str::to_owned)
+            .to_vec()
+    );
+}

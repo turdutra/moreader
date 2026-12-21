@@ -198,8 +198,14 @@ An admin can limit each user (`PATCH /api/v1/users/{id}`, the *Users* screen):
 - **Age rating**: `max_age_rating` is the highest ComicInfo `AgeRating` the user may see, on the
   scale `Early Childhood, Everyone = G, Kids to Adults, Everyone 10+ = PG, Teen, MA15+,
   Mature 17+ = M, R18+, Adults Only 18+, X18+` (`GET /api/v1/info` lists it). `allow_unrated` says
-  whether books with no rating (or one that is not on the scale) stay visible. Books and comics get
-  their rating from ComicInfo; an EPUB with no rating counts as unrated.
+  whether books with **no rating** (none, or `Unknown` / `Rating Pending`) stay visible; it is
+  turned off when you first set a limit unless you say otherwise. Books and comics get their rating
+  from ComicInfo and it is stored as a name of the scale (`R18 +`, `18+`, `Mature (17+)`, `M` ... are
+  mapped; see `server/crates/domain/src/age.rs`); an EPUB with no rating counts as unrated. A rating
+  text that cannot be mapped (`Spicy`) is **never** shown to a user with a limit, whatever
+  `allow_unrated` says, and the server logs it (`unknown age rating`) so you can see the spelling.
+- A change of someone's access sets `resync: true` in their sync feeds (`/me/changes`, `/progress`)
+  so that their apps drop what they hold and fetch it again.
 - Admins always see everything. The change applies from the user's next request.
 
 This is a **security boundary**: it is checked for every route that returns or takes a book, file,

@@ -73,6 +73,17 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot open the database {}", db_path.display()))?;
     tracing::info!(path = %db_path.display(), "database ready");
+    // Age ratings the normaliser cannot read are restricted for users with an age limit: say which.
+    for (text, works) in db::works::unreadable_age_ratings(&db)
+        .await
+        .unwrap_or_default()
+    {
+        tracing::warn!(
+            age_rating = %text,
+            works,
+            "unknown age rating: these works are hidden from users with an age limit"
+        );
+    }
 
     let admin_user = non_empty_env("MOREADER_ADMIN_USER");
     let admin_password = non_empty_env("MOREADER_ADMIN_PASSWORD");

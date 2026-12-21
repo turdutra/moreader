@@ -421,6 +421,30 @@ async fn apply_item(
     Ok(())
 }
 
+/// Log, once per distinct text and run, an age rating that the normaliser cannot read (see
+/// `domain::age`). Such a work is stored with the text as it is and is *restricted* for users with
+/// an age limit, so the admin should know which spelling to expect. A name to map it to can be
+/// added to `domain::age`.
+fn warn_unreadable_age_rating(raw: Option<&str>, path: &std::path::Path) {
+    static SEEN: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+    let (stored, unreadable) = domain::age::for_storage(raw);
+    if !unreadable {
+        return;
+    }
+    let Some(text) = stored else { return };
+    let first = SEEN
+        .lock()
+        .map(|mut seen| seen.insert(text.clone()))
+        .unwrap_or(true);
+    if first {
+        tracing::warn!(
+            age_rating = %text,
+            path = %path.display(),
+            "unknown age rating: the work is hidden from users with an age limit until it is mapped"
+        );
+    }
+}
+
 /// A new item (all its files are new): attach it to the work with the same ISBN or ASIN, or make
 /// a work for it.
 async fn create_item(
@@ -448,6 +472,7 @@ async fn create_item(
         }
         None => {
             let mut new_work = described.work;
+            warn_unreadable_age_rating(new_work.age_rating.as_deref(), &item.path);
             if let Some(name) = &described.series {
                 new_work.series_id = Some(db::works::series_get_or_create(db, name).await?);
             }

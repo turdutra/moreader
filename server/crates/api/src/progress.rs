@@ -278,6 +278,10 @@ pub struct ProgressSync {
     /// next time. The margin covers a write that was waiting for the database while this answer
     /// was made, so no row is ever missed; rows from the margin come again, and that is harmless.
     pub server_time: i64,
+    /// True when an admin changed what you may see at or after the `since` you sent: the answer is
+    /// then complete (as for `since=0`) and the client must drop all the progress it holds first,
+    /// because progress of books that became forbidden is not sent as a deletion.
+    pub resync: bool,
     pub progress: Vec<ProgressInfo>,
 }
 
@@ -305,9 +309,12 @@ pub(crate) async fn list(
         ));
     }
     let server_time = sync_time();
+    let resync = user.access.resync_needed(since);
+    let since = if resync { 0 } else { since };
     let rows = progress::changed_since(&state.db, &user.access, since).await?;
     Ok(Json(ProgressSync {
         server_time,
+        resync,
         progress: rows.into_iter().map(Into::into).collect(),
     }))
 }

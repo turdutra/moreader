@@ -3416,7 +3416,7 @@
           "reviews"
         ],
         "summary": "Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as\ntombstones, oldest change first.",
-        "description": "To sync, remember `server_time` of an answer and send it as `since` the next time. It is\nalready 5 seconds behind the server's clock, so a write that was still in flight is not\nmissed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for\nreviews and by `id` for reads; the newest `updated_at` wins).",
+        "description": "To sync, remember `server_time` of an answer and send it as `since` the next time. It is\nalready 5 seconds behind the server's clock, so a write that was still in flight is not\nmissed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for\nreviews and by `id` for reads; the newest `updated_at` wins).\n\n**Access changes**: this feed only carries what you may see *now*. When an admin changes your\naccess (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the\nanswer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed\nand replace it. See `resync`.",
         "operationId": "get_my_changes",
         "parameters": [
           {
@@ -6443,6 +6443,7 @@
         "description": "Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device.",
         "required": [
           "server_time",
+          "resync",
           "reviews",
           "reads",
           "collections",
@@ -6480,6 +6481,10 @@
             "items": {
               "$ref": "#/components/schemas/ReadChange"
             }
+          },
+          "resync": {
+            "type": "boolean",
+            "description": "True when an admin changed what you may see at or after the `since` you sent (libraries,\nage limit, role). Entries that became forbidden are not sent as deletions, so a client must\n**drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden\nworks, annotations; and its cached works, items, covers and downloads of books it can no\nlonger fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep\n`server_time` as usual. Always false for `since=0`."
           },
           "reviews": {
             "type": "array",
@@ -8149,6 +8154,7 @@
         "description": "The positions the server stored since a time: how a device syncs.",
         "required": [
           "server_time",
+          "resync",
           "progress"
         ],
         "properties": {
@@ -8157,6 +8163,10 @@
             "items": {
               "$ref": "#/components/schemas/ProgressInfo"
             }
+          },
+          "resync": {
+            "type": "boolean",
+            "description": "True when an admin changed what you may see at or after the `since` you sent: the answer is\nthen complete (as for `since=0`) and the client must drop all the progress it holds first,\nbecause progress of books that became forbidden is not sent as a deletion."
           },
           "server_time": {
             "type": "integer",
@@ -9389,7 +9399,8 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "description": "Whether works with no age rating (none, or `Unknown` / `Rating Pending`) stay visible\nwhile a limit is set. Works whose rating text cannot be read are never visible under a\nlimit. When this request sets a limit on a user who had none and `allow_unrated` is not\ngiven, it is turned **off**; a value that is given always wins, and changing a limit that\nexists keeps the current value."
           },
           "library_access": {
             "oneOf": [
@@ -9418,7 +9429,7 @@
               "string",
               "null"
             ],
-            "description": "The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`\n(`age_ratings`), case does not matter."
+            "description": "The age limit; `null` removes it. One of the ratings listed by `GET /api/v1/info`\n(`age_ratings`); case, spaces and common spellings (`18+`, `Mature (17+)`, `R18 +`) are\naccepted and stored as the name on the scale."
           },
           "role": {
             "oneOf": [

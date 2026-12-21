@@ -97,6 +97,39 @@ async fn backfill_name_keys(
     Ok(())
 }
 
+/// Store every age rating that is not a name of the scale in canonical form (migration 0009: ratings
+/// used to be stored as the files wrote them, `R18 +`, `18+`, `Mature (17+)`). `NULL` stays `NULL`,
+/// an explicit "Unknown" becomes `NULL`, text that cannot be read is kept (spaces collapsed) and
+/// counts as restricted for users with an age limit. Cheap when there is nothing to do; safe to
+/// repeat after a crash.
+async fn backfill_age_ratings(pool: &SqlitePool) -> Result<()> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, age_rating FROM works
+         WHERE age_rating IS NOT NULL AND age_rating NOT IN (SELECT value FROM json_each(?))",
+    )
+    .bind(works::canonical_age_names_json())
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    for (id, raw) in rows {
+        let (stored, _) = domain::age::for_storage(Some(&raw));
+        if stored.as_deref() == Some(raw.as_str()) {
+            continue; // unreadable text, already tidy
+        }
+        // `updated_at` moves so that clients that cache works refetch the new text.
+        sqlx::query("UPDATE works SET age_rating = ?, updated_at = unixepoch() WHERE id = ?")
+            .bind(stored)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Handle to the database. Cheap to clone (it wraps a connection pool).
 #[derive(Debug, Clone)]
 pub struct Db {
@@ -156,6 +189,7 @@ impl Db {
             "UPDATE series SET name_key = ? WHERE id = ?",
         )
         .await?;
+        backfill_age_ratings(&pool).await?;
         Ok(Self { pool })
     }
 
