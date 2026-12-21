@@ -224,7 +224,6 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 onUnauthorized = onUnauthorized,
-                afterSync = libraries::afterSync,
             )
         return AccountServices(
             session = session,

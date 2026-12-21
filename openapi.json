@@ -11367,6 +11367,7 @@
           "tags",
           "authors",
           "items",
+          "library_ids",
           "hidden",
           "collections",
           "locked_fields",
@@ -11457,6 +11458,14 @@
               "null"
             ],
             "description": "Language code, e.g. `en`."
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The libraries holding the items above (only ones you may access), ascending."
           },
           "locked_fields": {
             "type": "array",
@@ -11766,6 +11775,7 @@
           "title",
           "authors",
           "kinds",
+          "library_ids",
           "missing",
           "hidden",
           "needs_review"
@@ -11807,6 +11817,14 @@
               "$ref": "#/components/schemas/ItemKind"
             },
             "description": "The formats this work is available in, without repeats."
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The libraries holding at least one item of this work that you may access, ascending. Never\nlists a library you cannot use."
           },
           "missing": {
             "type": "boolean",

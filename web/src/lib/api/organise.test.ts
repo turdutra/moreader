@@ -377,6 +377,7 @@ describe('what the server can do', () => {
 			tags: [],
 			authors: [],
 			items: [],
+			library_ids: [],
 			locked_fields: [],
 			created_at: 0,
 			updated_at: 0,

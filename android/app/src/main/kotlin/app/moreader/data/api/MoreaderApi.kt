@@ -465,23 +465,6 @@ class MoreaderApi(
             body = json.encodeToString(MyLibrariesDto.serializer(), MyLibrariesDto(hiddenLibraryIds)),
         )
 
-    /** One page of every work (hidden ones included) with files in [libraryId]. */
-    suspend fun libraryWorks(
-        libraryId: Long,
-        limit: Int,
-        offset: Int,
-    ): WorkPageDto =
-        get(
-            Endpoints.listWorks,
-            WorkPageDto.serializer(),
-            query = mapOf(
-                "library_id" to libraryId.toString(),
-                "limit" to limit.toString(),
-                "offset" to offset.toString(),
-                "include_hidden" to "true",
-            ),
-        )
-
     suspend fun createBookmark(
         itemId: Long,
         body: CreateBookmarkRequestDto,

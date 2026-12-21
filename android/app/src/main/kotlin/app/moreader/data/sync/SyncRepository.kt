@@ -53,8 +53,6 @@ class SyncRepository(
     private val afterResync: suspend () -> Unit = {},
     private val onUnauthorized: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
-    /** After a successful pull (what needs more than the feeds); its failure does not fail the pull. */
-    private val afterSync: suspend (resynced: Boolean) -> Unit = {},
 ) {
     private val personal = db.personal()
     private val mutex = Mutex()
@@ -86,13 +84,6 @@ class SyncRepository(
                     personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                 }
                 if (resynced) afterResync()
-                try {
-                    afterSync(resynced)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // the pull itself worked
-                }
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {
                 throw e

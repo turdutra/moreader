@@ -94,8 +94,10 @@ object Json {
         authors: String = "Someone",
         kinds: String = "\"epub\"",
         cover: Boolean = false,
+        /** `1,2`: the `library_ids` of the answer. */
+        libraries: String = "",
     ) = """{"id":$id,"title":"$title","authors":[{"id":$id,"name":"$authors","role":"author"}],""" +
-        """"kinds":[$kinds],"missing":false""" +
+        """"kinds":[$kinds],"missing":false,"library_ids":[$libraries]""" +
         (if (cover) ""","cover_url":"/api/v1/works/$id/cover" """ else "") + "}"
 
     fun page(

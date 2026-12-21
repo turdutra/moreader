@@ -89,6 +89,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_2_3,
                     MoreaderDatabase.MIGRATION_3_4,
                     MoreaderDatabase.MIGRATION_4_5,
+                    MoreaderDatabase.MIGRATION_5_6,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -119,8 +120,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_2_3, MoreaderDatabase.MIGRATION_3_4, MoreaderDatabase.MIGRATION_4_5)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_2_3,
+                    MoreaderDatabase.MIGRATION_3_4,
+                    MoreaderDatabase.MIGRATION_4_5,
+                    MoreaderDatabase.MIGRATION_5_6,
+                ).allowMainThreadQueries()
                 .build()
         try {
             // Room checks the migrated tables against the exported version 3 schema as it opens
@@ -158,7 +163,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_3_4, MoreaderDatabase.MIGRATION_4_5)
+                .addMigrations(MoreaderDatabase.MIGRATION_3_4, MoreaderDatabase.MIGRATION_4_5, MoreaderDatabase.MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -200,15 +205,66 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_4_5)
+                .addMigrations(MoreaderDatabase.MIGRATION_4_5, MoreaderDatabase.MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
         try {
-            // Room checks every migrated and new table against the exported version 5 schema as it opens
+            // Room checks every migrated and new table against the exported current schema as it opens
             assertNull(runBlocking { db.library().observeDetail(1, 5).first() }!!.matchState)
             runBlocking { db.visibility().replaceHiddenLibraries(1, listOf(2)) }
             assertEquals(listOf(2L), runBlocking { db.visibility().hiddenLibraries(1) })
             assertEquals(emptyList<Long>(), runBlocking { db.visibility().excludedWorks(1) })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 5 keeps what it knew of each work's libraries in the work rows`() {
+        val file = folder.newFile("moreader5.db").also { it.delete() }
+        createVersion(file, 5)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            // Work 5 from the per-library lists and from the items of its detail; work 6 is in no known library.
+            raw.execSQL("INSERT INTO work_libraries (serverId, workId, libraryId) VALUES (1, 5, 1)")
+            raw.execSQL(
+                "INSERT INTO items (serverId, id, workId, libraryId, kind, filesCount, missing, addedAt, durationSeconds, pages) " +
+                    "VALUES (1, 50, 5, 1, 'epub', 1, 0, 0, NULL, NULL), (1, 51, 5, 2, 'pdf', 1, 0, 0, NULL, NULL)",
+            )
+            raw.execSQL(
+                "INSERT INTO works (serverId, id, title, subtitle, contributorsJson, coverPath, kinds, missing, ratingHalfStars, " +
+                    "readStatus, seriesId, seriesName, seriesIndex, sortTitle, searchText, cachedAt) " +
+                    "VALUES (1, 6, 'Emma', NULL, '[]', NULL, ',epub,', 0, NULL, NULL, NULL, NULL, NULL, 'emma', 'emma', 100)",
+            )
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_5_6)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            // Room checks the migrated tables against the exported version 6 schema as it opens
+            val columns = runBlocking {
+                listOf(5L, 6L).map {
+                    db
+                        .library()
+                        .observeWork(1, it)
+                        .first()!!
+                        .libraryIds
+                }
+            }
+            assertEquals(
+                listOf(1L, 2L),
+                columns[0]
+                    .split(',')
+                    .filter { it.isNotEmpty() }
+                    .map { it.toLong() }
+                    .sorted(),
+            )
+            assertEquals("", columns[1])
+            runBlocking { db.visibility().replaceHiddenLibraries(1, listOf(1, 2)) }
+            assertEquals(listOf(5L), runBlocking { db.visibility().excludedWorks(1) })
         } finally {
             db.close()
         }
@@ -226,6 +282,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_2_3,
                     MoreaderDatabase.MIGRATION_3_4,
                     MoreaderDatabase.MIGRATION_4_5,
+                    MoreaderDatabase.MIGRATION_5_6,
                 ).allowMainThreadQueries()
                 .build()
         try {

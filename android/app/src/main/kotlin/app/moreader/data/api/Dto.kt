@@ -72,6 +72,8 @@ data class WorkSummaryDto(
     @SerialName("volume_number") val volumeNumber: Double? = null,
     @SerialName("chapter_number") val chapterNumber: Double? = null,
     val hidden: Boolean = false,
+    /** The libraries holding an item of the work that this user may access. */
+    @SerialName("library_ids") val libraryIds: List<Long> = emptyList(),
 )
 
 @Serializable
@@ -121,6 +123,8 @@ data class WorkDetailDto(
     val tags: List<String> = emptyList(),
     val hidden: Boolean = false,
     @SerialName("match_state") val matchState: String? = null,
+    /** The libraries holding an item of the work that this user may access. */
+    @SerialName("library_ids") val libraryIds: List<Long> = emptyList(),
 )
 
 @Serializable

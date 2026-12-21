@@ -1,10 +1,11 @@
 package app.moreader.sync
 
 import androidx.paging.PagingSource
-import app.moreader.data.db.ItemEntity
+import app.moreader.data.db.LibraryEntity
 import app.moreader.data.db.OutboxEntity
 import app.moreader.data.db.WorkEntity
-import app.moreader.data.db.WorkLibraryEntity
+import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.WorkQueries
 import app.moreader.data.repo.WorksPagingSource
 import app.moreader.data.sync.OutboxKinds
@@ -61,25 +62,15 @@ class LibraryVisibilityTest {
         fake.json("GET", "/api/v1/progress", """{"server_time":100,"progress":[]}""")
     }
 
-    /** Library 1 holds works 1 and 2, library 2 holds works 2 and 3. */
-    private fun serveLibraries() {
-        fake.json(
-            "GET",
-            "/api/v1/libraries/summary",
-            """[{"id":1,"name":"Books","work_count":2,"hidden":false},{"id":2,"name":"Comics","work_count":2,"hidden":false}]""",
-        )
-        fake.on("GET", "/api/v1/works") { request ->
-            val works =
-                when (request.url.queryParameter("library_id")) {
-                    "1" -> arrayOf(Json.work(1, "One"), Json.work(2, "Two"))
-                    else -> arrayOf(Json.work(2, "Two"), Json.work(3, "Three"))
-                }
-            FakeServer.jsonResponse(Json.page(2, 0, *works))
-        }
-    }
+    /** A cached work that is in [libraries] (none: not known). */
+    private fun work(
+        id: Long,
+        vararg libraries: Long,
+    ) = WorkEntity(1, id, "W$id", null, "[]", null, ",epub,", false, null, null, null, null, null, "w$id", "w$id", 1)
+        .copy(libraryIds = Mappers.libraryColumn(libraries.toList()))
 
-    private fun work(id: Long) =
-        WorkEntity(1, id, "W$id", null, "[]", null, ",epub,", false, null, null, null, null, null, "w$id", "w$id", 1)
+    /** Library 1 holds works 1 and 2, library 2 holds works 2 and 3. */
+    private suspend fun cacheWorks() = a.db.library().upsertWorks(listOf(work(1, 1), work(2, 1, 2), work(3, 2)))
 
     private suspend fun outbox(): List<OutboxEntity> = a.db.outbox().all(1, 7)
 
@@ -88,11 +79,12 @@ class LibraryVisibilityTest {
     @Test fun `a pull takes the server's list, and a server that sends none changes nothing`() =
         runBlocking {
             serve("2")
-            serveLibraries()
+            cacheWorks()
             a.sync.sync()
             assertEquals(listOf(2L), visibility.hiddenLibraries(1))
-            // Something is unticked: the membership was fetched, and work 3 is only in library 2.
+            // Work 3 is only in library 2. Nothing but the two feeds was asked for.
             assertEquals(setOf(3L), excluded())
+            assertEquals(listOf("/api/v1/me/changes", "/api/v1/progress"), fake.requests.map { it.url.encodedPath })
 
             serve(null)
             a.sync.sync()
@@ -110,7 +102,6 @@ class LibraryVisibilityTest {
             serve("")
             // The server cannot take the choice yet.
             fake.json("PUT", "/api/v1/me/libraries", """{"error":"busy","message":"no"}""", 503)
-            serveLibraries()
             a.sync.sync()
             assertEquals(listOf(1L), visibility.hiddenLibraries(1))
             assertEquals(1, outbox().size)
@@ -156,17 +147,13 @@ class LibraryVisibilityTest {
 
     @Test fun `a work is left out only when everything known of it is in unticked libraries`() =
         runBlocking {
-            visibility.replaceWorkLibraries(
-                1,
-                listOf(WorkLibraryEntity(1, 1, 1), WorkLibraryEntity(1, 2, 1), WorkLibraryEntity(1, 2, 2), WorkLibraryEntity(1, 3, 2)),
-            )
-            // Work 4 is known only from its detail (an item in library 1), work 5 not at all.
-            a.db.library().upsertItems(listOf(ItemEntity(1, 40, 4, 1, "epub", 1, false, 0, null, null)))
-            a.db.library().upsertWorks((1L..5L).map(::work))
+            cacheWorks()
+            // Work 4 is in library 11 (not to be taken for library 1), work 5 is in none that is known.
+            a.db.library().upsertWorks(listOf(work(4, 11), work(5)))
             assertEquals(emptySet<Long>(), excluded())
 
             a.libraries.setShown(1, false)
-            assertEquals(setOf(1L, 4L), excluded())
+            assertEquals(setOf(1L), excluded())
 
             // The offline list leaves them out too, unless hidden books are shown.
             suspend fun offline(includeHidden: Boolean) =
@@ -174,34 +161,73 @@ class LibraryVisibilityTest {
                     .library()
                     .rawWorks(WorkQueries.page(1, null, null, 50, 0, includeHidden))
                     .map { it.id }
-            assertEquals(listOf(2L, 3L, 5L), offline(false))
+            assertEquals(listOf(2L, 3L, 4L, 5L), offline(false))
             assertEquals(listOf(1L, 2L, 3L, 4L, 5L), offline(true))
 
+            a.libraries.setShown(2, false)
+            assertEquals(setOf(1L, 2L, 3L), excluded())
+
             a.libraries.setShown(1, true)
+            a.libraries.setShown(2, true)
             assertEquals(emptySet<Long>(), excluded())
         }
 
-    @Test fun `a page that is all unticked is skipped, so the list does not stop short`() =
+    @Test fun `a page that is all unticked is skipped, and what the list says is kept for offline`() =
         runBlocking {
             fake.on("GET", "/api/v1/works") { request ->
                 val offset = request.url.queryParameter("offset")!!.toInt()
-                FakeServer.jsonResponse(Json.page(2, offset, Json.work(offset + 1L, "W")))
+                FakeServer.jsonResponse(
+                    Json.page(2, offset, Json.work(offset + 1L, "W", libraries = if (offset == 0) "1" else "1,2")),
+                )
             }
             val source =
-                WorksPagingSource(a.api, a.db.library(), a.mappers, 1, null, null, {}, {}, { 0 }, excluded = setOf(1L))
+                WorksPagingSource(a.api, a.db.library(), a.mappers, 1, null, null, {}, {}, { 0 }, hiddenLibraries = setOf(1L))
             val page = source.load(PagingSource.LoadParams.Refresh(null, 1, false)) as PagingSource.LoadResult.Page
             assertEquals(listOf(2L), page.data.map { it.id })
             assertEquals(null, page.nextKey)
+
+            a.libraries.setShown(1, false)
+            assertEquals(setOf(1L), excluded())
         }
 
-    @Test fun `the settings screen's refresh fetches libraries, the choice and which works they hold`() =
+    @Test fun `the Continue row fetches, once, the books whose libraries are not cached`() =
         runBlocking {
-            serveLibraries()
+            a.db.library().upsertWorks(listOf(work(1, 1)))
+            fake.json(
+                "GET",
+                "/api/v1/continue",
+                """[{"item_id":10,"work_id":1,"kind":"epub","title":"A","authors":[],"percent":10.0,"updated_at":9},""" +
+                    """{"item_id":90,"work_id":9,"kind":"epub","title":"B","authors":[],"percent":10.0,"updated_at":8}]""",
+            )
+            fake.json(
+                "GET",
+                "/api/v1/works/9",
+                """{"id":9,"title":"B","authors":[],"items":[],"library_ids":[2],"locked_fields":[],"created_at":1,"updated_at":2}""",
+            )
+            val repository = LibraryRepository(a.session(), a.api, a.db, {})
+            repository.refreshContinue()
+            repository.refreshContinue()
+            assertEquals(1, fake.requests.count { it.url.encodedPath == "/api/v1/works/9" })
+            assertEquals(0, fake.requests.count { it.url.encodedPath == "/api/v1/works/1" })
+
+            a.libraries.setShown(2, false)
+            assertEquals(setOf(9L), excluded())
+        }
+
+    @Test fun `the settings screen's refresh fetches the libraries and the choice, not the works`() =
+        runBlocking {
+            cacheWorks()
+            fake.json(
+                "GET",
+                "/api/v1/libraries/summary",
+                """[{"id":1,"name":"Books","work_count":2,"hidden":false},{"id":2,"name":"Comics","work_count":2,"hidden":false}]""",
+            )
             fake.json("GET", "/api/v1/me/libraries", """{"hidden_library_ids":[1]}""")
             a.libraries.refresh()
             val mine = a.libraries.observeLibraries().first()
             assertEquals(listOf("Books" to false, "Comics" to true), mine.map { it.name to it.shown })
             assertEquals(setOf(1L), excluded())
+            assertTrue(fake.requests.none { it.url.encodedPath == "/api/v1/works" })
 
             // Offline: what was fetched stays.
             fake.stop()
@@ -209,23 +235,26 @@ class LibraryVisibilityTest {
             assertEquals(setOf(1L), excluded())
         }
 
-    @Test fun `a resync drops the cached libraries but keeps the choice`() =
+    @Test fun `a resync drops the cached works but keeps the choice`() =
         runBlocking {
-            visibility.replaceHiddenLibraries(1, listOf(2))
-            visibility.replaceWorkLibraries(1, listOf(WorkLibraryEntity(1, 99, 2)))
+            // A first pull, so that the next one has a cursor the server can call too old.
+            serve("2")
+            a.sync.sync()
+            a.db.library().upsertWorks(listOf(work(99, 2)))
+            assertEquals(setOf(99L), excluded())
+
             serve("2", resync = true)
-            serveLibraries()
             a.sync.sync()
             assertEquals(listOf(2L), visibility.hiddenLibraries(1))
-            assertEquals(setOf(3L), excluded())
+            assertEquals(emptySet<Long>(), excluded())
         }
 
     @Test fun `signing out forgets the choice and the cache`() =
         runBlocking {
             visibility.replaceHiddenLibraries(1, listOf(2))
-            visibility.replaceWorkLibraries(1, listOf(WorkLibraryEntity(1, 9, 2)))
+            visibility.replaceLibraries(1, listOf(LibraryEntity(1, 2, "Comics", 1)))
             visibility.wipeServer(1)
             assertEquals(emptyList<Long>(), visibility.hiddenLibraries(1))
-            assertEquals(emptySet<Long>(), excluded())
+            assertEquals(emptyList<LibraryEntity>(), visibility.libraries(1))
         }
 }

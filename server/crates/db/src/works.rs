@@ -503,6 +503,8 @@ pub struct WorkSummary {
     pub authors: Vec<Contributor>,
     /// The formats the work has, without repeats (`audio`, `epub`, `pdf` order).
     pub kinds: Vec<ItemKind>,
+    /// The libraries holding an item of the work that the viewer may access, ascending.
+    pub library_ids: Vec<i64>,
     pub has_cover: bool,
     /// True if no item of the work is present: it has none, or all are missing.
     pub missing: bool,
@@ -525,6 +527,8 @@ struct SummaryRow {
     work: Work,
     series_name: Option<String>,
     kinds: Option<String>,
+    /// A JSON array.
+    library_ids: String,
     has_cover: bool,
     missing: bool,
     hidden: bool,
@@ -736,6 +740,9 @@ pub(crate) async fn search_ext(
                 (SELECT group_concat(kind) FROM
                     (SELECT DISTINCT kind FROM items i WHERE work_id = w.id AND {item_cond}
                      ORDER BY kind)) AS kinds,
+                (SELECT json_group_array(library_id) FROM
+                    (SELECT DISTINCT library_id FROM items i WHERE work_id = w.id AND {item_cond}
+                     ORDER BY library_id)) AS library_ids,
                 EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
                         AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden,
                 ({admin} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
@@ -793,6 +800,7 @@ pub(crate) async fn search_ext(
                 .filter_map(|k| k.parse().ok())
                 .collect(),
             series_name: row.series_name,
+            library_ids: serde_json::from_str(&row.library_ids).unwrap_or_default(),
             has_cover: row.has_cover,
             missing: row.missing,
             hidden: row.hidden,
