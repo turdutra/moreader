@@ -69,17 +69,29 @@
 </script>
 
 <article {id} class={['entry card', { target }]} data-testid="journal-entry">
+	<!-- A book whose files are gone has no page to link to. -->
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-	<a class="thumb" href={bookHref} tabindex="-1" aria-hidden="true">
+	<svelte:element
+		this={work.gone ? 'span' : 'a'}
+		class="thumb"
+		href={work.gone ? undefined : bookHref}
+		tabindex={work.gone ? undefined : -1}
+		aria-hidden="true"
+	>
 		<Cover
 			workId={work.id}
 			title={work.title}
 			hasCover={work.cover_url !== null && work.cover_url !== undefined}
 		/>
-	</a>
+	</svelte:element>
 	<div class="body">
-		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-		<h3><a href={bookHref}>{work.title}</a></h3>
+		<h3>
+			{#if work.gone}{work.title}{:else}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
+				<a href={bookHref}>{work.title}</a>
+			{/if}
+		</h3>
+		{#if work.gone}<p class="muted by">{t('web.journal.gone')}</p>{/if}
 		{#if byline}<p class="muted by">{byline}</p>{/if}
 		{#if meta.length > 0}
 			<p class="meta">

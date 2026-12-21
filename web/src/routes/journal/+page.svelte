@@ -484,7 +484,7 @@
 			{busy}
 			error={saveError}
 			onedit={() => edit(`book:${u.work.id}`)}
-			onaddread={() => edit(`past:${u.work.id}`)}
+			onaddread={u.work.gone ? undefined : () => edit(`past:${u.work.id}`)}
 			onsave={(written) => {
 				if (asking(u)) void savePastRead(u.work.id, written);
 				else void saveReview(u.work.id, u.review, 0, written);

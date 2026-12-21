@@ -159,7 +159,8 @@
 			"unsupported_language": "Este idioma não é compatível: {detail}",
 			"job_running": "Um dicionário está sendo instalado. Espere ou cancele.",
 			"no_server_file": "Não há arquivo para este idioma em dictionaries/import.",
-			"scan_running": "Há uma varredura em andamento. Tente de novo quando ela terminar."
+			"scan_running": "Há uma varredura em andamento. Tente de novo quando ela terminar.",
+			"read_exists": "Este livro já está no seu diário: escreva a resenha lá."
 		},
 		"books": "{count, plural, one {# livro} other {# livros}}",
 		"addToFolder": "Adicionar à pasta…",
@@ -320,8 +321,6 @@
 		"nav": {
 			"main": "Principal",
 			"menu": "Menu",
-			"history": "Histórico",
-			"stats": "Estatísticas",
 			"logOut": "Sair",
 			"journal": "Diário"
 		},
@@ -417,8 +416,6 @@
 			"clearGroup": "Confirmar remoção da avaliação",
 			"clearQuestion": "Remover sua avaliação de {stars} de 5?",
 			"openIt": "abrir",
-			"editTitle": "Editar sua resenha",
-			"editHidden": "(editar sua resenha)",
 			"movedOwn": "Movido para um livro separado:"
 		},
 		"series": {
@@ -857,8 +854,6 @@
 			"asTable": "Mostrar como tabela"
 		},
 		"stats": {
-			"heading": "Estatísticas de leitura",
-			"year": "Ano",
 			"totalsFor": "Totais de",
 			"allTime": "Sempre",
 			"allTimeScope": "sempre",
@@ -884,11 +879,8 @@
 			"ratingsSeries": "Avaliações"
 		},
 		"history": {
-			"heading": "Histórico de leitura",
 			"allYears": "Todos os anos",
 			"nothing": "Ainda não há nada aqui",
-			"nothingBody": "Marque um livro como lendo ou concluído na página dele e ele aparece aqui.",
-			"undated": "Sem data",
 			"badStart": "A data de início não é uma data válida.",
 			"needFinish": "Um livro concluído precisa de uma data de conclusão.",
 			"badFinish": "A data de conclusão não é uma data válida.",
@@ -1033,15 +1025,7 @@
 			"unavailable": "Este servidor ainda não tem pastas. Atualize-o para usá-las.",
 			"hide": "Ocultar pastas",
 			"show": "Mostrar pastas",
-			"intro": "Pastas, listas de leitura e pastas inteligentes são só o seu jeito de organizar a biblioteca: elas nunca alteram os arquivos. Escolha uma à esquerda ou crie uma nova.",
-			"youHave": "{count, plural, one {Você tem # pasta.} other {Você tem # pastas.}}",
-			"youHaveShared": "{count, plural, one {Você tem # pasta e {shared} compartilhada(s) com você.} other {Você tem # pastas e {shared} compartilhada(s) com você.}}",
-			"folderKind": "Pasta",
-			"folderKindText": ": os livros que você coloca nela, na ordem que preferir.",
-			"listKind": "Lista de leitura",
-			"listKindText": ": livros na ordem que você escolher, numerados.",
-			"smartKind": "Pasta inteligente",
-			"smartKindText": ": um filtro salvo. Sempre mostra os livros que correspondem agora."
+			"intro": "Pastas, listas de leitura e pastas inteligentes são só o seu jeito de organizar a biblioteca: elas nunca alteram os arquivos. Escolha uma à esquerda ou crie uma nova."
 		},
 		"folder": {
 			"defaultOrder": "Ordem padrão",
@@ -1175,7 +1159,8 @@
 			"readingNow": "Lendo agora",
 			"loadNewer": "Mostrar entradas mais recentes",
 			"earlier": "Antes",
-			"dateUnknown": "Data desconhecida"
+			"dateUnknown": "Data desconhecida",
+			"gone": "Não está mais na biblioteca"
 		},
 		"clippings": {
 			"title": "Recortes",

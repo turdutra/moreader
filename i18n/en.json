@@ -159,7 +159,8 @@
 			"unsupported_language": "This language is not supported: {detail}",
 			"job_running": "A dictionary is being installed. Wait or cancel it.",
 			"no_server_file": "There is no file for this language in dictionaries/import.",
-			"scan_running": "A scan is running. Try again when it has finished."
+			"scan_running": "A scan is running. Try again when it has finished.",
+			"read_exists": "This book is already in your Journal: write the review there."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -320,8 +321,6 @@
 		"nav": {
 			"main": "Main",
 			"menu": "Menu",
-			"history": "History",
-			"stats": "Stats",
 			"logOut": "Log out",
 			"journal": "Journal"
 		},
@@ -417,8 +416,6 @@
 			"clearGroup": "Confirm clearing the rating",
 			"clearQuestion": "Clear your rating of {stars} out of 5?",
 			"openIt": "open it",
-			"editTitle": "Edit your review",
-			"editHidden": "(edit your review)",
 			"movedOwn": "Moved to its own book:"
 		},
 		"series": {
@@ -857,8 +854,6 @@
 			"asTable": "Show as a table"
 		},
 		"stats": {
-			"heading": "Reading stats",
-			"year": "Year",
 			"totalsFor": "Totals for",
 			"allTime": "All time",
 			"allTimeScope": "all time",
@@ -884,11 +879,8 @@
 			"ratingsSeries": "Ratings"
 		},
 		"history": {
-			"heading": "Reading history",
 			"allYears": "All years",
 			"nothing": "Nothing here yet",
-			"nothingBody": "Mark a book as reading or finished on its page and it shows up here.",
-			"undated": "Undated",
 			"badStart": "The start date is not a real date.",
 			"needFinish": "A finished book needs a finish date.",
 			"badFinish": "The finish date is not a real date.",
@@ -1033,15 +1025,7 @@
 			"unavailable": "This server does not have folders yet. Update it to use them.",
 			"hide": "Hide folders",
 			"show": "Show folders",
-			"intro": "Folders, reading lists and smart folders are only your way of sorting the library: they never change the files. Pick one on the left, or make a new one.",
-			"youHave": "{count, plural, one {You have # folder.} other {You have # folders.}}",
-			"youHaveShared": "{count, plural, one {You have # folder, and {shared} shared with you.} other {You have # folders, and {shared} shared with you.}}",
-			"folderKind": "Folder",
-			"folderKindText": ": books you put in it, sorted the way you like.",
-			"listKind": "Reading list",
-			"listKindText": ": books in an order you choose, numbered.",
-			"smartKind": "Smart folder",
-			"smartKindText": ": a saved filter. It always shows the books that match now."
+			"intro": "Folders, reading lists and smart folders are only your way of sorting the library: they never change the files. Pick one on the left, or make a new one."
 		},
 		"folder": {
 			"defaultOrder": "Default order",
@@ -1175,7 +1159,8 @@
 			"readingNow": "Reading now",
 			"loadNewer": "Show newer entries",
 			"earlier": "Earlier",
-			"dateUnknown": "Date unknown"
+			"dateUnknown": "Date unknown",
+			"gone": "No longer in the library"
 		},
 		"clippings": {
 			"title": "Clippings",

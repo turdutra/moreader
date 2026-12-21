@@ -92,9 +92,14 @@
 
 	<footer>
 		<span class="source">
-			<a href={resolve('/works/[id]', { id: String(entry.work.id) })}>{entry.work.title}</a>
+			{#if entry.work.gone}
+				<span>{entry.work.title}</span>
+				<span class="muted">{t('web.journal.gone')}</span>
+			{:else}
+				<a href={resolve('/works/[id]', { id: String(entry.work.id) })}>{entry.work.title}</a>
+			{/if}
 			<span class="muted">{kindName}{entry.kind === 'moment' ? '' : ` · ${place}`}</span>
-			{#if gone}<span class="muted">{t('web.clippings.fileGone')}</span>{/if}
+			{#if gone && !entry.work.gone}<span class="muted">{t('web.clippings.fileGone')}</span>{/if}
 		</span>
 		<Menu
 			label={t('web.clippings.actions')}
