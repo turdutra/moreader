@@ -23,6 +23,8 @@
 	} from '../../lib/api/reviews';
 	import { getWork } from '../../lib/api/works';
 	import { reviewWrite } from '../../lib/bookPage';
+	import { reviewState, sameReview, type ReviewState } from '../../lib/journal/drafts';
+	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
 	import JournalTabs from '../../lib/components/journal/JournalTabs.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
@@ -68,8 +70,12 @@
 	/** Counted again after a review is saved. */
 	let version = $state(0);
 
-	/** `read:<id>` or `book:<work id>`: the entry whose editor is open. */
+	/** `read:<id>`, `book:<work id>` or `past:<work id>`: the entry whose editor is open. */
 	let editing = $state<string | null>(null);
+	/** The saved review when the editor was opened (or last refused a save), to see other tabs. */
+	let known: ReviewState | null = null;
+	/** The review changed somewhere else: what it says now. */
+	let elsewhere = $state.raw<ReviewState | null>(null);
 	let busy = $state(false);
 	let saveError = $state<string | null>(null);
 	/** A book a link asks to review that has no read: its own card at the top. */
@@ -82,11 +88,19 @@
 	const groups = $derived(groupByMonth(items));
 	const hasEarlier = $derived(groups.some((g) => g.key === EARLIER));
 	const atEnd = $derived(firstOffset + items.length >= total);
+	/** A linked review with no read: at the top, however long the Journal is. */
+	const pinned = $derived(fresh ? null : (unread.find((u) => u.work.id === params.book) ?? null));
 	/** Reviews with no read, without the one that has its own card at the top. */
-	const loose = $derived(unread.filter((u) => u.work.id !== fresh?.work.id));
+	const loose = $derived(
+		unread.filter((u) => u.work.id !== fresh?.work.id && u.work.id !== pinned?.work.id)
+	);
 	const stripYear = $derived(params.year ?? new Date().getFullYear());
 	const empty = $derived(
-		items.length === 0 && readingNow.length === 0 && loose.length === 0 && fresh === null
+		items.length === 0 &&
+			readingNow.length === 0 &&
+			loose.length === 0 &&
+			pinned === null &&
+			fresh === null
 	);
 
 	function query(offset: number, limit: number, read: number | null) {
@@ -169,22 +183,40 @@
 		return p.book !== null ? `book-${p.book}` : null;
 	}
 
+	/** Show the editor `key` of a book, with the review as the server has it now. */
+	function show(key: string, workId: number, saved: ReviewState | null) {
+		const draft = draftOf(workId);
+		known = saved;
+		elsewhere =
+			draft && !sameReview(draft.base, saved) ? (saved ?? { rating: null, body: '' }) : null;
+		saveError = null;
+		editing = key;
+	}
+
 	/**
-	 * Open the editor of a read. The book's review may be on another of its reads: it is fetched
-	 * first, so that the editor never starts empty and overwrites it.
+	 * Open the editor of a read. The book's review is fetched first: it may be on another of its
+	 * reads, or have changed in another tab, and the editor must never start empty and overwrite it.
 	 */
 	async function editRead(entry: JournalEntry) {
-		if (entry.has_review && !entry.review) {
-			try {
-				const review = await getMyReview(entry.work.id);
-				items = withReview(items, entry.work.id, entry.read.id, review);
-				readingNow = withReview(readingNow, entry.work.id, entry.read.id, review);
-			} catch (e) {
-				error = errorMessage(e);
-				return;
-			}
+		try {
+			const review = await getMyReview(entry.work.id);
+			items = withReview(items, entry.work.id, entry.read.id, review);
+			readingNow = withReview(readingNow, entry.work.id, entry.read.id, review);
+			show(`read:${entry.read.id}`, entry.work.id, reviewState(review));
+		} catch (e) {
+			error = errorMessage(e);
 		}
-		edit(`read:${entry.read.id}`);
+	}
+
+	/** Open the editor of a review with no read (`past`: also asking when it was read). */
+	async function editLoose(u: UnreadReview, past: boolean) {
+		try {
+			const review = await getMyReview(u.work.id);
+			if (review) unread = withUnreadReview(unread, u.work.id, review);
+			show(`${past ? 'past' : 'book'}:${u.work.id}`, u.work.id, reviewState(review));
+		} catch (e) {
+			error = errorMessage(e);
+		}
 	}
 
 	/** Open the editor the link asks for and scroll to its entry. */
@@ -192,7 +224,8 @@
 		const p = params;
 		const linked = [...items, ...readingNow].find((e) => e.read.id === p.read);
 		if (p.edit && linked) await editRead(linked);
-		if (p.edit && p.book !== null && fresh?.work.id === p.book) editing = `book:${p.book}`;
+		if (p.edit && p.book !== null && fresh?.work.id === p.book)
+			show(`book:${p.book}`, p.book, reviewState(fresh.review));
 		const id = targetId(p);
 		if (!id) return;
 		await tick();
@@ -249,7 +282,7 @@
 					},
 					review
 				};
-				editing = `book:${book}`;
+				show(`book:${book}`, book, reviewState(review));
 				await tick();
 				document.getElementById(`book-${book}`)?.scrollIntoView({ block: 'center' });
 			} catch (e) {
@@ -276,16 +309,14 @@
 		debounce = setTimeout(() => filterBy({ q: searchText }), SEARCH_DELAY_MS);
 	}
 
-	function closeEditor() {
+	/** `discard`: the draft goes too (saved, or the user said so). */
+	function closeEditor(discard: number | null = null) {
 		editing = null;
 		saveError = null;
+		elsewhere = null;
+		if (discard !== null) setDraft(discard, null);
 		// The editor is closed: a reload must not open it again.
 		if (params.edit) replace({ ...params, edit: false });
-	}
-
-	function edit(key: string) {
-		saveError = null;
-		editing = key;
 	}
 
 	async function run(action: () => Promise<void>) {
@@ -302,14 +333,22 @@
 		}
 	}
 
+	/**
+	 * Was the review changed since the editor read it? Then say so and save nothing: saving again
+	 * replaces what is there now.
+	 */
+	async function changedElsewhere(current: ReviewState | null): Promise<boolean> {
+		if (sameReview(current, known)) return false;
+		known = current;
+		elsewhere = current ?? { rating: null, body: '' };
+		return true;
+	}
+
 	/** Send the review as `written`, and show it. `carrier` is the read it is shown on. */
-	function saveReview(
-		workId: number,
-		current: ReviewInfo | null,
-		carrier: number,
-		written: Written
-	) {
+	function saveReview(workId: number, carrier: number, written: Written) {
 		return run(async () => {
+			const current = await getMyReview(workId);
+			if (await changedElsewhere(reviewState(current))) return;
 			const write = reviewWrite(current, written.rating, written.body);
 			let review = current;
 			if (write?.kind === 'delete') {
@@ -321,20 +360,21 @@
 			items = withReview(items, workId, carrier, review);
 			readingNow = withReview(readingNow, workId, carrier, review);
 			unread = withUnreadReview(unread, workId, review);
-			closeEditor();
+			closeEditor(workId);
 		});
 	}
 
 	/** "When did you read it?": the read and the review together. */
 	function savePastRead(workId: number, written: Written) {
 		return run(async () => {
+			if (await changedElsewhere(reviewState(await getMyReview(workId)))) return;
 			const made = await createPastReadReview(workId, {
 				rating_half_stars: written.rating,
 				body: written.body,
 				year: written.when?.year,
 				month: written.when?.month
 			});
-			editing = null;
+			closeEditor(workId);
 			fresh = null;
 			const next = { ...params, book: null, read: made.read.id, edit: false };
 			// Drop the filters that would hide the new entry.
@@ -438,9 +478,13 @@
 			askWhen
 			{busy}
 			error={saveError}
-			onedit={() => edit(`book:${work.id}`)}
+			draft={draftOf(work.id)}
+			{elsewhere}
+			ondraft={(d) => setDraft(work.id, d)}
+			ondiscard={() => setDraft(work.id, null)}
+			onedit={() => show(`book:${work.id}`, work.id, reviewState(review))}
 			onsave={(written) => void savePastRead(work.id, written)}
-			oncancel={closeEditor}
+			oncancel={() => closeEditor(work.id)}
 		/>
 	</div>
 {/snippet}
@@ -480,16 +524,15 @@
 			editing={editing === `read:${entry.read.id}`}
 			{busy}
 			error={saveError}
+			draft={draftOf(entry.work.id)}
+			{elsewhere}
+			ondraft={(d) => setDraft(entry.work.id, d)}
+			ondiscard={() => setDraft(entry.work.id, null)}
 			onedit={() => void editRead(entry)}
-			onsave={(written) =>
-				void saveReview(entry.work.id, entry.review ?? null, entry.read.id, written)}
-			oncancel={closeEditor}
+			onsave={(written) => void saveReview(entry.work.id, entry.read.id, written)}
+			oncancel={() => closeEditor(entry.work.id)}
 			ondelete={() =>
-				void saveReview(entry.work.id, entry.review ?? null, entry.read.id, {
-					rating: null,
-					body: '',
-					when: null
-				})}
+				void saveReview(entry.work.id, entry.read.id, { rating: null, body: '', when: null })}
 		/>
 	{/snippet}
 
@@ -506,18 +549,24 @@
 			askWhen={asking(u)}
 			{busy}
 			error={saveError}
-			onedit={() => edit(`book:${u.work.id}`)}
-			onaddread={u.work.gone ? undefined : () => edit(`past:${u.work.id}`)}
+			draft={draftOf(u.work.id)}
+			{elsewhere}
+			ondraft={(d) => setDraft(u.work.id, d)}
+			ondiscard={() => setDraft(u.work.id, null)}
+			onedit={() => void editLoose(u, false)}
+			onaddread={u.work.gone ? undefined : () => void editLoose(u, true)}
 			onsave={(written) => {
 				if (asking(u)) void savePastRead(u.work.id, written);
-				else void saveReview(u.work.id, u.review, 0, written);
+				else void saveReview(u.work.id, 0, written);
 			}}
-			oncancel={closeEditor}
+			oncancel={() => closeEditor(u.work.id)}
 			ondelete={asking(u)
 				? undefined
-				: () => void saveReview(u.work.id, u.review, 0, { rating: null, body: '', when: null })}
+				: () => void saveReview(u.work.id, 0, { rating: null, body: '', when: null })}
 		/>
 	{/snippet}
+
+	{#if pinned}<div class="list">{@render looseCard(pinned)}</div>{/if}
 
 	{#if readingNow.length > 0}
 		<section aria-labelledby="reading-now">

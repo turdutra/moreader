@@ -108,16 +108,24 @@
 	/** The page as an image while its region is being chosen. */
 	let cropping = $state.raw<{ page: number; src: string } | null>(null);
 	let saving = $state(false);
+	let cropError = $state<string | null>(null);
 
 	function startCrop() {
 		if (!canvas || phase !== 'ready' || rendering) return;
 		tools.close();
+		cropError = null;
 		cropping = { page, src: canvas.toDataURL('image/jpeg', 0.9) };
 	}
 
 	async function savePage(n: number, rect: ClippingRect, note = '') {
 		saving = true;
-		const made = await saveClipping(itemId, pageClipping(n - 1, rect, note));
+		cropError = null;
+		const made = await saveClipping(
+			itemId,
+			pageClipping(n - 1, rect, note),
+			// With the dialog open the message goes inside it.
+			cropping ? (message) => (cropError = message) : undefined
+		);
 		saving = false;
 		if (made) cropping = null;
 	}
@@ -814,6 +822,7 @@
 		src={cropping.src}
 		label={t('common.pageN', { page: cropping.page })}
 		busy={saving}
+		error={cropError}
 		onsave={(rect, note) => cropping && void savePage(cropping.page, rect, note)}
 		onclose={() => (cropping = null)}
 	/>

@@ -10,6 +10,19 @@ const MAX_DOCUMENTS = 2;
 const images = new Map<string, Promise<string>>();
 const documents = new Map<number, Promise<PdfEngine>>();
 let queue: Promise<unknown> = Promise.resolve();
+/** Grows on release: work queued before it is dropped. */
+let generation = 0;
+
+/** Let go of the open documents and the pictures (the wall was closed). */
+export function releasePdfPages(): void {
+	generation += 1;
+	images.clear();
+	for (const document of documents.values()) {
+		void document.then((engine) => engine.destroy()).catch(() => {});
+	}
+	documents.clear();
+	queue = Promise.resolve();
+}
 
 async function open(itemId: number): Promise<PdfEngine> {
 	const known = documents.get(itemId);
@@ -50,10 +63,16 @@ export function pdfPageImage(itemId: number, page: number): Promise<string> {
 	const key = `${itemId}:${page}`;
 	const known = images.get(key);
 	if (known) return known;
-	const made = queue.then(() => draw(itemId, page));
+	const asked = generation;
+	const made = queue.then(() => {
+		if (asked !== generation) throw new Error('released');
+		return draw(itemId, page);
+	});
 	queue = made.catch(() => {});
 	images.set(key, made);
-	made.catch(() => images.delete(key));
+	made.catch(() => {
+		if (images.get(key) === made) images.delete(key);
+	});
 	const oldest = images.keys().next().value;
 	if (images.size > MAX_IMAGES && oldest !== undefined) images.delete(oldest);
 	return made;

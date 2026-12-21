@@ -1032,6 +1032,13 @@ export const en = {
 	'web.journal.earlier': 'Earlier',
 	'web.journal.dateUnknown': 'Date unknown',
 	'web.journal.gone': 'No longer in the library',
+	'web.journal.changedElsewhere': 'This review changed somewhere else since you started writing. Saving replaces it with yours.',
+	'web.journal.useSaved': 'Use the saved version',
+	'web.journal.discardQuestion': 'Discard what you wrote?',
+	'web.journal.discard': 'Discard',
+	'web.journal.keepWriting': 'Keep writing',
+	'web.journal.unsavedDraft': 'You have an unsaved draft.',
+	'web.journal.continueWriting': 'Continue writing',
 	'web.clippings.title': 'Clippings',
 	'web.clippings.saved': 'Saved to your Journal',
 	'web.clippings.view': 'View',
@@ -1077,6 +1084,8 @@ export const en = {
 	'web.clippings.visiting': 'Looking at a clipping. Your place is kept.',
 	'web.clippings.continueHere': 'Continue from here',
 	'web.clippings.backToPlace': 'Back to where I was',
+	'web.clippings.discardNote': 'Discard your note?',
+	'web.clippings.noteChanged': 'The note changed somewhere else: “{note}”. Saving again replaces it.',
 	'reader.highlightIn': 'Highlight in {color}',
 	'reader.highlightColor': 'Highlight {color}',
 	'reader.colour': 'Colour',
@@ -2159,6 +2168,13 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.journal.earlier': 'Antes',
 	'web.journal.dateUnknown': 'Data desconhecida',
 	'web.journal.gone': 'Não está mais na biblioteca',
+	'web.journal.changedElsewhere': 'Esta resenha foi alterada em outro lugar desde que você começou a escrever. Salvar a substitui pela sua.',
+	'web.journal.useSaved': 'Usar a versão salva',
+	'web.journal.discardQuestion': 'Descartar o que você escreveu?',
+	'web.journal.discard': 'Descartar',
+	'web.journal.keepWriting': 'Continuar escrevendo',
+	'web.journal.unsavedDraft': 'Você tem um rascunho não salvo.',
+	'web.journal.continueWriting': 'Continuar escrevendo',
 	'web.clippings.title': 'Recortes',
 	'web.clippings.saved': 'Salvo no seu diário',
 	'web.clippings.view': 'Ver',
@@ -2204,6 +2220,8 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.clippings.visiting': 'Vendo um recorte. Sua posição foi mantida.',
 	'web.clippings.continueHere': 'Continuar daqui',
 	'web.clippings.backToPlace': 'Voltar para onde eu estava',
+	'web.clippings.discardNote': 'Descartar sua nota?',
+	'web.clippings.noteChanged': 'A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui.',
 	'reader.highlightIn': 'Destacar em {color}',
 	'reader.highlightColor': 'Destacar em {color}',
 	'reader.colour': 'Cor',
@@ -2474,6 +2492,7 @@ export interface MessageArgs {
 	'web.clippings.inBook': 'count';
 	'web.clippings.momentAt': 'time';
 	'web.clippings.lastSeconds': 'seconds';
+	'web.clippings.noteChanged': 'note';
 	'reader.highlightIn': 'color';
 	'reader.highlightColor': 'color';
 	'reader.searchingFound': 'percent' | 'found';

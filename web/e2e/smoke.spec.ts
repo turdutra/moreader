@@ -139,6 +139,38 @@ async function progressOf(page: Page, itemId: number) {
 	};
 }
 
+/** Put a saved position on the server, as another reading session would have, and read it back. */
+async function setProgress(
+	on: Page,
+	itemId: number,
+	position: { locator: object; percent: number; position_s?: number }
+) {
+	const response = await on.request.put(`/api/v1/items/${itemId}/progress`, {
+		headers: CSRF,
+		data: { ...position, updated_at: Math.floor(Date.now() / 1000) }
+	});
+	expect(response.status(), await response.text()).toBe(200);
+	return progressOf(on, itemId);
+}
+
+/** A rotated phone: the layout changes, the reader does not. */
+async function rotate(on: Page) {
+	const size = on.viewportSize()!;
+	await on.setViewportSize({ width: size.height, height: size.width });
+	await on.waitForTimeout(600);
+	await on.setViewportSize(size);
+	await on.waitForTimeout(600);
+}
+
+async function newClipping(on: Page, itemId: number, data: object): Promise<string> {
+	const made = await on.request.post(`/api/v1/items/${itemId}/clippings`, { headers: CSRF, data });
+	expect(made.status(), await made.text()).toBe(201);
+	return (await made.json()).id as string;
+}
+
+/** Longer than the saver waits before it sends (1.5 s). */
+const SAVE_WAIT_MS = 2500;
+
 let context: BrowserContext;
 let page: Page;
 let problems: string[];
@@ -533,6 +565,112 @@ test('a quote saved in the EPUB reader is in Clippings and opens the reader at i
 	);
 });
 
+test('visiting a clipping does not move the saved position: ebook', async () => {
+	const clip = (await (await page.request.get('/api/v1/me/clippings?kind=quote')).json()).items[0]
+		.id as string;
+	const middle = { locator: { href: '', locations: { totalProgression: 0.5 } }, percent: 50 };
+	const saved = await setProgress(page, ids.aliceItem, middle);
+	const opened = () => expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+
+	// Opened from a link: taps, other settings and a rotation, then leaving.
+	await page.goto(`/read/${ids.aliceItem}?clipping=${clip}`);
+	await opened();
+	const banner = page.getByTestId('visit-banner');
+	await expect(banner).toBeVisible();
+	// Well after the moment from which reading counts.
+	await page.waitForTimeout(1000);
+	await page.getByRole('button', { name: 'Aa' }).click();
+	await page.getByRole('button', { name: 'Larger text' }).click();
+	await page.getByRole('button', { name: 'Smaller text' }).click();
+	await page.getByRole('button', { name: 'Aa' }).click();
+	await rotate(page);
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await expect(banner).toBeVisible();
+	await page.goto('/journal');
+	await page.waitForTimeout(500);
+	expect(await progressOf(page, ids.aliceItem)).toEqual(saved);
+
+	// A page turn is reading on: the visit ends and the new place counts.
+	await page.goto(`/read/${ids.aliceItem}?clipping=${clip}`);
+	await opened();
+	await page.waitForTimeout(1000);
+	await page.keyboard.press('ArrowRight');
+	await expect(banner).toHaveCount(0);
+	await expect.poll(async () => (await progressOf(page, ids.aliceItem))?.percent).not.toBe(50);
+
+	// A jump from inside the book, and back to where I was.
+	await setProgress(page, ids.aliceItem, middle);
+	await page.goto(`/read/${ids.aliceItem}`);
+	await opened();
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	// Whatever opening the book may have saved: this is where I am when I jump.
+	const before = await progressOf(page, ids.aliceItem);
+	await page.getByRole('button', { name: '1 clipping in this book' }).click();
+	await page.getByRole('menuitem').first().click();
+	await expect(banner).toBeVisible();
+	await rotate(page);
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await banner.getByRole('button', { name: 'Back to where I was' }).click();
+	await expect(banner).toHaveCount(0);
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await page.goto('/journal');
+	await page.waitForTimeout(500);
+	expect(await progressOf(page, ids.aliceItem)).toEqual(before);
+});
+
+test('a review draft survives filters, a reload and a change in another tab', async () => {
+	await page.goto('/journal');
+	const entry = page.getByTestId('journal-entry').filter({ hasText: /Alice/ });
+	await entry.getByRole('button', { name: /Edit review/ }).click();
+	const editor = entry.getByRole('form');
+	await editor.getByRole('textbox').fill('Half a thought');
+	await page.getByLabel('With review only').check();
+	await expect(editor).toHaveCount(0);
+	await expect(entry.getByTestId('draft')).toBeVisible();
+	await page.reload();
+	await entry.getByRole('button', { name: 'Continue writing' }).click();
+	await expect(editor.getByRole('textbox')).toHaveValue('Half a thought');
+
+	const review = `/api/v1/works/${ids.aliceWork}/review`;
+	const write = (body: string) =>
+		page.request.put(review, { headers: CSRF, data: { rating_half_stars: 9, body } });
+	await write('Changed on the phone.');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor.getByTestId('changed-elsewhere')).toContainText('Changed on the phone.');
+	expect((await (await page.request.get(review)).json()).body).toBe('Changed on the phone.');
+	await editor.getByRole('button', { name: 'Cancel' }).click();
+	await editor.getByRole('button', { name: 'Discard' }).click();
+	await expect(editor).toHaveCount(0);
+	await expect(entry.getByTestId('draft')).toHaveCount(0);
+	await write('A fine book about a rabbit hole.');
+});
+
+test('a linked review without a read is at the top of a long Journal', async () => {
+	const books = await listTitles(page.request);
+	const long = books.find((w) => /frankenstein/i.test(w.title))!;
+	const loose = books.find((w) => w.title === 'The Raven')!;
+	const added: number[] = [];
+	for (let i = 0; i < 51; i += 1) {
+		const made = await page.request.post(`/api/v1/works/${long.id}/reads`, {
+			headers: CSRF,
+			data: { status: 'finished', finished_on: '2020-01-01' }
+		});
+		expect(made.status(), await made.text()).toBe(201);
+		added.push((await made.json()).id as number);
+	}
+	const review = `/api/v1/works/${loose.id}/review`;
+	await page.request.put(review, { headers: CSRF, data: { body: 'Never dated.' } });
+
+	await page.goto(`/journal?book=${loose.id}`);
+	await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
+	const card = page.locator(`#book-${loose.id}`);
+	await expect(card).toContainText('Never dated.');
+	await expect(card).toBeInViewport();
+
+	await page.request.delete(review, { headers: CSRF });
+	for (const id of added) await page.request.delete(`/api/v1/reads/${id}`, { headers: CSRF });
+});
+
 test('there is no Inbox; the admin finds books that need review in the library', async () => {
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'Admin', exact: true })).toBeVisible();
@@ -663,6 +801,10 @@ async function newFolder(page: Page, name: string, inside?: string): Promise<num
 
 /** An entry of the library's "⋯" menu. */
 async function viewOption(on: Page, role: 'menuitem' | 'menuitemcheckbox', name: string) {
+	// The chips row is away after scrolling down (a tall page scrolls when a card's menu is
+	// used): scroll back up, as a user does.
+	await on.evaluate(() => window.scrollTo(0, 0));
+	await expect(on.getByTestId('chips')).not.toHaveClass(/away/);
 	await on.getByRole('button', { name: 'View options' }).click();
 	await on.getByRole(role, { name }).click();
 }
@@ -715,6 +857,17 @@ test('hide a book: it disappears, "Show hidden" brings it back, unhide', async (
 	await viewOption(page, 'menuitemcheckbox', 'Show hidden');
 	await expect(page).not.toHaveURL(/hidden=/);
 	await expect(cards).toHaveCount(total);
+
+	// In a short window the chips slide away on the way down; the keyboard brings them back.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: size.width, height: 420 });
+	await page.mouse.wheel(0, 600);
+	const chips = page.getByTestId('chips');
+	await expect(chips).toHaveClass(/away/);
+	await chips.getByRole('button', { name: 'Audiobooks' }).focus();
+	await expect(chips).toHaveCSS('opacity', '1');
+	await page.setViewportSize(size);
+	await page.evaluate(() => window.scrollTo(0, 0));
 });
 
 test('folders: a folder and a subfolder, two books by multi-select, reading order, move, delete', async () => {
@@ -902,6 +1055,17 @@ test('the Series and Folders views narrow with a chip', async () => {
 	await audiobooks.click();
 	await expect(page).toHaveURL(/view=series&kind=audio/);
 	await expect(series).toContainText('1 of 2 as audiobook');
+	// Searching series names does not read the books again.
+	let asked = 0;
+	const count = (request: { url(): string }) => {
+		if (request.url().includes('/api/v1/works?')) asked += 1;
+	};
+	page.on('request', count);
+	await page.getByRole('searchbox').fill('Saga');
+	await expect(page).toHaveURL(/q=Saga/);
+	await expect(series).toContainText('1 of 2 as audiobook');
+	page.off('request', count);
+	expect(asked).toBe(0);
 	await series.click();
 	await expect(page.getByTestId('applied-chips')).toContainText('Audiobook');
 	await expect(page.getByRole('heading', { name: 'E2E Saga', level: 1 })).toBeVisible();
@@ -1007,6 +1171,26 @@ test('a part of a comic page saved as a clipping is outlined when opened', async
 	const frame = dialog.getByRole('application');
 	await frame.focus();
 	for (let i = 0; i < 10; i += 1) await page.keyboard.press('Shift+ArrowUp');
+
+	// Escape does not throw a typed note away without asking.
+	await dialog.getByLabel('Note').fill('the best panel');
+	await page.keyboard.press('Escape');
+	const ask = dialog.getByRole('group', { name: 'Discard your note?' });
+	await ask.getByRole('button', { name: 'Keep writing' }).click();
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByLabel('Note')).toHaveValue('the best panel');
+
+	// A save that fails says so inside the dialog.
+	const clippings = `**/api/v1/items/${comic!.item}/clippings`;
+	await page.route(clippings, (route) =>
+		route.fulfill({ status: 500, json: { error: 'internal', message: 'no' } })
+	);
+	await dialog.getByRole('button', { name: 'Save region' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Something went wrong');
+	await page.unroute(clippings);
+	expect(problems.splice(0).filter((p) => !p.includes('status of 500'))).toEqual([]);
 	await dialog.getByRole('button', { name: 'Save region' }).click();
 	await expect(page.getByTestId('clip-toast')).toContainText('Saved to your Journal');
 
@@ -1018,6 +1202,105 @@ test('a part of a comic page saved as a clipping is outlined when opened', async
 	await expect(page.getByTestId('clip-region')).toBeVisible();
 	await page.goBack();
 	await expect(page).toHaveURL(/\/journal\/clippings\/[0-9a-f-]+/);
+
+	// The note editor stays open, with its text, until the change is stored.
+	await card.getByRole('button', { name: 'Clipping actions' }).click();
+	await page.getByRole('menuitem', { name: 'Edit note' }).click();
+	const note = card.getByRole('textbox');
+	await expect(note).toHaveValue('the best panel');
+	await note.fill('the very best panel');
+	await page.route('**/api/v1/clippings/*', (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({ status: 500, json: { error: 'internal', message: 'no' } })
+			: route.continue()
+	);
+	await card.getByRole('button', { name: 'Save' }).click();
+	await expect(card.getByRole('alert')).toContainText('Something went wrong');
+	await expect(note).toHaveValue('the very best panel');
+	await page.unroute('**/api/v1/clippings/*');
+	expect(problems.splice(0).filter((p) => !p.includes('status of 500'))).toEqual([]);
+	await card.getByRole('button', { name: 'Save' }).click();
+	await expect(note).toHaveCount(0);
+	await expect(card).toContainText('the very best panel');
+});
+
+test('visiting a clipping does not move the saved position: PDF and comic', async () => {
+	const banner = page.getByTestId('visit-banner');
+	const cases = [
+		{
+			item: ids.pdfItem,
+			reader: 'pdf-reader',
+			saved: { locator: { href: 'pdf', locations: { position: 3 } }, percent: 90 }
+		},
+		{
+			item: comic!.item,
+			reader: 'comic-reader',
+			saved: { locator: { type: 'comic', page: 4, pages: 4 }, percent: 90 }
+		}
+	];
+	for (const at of cases) {
+		const clip = await newClipping(page, at.item, { kind: 'page', page_index: 0 });
+		const saved = await setProgress(page, at.item, at.saved);
+		await page.goto(`/read/${at.item}?clipping=${clip}`);
+		await expect(page.getByTestId(at.reader)).toBeVisible();
+		await expect(banner).toBeVisible();
+		await page.waitForTimeout(1000);
+		await rotate(page);
+		await page.waitForTimeout(SAVE_WAIT_MS);
+		await page.goto('/journal');
+		await page.waitForTimeout(500);
+		expect(await progressOf(page, at.item), at.reader).toEqual(saved);
+
+		// A page turn ends the visit.
+		await page.goto(`/read/${at.item}?clipping=${clip}`);
+		await expect(banner).toBeVisible();
+		await page.waitForTimeout(1500);
+		// "Next" whatever the reading direction.
+		await page.keyboard.press('PageDown');
+		await expect(banner).toHaveCount(0);
+		await expect
+			.poll(async () => (await progressOf(page, at.item))?.percent)
+			.not.toBe(at.saved.percent);
+	}
+});
+
+test('a moment plays without moving the saved position, until "Continue from here"', async () => {
+	const moment = await newClipping(page, ids.audioItem, {
+		kind: 'moment',
+		position_s: 200,
+		span_s: 3
+	});
+	const saved = await setProgress(page, ids.audioItem, {
+		locator: { type: 'audio', position_s: 60 },
+		percent: 5,
+		position_s: 60
+	});
+	const clock = () =>
+		page.evaluate(
+			() => (window as unknown as { __media?: HTMLMediaElement }).__media?.paused ?? null
+		);
+	await page.goto(`/journal/clippings/${moment}`);
+	const card = page.locator(`#clip-${moment}`);
+	await card.getByRole('button', { name: /Play this moment/ }).click();
+	const player = page.getByTestId('mini-player');
+	const banner = player.getByTestId('visit-banner');
+	await expect(banner).toBeVisible();
+	// It plays, and stops at the end of the span.
+	await expect.poll(clock, { timeout: 20_000 }).toBe(false);
+	await expect.poll(clock, { timeout: 20_000 }).toBe(true);
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await player.getByRole('button', { name: 'Pause', exact: true }).click();
+	await player.getByRole('button', { name: 'Close player' }).click();
+	await page.waitForTimeout(500);
+	expect(await progressOf(page, ids.audioItem)).toEqual(saved);
+
+	await card.getByRole('button', { name: /Play this moment/ }).click();
+	await banner.getByRole('button', { name: 'Continue from here' }).click();
+	await expect(banner).toHaveCount(0);
+	await expect
+		.poll(async () => (await progressOf(page, ids.audioItem))?.position_s ?? 0, { timeout: 20_000 })
+		.toBeGreaterThanOrEqual(200);
+	await player.getByRole('button', { name: 'Close player' }).click();
 });
 
 test('admin: a second user limited to one library and to "Teen" sees only what is allowed', async ({

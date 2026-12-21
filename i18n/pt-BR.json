@@ -1160,7 +1160,14 @@
 			"loadNewer": "Mostrar entradas mais recentes",
 			"earlier": "Antes",
 			"dateUnknown": "Data desconhecida",
-			"gone": "Não está mais na biblioteca"
+			"gone": "Não está mais na biblioteca",
+			"changedElsewhere": "Esta resenha foi alterada em outro lugar desde que você começou a escrever. Salvar a substitui pela sua.",
+			"useSaved": "Usar a versão salva",
+			"discardQuestion": "Descartar o que você escreveu?",
+			"discard": "Descartar",
+			"keepWriting": "Continuar escrevendo",
+			"unsavedDraft": "Você tem um rascunho não salvo.",
+			"continueWriting": "Continuar escrevendo"
 		},
 		"clippings": {
 			"title": "Recortes",
@@ -1209,7 +1216,9 @@
 			"lastSeconds": "Últimos {seconds} segundos",
 			"visiting": "Vendo um recorte. Sua posição foi mantida.",
 			"continueHere": "Continuar daqui",
-			"backToPlace": "Voltar para onde eu estava"
+			"backToPlace": "Voltar para onde eu estava",
+			"discardNote": "Descartar sua nota?",
+			"noteChanged": "A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui."
 		}
 	},
 	"reader": {

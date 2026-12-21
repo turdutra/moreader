@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import type { ClippingEntry } from '../../api/journal';
+	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
 	import { clippingPlace } from '../../journal/clippings';
 	import Cover from '../Cover.svelte';
@@ -15,25 +16,67 @@
 		/** The clipping a link points at. */
 		target?: boolean;
 		onopen: () => void;
-		onnote: (note: string) => void;
+		/** The note as the server has it now (another tab may have changed it). */
+		onfresh: () => Promise<string>;
+		/** Resolves with null when saved, else why not. */
+		onnote: (note: string) => Promise<string | null>;
 		ondelete: () => void;
 	}
 
-	let { entry, target = false, onopen, onnote, ondelete }: Props = $props();
+	let { entry, target = false, onopen, onfresh, onnote, ondelete }: Props = $props();
 
 	let editing = $state(false);
 	let confirming = $state(false);
 	let draft = $state(untrack(() => entry.note ?? ''));
+	/** The saved note writing started from. */
+	let base = '';
+	/** The note changed somewhere else: what it says now. */
+	let elsewhere = $state<string | null>(null);
+	let failed = $state<string | null>(null);
+	let saving = $state(false);
 	const gone = $derived(typeof entry.item_id !== 'number');
 	const place = $derived(clippingPlace(entry));
 	const kindName = $derived(t(`web.clippings.kind.${entry.kind}`));
 	const label = $derived(`${kindName} · ${entry.work.title} · ${place}`);
 
+	async function startEditing() {
+		failed = null;
+		elsewhere = null;
+		try {
+			base = await onfresh();
+		} catch {
+			base = entry.note ?? '';
+		}
+		draft = base;
+		editing = true;
+	}
+
+	/** Closes the editor only once the note is stored. */
+	async function save(event: Event) {
+		event.preventDefault();
+		if (saving) return;
+		saving = true;
+		failed = null;
+		try {
+			const current = await onfresh();
+			// Changed in another tab: say so; saving again replaces it.
+			if (current !== base && current !== draft.trim()) {
+				base = current;
+				elsewhere = current;
+				return;
+			}
+			failed = await onnote(draft);
+			if (failed === null) editing = false;
+		} catch (e) {
+			failed = errorMessage(e);
+		} finally {
+			saving = false;
+		}
+	}
+
 	function choose(id: string) {
-		if (id === 'note') {
-			draft = entry.note ?? '';
-			editing = true;
-		} else if (id === 'delete') confirming = true;
+		if (id === 'note') void startEditing();
+		else if (id === 'delete') confirming = true;
 	}
 </script>
 
@@ -72,19 +115,19 @@
 	{/if}
 
 	{#if editing}
-		<form
-			onsubmit={(e) => {
-				e.preventDefault();
-				editing = false;
-				onnote(draft);
-			}}
-		>
+		<form onsubmit={save}>
 			<label class="field">
 				<span>{t('common.note')}</span>
 				<textarea rows="3" maxlength="4000" bind:value={draft}></textarea>
 			</label>
+			{#if elsewhere !== null}
+				<p class="alert warning" role="alert">
+					{t('web.clippings.noteChanged', { note: elsewhere })}
+				</p>
+			{/if}
+			{#if failed}<p class="alert" role="alert">{failed}</p>{/if}
 			<div class="row">
-				<button class="btn small" type="submit">{t('common.save')}</button>
+				<button class="btn small" type="submit" disabled={saving}>{t('common.save')}</button>
 				<button class="btn small secondary" type="button" onclick={() => (editing = false)}>
 					{t('common.cancel')}
 				</button>

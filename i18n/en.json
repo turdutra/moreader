@@ -1160,7 +1160,14 @@
 			"loadNewer": "Show newer entries",
 			"earlier": "Earlier",
 			"dateUnknown": "Date unknown",
-			"gone": "No longer in the library"
+			"gone": "No longer in the library",
+			"changedElsewhere": "This review changed somewhere else since you started writing. Saving replaces it with yours.",
+			"useSaved": "Use the saved version",
+			"discardQuestion": "Discard what you wrote?",
+			"discard": "Discard",
+			"keepWriting": "Keep writing",
+			"unsavedDraft": "You have an unsaved draft.",
+			"continueWriting": "Continue writing"
 		},
 		"clippings": {
 			"title": "Clippings",
@@ -1209,7 +1216,9 @@
 			"lastSeconds": "Last {seconds} seconds",
 			"visiting": "Looking at a clipping. Your place is kept.",
 			"continueHere": "Continue from here",
-			"backToPlace": "Back to where I was"
+			"backToPlace": "Back to where I was",
+			"discardNote": "Discard your note?",
+			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it."
 		}
 	},
 	"reader": {

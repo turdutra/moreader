@@ -1,11 +1,14 @@
 <script lang="ts">
 	// Writing a review in the Journal: stars and text, in place. For a book with no read yet it
-	// also asks when it was read.
+	// also asks when it was read. What is typed is a draft (journal/drafts.ts) until it is saved
+	// or discarded.
 	import { untrack } from 'svelte';
 	import { monthName } from '../../dates';
 	import { t } from '../../i18n/index.svelte';
+	import { sameReview, type ReviewDraft, type ReviewState } from '../../journal/drafts';
 	import { monthsOf, yearsBack } from '../../journal/timeline';
 	import StarRating from '../StarRating.svelte';
+	import Stars from '../Stars.svelte';
 
 	const MAX_BODY = 20000;
 
@@ -18,37 +21,62 @@
 
 	interface Props {
 		title: string;
-		rating?: number | null;
-		body?: string;
+		/** The review as it is saved now. */
+		saved?: ReviewState | null;
+		/** What was typed before and not saved. */
+		draft?: ReviewDraft | null;
+		/** It changed somewhere else since writing started: its text now. */
+		elsewhere?: ReviewState | null;
 		/** Ask "When did you read it?". */
 		askWhen?: boolean;
 		busy?: boolean;
 		error?: string | null;
+		/** The draft to keep, or null when there is nothing unsaved. */
+		ondraft?: (draft: ReviewDraft | null) => void;
 		onsave: (written: Written) => void;
+		/** Close and discard what was typed. */
 		oncancel: () => void;
 		ondelete?: () => void;
 	}
 
 	let {
 		title,
-		rating = null,
-		body = '',
+		saved = null,
+		draft = null,
+		elsewhere = null,
 		askWhen = false,
 		busy = false,
 		error = null,
+		ondraft,
 		onsave,
 		oncancel,
 		ondelete
 	}: Props = $props();
 
-	let stars = $state(untrack(() => rating ?? 0));
-	let text = $state(untrack(() => body));
-	let remember = $state(true);
+	const from = untrack(() => draft ?? saved);
+	let stars = $state(from?.rating ?? 0);
+	let text = $state(from?.body ?? '');
 	const now = new Date();
-	let year = $state(now.getFullYear());
-	let month = $state(now.getMonth() + 1);
+	let remember = $state(untrack(() => draft?.remember ?? true));
+	let year = $state(untrack(() => draft?.year ?? now.getFullYear()));
+	let month = $state(untrack(() => draft?.month ?? now.getMonth() + 1));
 	const months = $derived(monthsOf(year, now));
 	const empty = $derived(stars === 0 && text.trim() === '');
+	const dirty = $derived(!sameReview({ rating: stars || null, body: text }, saved));
+	let confirming = $state(false);
+	/** The other version, as long as the editor does not already say the same. */
+	const other = $derived(
+		elsewhere && !sameReview(elsewhere, { rating: stars || null, body: text }) ? elsewhere : null
+	);
+
+	$effect(() => {
+		const next = { rating: stars || null, body: text, remember, year, month };
+		const changed = dirty;
+		untrack(() =>
+			// The base is the version writing started from: kept for as long as the draft is.
+			ondraft?.(changed ? { ...next, base: draft ? draft.base : saved } : null)
+		);
+	});
 
 	function submit(event: Event) {
 		event.preventDefault();
@@ -60,6 +88,16 @@
 		});
 	}
 
+	function cancel() {
+		if (dirty) confirming = true;
+		else oncancel();
+	}
+
+	function takeSaved() {
+		stars = other?.rating ?? 0;
+		text = other?.body ?? '';
+	}
+
 	/** The cursor goes to the text when the editor opens. */
 	function focus(node: HTMLTextAreaElement) {
 		node.focus({ preventScroll: true });
@@ -67,6 +105,16 @@
 </script>
 
 <form class="editor" onsubmit={submit} aria-label={t('web.journal.editorFor', { title })}>
+	{#if other}
+		<div class="alert warning" role="alert" data-testid="changed-elsewhere">
+			<p>{t('web.journal.changedElsewhere')}</p>
+			{#if other.rating}<Stars halfStars={other.rating} />{/if}
+			{#if other.body}<p class="other">{other.body}</p>{/if}
+			<button class="btn small secondary" type="button" onclick={takeSaved}>
+				{t('web.journal.useSaved')}
+			</button>
+		</div>
+	{/if}
 	{#if askWhen}
 		<fieldset>
 			<legend>{t('web.journal.whenRead')}</legend>
@@ -115,17 +163,29 @@
 			{@attach focus}></textarea>
 	</label>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
-	<div class="row">
-		<button class="btn small" type="submit" disabled={busy || empty}>{t('common.save')}</button>
-		<button class="btn small secondary" type="button" onclick={oncancel}>
-			{t('common.cancel')}
-		</button>
-		{#if ondelete}
-			<button class="btn small secondary delete" type="button" disabled={busy} onclick={ondelete}>
-				{t('common.deleteReview')}
+	{#if confirming}
+		<div class="row" role="group" aria-label={t('web.journal.discardQuestion')}>
+			<span>{t('web.journal.discardQuestion')}</span>
+			<button class="btn small danger" type="button" onclick={oncancel}>
+				{t('web.journal.discard')}
 			</button>
-		{/if}
-	</div>
+			<button class="btn small secondary" type="button" onclick={() => (confirming = false)}>
+				{t('web.journal.keepWriting')}
+			</button>
+		</div>
+	{:else}
+		<div class="row">
+			<button class="btn small" type="submit" disabled={busy || empty}>{t('common.save')}</button>
+			<button class="btn small secondary" type="button" onclick={cancel}>
+				{t('common.cancel')}
+			</button>
+			{#if ondelete}
+				<button class="btn small secondary delete" type="button" disabled={busy} onclick={ondelete}>
+					{t('common.deleteReview')}
+				</button>
+			{/if}
+		</div>
+	{/if}
 </form>
 
 <style>
@@ -150,6 +210,13 @@
 		display: inline-flex;
 		gap: 0.35rem;
 		align-items: center;
+	}
+
+	.other {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 8rem;
+		overflow-y: auto;
 	}
 
 	textarea {

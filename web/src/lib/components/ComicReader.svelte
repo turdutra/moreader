@@ -172,6 +172,7 @@
 	/** The page (0-based) whose region is being chosen. */
 	let cropping = $state<number | null>(null);
 	let saving = $state(false);
+	let cropError = $state<string | null>(null);
 	/** The region of the clipping that was opened. */
 	let region = $state.raw<{ page: number; rect: ClippingRect } | null>(
 		untrack(() => (spot?.rect && spot.page !== null ? { page: spot.page, rect: spot.rect } : null))
@@ -183,7 +184,13 @@
 
 	async function savePage(index: number, rect: ClippingRect, note = '') {
 		saving = true;
-		const made = await saveClipping(itemId, pageClipping(index, rect, note));
+		cropError = null;
+		const made = await saveClipping(
+			itemId,
+			pageClipping(index, rect, note),
+			// With the dialog open the message goes inside it.
+			cropping !== null ? (message) => (cropError = message) : undefined
+		);
 		saving = false;
 		if (made) cropping = null;
 	}
@@ -211,14 +218,19 @@
 	function chooseSave(id: string) {
 		const [what, at] = id.split(':');
 		if (what === 'page') void savePage(Number(at), WHOLE_PAGE);
-		else cropping = Number(at);
+		else openCrop(Number(at));
+	}
+
+	function openCrop(index: number) {
+		cropError = null;
+		cropping = index;
 	}
 
 	/** A finger held on a page opens the crop frame for it. */
 	function hold(index: number) {
 		suppressClicks();
 		touchStart = null;
-		cropping = index;
+		openCrop(index);
 	}
 
 	/** Go back to a saved page without it counting as reading. */
@@ -986,6 +998,7 @@
 		src={pageUrl(itemId, pages[cropping].index, 1400)}
 		label={t('common.pageN', { page: cropping + 1 })}
 		busy={saving}
+		error={cropError}
 		onsave={(rect, note) => cropping !== null && void savePage(cropping, rect, note)}
 		onclose={() => (cropping = null)}
 	/>

@@ -695,10 +695,11 @@
 			opacity var(--duration-fast) var(--ease);
 	}
 
-	.chips.away {
+	/* Out of sight, not out of reach: the keyboard still gets there, and that brings it back. */
+	.chips.away:not(:focus-within) {
 		transform: translateY(-100%);
 		opacity: 0;
-		visibility: hidden;
+		pointer-events: none;
 	}
 
 	.chips select {

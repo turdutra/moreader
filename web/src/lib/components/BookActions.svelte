@@ -39,6 +39,8 @@
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import { matchResultText } from '../metadata';
+	import { reviewState, sameReview } from '../journal/drafts';
+	import { draftOf, setDraft } from '../journal/drafts.svelte';
 	import { hasText, reviewReadId } from '../journal/timeline';
 	import { journalHref } from '../journal/url';
 	import { openAudio, player, togglePlay } from '../player/player.svelte';
@@ -220,8 +222,16 @@
 	function saveReview(body: string) {
 		void run(async () => {
 			await writeReview(review?.rating_half_stars ?? null, body);
+			setDraft(work.id, null);
 			dialog = null;
 		});
+	}
+
+	/** The same draft the Journal keeps. */
+	function draftReview(body: string) {
+		const saved = reviewState(review);
+		const next = { rating: saved?.rating ?? null, body };
+		setDraft(work.id, sameReview(next, saved) ? null : { ...next, base: saved });
 	}
 
 	/** The Journal entry of this book, with the editor when asked (ADR 0023). */
@@ -430,10 +440,16 @@
 {#if dialog === 'review'}
 	<ReviewDialog
 		mode="prompt"
-		body={review?.body ?? ''}
+		body={draftOf(work.id)?.body ?? review?.body ?? ''}
 		{busy}
 		{error}
 		onsave={saveReview}
+		oninput={draftReview}
+		onskip={() => {
+			setDraft(work.id, null);
+			dialog = null;
+			error = null;
+		}}
 		onclose={() => {
 			dialog = null;
 			error = null;

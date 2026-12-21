@@ -24,14 +24,32 @@
 		/** Start with a smaller frame ("Save region") or the whole page ("Save page"). */
 		initial?: ClippingRect;
 		busy?: boolean;
+		/** Why the last save failed. */
+		error?: string | null;
 		onsave: (rect: ClippingRect, note: string) => void;
 		onclose: () => void;
 	}
 
-	let { src, label, initial = WHOLE_PAGE, busy = false, onsave, onclose }: Props = $props();
+	let {
+		src,
+		label,
+		initial = WHOLE_PAGE,
+		busy = false,
+		error = null,
+		onsave,
+		onclose
+	}: Props = $props();
 
 	let rect = $state<ClippingRect>(untrack(() => initial));
 	let note = $state('');
+	/** Asking before a typed note is thrown away. */
+	let confirming = $state(false);
+
+	function mayClose(): boolean {
+		if (note.trim() === '') return true;
+		confirming = true;
+		return false;
+	}
 	let frame: HTMLElement | undefined = $state();
 	let drag: { start: Point; from: ClippingRect; move: boolean } | null = null;
 
@@ -76,7 +94,7 @@
 	}
 </script>
 
-<Modal title={t('web.clippings.cropTitle', { page: label })} {onclose} wide>
+<Modal title={t('web.clippings.cropTitle', { page: label })} {onclose} guard={mayClose} wide>
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -113,6 +131,18 @@
 			<span>{t('common.note')}</span>
 			<input maxlength="4000" bind:value={note} />
 		</label>
+		{#if error}<p class="alert" role="alert">{error}</p>{/if}
+		{#if confirming}
+			<div class="row" role="group" aria-label={t('web.clippings.discardNote')}>
+				<span>{t('web.clippings.discardNote')}</span>
+				<button class="btn danger" type="button" onclick={onclose}>
+					{t('web.journal.discard')}
+				</button>
+				<button class="btn secondary" type="button" onclick={() => (confirming = false)}>
+					{t('web.journal.keepWriting')}
+				</button>
+			</div>
+		{/if}
 		<div class="row">
 			<button class="btn" type="submit" disabled={busy}>
 				{isWholePage(rect) ? t('web.clippings.savePage') : t('web.clippings.saveRegion')}
@@ -122,7 +152,9 @@
 					{t('web.clippings.wholePage')}
 				</button>
 			{/if}
-			<button class="btn secondary" type="button" onclick={onclose}>{t('common.cancel')}</button>
+			<button class="btn secondary" type="button" onclick={() => mayClose() && onclose()}>
+				{t('common.cancel')}
+			</button>
 		</div>
 	</form>
 </Modal>

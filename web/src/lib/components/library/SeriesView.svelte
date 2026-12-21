@@ -2,7 +2,7 @@
 	// The Series view of the Library: every series, or with chips the ones with at least one
 	// matching volume ("3 of 7 as audiobook").
 	import { resolve } from '$app/paths';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { listSeries, seriesCoverWorkId, type SeriesSummary } from '../../api/comics';
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
@@ -27,36 +27,71 @@
 
 	const chips = $derived(chipsActive(filter));
 	const shown = $derived(matching ? list.filter((s) => (matching?.get(s.id) ?? 0) > 0) : list);
-	const hasMore = $derived(!matching && list.length < total);
+	/** With chips the list is whole but drawn a page at a time. */
+	let visible = $state(PAGE_SIZE);
+	const drawn = $derived(matching ? shown.slice(0, visible) : shown);
+	const hasMore = $derived(matching ? visible < shown.length : list.length < total);
 	const searched = $derived(filter.q !== '' || filter.library !== null || chips);
 
-	function query(f: ViewState, offset: number, limit: number) {
-		return listSeries({ q: f.q, libraryId: f.library ?? undefined, limit, offset });
+	function query(f: ViewState, offset: number, limit: number, signal?: AbortSignal) {
+		return listSeries({ q: f.q, libraryId: f.library ?? undefined, limit, offset, signal });
 	}
+
+	/** The books the chips match, per series. The search words do not change them: kept. */
+	let works: { key: string; abort: AbortController; counts: Promise<Map<number, number>> } | null =
+		null;
+	/** The list being loaded, to stop it when another replaces it. */
+	let loadingList: AbortController | null = null;
+
+	function countsFor(f: ViewState): Promise<Map<number, number>> {
+		const key = JSON.stringify([f.kind, f.filter ?? null, f.library]);
+		if (works?.key === key) return works.counts;
+		works?.abort.abort();
+		const abort = new AbortController();
+		const counts = matchingWorks({
+			filter: chipFilter(f),
+			libraryId: f.library,
+			signal: abort.signal
+		}).then(countBySeries);
+		works = { key, abort, counts };
+		counts.catch(() => {
+			if (works?.counts === counts) works = null;
+		});
+		return counts;
+	}
+
+	onDestroy(() => {
+		works?.abort.abort();
+		loadingList?.abort();
+	});
 
 	async function load(f: ViewState) {
 		const mine = ++generation;
+		loadingList?.abort();
+		const abort = (loadingList = new AbortController());
 		loading = true;
 		error = null;
+		visible = PAGE_SIZE;
 		try {
 			if (chipsActive(f)) {
-				const [all, works] = await Promise.all([
+				const [all, counts] = await Promise.all([
 					(async () => {
 						const found: SeriesSummary[] = [];
 						for (;;) {
-							const page = await query(f, found.length, BULK);
+							abort.signal.throwIfAborted();
+							const page = await query(f, found.length, BULK, abort.signal);
 							found.push(...page.items);
 							if (page.items.length === 0 || found.length >= page.total) return found;
 						}
 					})(),
-					matchingWorks({ filter: chipFilter(f), libraryId: f.library })
+					countsFor(f)
 				]);
 				if (mine !== generation) return;
 				list = all;
 				total = all.length;
-				matching = countBySeries(works);
+				matching = counts;
 			} else {
-				const page = await query(f, 0, PAGE_SIZE);
+				const page = await query(f, 0, PAGE_SIZE, abort.signal);
 				if (mine !== generation) return;
 				list = page.items;
 				total = page.total;
@@ -78,6 +113,11 @@
 
 	async function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
+		// With chips everything is here already: only more of it is drawn.
+		if (matching) {
+			visible += PAGE_SIZE;
+			return;
+		}
 		const mine = generation;
 		loadingMore = true;
 		try {
@@ -150,7 +190,7 @@
 	</div>
 {:else}
 	<ul class="grid" data-testid="series-grid">
-		{#each shown as series (series.id)}
+		{#each drawn as series (series.id)}
 			<li>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus a query -->
 				<a class="book" href="{resolve('/series/[id]', { id: String(series.id) })}{carry}">

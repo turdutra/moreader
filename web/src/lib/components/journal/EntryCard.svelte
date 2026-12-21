@@ -7,6 +7,8 @@
 	import { isLongReview } from '../../bookPage';
 	import { groupCredits, joinNames } from '../../format';
 	import { t } from '../../i18n/index.svelte';
+	import type { ReviewDraft, ReviewState } from '../../journal/drafts';
+	import { reviewState } from '../../journal/drafts';
 	import { hasText } from '../../journal/timeline';
 	import Cover from '../Cover.svelte';
 	import Stars from '../Stars.svelte';
@@ -31,6 +33,12 @@
 		percent?: number | null;
 		busy?: boolean;
 		error?: string | null;
+		/** What was typed for this book and not saved. */
+		draft?: ReviewDraft | null;
+		/** The review changed somewhere else while being written. */
+		elsewhere?: ReviewState | null;
+		ondraft?: (draft: ReviewDraft | null) => void;
+		ondiscard?: () => void;
 		onedit: () => void;
 		onsave: (written: Written) => void;
 		oncancel: () => void;
@@ -52,6 +60,10 @@
 		percent = null,
 		busy = false,
 		error = null,
+		draft = null,
+		elsewhere = null,
+		ondraft,
+		ondiscard,
 		onedit,
 		onsave,
 		oncancel,
@@ -108,8 +120,10 @@
 		{#if editing}
 			<ReviewEditor
 				title={work.title}
-				rating={review?.rating_half_stars ?? null}
-				body={review?.body ?? ''}
+				saved={reviewState(review)}
+				{draft}
+				{elsewhere}
+				{ondraft}
 				{askWhen}
 				{busy}
 				{error}
@@ -118,6 +132,17 @@
 				ondelete={review ? ondelete : undefined}
 			/>
 		{:else}
+			{#if draft && (review || !hasReview)}
+				<p class="actions draft" data-testid="draft">
+					<span class="muted">{t('web.journal.unsavedDraft')}</span>
+					<button class="link" type="button" onclick={onedit}>
+						{t('web.journal.continueWriting')}
+					</button>
+					<button class="link" type="button" onclick={ondiscard}>
+						{t('web.journal.discard')}
+					</button>
+				</p>
+			{/if}
 			{#if review?.rating_half_stars}
 				<p class="stars"><Stars halfStars={review.rating_half_stars} /></p>
 			{/if}

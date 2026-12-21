@@ -21,10 +21,14 @@ export function dismissToast(): void {
 	saved.error = null;
 }
 
-/** Make a clipping and tell the reader. `null` when it did not work (the toast says why). */
+/**
+ * Make a clipping and tell the reader. `null` when it did not work: the toast says why, unless
+ * `onerror` takes the message (a modal dialog covers the toast).
+ */
 export async function saveClipping(
 	itemId: number,
-	body: CreateClipping
+	body: CreateClipping,
+	onerror?: (message: string) => void
 ): Promise<ClippingInfo | null> {
 	dismissToast();
 	try {
@@ -33,7 +37,8 @@ export async function saveClipping(
 		saved.version += 1;
 		return made;
 	} catch (e) {
-		saved.error = errorMessage(e);
+		if (onerror) onerror(errorMessage(e));
+		else saved.error = errorMessage(e);
 		return null;
 	} finally {
 		timer = setTimeout(dismissToast, TOAST_MS);

@@ -3,7 +3,7 @@
 	// book and words. `focus` is the clipping of `/journal/clippings/<id>`.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import {
 		deleteClipping,
@@ -17,6 +17,7 @@
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
 	import { openClipping } from '../../journal/open';
+	import { releasePdfPages } from '../../journal/pdfPage';
 	import { saved } from '../../journal/saved.svelte';
 	import {
 		CLIPPING_KINDS,
@@ -49,6 +50,9 @@
 	let searchInput: HTMLInputElement | undefined = $state();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
 
+	// The PDF documents and page pictures are only for this view.
+	onDestroy(releasePdfPages);
+
 	const shown = $derived(extra ? [extra, ...items] : items);
 	const hasMore = $derived(items.length < total);
 
@@ -62,23 +66,39 @@
 		});
 	}
 
+	/** The filter the cards on screen came from. */
+	let loadedFor = '';
+
+	/** Cards stay mounted while a list is read again: an open note editor keeps its text. */
 	async function load(p: ClippingParams) {
 		const mine = ++generation;
+		const key = JSON.stringify(p);
+		// The same filter again (something was saved): as many as are shown.
+		const wanted = key === loadedFor ? Math.max(PAGE_SIZE, items.length) : PAGE_SIZE;
 		loading = true;
 		error = null;
-		extra = null;
 		try {
-			const result = await fetchPage(p, 0);
-			if (mine !== generation) return;
-			items = result.items;
-			total = result.total;
-			if (focus && !result.items.some((c) => c.id === focus)) {
-				const linked = await getClipping(focus).catch(() => null);
+			const found: ClippingEntry[] = [];
+			let count: number;
+			do {
+				const result = await fetchPage(p, found.length);
 				if (mine !== generation) return;
-				extra = linked;
-			}
+				found.push(...result.items);
+				count = result.total;
+				if (result.items.length === 0) break;
+			} while (found.length < Math.min(wanted, count));
+			const linked =
+				focus && !found.some((c) => c.id === focus)
+					? await getClipping(focus).catch(() => null)
+					: null;
+			if (mine !== generation) return;
+			const first = loadedFor === '';
+			items = found;
+			total = count;
+			extra = linked;
+			loadedFor = key;
 			loading = false;
-			if (focus) {
+			if (focus && first) {
 				await tick();
 				document.getElementById(`clip-${focus}`)?.scrollIntoView({ block: 'center' });
 			}
@@ -121,8 +141,9 @@
 		let current = true;
 		(async () => {
 			const found = new SvelteMap<number, JournalWork>();
-			for (let offset = 0; offset < 1000; offset += 200) {
-				const result = await listClippings({ limit: 200, offset });
+			// Every clipping is read, so that no book is left out of the list.
+			for (let offset = 0; current; offset += 500) {
+				const result = await listClippings({ limit: 500, offset });
 				for (const c of result.items) found.set(c.work.id, c.work);
 				if (offset + result.items.length >= result.total || result.items.length === 0) break;
 			}
@@ -152,15 +173,20 @@
 		openClipping(entry);
 	}
 
-	async function note(entry: ClippingEntry, text: string) {
+	async function freshNote(entry: ClippingEntry): Promise<string> {
+		return (await getClipping(entry.id)).note ?? '';
+	}
+
+	/** Null when stored, else why not (the card shows it and keeps the text). */
+	async function note(entry: ClippingEntry, text: string): Promise<string | null> {
 		try {
 			const updated = await updateClipping(entry.id, { note: text.trim() || null });
 			const patch = (c: ClippingEntry) => (c.id === entry.id ? { ...c, ...updated } : c);
 			items = items.map(patch);
 			extra = extra && patch(extra);
-			error = null;
+			return null;
 		} catch (e) {
-			error = errorMessage(e);
+			return errorMessage(e);
 		}
 	}
 
@@ -231,7 +257,7 @@
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
-{#if loading}
+{#if loading && shown.length === 0}
 	<p class="muted" role="status">{t('common.loading')}</p>
 {:else if shown.length === 0}
 	<div class="card empty">
@@ -250,13 +276,14 @@
 		{/if}
 	</div>
 {:else}
-	<div class="wall">
+	<div class="wall" aria-busy={loading}>
 		{#each shown as entry (entry.id)}
 			<ClippingCard
 				{entry}
 				target={entry.id === focus}
 				onopen={() => void open(entry)}
-				onnote={(text) => void note(entry, text)}
+				onfresh={() => freshNote(entry)}
+				onnote={(text) => note(entry, text)}
 				ondelete={() => void remove(entry)}
 			/>
 		{/each}

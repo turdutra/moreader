@@ -10,17 +10,19 @@ const CAP = 20_000;
 
 /** Every book a filter matches. */
 export async function matchingWorks(
-	query: { filter: unknown; libraryId?: number | null },
+	query: { filter: unknown; libraryId?: number | null; signal?: AbortSignal },
 	client: Api = api
 ): Promise<WorkSummary[]> {
 	const found: WorkSummary[] = [];
 	for (let offset = 0; offset < CAP; offset += PAGE) {
+		query.signal?.throwIfAborted();
 		const page = await listWorks(
 			{
 				filter: query.filter === null ? undefined : JSON.stringify(query.filter),
 				libraryId: query.libraryId ?? undefined,
 				limit: PAGE,
-				offset
+				offset,
+				signal: query.signal
 			},
 			client
 		);
