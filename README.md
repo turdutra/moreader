@@ -234,15 +234,17 @@ it has the same ISBN or ASIN, or else the same title and an author in common. Ac
 punctuation and a missing leading article do not count (`A canção de Aquiles` is
 `A Cancao de Aquiles`). It does **not** join when:
 
-- the titles differ in a subtitle (`Title: Subtitle` and `Title`) or a volume number;
+- the titles differ in a subtitle (`Title: Subtitle` and `Title`), a volume or a series number
+  (also when only one of the two has it);
+- both have an ISBN (or ASIN) and they differ;
 - two books could take it, or the two libraries are not visible to the same users;
 - it is a comic (comics have their own series and volumes);
 - you split it off that book before.
 
 Books that appeared twice before this existed are merged once, at the first start after the
 upgrade (the log says how many). An admin can run it again with **Merge duplicate books** under
-Libraries. It leaves alone books you edited by hand on both sides or reviewed differently; merge
-those from the gear menu if they are the same.
+Libraries (not while a scan runs). It leaves alone books you edited by hand on both sides, or that
+a user rated or reviewed differently; merge those from the gear menu if they are the same.
 
 ### Metadata matching
 

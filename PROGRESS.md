@@ -113,6 +113,9 @@
 - 2026-12-21: formats are linked by title + author (branch t3/title-author-work-linking, ADR 0006
   amendment): scan, one-off pass after migration 0015, admin "Merge duplicate books", splits
   remembered. Not tried on Arthur's real library yet. The Android app has no button for it.
+  Review fixes (PR #4): the pass never drops a rating or review, the admin merge answers 409
+  while a scan runs, one-sided volume data and differing ISBNs keep works apart (so formats with
+  their own ISBNs need a manual merge), and an ISBN join across audiences copies no metadata.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
 - Queued: "Identify" (search the providers, pick the right book, apply) in the Android app, and

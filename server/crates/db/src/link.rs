@@ -9,12 +9,14 @@
 //! - **Splits** are remembered (`unlinked_works`, `unlinked_files`) and never undone.
 //! - **Ambiguity**: a new item that could join two works joins neither; a group of look-alikes
 //!   is only merged when every one of them matches every other.
+//! - **Nothing of a person's is lost** to the pass: works that a user rated or reviewed
+//!   differently stay apart.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use domain::link::{BookKey, accents, fold, lookup_keys};
-use sqlx::{FromRow, Sqlite, Transaction};
+use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
 
 use crate::works::{NewWork, Work, string_array_json};
 use crate::{ContributorRole, Db, Result, covers, edit};
@@ -31,7 +33,8 @@ pub struct LinkReport {
     /// Works that were merged into another one (and are gone).
     pub merged: u64,
     /// Groups of look-alike works left as they are: not every one of them matches every other,
-    /// a person split them, both were edited by hand, or somebody reviewed them differently.
+    /// a person split them, both were edited by hand, somebody rated or reviewed them
+    /// differently, or a merge failed (logged).
     pub kept_apart: u64,
 }
 
@@ -58,6 +61,12 @@ impl Audiences {
     fn same(&self, a: i64, b: i64) -> bool {
         self.0.get(&a) == self.0.get(&b)
     }
+
+    /// Whether everybody who may see one of the libraries of `a` may see those of `b`, and
+    /// the other way round.
+    fn all_same(&self, a: &[i64], b: &[i64]) -> bool {
+        a.iter().all(|&x| b.iter().all(|&y| self.same(x, y)))
+    }
 }
 
 /// The part of a work that linking compares.
@@ -69,6 +78,8 @@ struct Row {
     series_index: Option<f64>,
     volume_number: Option<f64>,
     chapter_number: Option<f64>,
+    isbn: Option<String>,
+    asin: Option<String>,
 }
 
 impl Row {
@@ -79,11 +90,12 @@ impl Row {
             authors.iter().map(String::as_str),
         )
         .numbered(self.series_index, self.volume_number, self.chapter_number)
+        .identified(self.isbn.as_deref(), self.asin.as_deref())
     }
 }
 
-const ROW_COLUMNS: &str =
-    "w.id, w.title, w.subtitle, w.series_index, w.volume_number, w.chapter_number";
+const ROW_COLUMNS: &str = "w.id, w.title, w.subtitle, w.series_index, w.volume_number,
+     w.chapter_number, w.isbn, w.asin";
 
 /// SQL: the work `w` has items, none of them a comic.
 const LINKABLE: &str = "EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id)
@@ -171,7 +183,8 @@ pub async fn find_same_book(
             .filter(|a| a.role == ContributorRole::Author)
             .map(|a| a.name.as_str()),
     )
-    .numbered(new.series_index, new.volume_number, new.chapter_number);
+    .numbered(new.series_index, new.volume_number, new.chapter_number)
+    .identified(new.isbn.as_deref(), new.asin.as_deref());
     if !wanted.is_linkable() {
         return Ok(None);
     }
@@ -200,7 +213,7 @@ pub async fn find_same_book(
         let key = row.key(authors.get(&row.id).map_or(&[][..], Vec::as_slice));
         let visible_alike = libraries
             .get(&row.id)
-            .is_some_and(|l| l.iter().all(|l| audiences.same(*l, library_id)));
+            .is_some_and(|l| audiences.all_same(l, &[library_id]));
         if wanted.same_book(&key) && visible_alike && found.replace(row.id).is_some() {
             return Ok(None); // two candidates: a person decides
         }
@@ -226,12 +239,27 @@ pub struct Donor<'a> {
     pub published_year: Option<i64>,
 }
 
-/// Give work `into` what it lacks and `donor` has: empty fields, narrators and translators, a
-/// better accented spelling of the same title, and the stricter of the two age ratings (linking
-/// must never open a restricted book to anybody). Fields a person locked stay as they are.
-pub async fn absorb(db: &Db, into: i64, donor: &Donor<'_>, now: i64) -> Result<()> {
+/// An item of `library_id`, described by `donor`, joins work `into`: give the work what it lacks
+/// (empty fields, narrators and translators, a better accented spelling of the same title) and
+/// the stricter of the two age ratings (linking must never open a restricted book to anybody).
+/// Fields a person locked stay as they are.
+///
+/// An identifier can link libraries that different users may see. Then only the identifiers and
+/// the age rating are taken: nothing of the new item becomes visible to anybody new.
+pub async fn absorb(
+    db: &Db,
+    into: i64,
+    library_id: i64,
+    donor: &Donor<'_>,
+    now: i64,
+) -> Result<()> {
+    let libraries = libraries_of(db, &json_ids([into])).await?;
+    let alike = Audiences::load(db).await?.all_same(
+        libraries.get(&into).map_or(&[][..], Vec::as_slice),
+        &[library_id],
+    );
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-    absorb_tx(&mut tx, into, donor, now).await?;
+    absorb_tx(&mut tx, into, donor, alike, now).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -240,6 +268,7 @@ async fn absorb_tx(
     tx: &mut Transaction<'_, Sqlite>,
     into: i64,
     donor: &Donor<'_>,
+    everything: bool,
     now: i64,
 ) -> Result<()> {
     let Some(mut work): Option<Work> = sqlx::query_as("SELECT * FROM works WHERE id = ?")
@@ -251,47 +280,11 @@ async fn absorb_tx(
     };
     let before = work.clone();
     let locked = work.locked();
-    let free = |field: &str| !locked.iter().any(|l| l == field);
     let new = donor.work;
 
-    if free("title")
-        && fold(&new.title) == fold(&work.title)
-        && accents(&new.title) > accents(&work.title)
-    {
-        work.title.clone_from(&new.title);
-    }
-    let fill = |field: &str, into: &mut Option<String>, from: &Option<String>| {
-        if into.is_none() && free(field) {
-            into.clone_from(from);
-        }
-    };
-    fill("subtitle", &mut work.subtitle, &new.subtitle);
-    fill("description", &mut work.description, &new.description);
-    fill("language", &mut work.language, &new.language);
-    fill("isbn", &mut work.isbn, &new.isbn);
-    fill("asin", &mut work.asin, &new.asin);
-    if work.published_year.is_none() && free("published_year") {
-        work.published_year = donor.published_year;
-    }
-    if work.series_id.is_none() && free("series") {
-        work.series_id = match (new.series_id, donor.series_name) {
-            (Some(id), _) => Some(id),
-            (None, Some(name)) => Some(edit::series_get_or_create_tx(tx, name).await?),
-            (None, None) => None,
-        };
-        if work.series_id.is_some() {
-            work.series_index = new.series_index;
-        }
-    }
-    let (rating, _) = domain::age::for_storage(new.age_rating.as_deref());
-    if strictness(rating.as_deref()) > strictness(work.age_rating.as_deref()) {
-        work.age_rating = rating;
-    }
-    if work.genre_list().is_empty() {
-        work.genres = string_array_json(&new.genres);
-    }
-    if work.tag_list().is_empty() {
-        work.tags = string_array_json(&new.tags);
+    fill_identifiers_and_age(&mut work, new, &locked);
+    if everything {
+        fill_metadata(tx, &mut work, donor, &locked).await?;
     }
 
     let mut changed = work != before;
@@ -328,7 +321,7 @@ async fn absorb_tx(
             .filter(|a| a.role == role)
             .map(|a| a.name.clone())
             .collect();
-        if names.is_empty() || !free(lock) {
+        if names.is_empty() || !everything || locked.iter().any(|l| l == lock) {
             continue;
         }
         let has_some: bool = sqlx::query_scalar(
@@ -349,6 +342,66 @@ async fn absorb_tx(
             .bind(into)
             .execute(&mut **tx)
             .await?;
+    }
+    Ok(())
+}
+
+/// The identifiers the work lacks and the stricter age rating.
+fn fill_identifiers_and_age(work: &mut Work, new: &NewWork, locked: &[String]) {
+    let free = |field: &str| !locked.iter().any(|l| l == field);
+    if work.isbn.is_none() && free("isbn") {
+        work.isbn.clone_from(&new.isbn);
+    }
+    if work.asin.is_none() && free("asin") {
+        work.asin.clone_from(&new.asin);
+    }
+    let (rating, _) = domain::age::for_storage(new.age_rating.as_deref());
+    if strictness(rating.as_deref()) > strictness(work.age_rating.as_deref()) {
+        work.age_rating = rating;
+    }
+}
+
+/// The descriptive metadata the work lacks.
+async fn fill_metadata(
+    tx: &mut Transaction<'_, Sqlite>,
+    work: &mut Work,
+    donor: &Donor<'_>,
+    locked: &[String],
+) -> Result<()> {
+    let free = |field: &str| !locked.iter().any(|l| l == field);
+    let new = donor.work;
+    if free("title")
+        && fold(&new.title) == fold(&work.title)
+        && accents(&new.title) > accents(&work.title)
+    {
+        work.title.clone_from(&new.title);
+    }
+    let fill = |field: &str, into: &mut Option<String>, from: &Option<String>| {
+        if into.is_none() && free(field) {
+            into.clone_from(from);
+        }
+    };
+    fill("subtitle", &mut work.subtitle, &new.subtitle);
+    fill("description", &mut work.description, &new.description);
+    fill("language", &mut work.language, &new.language);
+    if work.published_year.is_none() && free("published_year") {
+        work.published_year = donor.published_year;
+    }
+    if work.series_id.is_none() && free("series") {
+        work.series_id = match (new.series_id, donor.series_name) {
+            (Some(id), _) => Some(id),
+            (None, Some(name)) => Some(edit::series_get_or_create_tx(tx, name).await?),
+            (None, None) => None,
+        };
+        if work.series_id.is_some() {
+            work.series_index = new.series_index;
+        }
+    }
+    if work.genre_list().is_empty() {
+        work.genres = string_array_json(&new.genres);
+    }
+    if work.tag_list().is_empty() {
+        work.tags = string_array_json(&new.tags);
     }
     Ok(())
 }
@@ -460,10 +513,11 @@ async fn weight(db: &Db, id: i64) -> Result<Weight> {
     Ok(weight)
 }
 
-/// Whether merging the two would throw something of a person's away: both were edited by hand
-/// (only one set of edits could stay), somebody wrote two different reviews, or a person split
-/// them.
-async fn kept_apart(db: &Db, a: i64, b: i64) -> Result<bool> {
+/// Whether merging the two would throw something of a person's away: a person split them, both
+/// were edited by hand (only one set of edits could stay), or one user rated or reviewed both and
+/// only one of the two could stay. They can stay as one without loss when the rating is the same
+/// and the texts are the same or only one has any.
+async fn kept_apart(conn: &mut SqliteConnection, a: i64, b: i64) -> Result<bool> {
     let apart = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM unlinked_works
                         WHERE work_id = MIN(?1, ?2) AND other_id = MAX(?1, ?2))
@@ -471,31 +525,53 @@ async fn kept_apart(db: &Db, a: i64, b: i64) -> Result<bool> {
              OR EXISTS (SELECT 1 FROM reviews x JOIN reviews y ON y.user_id = x.user_id
                         WHERE x.work_id = ?1 AND y.work_id = ?2
                           AND x.deleted_at IS NULL AND y.deleted_at IS NULL
-                          AND x.body <> '' AND y.body <> '' AND x.body <> y.body)",
+                          AND (x.rating_half_stars IS NOT y.rating_half_stars
+                               OR (x.body <> y.body AND x.body <> '' AND y.body <> '')))",
     )
     .bind(a)
     .bind(b)
-    .fetch_one(db.pool())
+    .fetch_one(conn)
     .await?;
     Ok(apart)
 }
 
+/// Of a user's two reviews that may become one ([`kept_apart`] said so), give the text to the
+/// one on `to` if only the one on `from` has it: the merge keeps one row, and either may be it.
+async fn share_review_text(
+    conn: &mut SqliteConnection,
+    from: i64,
+    to: i64,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE reviews SET updated_at = ?3, body =
+             (SELECT o.body FROM reviews o WHERE o.user_id = reviews.user_id AND o.work_id = ?1)
+         WHERE work_id = ?2 AND deleted_at IS NULL AND body = '' AND EXISTS
+             (SELECT 1 FROM reviews o WHERE o.user_id = reviews.user_id AND o.work_id = ?1
+              AND o.deleted_at IS NULL AND o.body <> '')",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// The groups of works that match each other by title and author.
-async fn groups(db: &Db) -> Result<(Vec<Vec<i64>>, HashMap<(i64, i64), bool>)> {
+async fn groups(db: &Db) -> Result<(Vec<Vec<i64>>, BTreeSet<(i64, i64)>)> {
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ROW_COLUMNS} FROM works w WHERE {LINKABLE} ORDER BY w.id"
     )))
     .fetch_all(db.pool())
     .await?;
-    let keys: Vec<(i64, Option<String>)> =
+    let keys: Vec<(i64, String)> =
         sqlx::query_as("SELECT id, title_key FROM works WHERE title_key IS NOT NULL")
             .fetch_all(db.pool())
             .await?;
     let mut indexed: HashMap<String, Vec<i64>> = HashMap::new();
     for (id, key) in keys {
-        if let Some(key) = key {
-            indexed.entry(key).or_default().push(id);
-        }
+        indexed.entry(key).or_default().push(id);
     }
     let by_id: HashMap<i64, &Row> = rows.iter().map(|r| (r.id, r)).collect();
     let mut pairs = BTreeSet::new();
@@ -508,34 +584,34 @@ async fn groups(db: &Db) -> Result<(Vec<Vec<i64>>, HashMap<(i64, i64), bool>)> {
             }
         }
     }
-    let ids = json_ids(
-        pairs
-            .iter()
-            .flat_map(|&(a, b)| [a, b])
-            .collect::<BTreeSet<_>>(),
-    );
+    let candidates: BTreeSet<i64> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let ids = json_ids(candidates.iter().copied());
     let authors = authors_of(db, &ids).await?;
     let libraries = libraries_of(db, &ids).await?;
     let audiences = Audiences::load(db).await?;
-    let key_of = |id: i64| by_id[&id].key(authors.get(&id).map_or(&[][..], Vec::as_slice));
-    let audience_alike = |a: i64, b: i64| {
-        let all = |id| libraries.get(&id).into_iter().flatten();
-        all(a).all(|&x| all(b).all(|&y| audiences.same(x, y)))
-    };
+    // Folded once per work, however many it is compared with.
+    let books: HashMap<i64, BookKey> = candidates
+        .iter()
+        .map(|&id| {
+            let authors = authors.get(&id).map_or(&[][..], Vec::as_slice);
+            (id, by_id[&id].key(authors))
+        })
+        .collect();
+    let libraries_of = |id: i64| libraries.get(&id).map_or(&[][..], Vec::as_slice);
 
     // The matching pairs, and the connected groups they form.
-    let mut matching = HashMap::new();
-    let mut parent: BTreeMap<i64, i64> = BTreeMap::new();
     fn root(parent: &BTreeMap<i64, i64>, mut id: i64) -> i64 {
         while let Some(&up) = parent.get(&id) {
             id = up;
         }
         id
     }
+    let mut matching = BTreeSet::new();
+    let mut parent: BTreeMap<i64, i64> = BTreeMap::new();
     let mut linked = BTreeSet::new();
     for (a, b) in pairs {
-        if key_of(a).same_book(&key_of(b)) && audience_alike(a, b) {
-            matching.insert((a, b), true);
+        if books[&a].same_book(&books[&b]) && audiences.all_same(libraries_of(a), libraries_of(b)) {
+            matching.insert((a, b));
             linked.extend([a, b]);
             let (ra, rb) = (root(&parent, a), root(&parent, b));
             if ra != rb {
@@ -550,56 +626,112 @@ async fn groups(db: &Db) -> Result<(Vec<Vec<i64>>, HashMap<(i64, i64), bool>)> {
     Ok((groups.into_values().collect(), matching))
 }
 
+/// The works of a group, the one to keep first; `None` if the group is to stay as it is.
+async fn ranked(
+    db: &Db,
+    group: &[i64],
+    matching: &BTreeSet<(i64, i64)>,
+) -> Result<Option<Vec<i64>>> {
+    let mut conn = db.pool().acquire().await?;
+    for (i, &a) in group.iter().enumerate() {
+        for &b in &group[i + 1..] {
+            if !matching.contains(&(a.min(b), a.max(b))) || kept_apart(&mut conn, a, b).await? {
+                return Ok(None);
+            }
+        }
+    }
+    drop(conn);
+    let mut weighed = Vec::with_capacity(group.len());
+    for &id in group {
+        weighed.push((weight(db, id).await?, id));
+    }
+    // Best first; of equals, the oldest.
+    weighed.sort_by_key(|(w, id)| {
+        (
+            std::cmp::Reverse((w.edited, w.main, w.other, accents(&w.title))),
+            *id,
+        )
+    });
+    Ok(Some(weighed.into_iter().map(|(_, id)| id).collect()))
+}
+
 /// Merge the works that are one book by title and author. Safe to repeat: what is left after
 /// one pass is left alone by the next, unless something changed. `config_dir` holds the cover
 /// files; the surviving work gets a cover if any of them had one.
 ///
 /// The work with more metadata (cover, provider match, description, then the rest) survives,
 /// one edited by hand before all others; it is given what it lacks ([`absorb`]), and every
-/// user's reviews, reads and folders move as in a merge by hand ([`edit::merge_works`]).
+/// user's reviews, reads and folders move as in a merge by hand ([`edit::merge_works`]), except
+/// that a review is never thrown away: such works stay apart.
+///
+/// A merge that fails is logged and counted as kept apart; the rest of the pass goes on. The
+/// caller sees to it that no scan runs meanwhile.
 pub async fn link_duplicates(db: &Db, config_dir: &Path, now: i64) -> Result<LinkReport> {
     let _one_at_a_time = PASS.lock().await;
     let mut report = LinkReport::default();
     let (groups, matching) = groups(db).await?;
-    'group: for group in groups {
-        for (i, &a) in group.iter().enumerate() {
-            for &b in &group[i + 1..] {
-                if !matching.contains_key(&(a.min(b), a.max(b))) || kept_apart(db, a, b).await? {
-                    report.kept_apart += 1;
-                    continue 'group;
+    for group in groups {
+        let order = match ranked(db, &group, &matching).await {
+            Ok(Some(order)) => order,
+            Ok(None) => {
+                report.kept_apart += 1;
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(works = ?group, error = %e, "cannot merge these works");
+                report.kept_apart += 1;
+                continue;
+            }
+        };
+        let into = order[0];
+        let mut left = false;
+        for &from in &order[1..] {
+            match merge_pair(db, config_dir, into, from, now).await {
+                Ok(Merge::Done) => report.merged += 1,
+                Ok(Merge::Gone) => {}
+                Ok(Merge::KeptApart) => left = true,
+                Err(e) => {
+                    tracing::warn!(into, from, error = %e, "cannot merge two works");
+                    left = true;
                 }
             }
         }
-        let mut weighed = Vec::with_capacity(group.len());
-        for id in group {
-            weighed.push((weight(db, id).await?, id));
-        }
-        // Best first; of equals, the oldest.
-        weighed.sort_by_key(|(w, id)| {
-            (
-                std::cmp::Reverse((w.edited, w.main, w.other, accents(&w.title))),
-                *id,
-            )
-        });
-        let into = weighed[0].1;
-        for &(_, from) in &weighed[1..] {
-            merge_pair(db, config_dir, into, from, now).await?;
-            report.merged += 1;
-        }
+        report.kept_apart += u64::from(left);
     }
     Ok(report)
 }
 
-async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) -> Result<()> {
-    if covers::get(db, into).await?.is_none() {
-        covers::copy_cover(db, config_dir, from, into).await?;
-    }
+/// How [`merge_pair`] went.
+enum Merge {
+    Done,
+    /// Something changed since the pass looked: merging would now lose something.
+    KeptApart,
+    /// One of the two works is gone.
+    Gone,
+}
+
+/// Merge work `from` into `into`, all in one transaction, after checking inside it that nothing
+/// of anybody's gets lost.
+async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) -> Result<Merge> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let donor: Option<Work> = sqlx::query_as("SELECT * FROM works WHERE id = ?")
+    let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM works WHERE id IN (?, ?)")
+        .bind(into)
         .bind(from)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-    let Some(donor) = donor else { return Ok(()) };
+    if there != 2 {
+        return Ok(Merge::Gone);
+    }
+    if kept_apart(&mut tx, into, from).await? {
+        return Ok(Merge::KeptApart);
+    }
+    share_review_text(&mut tx, from, into, now).await?;
+    share_review_text(&mut tx, into, from, now).await?;
+    covers::copy_cover_tx(&mut tx, config_dir, from, into).await?;
+    let donor: Work = sqlx::query_as("SELECT * FROM works WHERE id = ?")
+        .bind(from)
+        .fetch_one(&mut *tx)
+        .await?;
     let credits: Vec<(String, String)> = sqlx::query_as(
         "SELECT a.name, wa.role FROM work_authors wa JOIN authors a ON a.id = wa.author_id
          WHERE wa.work_id = ? ORDER BY wa.position",
@@ -632,10 +764,26 @@ async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) 
         series_name: None,
         published_year: donor.published_year,
     };
-    absorb_tx(&mut tx, into, &donor, now).await?;
+    // The two are visible to the same users: everything may move.
+    absorb_tx(&mut tx, into, &donor, true, now).await?;
     edit::merge_works_tx(&mut tx, into, &[from], now).await?;
     tx.commit().await?;
-    covers::remove_cover_files(config_dir, from).await;
+    remove_merged_covers(db, config_dir, from).await?;
+    Ok(Merge::Done)
+}
+
+/// Delete the cover files of the merged work `id`. Ids can be given out again, so this holds the
+/// write lock, under which no new work can appear, and leaves the files of a work that has.
+async fn remove_merged_covers(db: &Db, config_dir: &Path, id: i64) -> Result<()> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let reused: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM works WHERE id = ?)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !reused {
+        covers::remove_cover_files(config_dir, id).await;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -660,4 +808,74 @@ pub async fn run_pending_pass(db: &Db, config_dir: &Path, now: i64) -> Result<Op
         .execute(db.pool())
         .await?;
     Ok(Some(report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reviews::{self, NewReview};
+
+    async fn work(db: &Db, title: &str) -> i64 {
+        let new = NewWork {
+            title: title.into(),
+            ..NewWork::default()
+        };
+        crate::works::insert(db, &new).await.unwrap()
+    }
+
+    async fn cover(db: &Db, config: &Path, work: i64) {
+        covers::store_cover(db, config, work, b"image", "image/png", "embedded", None)
+            .await
+            .unwrap();
+    }
+
+    /// What the pass saw may have changed by the time it merges: the check inside the merge's
+    /// own transaction is the one that counts, and a refused merge leaves nothing behind.
+    #[tokio::test]
+    async fn a_merge_checks_again_inside_its_transaction() {
+        let db = Db::open_in_memory().await.unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let (into, from) = (work(&db, "A").await, work(&db, "A").await);
+        cover(&db, config.path(), from).await;
+        let user = crate::users::create(&db, "u", "h", crate::UserRole::User)
+            .await
+            .unwrap()
+            .id;
+        for (id, stars) in [(into, 2), (from, 10)] {
+            let review = NewReview {
+                rating_half_stars: Some(stars),
+                body: String::new(),
+            };
+            reviews::upsert(&db, user, id, &review, 1).await.unwrap();
+        }
+        let done = merge_pair(&db, config.path(), into, from, 2).await.unwrap();
+        assert!(matches!(done, Merge::KeptApart));
+        assert!(covers::get(&db, into).await.unwrap().is_none());
+        assert!(crate::works::exists(&db, from).await.unwrap());
+
+        let done = merge_pair(&db, config.path(), into, from + 100, 2)
+            .await
+            .unwrap();
+        assert!(matches!(done, Merge::Gone));
+    }
+
+    /// Ids are given out again: the files of a work that has the id of a merged one stay.
+    #[tokio::test]
+    async fn the_cover_files_of_a_reused_id_are_left_alone() {
+        let db = Db::open_in_memory().await.unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let id = work(&db, "Merged away").await;
+        assert!(crate::works::delete(&db, id).await.unwrap());
+        let reused = work(&db, "Newcomer").await;
+        assert_eq!(reused, id, "SQLite gives the highest id out again");
+        cover(&db, config.path(), reused).await;
+        let file = config.path().join(format!("covers/{id}.png"));
+
+        remove_merged_covers(&db, config.path(), id).await.unwrap();
+        assert!(file.is_file(), "the newcomer's cover");
+
+        assert!(crate::works::delete(&db, reused).await.unwrap());
+        remove_merged_covers(&db, config.path(), id).await.unwrap();
+        assert!(!file.exists());
+    }
 }

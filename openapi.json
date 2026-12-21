@@ -6127,7 +6127,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Merge the works that are one book in two formats: same title (accents, case, punctuation and a\nleading article aside) and an author in common, visible to the same users. Comics, different\nvolumes and subtitles, and what was split by hand are left alone. Ratings, reviews, reads and\nfolders move as in a merge by hand. Safe to repeat.",
+        "summary": "Merge the works that are one book in two formats: same title (accents, case, punctuation and a\nleading article aside) and an author in common, visible to the same users. Comics, different\nvolumes, subtitles and ISBNs, what was split by hand and what a user rated or reviewed\ndifferently are left alone. Reads and folders move as in a merge by hand. Safe to repeat.\nNot while a scan runs.",
         "operationId": "link_duplicate_works",
         "responses": {
           "200": {
@@ -6151,6 +6151,16 @@
           },
           "403": {
             "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A scan or another merge of duplicates is running (`scan_running`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9379,7 +9389,7 @@
           "kept_apart": {
             "type": "integer",
             "format": "int64",
-            "description": "Groups of look-alike works that were left as they are (split by a person, edited by hand\non both sides, reviewed differently, or matching only in part).",
+            "description": "Groups of look-alike works that were left as they are (split by a person, edited by hand\non both sides, rated or reviewed differently, matching only in part, or a failed merge).",
             "minimum": 0
           },
           "merged_works": {

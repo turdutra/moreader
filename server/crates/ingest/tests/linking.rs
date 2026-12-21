@@ -229,24 +229,90 @@ async fn different_books_stay_apart() {
 async fn a_book_that_could_be_either_of_two_joins_neither() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let series = |index: u32| {
-        format!(
-            r##"<meta property="belongs-to-collection" id="c">Saga</meta><meta refines="#c" property="group-position">{index}</meta>"##
-        )
-    };
-    epub(&root.join("one.epub"), "Saga", "Ann Author", &series(1));
-    epub(&root.join("two.epub"), "Saga", "Ann Author", &series(2));
+    // Two editions with their own ISBN: a person's to put together.
+    let isbn = |n: &str| format!(r#"<dc:identifier opf:scheme="ISBN">{n}</dc:identifier>"#);
+    let one = isbn("9780306406157");
+    let two = isbn("9780131103627");
+    epub(&root.join("one.epub"), "Selected Poems", "Ann Author", &one);
+    epub(&root.join("two.epub"), "Selected Poems", "Ann Author", &two);
     for f in ["one.epub", "two.epub"] {
         age(&root.join(f));
     }
     let env = Env::new(root).await;
     env.rescan(1_000).await;
-    assert_eq!(env.count("works").await, 2, "two volumes");
+    assert_eq!(env.count("works").await, 2, "two editions");
 
-    mobi(&root.join("which.mobi"), "Saga", "Ann Author", false);
+    mobi(
+        &root.join("which.mobi"),
+        "Selected Poems",
+        "Ann Author",
+        false,
+    );
     let summary = env.rescan(2_000).await;
     assert_eq!((summary.attached_items, summary.new_works), (0, 1));
     assert_eq!(env.count("works").await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_omnibus_or_a_named_volume_is_not_the_plain_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let volume_one = r##"<meta property="belongs-to-collection" id="c">Saga</meta><meta refines="#c" property="group-position">1</meta>"##;
+    epub(&root.join("v1.epub"), "Saga", "Ann Author", volume_one);
+    age(&root.join("v1.epub"));
+    mobi(&root.join("omnibus.mobi"), "Saga", "Ann Author", false);
+    let env = Env::new(root).await;
+    let summary = env.rescan(1_000).await;
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+    assert_eq!((summary.attached_items, env.count("works").await), (0, 2));
+}
+
+/// Two libraries, one of them closed to a child; returns the other library.
+async fn closed_library(env: &Env, root: &Path) -> db::libraries::Library {
+    let root = root.canonicalize().unwrap();
+    let library = db::libraries::create(&env.db, "Adults", root.to_str().unwrap(), None)
+        .await
+        .unwrap();
+    let child = users::create(&env.db, "child", "hash", UserRole::User)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET library_access = 'some' WHERE id = ?")
+        .bind(child.id)
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_libraries (user_id, library_id) VALUES (?, ?)")
+        .bind(child.id)
+        .bind(env.library.id)
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    library
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_isbn_join_across_audiences_shows_nobody_anything_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let (books, adults) = (dir.path().join("books"), dir.path().join("adults"));
+    for d in [&books, &adults] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let env = Env::new(&books).await;
+    let library = closed_library(&env, &adults).await;
+    let isbn = r#"<dc:identifier opf:scheme="ISBN">9780306406157</dc:identifier>"#;
+    epub(&books.join("a.epub"), "Grim", "Ann Author", isbn);
+    age(&books.join("a.epub"));
+    env.rescan(1_000).await;
+
+    let extra = format!(
+        "{isbn}<dc:description>For adults.</dc:description><dc:subject>secret</dc:subject>"
+    );
+    epub(&adults.join("b.epub"), "Grim", "Ann Author", &extra);
+    age(&adults.join("b.epub"));
+    assert_eq!(scan(&env, library).await.attached_items, 1, "same ISBN");
+    let work = &shelf(&env).await[0].0.work;
+    assert_eq!(work.description, None);
+    assert_eq!((work.genres.as_str(), work.tags.as_str()), ("[]", "[]"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

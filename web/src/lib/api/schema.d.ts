@@ -1187,8 +1187,9 @@ export interface paths {
 		/**
 		 * Merge the works that are one book in two formats: same title (accents, case, punctuation and a
 		 *     leading article aside) and an author in common, visible to the same users. Comics, different
-		 *     volumes and subtitles, and what was split by hand are left alone. Ratings, reviews, reads and
-		 *     folders move as in a merge by hand. Safe to repeat.
+		 *     volumes, subtitles and ISBNs, what was split by hand and what a user rated or reviewed
+		 *     differently are left alone. Reads and folders move as in a merge by hand. Safe to repeat.
+		 *     Not while a scan runs.
 		 */
 		post: operations['link_duplicate_works'];
 		delete?: never;
@@ -2230,7 +2231,7 @@ export interface components {
 			/**
 			 * Format: int64
 			 * @description Groups of look-alike works that were left as they are (split by a person, edited by hand
-			 *     on both sides, reviewed differently, or matching only in part).
+			 *     on both sides, rated or reviewed differently, matching only in part, or a failed merge).
 			 */
 			kept_apart: number;
 			/**
@@ -7669,6 +7670,15 @@ export interface operations {
 			};
 			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
 			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A scan or another merge of duplicates is running (`scan_running`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

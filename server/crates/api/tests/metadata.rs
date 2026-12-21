@@ -977,6 +977,30 @@ async fn an_admin_merges_the_duplicates_and_a_split_stays_split() {
 }
 
 #[tokio::test]
+async fn merging_the_duplicates_waits_for_no_scan_to_run() {
+    let db = db::Db::open_in_memory().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let scans = Arc::new(tokio::sync::Mutex::new(()));
+    let state = AppState::with_config(db, test_config())
+        .with_config_dir(dir.path())
+        .with_scan_lock(scans.clone());
+    let app = App::from_state(state, dir);
+    let admin = app.setup_admin().await;
+    let merge = || app.send(Req::post("/api/v1/works/link-duplicates").bearer(&admin));
+
+    let scanning = scans.lock().await;
+    let r = merge().await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::CONFLICT, "scan_running")
+    );
+    drop(scanning);
+    let r = merge().await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert!(scans.try_lock().is_ok(), "released");
+}
+
+#[tokio::test]
 async fn an_admin_turns_lookups_off_for_a_library() {
     let lib = rig(Fake::new(two_close())).await;
     let work = inbox_work(&lib, "Dune").await;

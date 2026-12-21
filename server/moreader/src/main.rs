@@ -233,6 +233,8 @@ async fn serve() -> anyhow::Result<()> {
     let busy = Arc::new(tokio::sync::Mutex::new(()));
     // Taken now, before any scan can: the one-off linking pass goes first.
     let first = busy.clone().lock_owned().await;
+    // The admin's merge of duplicates takes it too.
+    let scan_lock = busy.clone();
     let mut background = vec![
         scanning::spawn_link_pass(db.clone(), config_dir.clone(), first),
         scanning::ScanWorker {
@@ -306,6 +308,7 @@ async fn serve() -> anyhow::Result<()> {
     .with_matcher(matcher)
     .with_match_trigger(match_trigger)
     .with_scan_board(board)
+    .with_scan_lock(scan_lock)
     .with_scan_trigger(Arc::new(trigger));
     if let Some(mail) = mail {
         state = state.with_mail(mail);

@@ -37,20 +37,28 @@ linked formats. Ratings belong to the book, so the formats have to be one work.
   (English, Portuguese, Spanish, French) may be missing on *one* side; two different articles do not
   match, so no language has to be guessed. Authors: the same folding after `Last, First` is turned
   round; `Unknown`/`Various` are nobody.
-- **Not linked:** `Title: Subtitle` against `Title`; two different subtitle fields; different series
-  index, volume or chapter; two candidates; libraries that are not visible to the same users
-  (a book's title, cover and description belong to the work, so linking must not show them to
-  anyone new). A subtitle *field* only one side has is ignored.
+- **Not linked:** `Title: Subtitle` against `Title`; two different subtitle fields, or one that only
+  one side has and that names a volume or part; a series index, volume or chapter that differs or
+  only one side has; ISBNs (or ASINs) on both sides with none shared; two candidates; libraries that
+  are not visible to the same users (a book's title, cover and description belong to the work, so
+  linking must not show them to anyone new). Any other subtitle field only one side has is ignored.
+  Editions with different ISBNs are common (an EPUB and a print-derived MOBI may each have one):
+  those are for a person to merge.
+- **Language is not compared.** An English and a Portuguese edition with the same title and author
+  link. Intended: ratings belong to the work.
 - **Taken from the joining format:** what the work lacks (description, series, narrators, ...), a
   better accented spelling of the same title, and the **stricter** age rating of the two. Locked
-  fields are not touched.
+  fields are not touched. An ISBN/ASIN match can join libraries that different users see: then only
+  the identifiers and the age rating are taken.
 - **Splits are remembered** (`unlinked_works`, `unlinked_files`, keyed by file content): neither a
   scan (also after the item was purged and the file came back) nor the pass joins them again. A merge
   by hand forgets it. Splits made before migration 0015 were not recorded.
 - **One-off pass** at the first start after migration 0015 (and on demand, admin): merges groups in
   which every work matches every other. The work edited by hand survives, else the one with the most
-  of cover, provider match and description. Left alone: split, edited by hand on both sides, or a
-  user's two reviews with different text (a merge would delete one).
+  of cover, provider match and description. Left alone: split, edited by hand on both sides, or one
+  user's ratings or reviews of two of them that differ (a merge keeps one row). The same rating
+  with text on only one side merges, and keeps the text. A merge that fails is logged and left; the
+  rest goes on. It never runs beside a scan (`409 scan_running`). A merge by hand is as before.
 - **Merging** (also by hand) now moves folder and reading-list entries, folder covers and the split
   records too, which deleting the old work used to drop. A user keeps the merged book hidden only if
   they had hidden both.

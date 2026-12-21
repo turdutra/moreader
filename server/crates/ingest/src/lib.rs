@@ -714,14 +714,14 @@ async fn create_item(
     let (work_id, created) = match existing {
         Some(found) => {
             // What this format knows and the work does not: identifiers, narrators, a stricter
-            // age rating...
+            // age rating... (only the first and last across libraries seen by different users).
             warn_unreadable_age_rating(described.work.age_rating.as_deref(), &item.path);
             let donor = db::link::Donor {
                 work: &described.work,
                 series_name: described.series.as_deref(),
                 published_year: None,
             };
-            db::link::absorb(db, found, &donor, now).await?;
+            db::link::absorb(db, found, library.id, &donor, now).await?;
             (found, false)
         }
         None => {

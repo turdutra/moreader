@@ -11,10 +11,14 @@
 //!   articles (`A Game` / `The Game`) stay different, so no language has to be guessed.
 //! - **Subtitle**: `Title: Subtitle` never matches `Title`. It does match a work that keeps the
 //!   same subtitle in its own field. A subtitle *field* only one side has is ignored (the titles
-//!   are the same text); two different subtitle fields never match.
+//!   are the same text), unless it names a volume or part (`Volume 2`, `Parte II`, a number);
+//!   two different subtitle fields never match.
 //! - **Authors**: at least one author in common, `Miller, Madeline` being `Madeline Miller`.
 //!   Placeholders (`Unknown`, `Various`) are nobody.
-//! - **Volumes**: a different series index, volume or chapter number never matches.
+//! - **Volumes**: the series index, volume and chapter number must be the same on both sides,
+//!   also in being there: an omnibus without a number is not volume 1.
+//! - **Identifiers**: when both have an ISBN (or both an ASIN) and they share none, they are
+//!   two books (or two editions a person has to put together).
 
 use std::collections::BTreeSet;
 
@@ -43,6 +47,39 @@ const PLACEHOLDER_AUTHORS: &[&str] = &[
     "varios",
     "varios autores",
 ];
+
+/// Words that make a subtitle name one of several books (already folded).
+const VOLUME_WORDS: &[&str] = &[
+    "vol", "vols", "volume", "volumes", "volumen", "book", "books", "part", "parts", "parte",
+    "partes", "partie", "livro", "livros", "libro", "libros", "livre", "buch", "teil", "band",
+    "tomo", "tomos", "tome", "ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xii", "xiii",
+    "xiv", "xv",
+];
+
+/// Whether a folded subtitle says which of several books this is.
+fn names_a_volume(subtitle: &str) -> bool {
+    subtitle.chars().any(char::is_numeric)
+        || subtitle.split(' ').any(|word| VOLUME_WORDS.contains(&word))
+}
+
+/// An ISBN as 13 digits (an ISBN-10 is converted), so that both forms of one compare equal.
+fn isbn13(isbn: &str) -> String {
+    let text: String = isbn
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if text.len() != 10 || !text.is_ascii() || !text[..9].bytes().all(|b| b.is_ascii_digit()) {
+        return text;
+    }
+    let body = format!("978{}", &text[..9]);
+    let sum: u32 = body
+        .bytes()
+        .zip([1, 3].into_iter().cycle())
+        .map(|(b, weight)| u32::from(b - b'0') * weight)
+        .sum();
+    format!("{body}{}", (10 - sum % 10) % 10)
+}
 
 /// The comparison form of a title or a name (see the module docs).
 pub fn fold(text: &str) -> String {
@@ -129,6 +166,8 @@ pub struct BookKey {
     series_index: Option<f64>,
     volume: Option<f64>,
     chapter: Option<f64>,
+    isbn: Option<String>,
+    asin: Option<String>,
 }
 
 impl BookKey {
@@ -149,7 +188,19 @@ impl BookKey {
             series_index: None,
             volume: None,
             chapter: None,
+            isbn: None,
+            asin: None,
         }
+    }
+
+    /// The identifiers of this edition.
+    #[must_use]
+    pub fn identified(mut self, isbn: Option<&str>, asin: Option<&str>) -> Self {
+        self.isbn = isbn.map(isbn13).filter(|v| !v.is_empty());
+        self.asin = asin
+            .map(|a| a.trim().to_ascii_uppercase())
+            .filter(|v| !v.is_empty());
+        self
     }
 
     /// The position in a series, and the volume and chapter of a numbered book.
@@ -177,7 +228,7 @@ impl BookKey {
     pub fn same_book(&self, other: &Self) -> bool {
         let numbers_agree = |a: Option<f64>, b: Option<f64>| match (a, b) {
             (Some(a), Some(b)) => (a - b).abs() < 1e-9,
-            _ => true,
+            (a, b) => a.is_none() && b.is_none(),
         };
         self.is_linkable()
             && other.is_linkable()
@@ -185,14 +236,23 @@ impl BookKey {
             && numbers_agree(self.series_index, other.series_index)
             && numbers_agree(self.volume, other.volume)
             && numbers_agree(self.chapter, other.chapter)
+            && !self.identifiers_conflict(other)
             && self.titles_match(other)
+    }
+
+    /// Both have an identifier of one kind, and no identifier is the same.
+    fn identifiers_conflict(&self, other: &Self) -> bool {
+        let pairs = [(&self.isbn, &other.isbn), (&self.asin, &other.asin)];
+        let both = pairs.iter().filter_map(|(a, b)| a.as_ref().zip(b.as_ref()));
+        both.clone().count() > 0 && both.clone().all(|(a, b)| a != b)
     }
 
     fn titles_match(&self, other: &Self) -> bool {
         if titles_equal(&self.title, &other.title) {
             return match (&self.subtitle, &other.subtitle) {
                 (Some(a), Some(b)) => a == b,
-                _ => true,
+                (Some(only), None) | (None, Some(only)) => !names_a_volume(only),
+                (None, None) => true,
             };
         }
         // One side writes `Title: Subtitle` in the title, the other keeps the subtitle apart.
@@ -303,9 +363,58 @@ mod tests {
         let volume = |index| book("Saga", "Ann Author").numbered(index, None, None);
         assert!(!volume(Some(1.0)).same_book(&volume(Some(2.0))));
         assert!(volume(Some(1.0)).same_book(&volume(Some(1.0))));
-        assert!(volume(Some(1.0)).same_book(&volume(None)));
+        assert!(volume(None).same_book(&volume(None)));
+        // An omnibus, or a copy that does not say, is not volume 1.
+        assert!(!volume(Some(1.0)).same_book(&volume(None)));
+        assert!(!volume(None).same_book(&volume(Some(1.0))));
         let comic = |v| book("Saga", "Ann Author").numbered(None, v, None);
         assert!(!comic(Some(1.0)).same_book(&comic(Some(2.0))));
+    }
+
+    #[test]
+    fn a_subtitle_that_names_a_volume_is_not_ignored() {
+        let plain = book("Collected Stories", "Ann Author");
+        let with = |subtitle| BookKey::new("Collected Stories", Some(subtitle), ["Ann Author"]);
+        for volume in [
+            "Volume 2",
+            "Vol. II",
+            "Book One",
+            "Part Three",
+            "Livro 2",
+            "Parte Um",
+            "Tomo III",
+            "Band Zwei",
+            "1990-2000",
+        ] {
+            assert!(!plain.same_book(&with(volume)), "{volume}");
+            assert!(!with(volume).same_book(&plain), "{volume}");
+            assert!(with(volume).same_book(&with(volume)), "{volume}");
+        }
+        assert!(plain.same_book(&with("A Novel")));
+    }
+
+    #[test]
+    fn two_editions_with_different_identifiers_are_left_to_a_person() {
+        let poems = |isbn, asin| book("Selected Poems", "Ann Author").identified(isbn, asin);
+        let one = poems(Some("9780306406157"), None);
+        assert!(!one.same_book(&poems(Some("9780131103627"), None)));
+        assert!(one.same_book(&poems(Some("9780306406157"), None)));
+        assert!(
+            one.same_book(&poems(Some("0-306-40615-2"), None)),
+            "ISBN-10"
+        );
+        assert!(one.same_book(&poems(None, None)), "one side only");
+        assert!(
+            one.same_book(&poems(None, Some("B07ABCDEF1"))),
+            "other kinds"
+        );
+        let kindle = poems(None, Some("B07ABCDEF1"));
+        assert!(!kindle.same_book(&poems(None, Some("B000000000"))));
+        assert!(kindle.same_book(&poems(None, Some("b07abcdef1"))));
+        // One shared identifier is enough.
+        let both = poems(Some("9780306406157"), Some("B07ABCDEF1"));
+        assert!(both.same_book(&poems(Some("9780131103627"), Some("B07ABCDEF1"))));
+        assert!(!both.same_book(&poems(Some("9780131103627"), Some("B000000000"))));
     }
 
     #[test]

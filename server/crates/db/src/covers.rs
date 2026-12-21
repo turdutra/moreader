@@ -228,26 +228,43 @@ async fn write_cover_files(
     Ok(relative)
 }
 
-/// Give work `to` the cover of work `from`: the image and where it came from. Best effort: a
-/// work without a cover, or a file that cannot be read, is not an error.
-pub async fn copy_cover(db: &Db, config_dir: &Path, from: i64, to: i64) -> Result<()> {
-    let Some(cover) = get(db, from).await? else {
+/// Give work `to`, which has no cover, the cover of work `from` (image and where it came from),
+/// inside the caller's transaction: a merge that is given up leaves no cover behind. Best
+/// effort: without a cover, or with a file that cannot be read or written, nothing happens.
+pub(crate) async fn copy_cover_tx(
+    conn: &mut sqlx::SqliteConnection,
+    config_dir: &Path,
+    from: i64,
+    to: i64,
+) -> Result<()> {
+    let has: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM covers WHERE work_id = ?)")
+        .bind(to)
+        .fetch_one(&mut *conn)
+        .await?;
+    let donor: Option<Cover> = sqlx::query_as("SELECT * FROM covers WHERE work_id = ?")
+        .bind(from)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let Some(donor) = donor.filter(|_| !has) else {
         return Ok(());
     };
-    let path = config_dir.join(&cover.path);
+    let path = config_dir.join(&donor.path);
     let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await else {
         return Ok(());
     };
-    let dimensions = cover
-        .width
-        .zip(cover.height)
-        .and_then(|(w, h)| Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?)));
-    let mime = mime_for_path(&cover.path);
-    match store_cover(db, config_dir, to, &bytes, mime, &cover.source, dimensions).await {
-        Err(StoreError::Db(e)) => Err(e),
-        // The merge goes on without it.
-        Err(_) | Ok(_) => Ok(()),
-    }
+    let Some(ext) = extension_for_mime(mime_for_path(&donor.path)) else {
+        return Ok(());
+    };
+    let Ok(path) = write_cover_files(config_dir, to, ext, &bytes).await else {
+        return Ok(());
+    };
+    let cover = Cover {
+        work_id: to,
+        path,
+        ..donor
+    };
+    set_conn(conn, &cover).await?;
+    Ok(())
 }
 
 /// Delete the cover files (image, thumbnail) of a work that is gone.

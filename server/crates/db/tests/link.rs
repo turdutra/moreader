@@ -56,6 +56,42 @@ impl Shelf {
         self.db = Db::open(self.dir.path().join("moreader.db")).await.unwrap();
     }
 
+    /// The `(rating, text)` of the user's review of `work`.
+    async fn review_of(&self, work: i64) -> Option<(Option<i64>, String)> {
+        sqlx::query_as(
+            "SELECT rating_half_stars, body FROM reviews
+             WHERE user_id = ? AND work_id = ? AND deleted_at IS NULL",
+        )
+        .bind(self.user)
+        .bind(work)
+        .fetch_optional(self.db.pool())
+        .await
+        .unwrap()
+    }
+
+    /// A review that may be only text or only a rating.
+    async fn rate(&self, work: i64, stars: Option<i64>, body: &str, now: i64) {
+        db::reviews::upsert(
+            &self.db,
+            self.user,
+            work,
+            &NewReview {
+                rating_half_stars: stars,
+                body: body.into(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    }
+
+    /// Two works of one book, an EPUB and a MOBI.
+    async fn pair(&self, title: &str) -> (i64, i64) {
+        let a = self.book(by(title, "Ann Author"), ItemKind::Epub).await;
+        let b = self.book(by(title, "Ann Author"), ItemKind::Mobi).await;
+        (a, b)
+    }
+
     /// A work with one item of `kind`.
     async fn book(&self, new: NewWork, kind: ItemKind) -> i64 {
         let title = new.title.clone();
@@ -321,12 +357,12 @@ async fn what_would_lose_something_is_left_for_a_person() {
         .await;
     shelf.review(a, 2, "Dull.", 100).await;
     shelf.review(b, 10, "Wonderful.", 200).await;
-    // Two volumes, and a book that could be either.
-    for index in [Some(1.0), Some(2.0), None] {
+    // Two editions, and a book that could be either.
+    for isbn in [Some("9780306406157"), Some("9780131103627"), None] {
         shelf
             .book(
                 NewWork {
-                    series_index: index,
+                    isbn: isbn.map(str::to_owned),
                     ..by("Saga", "Ann Author")
                 },
                 ItemKind::Epub,
@@ -442,4 +478,216 @@ async fn an_edited_title_is_found_by_its_new_text() {
     .await
     .unwrap();
     assert_eq!(found, Some(work));
+}
+
+#[tokio::test]
+async fn a_review_or_rating_is_never_thrown_away() {
+    let shelf = Shelf::new().await;
+    // A long review on one, a bare rating on the other (the newer one).
+    let (a, b) = shelf.pair("Text And Stars").await;
+    shelf
+        .rate(a, Some(8), "A long and careful review.", 100)
+        .await;
+    shelf.rate(b, Some(6), "", 200).await;
+    // Two ratings that differ, without text.
+    let (c, d) = shelf.pair("Two Ratings").await;
+    shelf.rate(c, Some(10), "", 100).await;
+    shelf.rate(d, Some(4), "", 200).await;
+    // Text without a rating against a rating without text.
+    let (e, f) = shelf.pair("Words Or Stars").await;
+    shelf.rate(e, None, "Only words.", 100).await;
+    shelf.rate(f, Some(4), "", 200).await;
+
+    let before = shelf.ids().await;
+    assert_eq!(
+        shelf.run().await,
+        LinkReport {
+            merged: 0,
+            kept_apart: 3
+        }
+    );
+    assert_eq!(shelf.ids().await, before);
+    assert_eq!(shelf.count("SELECT COUNT(*) FROM reviews").await, 6);
+}
+
+#[tokio::test]
+async fn the_same_rating_with_one_text_merges_and_keeps_the_text() {
+    let shelf = Shelf::new().await;
+    // The text is on the work that goes, and is the older row: a merge alone would drop it.
+    let (keep, gone) = shelf.pair("Older Text Goes").await;
+    shelf.cover(keep).await;
+    shelf.rate(gone, Some(8), "Kept words.", 100).await;
+    shelf.rate(keep, Some(8), "", 200).await;
+    // The text is on the work that stays, and is the older row.
+    let (keep2, gone2) = shelf.pair("Older Text Stays").await;
+    shelf.cover(keep2).await;
+    shelf.rate(keep2, Some(6), "Also kept.", 100).await;
+    shelf.rate(gone2, Some(6), "", 200).await;
+    // Identical reviews.
+    let (keep3, gone3) = shelf.pair("Twins").await;
+    shelf.cover(keep3).await;
+    shelf.rate(keep3, Some(4), "Same.", 100).await;
+    shelf.rate(gone3, Some(4), "Same.", 200).await;
+
+    assert_eq!(
+        shelf.run().await,
+        LinkReport {
+            merged: 3,
+            kept_apart: 0
+        }
+    );
+    for (work, review) in [
+        (keep, (Some(8), "Kept words.".to_owned())),
+        (keep2, (Some(6), "Also kept.".to_owned())),
+        (keep3, (Some(4), "Same.".to_owned())),
+    ] {
+        assert_eq!(shelf.review_of(work).await, Some(review));
+    }
+    assert_eq!(shelf.count("SELECT COUNT(*) FROM reviews").await, 3);
+}
+
+#[tokio::test]
+async fn one_merge_that_fails_does_not_stop_the_pass_or_come_back_at_every_start() {
+    let mut shelf = Shelf::new().await;
+    let (stays, stuck) = shelf.pair("Stuck").await;
+    shelf.cover(stays).await;
+    let (fine, merged) = shelf.pair("Fine").await;
+    shelf.cover(fine).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER stuck BEFORE DELETE ON works WHEN OLD.id = {stuck}
+         BEGIN SELECT RAISE(ABORT, 'broken'); END"
+    )))
+    .execute(shelf.db.pool())
+    .await
+    .unwrap();
+    shelf.upgrade().await;
+
+    let report = link::run_pending_pass(&shelf.db, shelf.config(), 5_000)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        report,
+        LinkReport {
+            merged: 1,
+            kept_apart: 1
+        }
+    );
+    assert_eq!(shelf.ids().await, [stays, stuck, fine]);
+    assert!(!shelf.ids().await.contains(&merged));
+    // Nothing of the failed merge stays behind.
+    assert_eq!(
+        db::items::for_work(&shelf.db, stuck).await.unwrap().len(),
+        1
+    );
+    assert!(!link::pass_pending(&shelf.db).await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_that_was_interrupted_goes_on_at_the_next_start() {
+    const BOOKS: usize = 30;
+    let mut shelf = Shelf::new().await;
+    for n in 0..BOOKS {
+        let (_, gone) = shelf.pair(&format!("Story {}", "x".repeat(n + 1))).await;
+        shelf.cover(gone).await;
+    }
+    shelf.upgrade().await;
+
+    // Cut off after the first merge, as a restart would.
+    let merged_one = async {
+        while shelf.ids().await.len() == BOOKS * 2 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = merged_one => {}
+        report = link::run_pending_pass(&shelf.db, shelf.config(), 5_000) => {
+            panic!("finished before it could be interrupted: {report:?}");
+        }
+    }
+    let left = shelf.ids().await.len();
+    assert!(left > BOOKS && left < BOOKS * 2, "{left}");
+    assert!(link::pass_pending(&shelf.db).await.unwrap());
+
+    let report = link::run_pending_pass(&shelf.db, shelf.config(), 6_000)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.merged, (left - BOOKS) as u64);
+    assert_eq!(shelf.ids().await.len(), BOOKS);
+    assert_eq!(
+        shelf.count("SELECT COUNT(*) FROM covers").await,
+        BOOKS as i64
+    );
+    for id in shelf.ids().await {
+        let cover = covers::get(&shelf.db, id).await.unwrap().unwrap();
+        assert!(shelf.config().join(&cover.path).is_file(), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn across_audiences_an_identifier_brings_only_itself_and_the_age_rating() {
+    let shelf = Shelf::new().await;
+    let work = shelf.book(by("Grim", "Ann Author"), ItemKind::Epub).await;
+    let other = libraries::create(&shelf.db, "Adults", "/adults", None)
+        .await
+        .unwrap()
+        .id;
+    sqlx::query("UPDATE users SET library_access = 'some' WHERE id = ?")
+        .bind(shelf.user)
+        .execute(shelf.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_libraries (user_id, library_id) VALUES (?, ?)")
+        .bind(shelf.user)
+        .bind(shelf.library)
+        .execute(shelf.db.pool())
+        .await
+        .unwrap();
+    let new = NewWork {
+        description: Some("Private.".into()),
+        language: Some("en".into()),
+        isbn: Some("9780306406157".into()),
+        age_rating: Some("R18+".into()),
+        tags: vec!["secret".into()],
+        authors: vec![NewContributor::new("A Voice", ContributorRole::Narrator)],
+        ..by("Grim", "Ann Author")
+    };
+    let donor = link::Donor {
+        work: &new,
+        series_name: Some("Hidden Series"),
+        published_year: Some(1999),
+    };
+    link::absorb(&shelf.db, work, other, &donor, 10)
+        .await
+        .unwrap();
+
+    let got = works::get(&shelf.db, work).await.unwrap().unwrap();
+    assert_eq!(got.work.isbn.as_deref(), Some("9780306406157"));
+    assert_eq!(got.work.age_rating.as_deref(), Some("R18+"));
+    assert_eq!(
+        (got.work.description, got.work.language, got.work.series_id),
+        (None, None, None)
+    );
+    assert_eq!(got.work.published_year, None);
+    assert_eq!(got.work.tags, "[]");
+    assert!(
+        got.authors
+            .iter()
+            .all(|a| a.role == ContributorRole::Author)
+    );
+
+    // The same people: everything it lacks.
+    link::absorb(&shelf.db, work, shelf.library, &donor, 11)
+        .await
+        .unwrap();
+    let got = works::get(&shelf.db, work).await.unwrap().unwrap();
+    assert_eq!(got.work.description.as_deref(), Some("Private."));
+    assert!(got.work.series_id.is_some());
+    assert!(
+        got.authors
+            .iter()
+            .any(|a| a.role == ContributorRole::Narrator)
+    );
 }
