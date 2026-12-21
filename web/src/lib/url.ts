@@ -14,9 +14,12 @@ export function buildQuery(params: Record<string, QueryValue>): string {
 	return text === '' ? '' : `?${text}`;
 }
 
+/** A format chip: one kind, or every ebook kind together. */
+export type ChipKind = ItemKind | 'ebook';
+
 export interface LibraryFilter {
 	q: string;
-	kind: ItemKind | null;
+	kind: ChipKind | null;
 	/** Id of one library (`?library=3`), or null for all of them. */
 	library: number | null;
 	/** A custom filter (ADR 0014) as JSON text: `?filter={"all":[...]}`. */
@@ -29,7 +32,7 @@ export interface LibraryFilter {
 	review?: boolean;
 }
 
-const KINDS: readonly string[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
+const KINDS: readonly string[] = ['ebook', 'epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
 
 /** The sort keys of the works list (ADR 0014), each also with a `-` in front. */
 export const SORT_PATTERN = /^-?(title|added|series|rating|last_read)$/;
@@ -54,7 +57,7 @@ export function parseLibraryFilter(search: { get(name: string): string | null })
 	const sort = search.get('sort');
 	return {
 		q: (search.get('q') ?? '').trim(),
-		kind: kind !== null && KINDS.includes(kind) ? (kind as ItemKind) : null,
+		kind: kind !== null && KINDS.includes(kind) ? (kind as ChipKind) : null,
 		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null,
 		filter: filterText(search.get('filter')),
 		sort: sort !== null && SORT_PATTERN.test(sort) ? sort : null,

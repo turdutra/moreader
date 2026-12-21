@@ -10,10 +10,13 @@
 		type SeriesWork
 	} from '../../../lib/api/comics';
 	import Chips from '../../../lib/components/Chips.svelte';
+	import AppliedChips from '../../../lib/components/library/AppliedChips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
 	import { errorMessage } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
+	import { matchingWorks } from '../../../lib/library/counts';
+	import { chipFilter, chipsActive, parseViewState, viewMemory } from '../../../lib/library/view';
 	import {
 		continueLabel,
 		finishedCount,
@@ -60,7 +63,32 @@
 		};
 	});
 
-	const groups = $derived(series ? groupSeriesWorks(series.works) : []);
+	// The Library's chips carry over: only the matching volumes are listed (ADR 0023).
+	const chips = $derived(parseViewState(page.url.searchParams));
+	let matching = $state<Set<number> | null>(null);
+	$effect(() => {
+		const id = Number(page.params.id);
+		const { kind, filter } = chips;
+		let current = true;
+		matching = null;
+		if (!chipsActive({ kind, filter }) || !Number.isInteger(id) || id < 1) return;
+		matchingWorks({ filter: chipFilter({ kind, filter }, [{ series: id }]) }).then(
+			(works) => {
+				if (current) matching = new Set(works.map((w) => w.id));
+			},
+			(e) => {
+				if (current) note = errorMessage(e);
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
+	const listed = $derived(
+		series ? series.works.filter((w) => matching === null || matching.has(w.id)) : []
+	);
+
+	const groups = $derived(series ? groupSeriesWorks(listed) : []);
 	const target = $derived(series ? firstUnfinished(series.works) : null);
 	const firstReadable = $derived(series?.works.find(isReadable) ?? null);
 	const go = $derived(target ?? firstReadable);
@@ -102,7 +130,8 @@
 	<title>{t('web.pageTitle.suffix', { page: series ? series.name : t('common.series') })}</title>
 </svelte:head>
 
-<p><a href={resolve('/series')}>{t('web.series.back')}</a></p>
+<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
+<p><a href={viewMemory.href('series')}>{t('web.series.back')}</a></p>
 
 {#if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
@@ -149,6 +178,12 @@
 	</article>
 
 	{#if note}<p class="alert" role="alert">{note}</p>{/if}
+
+	<AppliedChips
+		kind={chips.kind}
+		filter={chips.filter ?? null}
+		clearHref={resolve('/series/[id]', { id: String(series.id) })}
+	/>
 
 	{#each groups as group (group.key)}
 		<section aria-labelledby="g-{group.key}">

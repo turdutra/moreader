@@ -51,6 +51,7 @@ export interface SeriesQuery {
 	libraryId?: number;
 	limit?: number;
 	offset?: number;
+	signal?: AbortSignal;
 }
 
 export function listSeries(query: SeriesQuery = {}, client: Api = api): Promise<SeriesPage> {
@@ -63,7 +64,8 @@ export function listSeries(query: SeriesQuery = {}, client: Api = api): Promise<
 					q: query.q || undefined,
 					library_id: query.libraryId
 				}
-			}
+			},
+			signal: query.signal
 		})
 	);
 }

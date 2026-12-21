@@ -47,10 +47,15 @@ says which one it expects). It is **not** part of `just test`; CI runs it as the
 
 ## Structure
 
-- `src/routes/`: `/` library (with the Continue row, a Books | Series tab), `/series` and
-  `/series/[id]` (series grid and detail, ADR 0012), `/works/[id]`, `/read/[itemId]` (EPUB, MOBI,
-  AZW3, FB2, PDF and comic readers), `/folders` and `/folders/[id]` (the tree of my folders, a
-  folder's books, reading lists, smart folders; ADR 0014), `/settings`, `/admin`, `/login`, `/setup`.
+- `src/routes/`: `/` the Library (ADR 0023: `?view=` Books, Series or Folders, with the Continue
+  row and format chips), `/series/[id]` (series detail, ADR 0012), `/folders/[id]` (the tree of my
+  folders, a folder's books, reading lists, smart folders; ADR 0014), `/journal` (timeline, stats,
+  reviews; `?read=<id>&edit=1` opens one entry), `/journal/clippings[/<id>]`, `/works/[id]`,
+  `/read/[itemId]` (EPUB, MOBI, AZW3, FB2, PDF and comic readers; `?clipping=<id>` opens at it),
+  `/settings`, `/admin`, `/login`, `/setup`. `/history`, `/stats`, `/series` and `/folders` redirect.
+- `src/lib/journal/` and `src/lib/library/`: the pure, tested parts of the Journal, Clippings and
+  the Library views (URL state, grouping, crop maths, chip filters); `journal/saved.svelte.ts` is
+  the one place a clipping is saved and `ClipToast.svelte` says so.
 - `src/lib/api/`: the API layer. `client.ts` builds the one typed client (openapi-fetch with the
   generated schema): it always sends the session cookie and `X-Requested-With: moreader`, turns
   errors into `ApiError` (`status`, `code`, `message`, `retryAfter`) and calls the unauthorized

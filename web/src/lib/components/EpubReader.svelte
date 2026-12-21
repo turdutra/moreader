@@ -5,6 +5,8 @@
 	import type { SearchHit } from '../search/results';
 	import { session } from '../session.svelte';
 	import { errorMessage } from '../format';
+	import type { ClippingEntry } from '../api/journal';
+	import { spotOf, type Spot } from '../journal/clippings';
 	import { resolvedTheme } from '../theme.svelte';
 	import {
 		createEpubEngine,
@@ -14,7 +16,14 @@
 		type Relocation,
 		type TocItem
 	} from '../reader/epub';
-	import { epubLocator, parseLocator, percentOf, restoreTarget } from '../reader/locator';
+	import {
+		epubLocator,
+		parseLocator,
+		percentOf,
+		restoreTarget,
+		type RestoreTarget
+	} from '../reader/locator';
+	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import {
@@ -33,9 +42,11 @@
 	import { ReaderTools } from '../reader/tools.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
+	import ReaderClippings from './ReaderClippings.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import { t } from '../i18n/index.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
+	import VisitBanner from './VisitBanner.svelte';
 
 	interface Props {
 		itemId: number;
@@ -50,6 +61,8 @@
 		/** For the annotation export, and the book's language when the file does not say. */
 		workId: number;
 		workLanguage?: string | null;
+		/** Opened from a clipping: go there instead of the saved position. */
+		spot?: Spot | null;
 	}
 
 	let {
@@ -60,7 +73,8 @@
 		initial,
 		fileHint,
 		workId,
-		workLanguage = null
+		workLanguage = null,
+		spot = null
 	}: Props = $props();
 
 	let host: HTMLElement | undefined = $state();
@@ -144,6 +158,42 @@
 		await goThere(() => engine?.show(locator));
 	}
 
+	/** The page on screen, to come back to. */
+	let here: Relocation | null = null;
+
+	const START: RestoreTarget = { kind: 'fraction', fraction: 0 };
+
+	function positionOf(r: Relocation) {
+		return epubLocator({
+			href: r.href,
+			title: r.tocLabel,
+			progression: r.progression,
+			totalProgression: r.fraction,
+			cfi: r.cfi
+		});
+	}
+
+	/** Go back to a saved position without it counting as reading. */
+	async function returnTo(target: RestoreTarget) {
+		tools.close();
+		tracking = false;
+		await engine?.restore(target);
+		aloudBar?.moved();
+		setTimeout(() => (tracking = true), 400);
+	}
+
+	async function jumpToClipping(c: ClippingEntry) {
+		const locator = spotOf(c).locator;
+		if (!locator) return;
+		uncover();
+		if (!visiting(itemId)) {
+			void saver?.flush();
+			const target = (here && restoreTarget(positionOf(here))) ?? START;
+			startVisit(itemId, () => void returnTo(target));
+		}
+		await goThere(() => engine?.show(locator));
+	}
+
 	async function jumpToHit(hit: SearchHit) {
 		const cfi = hit.cfi;
 		if (!cfi) return;
@@ -169,6 +219,11 @@
 		}
 		tools.close();
 		tracking = true;
+		// Listening from here on is reading on: a visit ends and this place counts.
+		if (visiting(itemId)) {
+			endVisit(itemId);
+			if (here) save(here);
+		}
 		// Some browsers only speak if the first call comes straight from a tap.
 		speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 		aloud = true;
@@ -186,26 +241,30 @@
 		const snapshot = $state.snapshot(settings);
 		const dark = systemDark;
 		saveSettings(typeof localStorage === 'undefined' ? null : localStorage, snapshot);
-		if (phase === 'ready') engine?.apply(snapshot, dark);
+		// The engine reports the new layout from inside `apply`: what that handler reads and writes
+		// must not become this effect's business, or it runs itself without end.
+		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark));
 	});
+
+	/** Ignored while visiting a clipping (progressSaver.ts). */
+	function save(r: Relocation) {
+		saver?.save({
+			locator: positionOf(r),
+			percent: percentOf(r.fraction),
+			updated_at: nowSeconds()
+		});
+	}
 
 	function onRelocate(r: Relocation) {
 		pageTurns += 1;
 		fraction = r.fraction;
 		tocHref = r.tocHref;
 		where = r.tocLabel ?? '';
+		here = r;
 		if (!tracking) return;
-		saver?.save({
-			locator: epubLocator({
-				href: r.href,
-				title: r.tocLabel,
-				progression: r.progression,
-				totalProgression: r.fraction,
-				cfi: r.cfi
-			}),
-			percent: percentOf(r.fraction),
-			updated_at: nowSeconds()
-		});
+		// A swipe or a scroll: the user reads on from where they are.
+		if (r.turned) endVisit(itemId);
+		save(r);
 	}
 
 	async function act(action: PageAction) {
@@ -216,7 +275,17 @@
 			if (!chrome) panel = 'none';
 			return;
 		}
-		await goThere(() => (action === 'next' ? engine?.next() : engine?.prev()));
+		await turn(action === 'next' ? 1 : -1);
+	}
+
+	/** A page turn of the user ends a visit, when the page really changed. */
+	async function turn(direction: 1 | -1) {
+		const from = here?.cfi ?? here?.fraction;
+		await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
+		if (visiting(itemId) && here && (here.cfi ?? here.fraction) !== from) {
+			endVisit(itemId);
+			save(here);
+		}
 	}
 
 	function escape() {
@@ -256,6 +325,8 @@
 		tools.close();
 		tracking = false;
 		await engine?.restore(restoreTarget(parseLocator(current.locator)));
+		// The user chose their newer position: whatever was being looked at is left.
+		endVisit(itemId);
 		aloudBar?.moved();
 		setTimeout(() => (tracking = true), 400);
 	}
@@ -278,6 +349,12 @@
 				phase = 'ready';
 				const target = initial ? restoreTarget(parseLocator(initial.locator)) : null;
 				await instance.restore(target);
+				if (spot?.locator) {
+					// Looking at a clipping does not move the saved position.
+					const back = (initial && restoreTarget(parseLocator(initial.locator))) || START;
+					startVisit(itemId, () => void returnTo(back));
+					await instance.show(spot.locator);
+				}
 				// Late relocations from the restore itself must not count as reading.
 				setTimeout(() => (tracking = true), 400);
 			} catch (e) {
@@ -290,6 +367,7 @@
 	onDestroy(() => {
 		tools.dispose();
 		saver?.dispose();
+		endVisit(itemId);
 		engine?.destroy();
 	});
 </script>
@@ -362,6 +440,7 @@
 				{t('common.notes')}
 			</button>
 		{/if}
+		<ReaderClippings {workId} {itemId} onjump={(c) => void jumpToClipping(c)} />
 		<button
 			class="btn"
 			aria-expanded={panel === 'toc'}
@@ -381,6 +460,7 @@
 	<div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
 		<div class="host" bind:this={host}></div>
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
+		<div class="visit-slot"><VisitBanner {itemId} /></div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
 		{/if}
@@ -663,6 +743,15 @@
 	.host {
 		position: absolute;
 		inset: 0;
+	}
+
+	.visit-slot {
+		position: absolute;
+		top: 0.5rem;
+		left: 0;
+		right: 0;
+		z-index: 3;
+		pointer-events: none;
 	}
 
 	.center {
