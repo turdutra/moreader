@@ -321,6 +321,7 @@ async fn the_list_filters_by_name_and_library_and_pages() {
         q: Some("SAGA".into()),
         library_id: None,
         include_hidden: false,
+        ..SeriesFilter::default()
     };
     assert_eq!(
         names(
@@ -340,6 +341,7 @@ async fn the_list_filters_by_name_and_library_and_pages() {
         q: Some("alpha saga".into()),
         library_id: None,
         include_hidden: false,
+        ..SeriesFilter::default()
     };
     assert_eq!(
         names(
@@ -359,6 +361,7 @@ async fn the_list_filters_by_name_and_library_and_pages() {
         q: Some("%".into()),
         library_id: None,
         include_hidden: false,
+        ..SeriesFilter::default()
     };
     assert!(
         series::list(
@@ -377,6 +380,7 @@ async fn the_list_filters_by_name_and_library_and_pages() {
         q: None,
         library_id: Some(other_lib),
         include_hidden: false,
+        ..SeriesFilter::default()
     };
     let in_other = series::list(
         &f.db,

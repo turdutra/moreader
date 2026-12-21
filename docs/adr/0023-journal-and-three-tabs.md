@@ -145,13 +145,46 @@ read or clipping the user may not see answers 404 (ADR 0014).
 - `GET /api/v1/me/journal/export.md?year=`: Markdown, per book its reads, rating, review and
   clippings (regions and pages by page number; images are a later step).
 
+### Library: counts for Series and Folders
+The chips filter books, so the Series and Folders views need counts per entry. Both list routes
+take the parameters of the works list (`kind`, `filter`, `library_id`, `include_hidden`) and count
+with the same conditions, from the same code: what the viewer may see, without gone books, and
+without hidden works and libraries unless `include_hidden=true`.
+- `GET /api/v1/series`: every entry has `work_count`, `matching_count` ("3 of 7"; equal to
+  `work_count` without chips) and `finished_count`. With `kind` or `filter`, only series with a
+  match are listed (and counted in `total`). `q` still searches series names.
+- `GET /api/v1/collections?counts=true` (implied by `kind`, `filter` or `library_id`): every folder,
+  smart ones included, has `work_count`, `matching_count` and `finished_count`; all folders stay
+  listed, with 0 where nothing matches. A normal folder counts its own works, not its
+  subfolders'. Without counts the answer is as before (`work_count` includes hidden works and is
+  null for smart folders). Opening a normal folder shows its hidden works, so pass
+  `include_hidden=true` for counts that agree with its contents.
+- Cost, measured at 10,000 books for a restricted user (optimised SQLite): about 85 ms per pass
+  over the series (a page takes two, for the rows and the total), one grouped query of about 50 ms
+  for 20 folders, and about 20 ms per smart folder (one scan of the books for every 50 of them).
+
 ### Gone books
 The purge of files missing for 30 days never deletes a book somebody has a read, a review or a
 clipping of (ADR 0014, amendment): it stays without files, in no catalogue, and only those people
 see it, from their Journal (entries with `work.gone = true`, reads, review, clippings, export,
-cover). Do not link such an entry to a book page. A file for it again (the same ISBN or ASIN, or a
-merge) makes it an ordinary book; a file that only has the same title and author does not yet, and
-becomes a book of its own.
+cover). Do not link such an entry to a book page.
+
+A file for it again makes it an ordinary book, with its history:
+- by the same ISBN or ASIN (a book that still has files comes first), or by a merge;
+- by title and author, under the rules of ADR 0006: one match only, recorded splits respected,
+  and the same audience rule, judged by the libraries its last files were in. Books that still
+  have files are looked at first; a gone one only when none of them matches. The purge remembers
+  the kinds of the files (`gone_work_kinds`, migration 0018), so comics still never link and the
+  volume and ISBN rules still apply within one format. Books gone before migration 0018 have no
+  kinds recorded and are not joined by title.
+- If all of its libraries have been deleted since, it joins by title only a library that no user
+  is limited to.
+
+The admin's "Merge duplicate books" pass leaves gone books alone, so a copy that was added as a
+book of its own before this stays separate.
+
+Library ids can be given out again, so deleting a library also forgets what gone books and
+clippings without a file remember of it (they are then visible to unrestricted users only).
 
 ### Reads with an inexact date
 `ReadInfo.date_precision` is `day` (default), `month` (`finished_on` is the 1st) or `unknown`
