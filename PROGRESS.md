@@ -106,8 +106,15 @@
   logs/). CI green on the public repo. Phone menu button in the web UI; Dependabot updates merged
   (Kotlin 2.5, Gradle 9.9.4, ktlint 15; setup-gradle replaced by setup-java's Gradle cache). The
   ten review items re-checked in the code: all done. Browser tests now run in the dev container.
-- Next: Arthur deletes the old ghcr.io package (tied to the archived repo, so the new repo cannot
-  push to it); then tag v0.1.3 (first image from the public repo, public package).
+- 2026-12-21: v0.1.3 released (image + signed APKs on the GitHub release; release tags now attach
+  the APKs automatically). Android signing key in deploy/android-signing/ (git-ignored) and in the
+  `android-signing` environment (main + v* tags). Arthur's NAS still runs 0.1.0 (hence 404 on
+  /api/v1/dictionaries in the app): he updates to 0.1.3.
+- Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
+  from the web UI (download from kaikki.org + build in the background).
+- Next, after invites merge: full Brazilian Portuguese translation of web + Android with tests that
+  every string exists in both; AGENTS.md rule that every change ships en + pt-BR.
+- Then: first-login setup (web + app): app language, translation language, dictionaries to download.
 - Then: ML Kit vs LibreTranslate on the NAS; confirm nginx (`172.16.0.1:6767:8080`); new
   Dependabot PRs on the public repo.
 - Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
