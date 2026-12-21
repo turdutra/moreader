@@ -1027,6 +1027,24 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/settings': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your settings. */
+		get: operations['get_my_settings'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change some of your settings. Answers with all of them. */
+		patch: operations['update_my_settings'];
+		trace?: never;
+	};
 	'/api/v1/me/stats': {
 		parameters: {
 			query?: never;
@@ -1551,6 +1569,20 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/**
+		 * @description Your account's settings. A `null` language, appearance or translation language was never
+		 *     chosen: each device then keeps what it does on its own.
+		 */
+		AccountSettings: {
+			appearance?: components['schemas']['Appearance'] | null;
+			/** @description The languages whose dictionaries you want on your devices. */
+			dictionaries: string[];
+			/** @description False until the first-login setup was finished or skipped. */
+			setup_done: boolean;
+			/** @description The language to translate into, as a language code (`pt`). */
+			translation_target?: string | null;
+			ui_language?: components['schemas']['UiLanguage'] | null;
+		};
 		/** @description The answer of `POST /api/v1/collections/{id}/works`. */
 		AddedWorks: {
 			/**
@@ -1653,6 +1685,11 @@ export interface components {
 		 * @enum {string}
 		 */
 		AppPurpose: 'opds' | 'kosync' | 'any';
+		/**
+		 * @description Light or dark.
+		 * @enum {string}
+		 */
+		Appearance: 'system' | 'light' | 'dark';
 		/** @description Which candidate to apply. */
 		ApplyRequest: {
 			external_id: string;
@@ -1731,7 +1768,10 @@ export interface components {
 			/** @description At least 8 characters. */
 			new: string;
 		};
-		/** @description Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device. */
+		/**
+		 * @description Your reviews, reads, folders, hidden works and annotations that changed, and your settings, for
+		 *     syncing a device.
+		 */
 		ChangesInfo: {
 			annotations: components['schemas']['AnnotationChange'][];
 			collection_works: components['schemas']['CollectionWorkChange'][];
@@ -1759,6 +1799,8 @@ export interface components {
 			 *     waiting for the database). Use it as `since` of the next call (see the endpoint).
 			 */
 			server_time: number;
+			/** @description Your account's settings (`GET /api/v1/me/settings`): the current ones every time. */
+			settings: components['schemas']['AccountSettings'];
 		};
 		/** @description A chapter of an audiobook, or a table of contents entry of an EPUB. */
 		ChapterInfo: {
@@ -3287,6 +3329,11 @@ export interface components {
 			translation: string;
 		};
 		/**
+		 * @description The language of the app.
+		 * @enum {string}
+		 */
+		UiLanguage: 'system' | 'en' | 'pt-BR';
+		/**
 		 * @description What `PATCH /api/v1/annotations/{id}` takes. A field that is absent stays; `null` clears it
 		 *     (a highlight always has a colour).
 		 */
@@ -3344,6 +3391,16 @@ export interface components {
 			 */
 			started_on?: string | null;
 			status?: components['schemas']['ReadStatus'] | null;
+		};
+		/** @description What `PATCH /api/v1/me/settings` takes: only the fields that are sent change. */
+		UpdateSettingsRequest: {
+			appearance?: components['schemas']['Appearance'] | null;
+			/** @description The whole list, at most 64 language codes. */
+			dictionaries?: string[] | null;
+			setup_done?: boolean | null;
+			/** @description A language code (`pt`, `zh-yue`); `null` forgets the choice. */
+			translation_target?: string | null;
+			ui_language?: components['schemas']['UiLanguage'] | null;
 		};
 		/** @description What `PATCH /api/v1/users/{id}` takes: every field is optional and absent ones stay. */
 		UpdateUserRequest: {
@@ -7425,6 +7482,93 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_my_settings: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AccountSettings'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_my_settings: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateSettingsRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AccountSettings'];
+				};
+			};
+			/** @description A bad language code or too many dictionaries (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Unknown language or appearance (`invalid_request`) */
+			422: {
 				headers: {
 					[name: string]: unknown;
 				};

@@ -5301,6 +5301,120 @@
         ]
       }
     },
+    "/api/v1/me/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Your settings.",
+        "operationId": "get_my_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Change some of your settings. Answers with all of them.",
+        "operationId": "update_my_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad language code or too many dictionaries (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown language or appearance (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/stats": {
       "get": {
         "tags": [
@@ -8122,6 +8236,54 @@
   },
   "components": {
     "schemas": {
+      "AccountSettings": {
+        "type": "object",
+        "description": "Your account's settings. A `null` language, appearance or translation language was never\nchosen: each device then keeps what it does on its own.",
+        "required": [
+          "dictionaries",
+          "setup_done"
+        ],
+        "properties": {
+          "appearance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Appearance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dictionaries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The languages whose dictionaries you want on your devices."
+          },
+          "setup_done": {
+            "type": "boolean",
+            "description": "False until the first-login setup was finished or skipped."
+          },
+          "translation_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language to translate into, as a language code (`pt`)."
+          },
+          "ui_language": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UiLanguage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AddedWorks": {
         "type": "object",
         "description": "The answer of `POST /api/v1/collections/{id}/works`.",
@@ -8340,6 +8502,15 @@
           "opds",
           "kosync",
           "any"
+        ]
+      },
+      "Appearance": {
+        "type": "string",
+        "description": "Light or dark.",
+        "enum": [
+          "system",
+          "light",
+          "dark"
         ]
       },
       "ApplyRequest": {
@@ -8565,7 +8736,7 @@
       },
       "ChangesInfo": {
         "type": "object",
-        "description": "Your reviews, reads, folders, hidden works and annotations that changed, for syncing a device.",
+        "description": "Your reviews, reads, folders, hidden works and annotations that changed, and your settings, for\nsyncing a device.",
         "required": [
           "server_time",
           "resync",
@@ -8575,7 +8746,8 @@
           "collection_works",
           "hidden_works",
           "annotations",
-          "hidden_libraries"
+          "hidden_libraries",
+          "settings"
         ],
         "properties": {
           "annotations": {
@@ -8630,6 +8802,10 @@
             "type": "integer",
             "format": "int64",
             "description": "The server's clock 5 seconds back, unix seconds (the margin covers writes that were still\nwaiting for the database). Use it as `since` of the next call (see the endpoint)."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AccountSettings",
+            "description": "Your account's settings (`GET /api/v1/me/settings`): the current ones every time."
           }
         }
       },
@@ -12119,6 +12295,15 @@
           }
         }
       },
+      "UiLanguage": {
+        "type": "string",
+        "description": "The language of the app.",
+        "enum": [
+          "system",
+          "en",
+          "pt-BR"
+        ]
+      },
       "UpdateAnnotationRequest": {
         "type": "object",
         "description": "What `PATCH /api/v1/annotations/{id}` takes. A field that is absent stays; `null` clears it\n(a highlight always has a colour).",
@@ -12285,6 +12470,55 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReadStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UpdateSettingsRequest": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/me/settings` takes: only the fields that are sent change.",
+        "properties": {
+          "appearance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Appearance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dictionaries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The whole list, at most 64 language codes."
+          },
+          "setup_done": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "translation_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A language code (`pt`, `zh-yue`); `null` forgets the choice."
+          },
+          "ui_language": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UiLanguage"
               },
               {
                 "type": "null"
@@ -13128,6 +13362,10 @@
     {
       "name": "reviews",
       "description": "Your ratings, reviews, reads and statistics"
+    },
+    {
+      "name": "settings",
+      "description": "Your account's settings: language, appearance, translation language, dictionaries (ADR 0025)"
     },
     {
       "name": "progress",

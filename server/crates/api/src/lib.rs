@@ -44,6 +44,7 @@ mod send;
 mod series;
 mod serve;
 mod session;
+mod settings;
 mod setup;
 mod state;
 mod token;
@@ -121,6 +122,7 @@ pub use scan::{
 pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
 pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER, IdentifyUser};
+pub use settings::{AccountSettings, Appearance, UiLanguage, UpdateSettingsRequest};
 pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
 pub use state::{AppState, AuthConfig};
 pub use translate::{TranslateRequest, TranslateResponse, Translator};
@@ -319,6 +321,8 @@ impl Modify for SecurityAddon {
         me::history,
         me::my_stats,
         me::changes,
+        settings::get,
+        settings::update,
         item::get,
         pages::list,
         pages::page,
@@ -363,7 +367,8 @@ impl Modify for SecurityAddon {
         DictionaryJob, DictionaryJobSource, DictionaryJobState,
         TranslateRequest, TranslateResponse,
         CreateInviteRequest, CreatedInvite, InviteInfo,
-        InviteStatus, InviteCodeRequest, InviteCheckResponse, RedeemInviteRequest
+        InviteStatus, InviteCodeRequest, InviteCheckResponse, RedeemInviteRequest,
+        AccountSettings, UpdateSettingsRequest, UiLanguage, Appearance
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -374,6 +379,7 @@ impl Modify for SecurityAddon {
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content"),
         (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
+        (name = "settings", description = "Your account's settings: language, appearance, translation language, dictionaries (ADR 0025)"),
         (name = "progress", description = "Reading and listening position, sync and the Continue row"),
         (name = "collections", description = "Your folders: virtual folders, reading lists and smart folders (ADR 0014)"),
         (name = "annotations", description = "Your highlights and bookmarks, and their Markdown export (ADR 0020)"),
@@ -548,6 +554,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/me/reads", get(me::history))
         .route("/api/v1/me/stats", get(me::my_stats))
         .route("/api/v1/me/changes", get(me::changes))
+        .route(
+            "/api/v1/me/settings",
+            get(settings::get).patch(settings::update),
+        )
         .route(
             "/api/v1/items/{id}/progress",
             get(progress::get).put(progress::put),

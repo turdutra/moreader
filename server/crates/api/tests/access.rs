@@ -819,6 +819,17 @@ const PROBES: &[Probe] = &[
             absent: &["{library_two}]"],
         },
     },
+    // --- my account's settings (ADR 0025) ---------------------------------------------------
+    exempt(
+        "GET",
+        "/api/v1/me/settings",
+        "the caller's own preferences: takes no id and names no work, library or person",
+    ),
+    exempt(
+        "PATCH",
+        "/api/v1/me/settings",
+        "changes the caller's own preferences only; language codes, no work, item or file",
+    ),
     // --- progress, reading data ------------------------------------------------------------
     direct(
         "GET",
