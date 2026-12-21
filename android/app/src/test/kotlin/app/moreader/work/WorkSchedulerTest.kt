@@ -1,7 +1,6 @@
 package app.moreader.work
 
 import android.annotation.SuppressLint
-import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -15,6 +14,7 @@ import androidx.work.WorkManager
 import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import app.moreader.support.PlainTestApplication
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 
 /** What the WorkManager jobs ask for: one job per item, expedited when tapped, a re-check for Wi-Fi, sync needs a network. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class WorkSchedulerTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 

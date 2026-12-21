@@ -1,8 +1,12 @@
 package app.moreader.support
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.account.AccountSettingsStore
+import app.moreader.data.account.DeviceSettings
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
@@ -35,6 +39,9 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncWriter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 /** A scheduler that only remembers what it was asked. */
@@ -230,4 +237,24 @@ fun AccountFixture.services(): AccountServices =
         libraries = libraries,
         journal = journal,
         clippings = clippings,
+        settings =
+            AccountSettingsRepository(
+                api = api,
+                store =
+                    AccountSettingsStore(
+                        PreferenceDataStoreFactory.create(scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
+                            File.createTempFile("account", ".preferences_pb").also { it.delete() }
+                        },
+                    ),
+                writer = writer,
+                device =
+                    object : DeviceSettings {
+                        override suspend fun language(value: String) = Unit
+
+                        override suspend fun appearance(value: String) = Unit
+
+                        override suspend fun translationTarget(code: String) = Unit
+                    },
+                waiting = { false },
+            ),
     )

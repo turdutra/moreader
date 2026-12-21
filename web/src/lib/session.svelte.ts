@@ -12,6 +12,7 @@ import {
 } from './api/auth';
 import { setUnauthorizedHandler } from './api/client';
 import { redeemInvite } from './api/invites';
+import { loadAccountSettings, resetAccountSettings } from './account.svelte';
 import { getServerInfo, type ServerInfo } from './api/info';
 import { errorMessage } from './format';
 
@@ -32,6 +33,8 @@ export async function loadSession(): Promise<void> {
 	session.error = null;
 	try {
 		const [info, user] = await Promise.all([getServerInfo(), getMe()]);
+		// Before anything is drawn: the account's language and theme, and whether it is new.
+		if (user) await loadAccountSettings(user.id);
 		session.info = info;
 		session.user = user;
 		session.phase = 'ready';
@@ -45,25 +48,32 @@ export async function loadSession(): Promise<void> {
 export function startSession(): void {
 	setUnauthorizedHandler(() => {
 		session.user = null;
+		resetAccountSettings();
 	});
 	void loadSession();
 }
 
+/** The account's settings first, so that the first page drawn is already right. */
+async function signedIn(user: UserInfo): Promise<void> {
+	await loadAccountSettings(user.id);
+	session.user = user;
+}
+
 export async function signIn(credentials: Credentials): Promise<void> {
-	session.user = await login(credentials);
+	await signedIn(await login(credentials));
 	session.loggedOut = false;
 }
 
 /** Create the first admin; the server signs them in. */
 export async function signUp(details: SetupDetails): Promise<void> {
-	session.user = await setup(details);
+	await signedIn(await setup(details));
 	session.loggedOut = false;
 	if (session.info) session.info.setup_required = false;
 }
 
 /** Create an account with an invite link; the server signs it in. */
 export async function signUpWithInvite(details: Credentials & { code: string }): Promise<void> {
-	session.user = await redeemInvite(details);
+	await signedIn(await redeemInvite(details));
 	session.loggedOut = false;
 }
 
@@ -75,6 +85,7 @@ export async function signOut(): Promise<void> {
 	}
 	session.loggedOut = true;
 	session.user = null;
+	resetAccountSettings();
 }
 
 /** End every session, this one included. A failure is thrown: the others may still be alive. */
@@ -82,4 +93,5 @@ export async function signOutEverywhere(): Promise<void> {
 	await signOutDevices(false);
 	session.loggedOut = true;
 	session.user = null;
+	resetAccountSettings();
 }

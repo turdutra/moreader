@@ -8,9 +8,10 @@ import {
 	type PutProgressRequest
 } from '../api/progress';
 import { SaveQueue } from './saveQueue';
+import { visiting } from './visit.svelte';
 
 export interface ProgressSaver {
-	/** Remember the latest position; it is sent soon. */
+	/** Remember the latest position; it is sent soon. Ignored while the item is being visited. */
 	save(body: PutProgressRequest): void;
 	/** Send what is waiting now. */
 	flush(): Promise<void>;
@@ -54,14 +55,18 @@ export function createProgressSaver(
 		if (document.visibilityState === 'hidden') void queue.flush();
 	};
 	const onOnline = () => queue.retryNow();
+	let disposed = false;
 	window.addEventListener('pagehide', onPageHide);
 	window.addEventListener('online', onOnline);
 	document.addEventListener('visibilitychange', onVisibility);
 
 	return {
-		save: (body) => queue.schedule(body),
+		save: (body) => {
+			if (!disposed && !visiting(itemId)) queue.schedule(body);
+		},
 		flush: () => queue.flush(),
 		dispose() {
+			disposed = true;
 			window.removeEventListener('pagehide', onPageHide);
 			window.removeEventListener('online', onOnline);
 			document.removeEventListener('visibilitychange', onVisibility);

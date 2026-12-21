@@ -589,7 +589,7 @@
         <item quantity="one">%1$d clipping in this book</item>
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
-    <string name="server_error_read_exists">This book already has a finished or abandoned read. Edit its review instead.</string>
+    <string name="server_error_read_exists">This book is already in your Journal: write the review there.</string>
     <string name="draft_discard_title">Discard what you wrote?</string>
     <string name="draft_discard">Discard</string>
     <string name="draft_keep">Keep writing</string>
@@ -678,4 +678,23 @@
         <item quantity="other">%1$d books added from this phone stay on it.</item>
     </plurals>
     <string name="sign_out_remove_phone_books">Also remove them</string>
+    <string name="setup_title">Welcome to moreader</string>
+    <string name="setup_intro">A few choices for your account. You can change them later in Settings.</string>
+    <string name="setup_app_language">App language</string>
+    <string name="setup_appearance">Appearance</string>
+    <string name="setup_translate_into">Translate into</string>
+    <string name="setup_dictionaries">Dictionaries</string>
+    <string name="setup_dictionaries_hint">“Continue” downloads the ticked ones.</string>
+    <string name="setup_no_dictionaries">The server has no dictionaries yet.</string>
+    <string name="setup_dictionaries_failed">The list of dictionaries could not be loaded. You can get them later under Languages.</string>
+    <string name="setup_continue">Continue</string>
+    <string name="setup_skip">Skip</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="menu_appearance">Appearance</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_close">Close</string>
+    <string name="languages_on_account">Chosen for your account</string>
+    <string name="setup_model_hint">“Continue” also downloads the translation model of this language.</string>
 </resources>

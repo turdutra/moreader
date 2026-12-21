@@ -1,7 +1,6 @@
 // Series, volumes and chapters (ADR 0012): the labels and the choices the pages make. Pure.
 import { t } from './i18n/index.svelte';
 import type { SeriesWork } from './api/comics';
-import { buildQuery } from './url';
 
 /** `2` -> "2", `2.5` -> "2.5", `10.0` -> "10". */
 export function formatNumber(n: number): string {
@@ -151,21 +150,4 @@ export function readingDirectionLabel(direction: string): string {
 		default:
 			return t('common.leftToRight');
 	}
-}
-
-/** The series list URL for a filter (no `?` when it is empty). */
-export function seriesHref(filter: { q: string; library: number | null }): string {
-	return `/series${buildQuery({ q: filter.q.trim(), library: filter.library })}`;
-}
-
-/** The search text and library of the series list page URL. */
-export function parseSeriesFilter(search: { get(name: string): string | null }): {
-	q: string;
-	library: number | null;
-} {
-	const library = search.get('library');
-	return {
-		q: (search.get('q') ?? '').trim(),
-		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null
-	};
 }

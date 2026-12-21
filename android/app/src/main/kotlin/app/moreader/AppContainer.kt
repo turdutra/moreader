@@ -17,6 +17,8 @@ import app.moreader.audio.ReadAloudController
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.auth.AndroidKeystoreCipher
 import app.moreader.data.auth.EncryptedTokenStore
@@ -37,6 +39,8 @@ import app.moreader.data.lang.DictionaryFiles
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
 import app.moreader.data.lang.LocalDictionaries
+import app.moreader.data.lang.PendingPacks
+import app.moreader.data.lang.StoredPendingPacks
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
@@ -67,6 +71,7 @@ import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.OutboxHandlers
+import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -79,6 +84,8 @@ import app.moreader.ui.clippings.PictureCache
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.PreferencesViewStore
+import app.moreader.ui.theme.AppAppearance
+import app.moreader.ui.theme.AppearanceStore
 import app.moreader.update.AndroidPackageInfos
 import app.moreader.update.ApkDownloader
 import app.moreader.update.PackageInstallerApkInstaller
@@ -230,6 +237,14 @@ class AppContainer(
     /** Which view of the Library comes back after a restart. */
     val viewStore: LibraryViewStore by lazy { PreferencesViewStore(context) }
 
+    /** Light or dark on this device; the account's choice lands here (ADR 0025). */
+    val appearance by lazy { AppearanceStore(context) }
+    private val accountSettings by lazy {
+        AccountSettingsStore(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("account_settings") },
+        )
+    }
+
     /** What the readers and the player have open: its download is not removed under it. */
     val openBooks = OpenBooks()
     private val fetcher by lazy { FileFetcher(httpClient) }
@@ -298,6 +313,17 @@ class AppContainer(
                 phone = phoneBooks,
             )
         val libraries = LibraryVisibilityRepository(database.visibility(), writer, api)
+        val settings =
+            AccountSettingsRepository(
+                api = api,
+                store = accountSettings,
+                writer = writer,
+                device = AndroidDeviceSettings(context, appearance) { languagePrefs },
+                waiting = {
+                    database.outbox().all(session.serverId, session.user.id).any { it.kind == OutboxKinds.SETTINGS_PATCH }
+                },
+                onUnauthorized = onUnauthorized,
+            )
         val sync =
             SyncRepository(
                 api = api,
@@ -310,6 +336,7 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 onUnauthorized = onUnauthorized,
+                settings = settings,
             )
         val phoneLinker =
             PhoneLinker(
@@ -367,6 +394,7 @@ class AppContainer(
             local = DownloadsAndPhoneBooks(downloads, phoneBooks),
             phoneLinker = phoneLinker,
             phoneBooks = phoneBooks,
+            settings = settings,
         )
     }
 
@@ -459,6 +487,20 @@ class AppContainer(
 
     // ---- dictionaries and translation (ADR 0007) ----
 
+    /** Dictionaries and models asked for that are not there yet (they wait for Wi-Fi, or lost the network). */
+    private val pendingPacks: PendingPacks by lazy {
+        StoredPendingPacks(
+            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("pending_packs") },
+        )
+    }
+
+    /** Starts those again: at app start and when a network returns. The downloads check the Wi-Fi rule. */
+    private suspend fun resumeLanguageDownloads() {
+        if (pendingPacks.all().isEmpty()) return
+        val account = awaitAccount() ?: return
+        languages.downloads.resume(account.api, unauthorizedHandler(account.session))
+    }
+
     val languagePrefs: LanguagePrefs by lazy {
         LanguagePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("languages") })
     }
@@ -472,6 +514,7 @@ class AppContainer(
                 appScope,
                 dictionaries,
                 translator,
+                pendingPacks,
                 networkAllowed = { networkPolicy.allows(wifiOnly = downloadSettings.current().wifiOnly) },
             )
         languagesCreated = true
@@ -532,6 +575,7 @@ class AppContainer(
                     runCatching { SyncScheduler.periodic(context) }
                     appScope.launch { syncNow() }
                     appScope.launch { runCatching { currentAccount()?.downloads?.repair() } }
+                    appScope.launch { runCatching { resumeLanguageDownloads() } }
                 } else {
                     reachability.reset()
                     if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
@@ -571,7 +615,10 @@ class AppContainer(
                 state is SessionState.SignedIn && networkPolicy.allows(wifiOnly = true)
             }.distinctUntilChanged()
                 .filter { it }
-                .collect { runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) } }
+                .collect {
+                    runCatching { currentAccount()?.downloads?.resumeWaiting(networkPolicy) }
+                    runCatching { resumeLanguageDownloads() }
+                }
         }
     }
 
@@ -591,6 +638,7 @@ class AppContainer(
                         if (sessions.state.value is SessionState.SignedIn) {
                             outboxRunner.kick(ignoreBackoff = true)
                             appScope.launch { syncNow() }
+                            appScope.launch { runCatching { resumeLanguageDownloads() } }
                         }
                     }
                 },
@@ -655,8 +703,12 @@ class AppContainer(
             synchronized(accountLock) { cachedAccount }?.downloads?.close()
             DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
+            accountSettings.clear()
             // The dictionaries came with this login, and the exports are its notes.
             if (languagesCreated) languages.downloads.cancelAll()
+            pendingPacks.clear()
+            // The account's light or dark must not be the next one's.
+            appearance.set(AppAppearance.System)
             dictionaries.clear()
             AnnotationExporter.clear(context.cacheDir)
         }

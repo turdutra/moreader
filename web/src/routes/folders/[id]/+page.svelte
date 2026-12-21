@@ -4,7 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { ApiError } from '../../../lib/api/client';
 	import { listLibrarySummaries, type LibrarySummary } from '../../../lib/api/libraries';
 	import {
@@ -19,10 +19,14 @@
 	} from '../../../lib/api/organise';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import FolderDialog from '../../../lib/components/FolderDialog.svelte';
+	import AppliedChips from '../../../lib/components/library/AppliedChips.svelte';
 	import MoveDialog from '../../../lib/components/MoveDialog.svelte';
 	import WorkGrid from '../../../lib/components/WorkGrid.svelte';
 	import { errorMessage, groupCredits, joinNames } from '../../../lib/format';
 	import { t, type MessageKey } from '../../../lib/i18n/index.svelte';
+	import { folderFilter, matchingWorks } from '../../../lib/library/counts';
+	import { chipsActive, parseViewState } from '../../../lib/library/view';
+	import { listWorks } from '../../../lib/api/works';
 	import { describeCondition, parseFilter } from '../../../lib/organise/filter';
 	import { loadFolders, refreshFolders } from '../../../lib/organise/folders.svelte';
 	import { canMoveBy, moveAnnouncement, moveItem, sameOrder } from '../../../lib/organise/reorder';
@@ -62,10 +66,14 @@
 	let announce = $state('');
 	let generation = 0;
 
+	// The Library's chips carry over: only the matching books are listed (ADR 0023).
+	const chips = $derived(parseViewState(page.url.searchParams));
+	const narrowed = $derived(chipsActive(chips));
+
 	const mine = $derived(folder?.mine === true);
 	const smart = $derived(folder?.kind === 'smart');
 	/** A reading list in its own order: numbered, with up and down buttons. */
-	const listView = $derived(folder?.ordered === true && !smart && sort === '');
+	const listView = $derived(folder?.ordered === true && !smart && sort === '' && !narrowed);
 	const hasMore = $derived(works.length < total);
 	const filterText = $derived.by(() => {
 		if (!folder || !smart || !folder.filter) return [];
@@ -93,12 +101,30 @@
 	async function loadWorks(id: number, offset: number, mineGen: number) {
 		try {
 			const size = folder?.ordered && sort === '' ? LIST_SIZE : PAGE_SIZE;
-			const result = await listCollectionWorks(id, {
-				limit: size,
-				offset,
-				sort: sort || undefined,
-				includeHidden: showHidden
-			});
+			let result;
+			if (folder && narrowed && !(folder.ordered && sort === '')) {
+				result = await listWorks({
+					filter: JSON.stringify(folderFilter(folder, chips)),
+					sort: sort || undefined,
+					includeHidden: showHidden,
+					limit: size,
+					offset
+				});
+			} else {
+				result = await listCollectionWorks(id, {
+					limit: size,
+					offset,
+					sort: sort || undefined,
+					includeHidden: showHidden
+				});
+				// A reading list keeps its own order: the chips only take books out of it.
+				if (folder && narrowed) {
+					const found = await matchingWorks({ filter: folderFilter(folder, chips) });
+					const ids = new Set(found.map((w) => w.id));
+					const items = result.items.filter((w) => ids.has(w.id));
+					result = { ...result, items, total: items.length };
+				}
+			}
 			if (mineGen !== generation) return;
 			works = offset === 0 ? result.items : [...works, ...result.items];
 			total = result.total;
@@ -138,8 +164,10 @@
 
 	// A different folder starts fresh (and a different sort starts the list again).
 	let lastId = 0;
+	let lastChips = '';
 	$effect(() => {
 		const id = Number(page.params.id);
+		const key = JSON.stringify([chips.kind, chips.filter ?? null]);
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -147,9 +175,13 @@
 		}
 		if (id !== lastId) {
 			lastId = id;
+			lastChips = key;
 			sort = '';
 			showHidden = false;
-			void open(id);
+			untrack(() => void open(id));
+		} else if (key !== lastChips) {
+			lastChips = key;
+			untrack(() => void reloadWorks());
 		}
 	});
 
@@ -319,10 +351,16 @@
 		<p class="muted filter-line" data-testid="smart-filter">
 			{filterMatch === 'any' ? t('web.folder.matchingAny') : t('web.folder.matchingAll')}
 			{#each filterText as text, i (i)}
-				<span class="chip">{text}</span>
+				<span class="chip locked" title={t('web.library.lockedRule')}>🔒 {text}</span>
 			{/each}
 		</p>
 	{/if}
+
+	<AppliedChips
+		kind={chips.kind}
+		filter={chips.filter ?? null}
+		clearHref={resolve('/folders/[id]', { id: String(folder.id) })}
+	/>
 
 	<div class="toolbar">
 		<label class="visually-hidden" for="folder-sort">{t('common.sort')}</label>

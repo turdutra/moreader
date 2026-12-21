@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Settings > Language (i18n/README.md): automatic (the browser's languages) or one of ours.
-	// Saved in this browser.
-	import { LANGUAGES, languageChoice, setLanguage, t } from '../i18n/index.svelte';
+	// Saved with the account (ADR 0025) and in this browser.
+	import { chooseLanguage } from '../account.svelte';
+	import { LANGUAGES, languageChoice, t } from '../i18n/index.svelte';
 	import { isLocale } from '../i18n/format';
 </script>
 
@@ -9,7 +10,7 @@
 	{t('common.language')}
 	<select
 		value={languageChoice() ?? ''}
-		onchange={(e) => setLanguage(isLocale(e.currentTarget.value) ? e.currentTarget.value : null)}
+		onchange={(e) => chooseLanguage(isLocale(e.currentTarget.value) ? e.currentTarget.value : null)}
 	>
 		<option value="">{t('web.language.auto')}</option>
 		{#each LANGUAGES as language (language.code)}

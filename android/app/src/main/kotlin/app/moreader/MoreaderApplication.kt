@@ -8,7 +8,8 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 
-class MoreaderApplication :
+/** Open for the tests' application (TestApplications.kt). */
+open class MoreaderApplication :
     Application(),
     SingletonImageLoader.Factory {
     lateinit var container: AppContainer

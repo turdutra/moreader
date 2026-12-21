@@ -14,9 +14,12 @@ export function buildQuery(params: Record<string, QueryValue>): string {
 	return text === '' ? '' : `?${text}`;
 }
 
+/** A format chip: one kind, or every ebook kind together. */
+export type ChipKind = ItemKind | 'ebook';
+
 export interface LibraryFilter {
 	q: string;
-	kind: ItemKind | null;
+	kind: ChipKind | null;
 	/** Id of one library (`?library=3`), or null for all of them. */
 	library: number | null;
 	/** A custom filter (ADR 0014) as JSON text: `?filter={"all":[...]}`. */
@@ -29,7 +32,7 @@ export interface LibraryFilter {
 	review?: boolean;
 }
 
-const KINDS: readonly string[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
+const KINDS: readonly string[] = ['ebook', 'epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
 
 /** The sort keys of the works list (ADR 0014), each also with a `-` in front. */
 export const SORT_PATTERN = /^-?(title|added|series|rating|last_read)$/;
@@ -54,7 +57,7 @@ export function parseLibraryFilter(search: { get(name: string): string | null })
 	const sort = search.get('sort');
 	return {
 		q: (search.get('q') ?? '').trim(),
-		kind: kind !== null && KINDS.includes(kind) ? (kind as ItemKind) : null,
+		kind: kind !== null && KINDS.includes(kind) ? (kind as ChipKind) : null,
 		library: library !== null && /^[1-9][0-9]{0,15}$/.test(library) ? Number(library) : null,
 		filter: filterText(search.get('filter')),
 		sort: sort !== null && SORT_PATTERN.test(sort) ? sort : null,
@@ -92,6 +95,8 @@ export interface SessionView {
 	setupRequired: boolean;
 	loggedIn: boolean;
 	isAdmin: boolean;
+	/** The account has not been through the first-login setup (ADR 0025). */
+	needsSetup?: boolean;
 }
 
 const PUBLIC_PATHS = ['/login', '/setup'];
@@ -107,7 +112,7 @@ function isInvitePath(pathname: string): boolean {
  * - no users yet: only /setup;
  * - not signed in: only /login (with `?next=` to come back), and invite links;
  * - signed in: not /login or /setup; /admin only for admins. Invite links stay (the page says
- *   that one is signed in).
+ *   that one is signed in). A new account goes to /welcome first (with `?next=`), and only then.
  * `returnTo` is the full path and query of the page, used for `?next=`; `next` is the `?next=` of
  * the page itself, where a signed-in user on /login goes.
  */
@@ -120,11 +125,16 @@ export function guardRedirect(
 	if (session.setupRequired) return pathname === '/setup' ? null : '/setup';
 	if (!session.loggedIn) {
 		if (pathname === '/login' || isInvitePath(pathname)) return null;
-		if (pathname === '/setup') return '/login';
+		if (pathname === '/setup' || pathname === '/welcome') return '/login';
 		const back = safeNext(returnTo);
 		return `/login${buildQuery({ next: back === '/' ? undefined : back })}`;
 	}
-	if (PUBLIC_PATHS.includes(pathname)) return safeNext(next);
+	if (session.needsSetup) {
+		if (pathname === '/welcome' || isInvitePath(pathname)) return null;
+		const back = safeNext(PUBLIC_PATHS.includes(pathname) ? next : returnTo);
+		return `/welcome${buildQuery({ next: back === '/' ? undefined : back })}`;
+	}
+	if (pathname === '/welcome' || PUBLIC_PATHS.includes(pathname)) return safeNext(next);
 	if (ADMIN_PATHS.includes(pathname) && !session.isAdmin) return '/';
 	return null;
 }

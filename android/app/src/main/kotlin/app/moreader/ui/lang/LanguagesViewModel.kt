@@ -2,6 +2,8 @@ package app.moreader.ui.lang
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.data.account.AccountSettingsRepository
+import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.DictionaryInfoDto
 import app.moreader.data.api.LANGUAGE_CODE
 import app.moreader.data.api.MoreaderApi
@@ -14,12 +16,14 @@ import app.moreader.data.lang.PackDownload
 import app.moreader.data.lang.Translator
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
+import app.moreader.i18n.AppLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -31,6 +35,8 @@ data class DictionaryRow(
     val serverBytes: Long?,
     val installedBytes: Long?,
     val download: PackDownload?,
+    /** Wanted on every device of the account (ADR 0025). */
+    val onAccount: Boolean = false,
 )
 
 data class ModelRow(
@@ -58,6 +64,8 @@ class LanguagesViewModel(
     private val translator: Translator,
     private val prefs: LanguagePrefs,
     private val onUnauthorized: () -> Unit,
+    /** Where choices made here are kept for the account; null without one. */
+    private val account: AccountSettingsRepository? = null,
 ) : ViewModel() {
     private data class Server(
         val loading: Boolean = true,
@@ -68,9 +76,17 @@ class LanguagesViewModel(
     private val server = MutableStateFlow(Server())
     private val models = MutableStateFlow<Set<String>>(emptySet())
 
+    private val wanted =
+        account?.settings?.map { it?.dictionaries.orEmpty().toSet() }?.distinctUntilChanged() ?: flowOf(emptySet())
+
     val state: StateFlow<LanguagesState> =
-        combine(server, dictionaries.installed, downloads.state, models, prefs.target) { remote, installed, running, have, target ->
-            build(remote, installed, running, have, target)
+        combine(
+            combine(server, dictionaries.installed, downloads.state, models, prefs.target) { remote, installed, running, have, target ->
+                build(remote, installed, running, have, target)
+            },
+            wanted,
+        ) { state, onAccount ->
+            state.copy(dictionaries = state.dictionaries.map { it.copy(onAccount = it.language in onAccount) })
         }.stateIn(viewModelScope, SharingStarted.Eagerly, LanguagesState())
 
     init {
@@ -136,22 +152,37 @@ class LanguagesViewModel(
         )
     }
 
-    fun downloadDictionary(language: String) = downloads.dictionary(api, language, onUnauthorized)
+    fun downloadDictionary(language: String) {
+        downloads.dictionary(api, language, onUnauthorized)
+        viewModelScope.launch { account?.wantDictionary(language, true) }
+    }
 
     fun deleteDictionary(language: String) {
-        viewModelScope.launch { dictionaries.delete(language) }
+        viewModelScope.launch {
+            downloads.forget(LanguagePack(LanguagePack.Kind.Dictionary, language))
+            dictionaries.delete(language)
+            account?.wantDictionary(language, false)
+        }
     }
 
     fun downloadModel(language: String) = downloads.model(language)
 
     fun deleteModel(language: String) {
         viewModelScope.launch {
+            downloads.forget(LanguagePack(LanguagePack.Kind.Model, language))
             translator.delete(language)
             models.value = translator.downloaded()
         }
     }
 
     fun setTarget(language: String) {
-        viewModelScope.launch { prefs.setTarget(language) }
+        viewModelScope.launch {
+            prefs.setTarget(language)
+            account?.save(SettingsChange(translationTarget = language))
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch { account?.save(SettingsChange(uiLanguage = language.tag ?: "system")) }
     }
 }

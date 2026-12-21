@@ -14,12 +14,26 @@
 		busy?: boolean;
 		error?: string | null;
 		onsave: (body: string) => void;
+		/** Keep what is typed: closing the dialog must not lose it. */
+		oninput?: (body: string) => void;
+		/** "Skip": the user does not want to write (what was typed is discarded). */
+		onskip?: () => void;
 		/** Edit mode, with a text: remove it (the rating stays). */
 		ondelete?: () => void;
 		onclose: () => void;
 	}
 
-	let { mode, body, busy = false, error = null, onsave, ondelete, onclose }: Props = $props();
+	let {
+		mode,
+		body,
+		busy = false,
+		error = null,
+		onsave,
+		oninput,
+		onskip,
+		ondelete,
+		onclose
+	}: Props = $props();
 
 	let draft = $state(untrack(() => body));
 	const had = $derived(body !== '');
@@ -39,13 +53,14 @@
 				maxlength={MAX_BODY}
 				placeholder={t('common.reviewPlaceholder')}
 				bind:value={draft}
+				oninput={() => oninput?.(draft)}
 				disabled={busy}></textarea>
 			<span class="count">{draft.length} / {MAX_BODY}</span>
 		</label>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		<div class="row">
 			<button class="btn" type="submit" disabled={busy}>{t('common.save')}</button>
-			<button class="btn secondary" type="button" onclick={onclose}>
+			<button class="btn secondary" type="button" onclick={onskip ?? onclose}>
 				{mode === 'prompt' ? t('common.skip') : t('common.cancel')}
 			</button>
 			{#if mode === 'edit' && had && ondelete}

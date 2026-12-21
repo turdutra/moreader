@@ -1,6 +1,5 @@
 package app.moreader.download
 
-import android.app.Application
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.download.DownloadPlan
 import app.moreader.data.download.DownloadState
@@ -12,6 +11,7 @@ import app.moreader.support.FakeNetworks
 import app.moreader.support.FakeNetworks.Companion.CELLULAR
 import app.moreader.support.FakeNetworks.Companion.VPN_OVER_WIFI
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 
 /** Which jobs are started, when, and how urgently. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class DownloadQueueTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()

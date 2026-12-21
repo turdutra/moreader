@@ -1,5 +1,6 @@
 package app.moreader
 
+import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.download.DownloadManager
@@ -55,4 +56,6 @@ class AccountServices(
     /** Links books from the phone to this server's copy (ADR 0024); null in tests that need none. */
     val phoneLinker: PhoneLinker? = null,
     val phoneBooks: PhoneBooks? = null,
+    /** Language, appearance, translation language and dictionaries, the same on every device (ADR 0025). */
+    val settings: AccountSettingsRepository,
 )

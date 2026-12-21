@@ -86,7 +86,7 @@ web-e2e-install: _web-deps
 
 # Starts the server on a free port with a temp config and a temp copy of fixtures/library (`just fixtures` first),
 # waits for the startup scan, then drives Chromium: log in, library, search, EPUB and PDF readers (progress
-# saved), audio mini player, rating/review/finished, history, stats, inbox, app passwords + /opds, admin, log out.
+# saved), audio mini player, rating/review/finished, the Journal, clippings, the Library views, inbox, app passwords + /opds, admin, log out.
 # (A tiny PDF is generated into the temp library; MOREADER_AUTO_MATCH=0.)
 # Browser smoke test (not part of `just test`; needs `just web-e2e-install` once)
 web-e2e: web-build

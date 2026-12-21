@@ -24,6 +24,7 @@ export interface WorkQuery {
 	includeHidden?: boolean;
 	limit?: number;
 	offset?: number;
+	signal?: AbortSignal;
 }
 
 export function listWorks(query: WorkQuery = {}, client: Api = api): Promise<WorkPage> {
@@ -37,7 +38,7 @@ export function listWorks(query: WorkQuery = {}, client: Api = api): Promise<Wor
 		sort: query.sort || undefined,
 		include_hidden: query.includeHidden ? true : undefined
 	};
-	return call(client.GET('/api/v1/works', { params: { query: params } }));
+	return call(client.GET('/api/v1/works', { params: { query: params }, signal: query.signal }));
 }
 
 export function getWork(id: number, client: Api = api): Promise<WorkDetail> {

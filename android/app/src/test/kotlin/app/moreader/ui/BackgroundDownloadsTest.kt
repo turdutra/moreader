@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.R
+import app.moreader.support.PlainTestApplication
 import app.moreader.support.string
 import app.moreader.ui.downloads.BackgroundDownloadsCard
 import app.moreader.ui.downloads.BackgroundDownloadsSection
@@ -36,7 +37,7 @@ import org.robolectric.annotation.Config
 
 /** The notification question before the first download, and the "Background downloads" section. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class BackgroundDownloadsTest {
     @Suppress("DEPRECATION")
     @get:Rule

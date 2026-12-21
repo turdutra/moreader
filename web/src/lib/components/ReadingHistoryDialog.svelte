@@ -8,9 +8,10 @@
 		type ReadInfo,
 		type ReadStatus
 	} from '../api/reviews';
-	import { dateOfTimestamp, describeDates, formatDate, isValidDate } from '../dates';
+	import { dateOfTimestamp, formatDate, isValidDate } from '../dates';
 	import { STATUS_LABELS } from '../history';
 	import { t } from '../i18n/index.svelte';
+	import { readDates } from '../journal/timeline';
 	import { readError } from '../reads';
 	import Modal from './Modal.svelte';
 
@@ -118,8 +119,10 @@
 					{:else}
 						<span class="status">{t(STATUS_LABELS[read.status])}</span>
 						<span class="dates">
-							{describeDates(read.started_on, read.finished_on) ||
-								t('web.history.added', { date: formatDate(dateOfTimestamp(read.created_at)) })}
+							{read.date_precision === 'unknown'
+								? t('web.journal.dateUnknown')
+								: readDates(read) ||
+									t('web.history.added', { date: formatDate(dateOfTimestamp(read.created_at)) })}
 						</span>
 						{#if read.format_hint}<span class="muted">
 								{t(read.format_hint === 'audiobook' ? 'common.audiobook' : 'common.ebook')}

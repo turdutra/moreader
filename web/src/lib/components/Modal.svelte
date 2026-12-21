@@ -9,9 +9,14 @@
 		onclose: () => void;
 		children: Snippet;
 		wide?: boolean;
+		/**
+		 * May it close now (Escape, the backdrop, "Close")? Return false to keep it open and ask
+		 * first, so that something typed is not lost.
+		 */
+		guard?: () => boolean;
 	}
 
-	let { title, onclose, children, wide = false }: Props = $props();
+	let { title, onclose, children, wide = false, guard }: Props = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	const titleId = `modal-${Math.random().toString(36).slice(2, 9)}`;
@@ -25,9 +30,33 @@
 		return () => dialog?.close();
 	});
 
+	function request() {
+		if (!guard || guard()) onclose();
+	}
+
 	// A click on the backdrop (the dialog itself, outside its box) closes it.
 	function onBackdrop(event: MouseEvent) {
-		if (event.target === dialog) onclose();
+		if (event.target === dialog) request();
+	}
+
+	// A guarded dialog decides about Escape itself: the browser would just close it.
+	function onkeydown(event: KeyboardEvent) {
+		if (!guard || event.key !== 'Escape') return;
+		event.preventDefault();
+		event.stopPropagation();
+		request();
+	}
+
+	function onnativecancel(event: Event) {
+		if (!guard) return;
+		event.preventDefault();
+		request();
+	}
+
+	/** The browser closed it all the same (a second Escape): open it again if it may not go. */
+	function onnativeclose() {
+		if (guard && dialog?.isConnected && !guard()) dialog.showModal();
+		else onclose();
 	}
 </script>
 
@@ -35,13 +64,15 @@
 	bind:this={dialog}
 	class={{ wide }}
 	aria-labelledby={titleId}
-	onclose={() => onclose()}
+	onclose={onnativeclose}
+	oncancel={onnativecancel}
+	{onkeydown}
 	onclick={onBackdrop}
 >
 	<div class="box">
 		<div class="head">
 			<h2 id={titleId}>{title}</h2>
-			<button class="btn secondary small" type="button" onclick={() => onclose()}>
+			<button class="btn secondary small" type="button" onclick={request}>
 				{t('common.close')}
 			</button>
 		</div>

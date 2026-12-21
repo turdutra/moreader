@@ -5,6 +5,11 @@
 	import { annotationsExportUrl, type Annotation } from '../api/reader2';
 	import { annotationLocator, highlightColor, textOf } from '../annotations/list';
 	import { errorMessage } from '../format';
+	import type { ClippingEntry, ClippingRect } from '../api/journal';
+	import { pageClipping, spotOf, type Spot } from '../journal/clippings';
+	import { longPress } from '../journal/longPress';
+	import { WHOLE_PAGE } from '../journal/rect';
+	import { saveClipping } from '../journal/saved.svelte';
 	import { rangeOfQuote, spanOfRange, textNodes } from '../reader/domText';
 	import { PDF_TYPE, pdfLocator, pdfPageOf, pdfPercent, parseLocator } from '../reader/locator';
 	import type { Box } from '../reader/popover';
@@ -13,11 +18,16 @@
 	import type { SearchHit } from '../search/results';
 	import { session } from '../session.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
+	import CropDialog from './CropDialog.svelte';
+	import Menu from './Menu.svelte';
+	import ReaderClippings from './ReaderClippings.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
+	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import VisitBanner from './VisitBanner.svelte';
 
 	interface Props {
 		itemId: number;
@@ -28,9 +38,20 @@
 		/** For the annotation export, and the language of the dictionary. */
 		workId: number;
 		workLanguage?: string | null;
+		/** Opened from a clipping: go there instead of the saved position. */
+		spot?: Spot | null;
 	}
 
-	let { itemId, fileUrl, title, backHref, initial, workId, workLanguage = null }: Props = $props();
+	let {
+		itemId,
+		fileUrl,
+		title,
+		backHref,
+		initial,
+		workId,
+		workLanguage = null,
+		spot = null
+	}: Props = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let scroller: HTMLElement | undefined = $state();
@@ -80,6 +101,68 @@
 	const bookmarksHere = $derived(
 		tools.bookmarks.filter((a) => parseLocator(a.locator)?.locations?.position === page)
 	);
+
+	// --- clippings (ADR 0023) ---
+	/** The region of the clipping that was opened, on its page. */
+	let region = $state.raw<{ page: number; rect: ClippingRect } | null>(null);
+	/** The page as an image while its region is being chosen. */
+	let cropping = $state.raw<{ page: number; src: string } | null>(null);
+	let saving = $state(false);
+	let cropError = $state<string | null>(null);
+
+	function startCrop() {
+		if (!canvas || phase !== 'ready' || rendering) return;
+		tools.close();
+		cropError = null;
+		cropping = { page, src: canvas.toDataURL('image/jpeg', 0.9) };
+	}
+
+	async function savePage(n: number, rect: ClippingRect, note = '') {
+		saving = true;
+		cropError = null;
+		const made = await saveClipping(
+			itemId,
+			pageClipping(n - 1, rect, note),
+			// With the dialog open the message goes inside it.
+			cropping ? (message) => (cropError = message) : undefined
+		);
+		saving = false;
+		if (made) cropping = null;
+	}
+
+	/** Go back to a saved page without it counting as reading. */
+	function returnTo(n: number) {
+		tools.close();
+		flash = [];
+		region = null;
+		goTo(n);
+		tracking = false;
+		setTimeout(() => (tracking = true), 400);
+	}
+
+	/** A page turn of the user ends a visit, when there is a page to turn to. */
+	function turn(delta: 1 | -1) {
+		const next = clampPage(page + delta, pages);
+		if (next !== page) endVisit(itemId);
+		goTo(next);
+	}
+
+	/** Go to the place of a clipping: the quote flashed, the region outlined. */
+	function showClipping(at: Spot) {
+		const n = at.page !== null ? at.page + 1 : pdfPageOf(at.locator, pages);
+		if (n === null) return;
+		if (!visiting(itemId)) {
+			void saver?.flush();
+			const from = page;
+			startVisit(itemId, () => returnTo(from));
+		}
+		region = at.rect ? { page: clampPage(n, pages), rect: at.rect } : null;
+		showOn(n, at.locator ? textOf({ locator: at.locator }) : {});
+	}
+
+	function jumpToClipping(c: ClippingEntry) {
+		showClipping(spotOf(c));
+	}
 
 	/** Where a quoted passage is on the page, one rectangle per line. */
 	function rectsOf(quote: Partial<TextQuote>, progression?: number): Box[] {
@@ -319,6 +402,8 @@
 
 	function onKeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
+		// The crop dialog has its own keys.
+		if (cropping) return;
 		if (event.key === 'Escape') {
 			if (tools.close()) return;
 			if (panel === 'search') closeSearch();
@@ -340,12 +425,12 @@
 			case 'ArrowRight':
 			case 'PageDown':
 				event.preventDefault();
-				goTo(page + 1);
+				turn(1);
 				break;
 			case 'ArrowLeft':
 			case 'PageUp':
 				event.preventDefault();
-				goTo(page - 1);
+				turn(-1);
 				break;
 			case 'Home':
 				goTo(1);
@@ -377,7 +462,7 @@
 		const dy = event.clientY - start.y;
 		const fitsWidth = scroller.scrollWidth <= scroller.clientWidth + 1;
 		if (fitsWidth && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-			goTo(page + (dx < 0 ? 1 : -1));
+			turn(dx < 0 ? 1 : -1);
 		}
 	}
 
@@ -388,6 +473,8 @@
 		if (n !== null) {
 			tracking = false;
 			goTo(n);
+			// The user chose their newer position: whatever was being looked at is left.
+			endVisit(itemId);
 			setTimeout(() => (tracking = true), 400);
 		}
 	}
@@ -413,8 +500,21 @@
 				const info = await instance.open(fileUrl);
 				pages = info.pages;
 				const saved = initial ? pdfPageOf(parseLocator(initial.locator), pages) : null;
-				page = saved ?? 1;
+				const linked = spot
+					? spot.page !== null
+						? spot.page + 1
+						: pdfPageOf(spot.locator, pages)
+					: null;
+				page = linked !== null ? clampPage(linked, pages) : (saved ?? 1);
 				pageText = String(page);
+				if (spot && linked !== null) {
+					// Looking at a clipping does not move the saved position.
+					const back = saved ?? 1;
+					startVisit(itemId, () => returnTo(back));
+					if (spot.rect) region = { page, rect: spot.rect };
+					const quote = spot.locator ? textOf({ locator: spot.locator }) : {};
+					if (quote.highlight) wanted = { page, quote };
+				}
 				phase = 'ready';
 				// The canvas exists once the phase is ready.
 				await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -441,6 +541,7 @@
 		clearTimeout(flashTimer);
 		clearTimeout(selectionTimer);
 		saver?.dispose();
+		endVisit(itemId);
 		void engine?.destroy();
 	});
 </script>
@@ -460,7 +561,7 @@
 				class="btn small secondary"
 				aria-label={t('common.previousPage')}
 				disabled={page <= 1}
-				onclick={() => goTo(page - 1)}
+				onclick={() => turn(-1)}
 			>
 				‹
 			</button>
@@ -480,13 +581,37 @@
 				class="btn small secondary"
 				aria-label={t('common.nextPage')}
 				disabled={page >= pages}
-				onclick={() => goTo(page + 1)}
+				onclick={() => turn(1)}
 			>
 				›
 			</button>
 		</form>
 
 		<div class="actions">
+			<Menu
+				label={t('web.clippings.saveMenu')}
+				sections={[
+					{
+						id: 'save',
+						items: [
+							{ id: 'page', label: t('web.clippings.savePage') },
+							{ id: 'region', label: t('web.clippings.saveRegionMenu') }
+						]
+					}
+				]}
+				onselect={(id) => (id === 'page' ? void savePage(page, WHOLE_PAGE) : startCrop())}
+				disabled={phase !== 'ready' || saving}
+				buttonClass="btn small secondary"
+				end
+			>
+				{#snippet icon()}<span aria-hidden="true">✂</span>{/snippet}
+			</Menu>
+			<ReaderClippings
+				{workId}
+				{itemId}
+				onjump={jumpToClipping}
+				buttonClass="btn small secondary"
+			/>
 			{#if tools.enabled}
 				<button
 					class="btn small secondary"
@@ -580,7 +705,16 @@
 				<p class="center" role="status">{t('web.reader.openingPdf')}</p>
 			{:else}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-				<div class="sheet" bind:this={sheet} onclick={onPageClick}>
+				<div
+					class="sheet"
+					bind:this={sheet}
+					onclick={onPageClick}
+					{@attach longPress({
+						// Holding on words selects them; holding elsewhere on the page crops it.
+						when: (e) => !(e.target as Element).closest('.textLayer span'),
+						onhold: startCrop
+					})}
+				>
 					<canvas
 						bind:this={canvas}
 						class={{ busy: rendering }}
@@ -604,6 +738,16 @@
 							style:height="{b.height}px"
 						></div>
 					{/each}
+					{#if region && region.page === page && !rendering}
+						<div
+							class="outline"
+							data-testid="clip-region"
+							style:left="{region.rect.x * 100}%"
+							style:top="{region.rect.y * 100}%"
+							style:width="{region.rect.w * 100}%"
+							style:height="{region.rect.h * 100}%"
+						></div>
+					{/if}
 					<div
 						class="textLayer"
 						bind:this={textEl}
@@ -614,6 +758,7 @@
 		</div>
 
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
+		<div class="visit-slot"><VisitBanner {itemId} /></div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
 		{/if}
@@ -671,6 +816,17 @@
 		<span class="pct">{percent}%</span>
 	</footer>
 </div>
+
+{#if cropping}
+	<CropDialog
+		src={cropping.src}
+		label={t('common.pageN', { page: cropping.page })}
+		busy={saving}
+		error={cropError}
+		onsave={(rect, note) => cropping && void savePage(cropping.page, rect, note)}
+		onclose={() => (cropping = null)}
+	/>
+{/if}
 
 <style>
 	.reader {
@@ -783,6 +939,23 @@
 	}
 	.box.purple {
 		background: var(--highlight-purple);
+	}
+
+	.visit-slot {
+		position: absolute;
+		top: 0.5rem;
+		left: 0;
+		right: 0;
+		z-index: 4;
+		pointer-events: none;
+	}
+
+	.outline {
+		position: absolute;
+		z-index: 2;
+		pointer-events: none;
+		border: 3px solid var(--accent);
+		border-radius: 3px;
 	}
 
 	.box.found {

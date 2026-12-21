@@ -1,6 +1,5 @@
 package app.moreader.work
 
-import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
@@ -17,6 +16,7 @@ import app.moreader.support.FakeDownloadEnvironment
 import app.moreader.support.FakeNetworks.Companion.VPN_OVER_CELLULAR
 import app.moreader.support.FakeNetworks.Companion.VPN_OVER_WIFI
 import app.moreader.support.FakeServer
+import app.moreader.support.PlainTestApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** The transfer of a user-initiated job: order, two at a time, Wi-Fi, failures, stops, one owner per item. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class) // no AppContainer: its background work would outlive the test
+@Config(application = PlainTestApplication::class) // no AppContainer: its background work would outlive the test
 class BatchTransferTest {
     @get:Rule val folder = TemporaryFolder()
     private val context: Context = ApplicationProvider.getApplicationContext()

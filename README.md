@@ -40,6 +40,15 @@ the browser's language (or the choice in Settings); the app follows the phone's 
 Languages screen). The server's own messages are English; the clients word the errors they know.
 The messages live in [`i18n/`](i18n/README.md), one file per language, and every change ships both.
 
+## Your settings follow your account
+
+The language, the appearance (system, light or dark), the language to translate into and the
+dictionaries you want are saved with your account ([ADR 0025](docs/adr/0025-account-settings-and-first-login.md)).
+A new account is asked for them once, on its first sign-in (web or app; "Skip" is fine). Change them
+later in the web Settings, or in the app's account menu (Languages and Appearance). Every device
+applies them at sign-in; other devices pick up a change at their next start or sync. Accounts that
+existed before this are not asked.
+
 ## Run on TrueNAS
 
 The defaults assume a home NAS that you and your family reach over Tailscale
@@ -519,6 +528,7 @@ cookie) and answers errors as `{"error", "message"}`.
 | `/api/v1/items/{id}/bookmarks`, `/api/v1/bookmarks/{id}` | Comic page bookmarks. |
 | `/api/v1/items/{id}/annotations`, `/api/v1/annotations/{id}`, `GET /api/v1/me/annotations` | Highlights and bookmarks. |
 | `GET /api/v1/works/{id}/annotations/export.md` | A book's highlights and bookmarks as Markdown. |
+| `GET`, `PATCH /api/v1/me/settings` | Your account's language, appearance, translation language, wanted dictionaries and whether the first-login setup is done. Also part of `GET /api/v1/me/changes`. |
 | `GET /api/v1/dictionaries`, `…/{lang}/file`, `…/{lang}/lookup?q&target` | The installed dictionaries, a whole one (for offline use) and looking a selection up. |
 | `GET/POST/DELETE /api/v1/dictionary-jobs`, `DELETE /api/v1/dictionaries/{lang}` | Admin (404 to others). Install, cancel and remove dictionaries. |
 | `POST /api/v1/translate` | `{text, source, target}` through your LibreTranslate, if set up. |
