@@ -6,9 +6,15 @@
 	import { sendToEreaderEnabled } from '../../lib/api/organise';
 	import { organisationOn } from '../../lib/organise/folders.svelte';
 	import ThemePicker from '../../lib/components/ThemePicker.svelte';
-	import { changePassword, deleteDevice, listDevices, type DeviceInfo } from '../../lib/api/auth';
+	import {
+		changePassword,
+		deleteDevice,
+		listDevices,
+		signOutDevices,
+		type DeviceInfo
+	} from '../../lib/api/auth';
 	import { errorMessage, formatTimestamp, passwordErrorMessage } from '../../lib/format';
-	import { session } from '../../lib/session.svelte';
+	import { session, signOutEverywhere } from '../../lib/session.svelte';
 
 	let current = $state('');
 	let next = $state('');
@@ -21,6 +27,9 @@
 	let devicesError = $state<string | null>(null);
 	let devicesLoading = $state(true);
 	let removing = $state<number | null>(null);
+	/** Which "sign out many" button waits for its confirmation. */
+	let confirming = $state<'others' | 'all' | null>(null);
+	let signingOut = $state(false);
 
 	const organise = $derived(organisationOn());
 	const sendEnabled = $derived(organise && sendToEreaderEnabled(session.info));
@@ -61,6 +70,24 @@
 		}
 	}
 
+	async function signOutMany(which: 'others' | 'all') {
+		signingOut = true;
+		devicesError = null;
+		try {
+			if (which === 'all') {
+				await signOutEverywhere(); // the layout then goes to /login
+				return;
+			}
+			await signOutDevices(true);
+			await loadDevices();
+		} catch (e) {
+			devicesError = errorMessage(e);
+		} finally {
+			signingOut = false;
+			confirming = null;
+		}
+	}
+
 	async function remove(device: DeviceInfo) {
 		removing = device.id;
 		devicesError = null;
@@ -98,7 +125,9 @@
 		<label class="field">
 			New password
 			<input type="password" autocomplete="new-password" minlength="8" required bind:value={next} />
-			<span class="hint">At least 8 characters. Your other devices are signed out.</span>
+			<span class="hint">
+				At least 8 characters. Your other devices are signed out; app passwords keep working.
+			</span>
 		</label>
 		<label class="field">
 			Repeat the new password
@@ -151,6 +180,41 @@
 				</li>
 			{/each}
 		</ul>
+		{#if confirming}
+			<div class="row" role="group" aria-label="Confirm signing out">
+				<span>
+					{confirming === 'all'
+						? 'Sign out every device, this one too?'
+						: 'Sign out every device except this one?'}
+					App passwords keep working.
+				</span>
+				<button
+					class="btn danger small"
+					type="button"
+					disabled={signingOut}
+					onclick={() => signOutMany(confirming!)}
+				>
+					Sign out
+				</button>
+				<button class="btn secondary small" type="button" onclick={() => (confirming = null)}>
+					Cancel
+				</button>
+			</div>
+		{:else}
+			<div class="row">
+				<button
+					class="btn secondary small"
+					type="button"
+					disabled={devices.every((d) => d.current)}
+					onclick={() => (confirming = 'others')}
+				>
+					Sign out other devices
+				</button>
+				<button class="btn secondary small" type="button" onclick={() => (confirming = 'all')}>
+					Sign out everywhere
+				</button>
+			</div>
+		{/if}
 	{/if}
 </section>
 
@@ -192,6 +256,14 @@
 
 	.small {
 		font-size: 0.85rem;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		margin-top: 0.75rem;
 	}
 
 	.badge {

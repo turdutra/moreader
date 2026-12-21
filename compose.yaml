@@ -54,10 +54,13 @@ services:
       # Writable state folder: the SQLite database moreader.db, covers, page cache. Back it up.
       # MOREADER_CONFIG_DIR: /config
       # First start: the admin's name and password (8 characters or more), used only while there are
-      # no users; remove both afterwards. Or leave them unset and use the setup page at once: until
-      # an admin exists, whoever reaches the server first can create it.
+      # no users; remove both afterwards. Or leave them unset and use the setup page: it asks for a
+      # one-time code, which the server writes to its log (`docker logs moreader`) and to
+      # setup-code.txt in the config dataset (deleted once the admin exists).
       # MOREADER_ADMIN_USER: admin
       # MOREADER_ADMIN_PASSWORD: change-me-please
+      # Revoke app passwords (OPDS, KOReader) not used for this many days. Unset: they never expire.
+      # MOREADER_APP_PASSWORD_MAX_IDLE_DAYS: "365"
       # Library folders, created at startup if they are not libraries yet (safe to keep set):
       # comma-separated Name=/path, optionally Name=/path|ebooks (or audiobooks, mixed). The paths
       # are the container paths of the volumes below. The server stops if one does not exist.

@@ -12,6 +12,11 @@ export interface Credentials {
 	password: string;
 }
 
+/** What the first-run setup sends: the account and the server's one-time code. */
+export interface SetupDetails extends Credentials {
+	setup_code: string;
+}
+
 /** POST /api/v1/auth/login. The session cookie is set by the server. */
 export async function login(credentials: Credentials, client: Api = api): Promise<UserInfo> {
 	const body = await call(client.POST('/api/v1/auth/login', { body: credentials }));
@@ -19,8 +24,8 @@ export async function login(credentials: Credentials, client: Api = api): Promis
 }
 
 /** POST /api/v1/setup: create the first admin (only while there are no users); signs in. */
-export async function setup(credentials: Credentials, client: Api = api): Promise<UserInfo> {
-	const body = await call(client.POST('/api/v1/setup', { body: credentials }));
+export async function setup(details: SetupDetails, client: Api = api): Promise<UserInfo> {
+	const body = await call(client.POST('/api/v1/setup', { body: details }));
 	return body.user;
 }
 
@@ -52,4 +57,11 @@ export async function listDevices(client: Api = api): Promise<DeviceInfo[]> {
 
 export async function deleteDevice(id: number, client: Api = api): Promise<void> {
 	await call(client.DELETE('/api/v1/auth/devices/{id}', { params: { path: { id } } }));
+}
+
+/** Sign out all your devices; with `keepCurrent`, all but this one. */
+export async function signOutDevices(keepCurrent: boolean, client: Api = api): Promise<void> {
+	await call(
+		client.DELETE('/api/v1/auth/devices', { params: { query: { keep_current: keepCurrent } } })
+	);
 }

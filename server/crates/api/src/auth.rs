@@ -1,4 +1,5 @@
-//! Sign-in: first-run setup, login, logout, the current user, own sessions, password change.
+//! Sign-in: first-run setup (with its one-time code, ADR 0019), login, logout, the current user,
+//! own sessions, password change.
 //! Everything user-visible about accounts that is not admin-only lives here; see [`crate::users`]
 //! for the admin routes and [`crate::session`] for how requests are authenticated.
 
@@ -11,7 +12,7 @@ use db::{UserRole, devices, users};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
+use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::limiter::Denied;
 use crate::password::{self, Redacted};
 use crate::session::{AuthUser, clear_cookie, client_ip, is_https, session_cookie};
@@ -75,6 +76,9 @@ pub struct LoginRequest {
 
 #[derive(Deserialize, ToSchema)]
 pub struct SetupRequest {
+    /// The one-time code the server wrote to its log and to `<config>/setup-code.txt` when it
+    /// started without users. Case, spaces and dashes do not matter.
+    pub setup_code: String,
     /// Letters, digits and `. _ - @ +`, 1 to 64 characters.
     pub username: String,
     /// At least 8 characters.
@@ -89,6 +93,15 @@ pub struct LoginResponse {
     /// Browsers also get it as the `moreader_session` cookie.
     pub token: String,
     pub user: UserInfo,
+}
+
+/// Query of `DELETE /api/v1/auth/devices`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct SignOutQuery {
+    /// Keep the session making this request. Default false: it is signed out too.
+    #[serde(default)]
+    keep_current: bool,
 }
 
 /// A signed-in device (session) of the current user.
@@ -125,6 +138,7 @@ impl std::fmt::Debug for LoginRequest {
 impl std::fmt::Debug for SetupRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SetupRequest")
+            .field("setup_code", &Redacted)
             .field("username", &self.username)
             .field("password", &Redacted)
             .field("device_name", &self.device_name)
@@ -249,7 +263,16 @@ async fn start_session(
 ) -> Result<Response, ApiError> {
     let token = token::generate();
     let name = device_name(given_name, headers);
-    devices::create(&state.db, user.id, &name, &token::hash(&token)).await?;
+    // A password reset made while this sign-in was verifying the old one wins.
+    devices::create_if_password_unchanged(
+        &state.db,
+        user.id,
+        &name,
+        &token::hash(&token),
+        &user.password_hash,
+    )
+    .await?
+    .ok_or_else(ApiError::invalid_credentials)?;
     let cookie = set_cookie(&session_cookie(&token, is_https(headers)))?;
     let body = LoginResponse {
         token,
@@ -266,7 +289,8 @@ pub(crate) fn too_many(denied: Denied) -> ApiError {
     ApiError::too_many_attempts(retry_secs(denied.retry_after))
 }
 
-/// Create the first admin. Works only while there are no users.
+/// Create the first admin. Works only while there are no users, and only with the setup code of
+/// this server.
 #[utoipa::path(
     post, path = "/api/v1/setup", tag = "auth",
     request_body = SetupRequest,
@@ -274,17 +298,18 @@ pub(crate) fn too_many(denied: Denied) -> ApiError {
         (status = 201, description = "The admin was created and is signed in", body = LoginResponse,
             headers(("Set-Cookie" = String, description = "The `moreader_session` cookie"))),
         (status = 400, description = "Invalid username or password", body = ErrorBody),
+        (status = 403, description = "Wrong setup code (`wrong_setup_code`), or the server has none until it is restarted (`setup_unavailable`)", body = ErrorBody),
         (status = 409, description = "Setup is over: there already are users (`setup_complete`)", body = ErrorBody),
+        (status = 429, description = "Too many wrong codes from this address (`too_many_attempts`); see `Retry-After`", body = ErrorBody),
         (status = 503, description = "All password hashing slots are busy (`server_busy`); see `Retry-After`", body = ErrorBody),
     )
 )]
 pub(crate) async fn setup(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     ApiJson(req): ApiJson<SetupRequest>,
 ) -> Result<Response, ApiError> {
-    let username = validate_username(&req.username)?;
-    password::check_new_password(&req.password)?;
     let setup_complete = || {
         ApiError::conflict(
             "setup_complete",
@@ -294,10 +319,37 @@ pub(crate) async fn setup(
     if users::count(&state.db).await? > 0 {
         return Err(setup_complete());
     }
+    let attempt = state.auth.limiter.begin_setup(&ip).map_err(too_many)?;
+    match state.check_setup_code(&req.setup_code) {
+        Some(true) => attempt.success(),
+        Some(false) => {
+            attempt.failure();
+            tracing::warn!(address = %ip, "first-run setup refused: wrong setup code");
+            return Err(ApiError::forbidden(
+                "wrong_setup_code",
+                "The setup code is wrong. It is in the server's log and in setup-code.txt in its \
+                 config folder.",
+            ));
+        }
+        None => {
+            attempt.abandon();
+            // Another setup may have finished (and retired the code) just now.
+            if users::count(&state.db).await? > 0 {
+                return Err(setup_complete());
+            }
+            return Err(ApiError::forbidden(
+                "setup_unavailable",
+                "This server has no setup code. Restart it to get one.",
+            ));
+        }
+    }
+    let username = validate_username(&req.username)?;
+    password::check_new_password(&req.password)?;
     let hash = state.auth.hasher.hash(req.password).await?;
     let user = users::create_if_empty(&state.db, &username, &hash, UserRole::Admin)
         .await?
         .ok_or_else(setup_complete)?;
+    state.retire_setup_code();
     tracing::info!(username = %user.username, "first admin created through /setup");
     start_session(
         &state,
@@ -468,7 +520,44 @@ pub(crate) async fn delete_device(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Change your own password. Every other device is signed out.
+/// Sign out all your devices at once, or all but this one. App passwords are not sessions: they
+/// stay until you revoke them.
+#[utoipa::path(
+    delete, path = "/api/v1/auth/devices", tag = "auth",
+    security(("bearer" = []), ("cookie" = [])),
+    params(SignOutQuery),
+    responses(
+        (status = 204, description = "Signed out; the cookie is cleared unless `keep_current`"),
+        (status = 400, description = "Malformed query", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Cookie request without X-Requested-With (`csrf`)", body = ErrorBody),
+    )
+)]
+pub(crate) async fn sign_out_everywhere(
+    State(state): State<AppState>,
+    user: AuthUser,
+    headers: HeaderMap,
+    ApiQuery(query): ApiQuery<SignOutQuery>,
+) -> Result<Response, ApiError> {
+    let sessions = if query.keep_current {
+        devices::delete_others(&state.db, user.id, user.device_id).await?
+    } else {
+        devices::delete_all(&state.db, user.id).await?
+    };
+    tracing::info!(
+        username = %user.username,
+        sessions,
+        keep_current = query.keep_current,
+        "a user signed out their devices"
+    );
+    if query.keep_current {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let cookie = set_cookie(&clear_cookie(is_https(&headers)))?;
+    Ok((StatusCode::NO_CONTENT, [cookie]).into_response())
+}
+
+/// Change your own password. Every other device is signed out; app passwords keep working.
 #[utoipa::path(
     put, path = "/api/v1/auth/password", tag = "auth",
     security(("bearer" = []), ("cookie" = [])),
@@ -495,44 +584,49 @@ pub(crate) async fn change_password(
         .limiter
         .begin_password_change(&user.username, &ip)
         .map_err(too_many)?;
-    let current_ok = match verify_current_password(&state, &user, req.current).await {
-        Ok(ok) => ok,
+    let verified = match verify_current_password(&state, &user, req.current).await {
+        Ok(verified) => verified,
         Err(e) => {
             attempt.abandon();
             return Err(e);
         }
     };
-    if !current_ok {
+    let Some(old_hash) = verified else {
         attempt.failure();
         return Err(ApiError::forbidden(
             "wrong_password",
             "The current password is wrong.",
         ));
-    }
+    };
     attempt.success();
     password::check_new_password(&req.new)?;
     let hash = state.auth.hasher.hash(req.new).await?;
-    users::set_password(&state.db, user.id, &hash).await?;
+    if !users::set_password_if_unchanged(&state.db, user.id, &old_hash, &hash).await? {
+        // An admin reset it meanwhile, which signed this session out.
+        return Err(ApiError::unauthorized());
+    }
     devices::delete_others(&state.db, user.id, user.device_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The stored hash, if `current` is the password it was made from.
 async fn verify_current_password(
     state: &AppState,
     user: &AuthUser,
     current: String,
-) -> Result<bool, ApiError> {
+) -> Result<Option<String>, ApiError> {
     let stored = users::find_by_id(&state.db, user.id)
         .await?
         .ok_or_else(ApiError::unauthorized)?;
     if current.len() > password::MAX_PASSWORD_BYTES {
-        return Ok(false);
+        return Ok(None);
     }
-    state
+    let ok = state
         .auth
         .hasher
-        .verify(current, stored.password_hash)
-        .await
+        .verify(current, stored.password_hash.clone())
+        .await?;
+    Ok(ok.then_some(stored.password_hash))
 }
 
 #[cfg(test)]
@@ -554,6 +648,7 @@ mod tests {
             format!(
                 "{:?}",
                 SetupRequest {
+                    setup_code: secret.into(),
                     username: "alice".into(),
                     password: secret.into(),
                     device_name: None,
@@ -579,6 +674,13 @@ mod tests {
             ),
             format!(
                 "{:?}",
+                crate::users::ResetPasswordRequest {
+                    password: secret.into(),
+                    revoke_app_passwords: false,
+                }
+            ),
+            format!(
+                "{:?}",
                 crate::users::CreateUserRequest {
                     username: "alice".into(),
                     password: secret.into(),
@@ -589,7 +691,12 @@ mod tests {
         for text in &shown {
             assert!(!text.contains(secret), "{text}");
             assert!(text.contains("<redacted>"), "{text}");
-            assert!(text.contains("alice") || text.contains("current"), "{text}");
+            assert!(
+                ["alice", "current", "revoke_app_passwords"]
+                    .iter()
+                    .any(|shown| text.contains(shown)),
+                "{text}"
+            );
         }
     }
 

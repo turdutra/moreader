@@ -1,13 +1,15 @@
 //! Sign-in rate limiting: a small in-memory map of counters.
 //!
-//! Five kinds of key share one map (the prefix keeps them apart, so a stolen session guessing
+//! Six kinds of key share one map (the prefix keeps them apart, so a stolen session guessing
 //! at the password change cannot lock the owner out of logging in):
 //! - `login:<username>|<ip>`: failed logins for one account from one address,
 //! - `pw:<username>|<ip>`: wrong current passwords in the password change,
 //! - `ip:<ip>`: failed logins from one address across all usernames (a separate, higher limit),
 //!   so spraying many usernames from one address is limited too,
 //! - `app:<username>|<ip>` and `appip:<ip>`: the same two for app passwords (OPDS, KOReader sync),
-//!   apart from the login ones.
+//!   apart from the login ones,
+//! - `setup:<ip>`: wrong first-run setup codes from one address. There is no key shared by all
+//!   addresses, so nobody else can lock the owner out of the setup.
 //!
 //! After `max_failures` failures a key is locked for `base_lockout`, doubling with every further
 //! failure up to `max_lockout`. A success clears an account key (never an `ip:` key, or an
@@ -244,6 +246,17 @@ impl LoginLimiter {
     pub fn begin_password_change(&self, username: &str, ip: &str) -> Result<Attempt<'_>, Denied> {
         self.begin(
             vec![(Self::account_key("pw", username, ip), self.account_limits())],
+            Instant::now(),
+        )
+    }
+
+    /// Reserve an attempt at the first-run setup code.
+    pub fn begin_setup(&self, ip: &str) -> Result<Attempt<'_>, Denied> {
+        self.begin(
+            vec![(
+                format!("setup:{}", Self::ip_part(ip)),
+                self.account_limits(),
+            )],
             Instant::now(),
         )
     }

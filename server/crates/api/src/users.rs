@@ -1,4 +1,5 @@
-//! Admin-only user management: list, create, delete, and what a user may see (ADR 0014).
+//! Admin-only user management: list, create, delete, what a user may see (ADR 0014), and reacting
+//! to a forgotten password or a lost device (ADR 0019).
 
 use axum::Json;
 use axum::extract::State;
@@ -98,6 +99,51 @@ impl std::fmt::Debug for CreateUserRequest {
             .field("password", &Redacted)
             .field("role", &self.role)
             .finish()
+    }
+}
+
+/// What `POST /api/v1/users/{id}/password` takes.
+#[derive(Deserialize, ToSchema)]
+pub struct ResetPasswordRequest {
+    /// The new password, at least 8 characters.
+    pub password: String,
+    /// Also revoke the user's app passwords (OPDS, KOReader). Default false.
+    #[serde(default)]
+    pub revoke_app_passwords: bool,
+}
+
+impl std::fmt::Debug for ResetPasswordRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResetPasswordRequest")
+            .field("password", &Redacted)
+            .field("revoke_app_passwords", &self.revoke_app_passwords)
+            .finish()
+    }
+}
+
+/// What `POST /api/v1/users/{id}/sign-out` takes.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SignOutRequest {
+    /// Also revoke the user's app passwords (OPDS, KOReader). Default false.
+    #[serde(default)]
+    pub revoke_app_passwords: bool,
+}
+
+/// What a password reset or a sign-out removed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignedOut {
+    /// Sessions signed out.
+    pub sessions: u64,
+    /// App passwords revoked.
+    pub app_passwords: u64,
+}
+
+impl From<users::Revoked> for SignedOut {
+    fn from(r: users::Revoked) -> Self {
+        Self {
+            sessions: r.sessions,
+            app_passwords: r.app_passwords,
+        }
     }
 }
 
@@ -242,4 +288,92 @@ pub(crate) async fn update(
             "The last admin cannot be demoted.",
         )),
     }
+}
+
+/// Set a new password for another user, for one who forgot theirs. All their sessions are signed
+/// out; their app passwords only if asked. Your own password is changed with
+/// `PUT /api/v1/auth/password`.
+#[utoipa::path(
+    post, path = "/api/v1/users/{id}/password", operation_id = "reset_user_password", tag = "users",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "User id")),
+    request_body = ResetPasswordRequest,
+    responses(
+        (status = 200, description = "The password was set", body = SignedOut),
+        (status = 400, description = "The password is too short or too long", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "No such user", body = ErrorBody),
+        (status = 409, description = "It is you (`cannot_reset_self`)", body = ErrorBody),
+        (status = 503, description = "All password hashing slots are busy (`server_busy`); see `Retry-After`", body = ErrorBody),
+    )
+)]
+pub(crate) async fn reset_password(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(req): ApiJson<ResetPasswordRequest>,
+) -> Result<Json<SignedOut>, ApiError> {
+    if id == admin.id {
+        return Err(ApiError::conflict(
+            "cannot_reset_self",
+            "Change your own password in Settings, with your current password.",
+        ));
+    }
+    password::check_new_password(&req.password)?;
+    let hash = state.auth.hasher.hash(req.password).await?;
+    let revoked = users::reset_password(&state.db, id, &hash, req.revoke_app_passwords)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such user."))?;
+    tracing::info!(
+        admin = %admin.username,
+        admin_id = admin.id,
+        user_id = id,
+        sessions = revoked.sessions,
+        app_passwords = revoked.app_passwords,
+        "an admin reset a user's password"
+    );
+    Ok(Json(revoked.into()))
+}
+
+/// Sign another user out on all their devices (a lost phone). Their app passwords are revoked too
+/// if asked. For your own devices there is `DELETE /api/v1/auth/devices`.
+#[utoipa::path(
+    post, path = "/api/v1/users/{id}/sign-out", operation_id = "sign_out_user", tag = "users",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "User id")),
+    request_body = SignOutRequest,
+    responses(
+        (status = 200, description = "Signed out", body = SignedOut),
+        (status = 400, description = "Malformed request", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "No such user", body = ErrorBody),
+        (status = 409, description = "It is you (`cannot_sign_out_self`)", body = ErrorBody),
+    )
+)]
+pub(crate) async fn sign_out(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(req): ApiJson<SignOutRequest>,
+) -> Result<Json<SignedOut>, ApiError> {
+    if id == admin.id {
+        return Err(ApiError::conflict(
+            "cannot_sign_out_self",
+            "Sign out your own devices in Settings.",
+        ));
+    }
+    let revoked = users::sign_out(&state.db, id, req.revoke_app_passwords)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such user."))?;
+    tracing::info!(
+        admin = %admin.username,
+        admin_id = admin.id,
+        user_id = id,
+        sessions = revoked.sessions,
+        app_passwords = revoked.app_passwords,
+        "an admin signed a user out"
+    );
+    Ok(Json(revoked.into()))
 }

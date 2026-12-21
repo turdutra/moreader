@@ -19,6 +19,24 @@ export const deleteUser = async (id: number, client: Api = api): Promise<void> =
 	await call(client.DELETE('/api/v1/users/{id}', { params: { path: { id } } }));
 };
 
+export type SignedOut = components['schemas']['SignedOut'];
+
+/** Set another user's password; their sessions end, their app passwords only if asked. */
+export const resetUserPassword = (
+	id: number,
+	body: { password: string; revoke_app_passwords: boolean },
+	client: Api = api
+): Promise<SignedOut> =>
+	call(client.POST('/api/v1/users/{id}/password', { params: { path: { id } }, body }));
+
+/** Sign another user out on all their devices. */
+export const signOutUser = (
+	id: number,
+	body: { revoke_app_passwords: boolean },
+	client: Api = api
+): Promise<SignedOut> =>
+	call(client.POST('/api/v1/users/{id}/sign-out', { params: { path: { id } }, body }));
+
 export const listLibraries = (client: Api = api): Promise<LibraryInfo[]> =>
 	call(client.GET('/api/v1/libraries'));
 

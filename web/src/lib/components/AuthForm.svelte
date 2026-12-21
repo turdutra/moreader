@@ -9,11 +9,24 @@
 		submitLabel: string;
 		intro?: string;
 		newPassword?: boolean;
-		onsubmit: (credentials: Credentials) => Promise<void>;
+		/** Ask for the first-run setup code too. */
+		setupCode?: boolean;
+		/** `setupCode` is empty unless the form asks for it. */
+		onsubmit: (credentials: Credentials, setupCode: string) => Promise<void>;
 		describe: (error: unknown) => string;
 	}
 
-	let { title, submitLabel, intro, newPassword = false, onsubmit, describe }: Props = $props();
+	let {
+		title,
+		submitLabel,
+		intro,
+		newPassword = false,
+		setupCode = false,
+		onsubmit,
+		describe
+	}: Props = $props();
+
+	let code = $state('');
 
 	let username = $state('');
 	let password = $state('');
@@ -42,7 +55,7 @@
 		busy = true;
 		message = null;
 		try {
-			await onsubmit({ username: username.trim(), password });
+			await onsubmit({ username: username.trim(), password }, code.trim());
 		} catch (e) {
 			message = describe(e);
 			if (e instanceof ApiError && e.retryAfter !== null && e.retryAfter > 0) {
@@ -57,6 +70,24 @@
 <form class="card" onsubmit={submit}>
 	<h1>{title}</h1>
 	{#if intro}<p class="muted intro">{intro}</p>{/if}
+	{#if setupCode}
+		<label class="field">
+			Setup code
+			<input
+				name="setup_code"
+				autocomplete="off"
+				autocapitalize="characters"
+				spellcheck="false"
+				placeholder="XXXX-XXXX-XXXX"
+				required
+				bind:value={code}
+			/>
+			<span class="hint">
+				The server wrote it to its log when it started (<code>docker logs moreader</code>) and to
+				the file <code>setup-code.txt</code> in its config folder.
+			</span>
+		</label>
+	{/if}
 	<label class="field">
 		Username
 		<input name="username" autocomplete="username" required bind:value={username} />

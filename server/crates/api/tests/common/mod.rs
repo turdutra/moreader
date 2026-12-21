@@ -1,7 +1,7 @@
 //! A tiny HTTP test harness: the real router over an in-memory database, driven with `oneshot`.
 #![allow(dead_code)]
 
-use api::{AppState, AuthConfig};
+use api::{AppState, AuthConfig, SetupCode};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -19,6 +19,8 @@ pub struct App {
     pub state: AppState,
     /// The config folder (`covers/` goes here). Deleted when the `App` is dropped.
     pub config: tempfile::TempDir,
+    /// What `POST /api/v1/setup` asks for.
+    pub setup_code: String,
 }
 
 pub struct Res {
@@ -145,10 +147,14 @@ impl App {
     }
 
     pub fn from_state(state: AppState, config: tempfile::TempDir) -> Self {
+        let code = SetupCode::generate();
+        let setup_code = code.as_str().to_owned();
+        let state = state.with_setup_code(code);
         Self {
             router: api::router(state.clone()),
             state,
             config,
+            setup_code,
         }
     }
 
@@ -174,11 +180,10 @@ impl App {
     /// First-run setup of an admin named `admin`; returns the bearer token.
     pub async fn setup_admin(&self) -> String {
         let r = self
-            .send(
-                Req::post("/api/v1/setup").json(
-                    json!({"username": "admin", "password": PASSWORD, "device_name": "setup"}),
-                ),
-            )
+            .send(Req::post("/api/v1/setup").json(json!({
+                "setup_code": self.setup_code, "username": "admin", "password": PASSWORD,
+                "device_name": "setup"
+            })))
             .await;
         assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
         r.json["token"].as_str().unwrap().to_owned()

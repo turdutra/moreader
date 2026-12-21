@@ -1,6 +1,15 @@
 // Who is using the app: server info and the signed-in user, shared by every page.
 // The layout reads this to guard routes (see `guardRedirect` in url.ts).
-import { getMe, login, logout, setup, type Credentials, type UserInfo } from './api/auth';
+import {
+	getMe,
+	login,
+	logout,
+	setup,
+	signOutDevices,
+	type Credentials,
+	type SetupDetails,
+	type UserInfo
+} from './api/auth';
 import { setUnauthorizedHandler } from './api/client';
 import { getServerInfo, type ServerInfo } from './api/info';
 import { errorMessage } from './format';
@@ -45,8 +54,8 @@ export async function signIn(credentials: Credentials): Promise<void> {
 }
 
 /** Create the first admin; the server signs them in. */
-export async function signUp(credentials: Credentials): Promise<void> {
-	session.user = await setup(credentials);
+export async function signUp(details: SetupDetails): Promise<void> {
+	session.user = await setup(details);
 	session.loggedOut = false;
 	if (session.info) session.info.setup_required = false;
 }
@@ -57,6 +66,13 @@ export async function signOut(): Promise<void> {
 	} catch {
 		// Already signed out (401) or the server is down: the local state is cleared either way.
 	}
+	session.loggedOut = true;
+	session.user = null;
+}
+
+/** End every session, this one included. A failure is thrown: the others may still be alive. */
+export async function signOutEverywhere(): Promise<void> {
+	await signOutDevices(false);
 	session.loggedOut = true;
 	session.user = null;
 }

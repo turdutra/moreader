@@ -37,6 +37,7 @@ mod send;
 mod series;
 mod serve;
 mod session;
+mod setup;
 mod state;
 mod token;
 mod users;
@@ -95,8 +96,12 @@ pub use scan::{
 pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
 pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER};
+pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
 pub use state::{AppState, AuthConfig};
-pub use users::{CreateUserRequest, LibraryAccess, UpdateUserRequest, UserDetail};
+pub use users::{
+    CreateUserRequest, LibraryAccess, ResetPasswordRequest, SignOutRequest, SignedOut,
+    UpdateUserRequest, UserDetail,
+};
 pub use works::{
     CollectionRef, ContributorInfo, ContributorRole, ItemInfo, ItemKind, SeriesRef,
     ValidateFilterRequest, ValidateFilterResponse, WorkDetail, WorkPage, WorkSummary,
@@ -193,6 +198,7 @@ impl Modify for SecurityAddon {
         auth::me,
         auth::list_devices,
         auth::delete_device,
+        auth::sign_out_everywhere,
         auth::change_password,
         appauth::list,
         appauth::create,
@@ -202,6 +208,8 @@ impl Modify for SecurityAddon {
         users::create,
         users::delete,
         users::update,
+        users::reset_password,
+        users::sign_out,
         libraries::list,
         libraries::summary,
         libraries::create,
@@ -294,7 +302,8 @@ impl Modify for SecurityAddon {
         UpdateCollectionRequest, WorkIds, AddedWorks, MoveRequest, BookmarkInfo,
         CreateBookmarkRequest, UpdateBookmarkRequest, EreaderInfo, CreateEreaderRequest,
         SendRequest, SendResponse, LibraryAccess, UpdateUserRequest, CollectionChange,
-        CollectionWorkChange, HiddenChange, AnnotationChange
+        CollectionWorkChange, HiddenChange, AnnotationChange, ResetPasswordRequest,
+        SignOutRequest, SignedOut
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -322,7 +331,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
-        .route("/api/v1/auth/devices", get(auth::list_devices))
+        .route(
+            "/api/v1/auth/devices",
+            get(auth::list_devices).delete(auth::sign_out_everywhere),
+        )
         .route("/api/v1/auth/devices/{id}", delete(auth::delete_device))
         .route("/api/v1/auth/password", put(auth::change_password))
         .route(
@@ -336,6 +348,8 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/users/{id}",
             patch(users::update).delete(users::delete),
         )
+        .route("/api/v1/users/{id}/password", post(users::reset_password))
+        .route("/api/v1/users/{id}/sign-out", post(users::sign_out))
         .route(
             "/api/v1/libraries",
             get(libraries::list).post(libraries::create),

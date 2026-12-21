@@ -34,7 +34,7 @@ pub fn parse_rescan_minutes(value: Option<&str>) -> Result<Option<Duration>, Str
     Ok((minutes > 0).then(|| Duration::from_secs(minutes.saturating_mul(60))))
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))

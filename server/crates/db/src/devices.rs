@@ -41,6 +41,30 @@ pub async fn create(db: &Db, user_id: i64, name: &str, token_hash: &str) -> Resu
     Ok(device)
 }
 
+/// Like [`create`], but only while the user's password hash is still `password_hash`, in one
+/// statement: a sign-in that verified the old password while the password was being reset gets no
+/// session. `None` when the password (or the user) is gone.
+pub async fn create_if_password_unchanged(
+    db: &Db,
+    user_id: i64,
+    name: &str,
+    token_hash: &str,
+    password_hash: &str,
+) -> Result<Option<Device>> {
+    let device = sqlx::query_as(
+        "INSERT INTO devices (user_id, name, token_hash)
+         SELECT ?1, ?2, ?3 FROM users WHERE id = ?1 AND password_hash = ?4
+         RETURNING *",
+    )
+    .bind(user_id)
+    .bind(name)
+    .bind(token_hash)
+    .bind(password_hash)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(device)
+}
+
 pub async fn find_by_token_hash(db: &Db, token_hash: &str) -> Result<Option<Device>> {
     let device = sqlx::query_as("SELECT * FROM devices WHERE token_hash = ?")
         .bind(token_hash)
@@ -94,6 +118,25 @@ pub async fn delete_others(db: &Db, user_id: i64, keep_id: i64) -> Result<u64> {
     let done = sqlx::query("DELETE FROM devices WHERE user_id = ? AND id <> ?")
         .bind(user_id)
         .bind(keep_id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected())
+}
+
+/// Sign out every device of the user. Returns how many were removed.
+pub async fn delete_all(db: &Db, user_id: i64) -> Result<u64> {
+    let done = sqlx::query("DELETE FROM devices WHERE user_id = ?")
+        .bind(user_id)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected())
+}
+
+/// Delete the sessions (of every user) last used before `cutoff` (unix seconds). Returns how many
+/// were removed.
+pub async fn delete_idle(db: &Db, cutoff: i64) -> Result<u64> {
+    let done = sqlx::query("DELETE FROM devices WHERE last_seen < ?")
+        .bind(cutoff)
         .execute(db.pool())
         .await?;
     Ok(done.rows_affected())
