@@ -134,6 +134,9 @@ pub struct ReadPatch {
     pub started_on: Option<Option<String>>,
     pub finished_on: Option<Option<String>>,
     pub format_hint: Option<Option<ReadFormat>>,
+    /// How much of the date is known. `None`: as it was, unless the patch changes the status or
+    /// the end date (then exact days).
+    pub date_precision: Option<DatePrecision>,
 }
 
 fn invalid(text: &str) -> Error {
@@ -152,6 +155,19 @@ pub fn normalize(
     started_on: Option<&str>,
     finished_on: Option<&str>,
     today: &str,
+) -> Result<(Option<String>, Option<String>)> {
+    normalize_to(status, started_on, finished_on, today, DatePrecision::Day)
+}
+
+/// [`normalize`] for a read whose end is known to the day or only to the month
+/// ([`DatePrecision::Month`]: the end becomes the first of its month, and only the months are
+/// compared with the start).
+fn normalize_to(
+    status: ReadStatus,
+    started_on: Option<&str>,
+    finished_on: Option<&str>,
+    today: &str,
+    precision: DatePrecision,
 ) -> Result<(Option<String>, Option<String>)> {
     for (name, value) in [("started_on", started_on), ("finished_on", finished_on)] {
         if let Some(v) = value
@@ -172,15 +188,21 @@ pub fn normalize(
         ReadStatus::Finished => Some(finished_on.unwrap_or(today)),
         _ => finished_on,
     };
+    let month = precision == DatePrecision::Month;
     if let (Some(start), Some(end)) = (started_on, finished_on)
-        && end < start
+        && if month {
+            end[..7] < start[..7]
+        } else {
+            end < start
+        }
     {
         return Err(invalid("finished_on cannot be before started_on."));
     }
-    Ok((
-        started_on.map(str::to_owned),
-        finished_on.map(str::to_owned),
-    ))
+    let finished_on = match finished_on {
+        Some(end) if month => Some(format!("{}-01", &end[..7])),
+        other => other.map(str::to_owned),
+    };
+    Ok((started_on.map(str::to_owned), finished_on))
 }
 
 /// Does this work exist? (Reads and reviews of a missing work would fail on the foreign key.)
@@ -238,7 +260,11 @@ pub async fn get(db: &Db, user_id: i64, id: i64) -> Result<Option<Read>> {
 ///   patch sets it, which is then an error;
 /// - a `finished` read with no end date gets today's;
 /// - a read of month or unknown date stays so until its status or end date changes (then the
-///   dates are exact ones again). A start date alone cannot be given to a read of unknown date.
+///   dates are exact ones again), unless the patch says the precision itself. A read of a month
+///   takes a start on any day up to the end of that month. A read of unknown date gets dates
+///   only with an end date;
+/// - a precision of `month` needs an end date (it is stored as the first of its month), one of
+///   `unknown` a `finished` read and no dates in the patch.
 ///
 /// Reopening a finished read while another one is open gives [`Error::Conflict`].
 pub async fn update(
@@ -265,15 +291,31 @@ pub async fn update(
             .finished_on
             .as_ref()
             .is_some_and(|f| *f != current.finished_on);
-    let precision = if dated_anew {
+    let precision = patch.date_precision.unwrap_or(if dated_anew {
         DatePrecision::Day
     } else {
         current.date_precision
-    };
-    if precision == DatePrecision::Unknown && matches!(patch.started_on, Some(Some(_))) {
-        return Err(invalid(
-            "This read has no date: give finished_on together with started_on.",
-        ));
+    });
+    let start_given = matches!(patch.started_on, Some(Some(_)));
+    let end_given = matches!(patch.finished_on, Some(Some(_)));
+    if precision == DatePrecision::Unknown {
+        if status != ReadStatus::Finished {
+            return Err(invalid("Only a finished read can have an unknown date."));
+        }
+        if start_given || end_given {
+            return Err(invalid(
+                "A read of unknown date has no dates: give finished_on to date it.",
+            ));
+        }
+    }
+    // Leaving "unknown" needs a date: today would be made up.
+    if current.date_precision == DatePrecision::Unknown
+        && precision != DatePrecision::Unknown
+        && status == ReadStatus::Finished
+        && !end_given
+        && (start_given || patch.date_precision.is_some())
+    {
+        return Err(invalid("This read has no date: give finished_on."));
     }
     let mut started_on = patch.started_on.clone().unwrap_or(current.started_on);
     let mut finished_on = patch.finished_on.clone().unwrap_or(current.finished_on);
@@ -288,11 +330,15 @@ pub async fn update(
     let (started_on, finished_on) = if precision == DatePrecision::Unknown {
         (None, None)
     } else {
-        normalize(
+        if precision == DatePrecision::Month && finished_on.is_none() {
+            return Err(invalid("A read known to the month needs finished_on."));
+        }
+        normalize_to(
             status,
             started_on.as_deref(),
             finished_on.as_deref(),
             &dates::date_of_unix(now),
+            precision,
         )?
     };
     let format_hint = patch.format_hint.unwrap_or(current.format_hint);
@@ -350,7 +396,7 @@ pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<R
         "SELECT r.* FROM reads r JOIN works w ON w.id = r.work_id
          WHERE r.user_id = ? AND r.updated_at >= ? AND {}
          ORDER BY r.updated_at, r.id",
-        access.work_cond("w")
+        access.synced_work_cond("w")
     )))
     .bind(access.user_id)
     .bind(since)
@@ -373,6 +419,8 @@ pub struct ReadWithWork {
     pub read: Read,
     pub title: String,
     pub has_cover: bool,
+    /// Its files were purged (ADR 0023).
+    pub gone: bool,
     /// All credits, in credit order.
     pub authors: Vec<Contributor>,
 }
@@ -390,6 +438,7 @@ struct ReadRow {
     read: Read,
     title: String,
     has_cover: bool,
+    gone: bool,
 }
 
 /// One page of the user's reads, newest first ([`SORT_DATE`], then id), with their works.
@@ -410,7 +459,7 @@ pub async fn list(
          AND (?2 IS NULL OR r.status = ?2)
          AND (?3 IS NULL OR substr({sort_date}, 1, 4) = ?3)
          AND {}",
-        access.work_cond("w")
+        access.own_work_cond("w")
     );
     let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM reads r JOIN works w ON w.id = r.work_id WHERE {where_clause}"
@@ -421,7 +470,7 @@ pub async fn list(
     .fetch_one(&mut *tx)
     .await?;
     let rows: Vec<ReadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.*, w.title,
+        "SELECT r.*, w.title, w.gone_at IS NOT NULL AS gone,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover
          FROM reads r JOIN works w ON w.id = r.work_id
          WHERE {where_clause}
@@ -472,6 +521,7 @@ pub async fn list(
             authors: by_work.get(&row.read.work_id).cloned().unwrap_or_default(),
             title: row.title,
             has_cover: row.has_cover,
+            gone: row.gone,
             read: row.read,
         })
         .collect();

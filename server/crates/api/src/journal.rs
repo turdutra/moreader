@@ -36,6 +36,7 @@ impl From<JournalWork> for ReadWork {
             cover_url: w.has_cover.then(|| format!("/api/v1/works/{}/cover", w.id)),
             id: w.id,
             title: w.title,
+            gone: w.gone,
             authors: w.authors.into_iter().map(Into::into).collect(),
         }
     }
@@ -319,7 +320,7 @@ pub(crate) async fn past_read(
             ));
         }
     };
-    crate::access::require_work(&state, &user.access, work_id).await?;
+    crate::access::require_own_work(&state, &user.access, work_id).await?;
     let (read, review) = journal::add_past_read(
         &state.db,
         user.id,
@@ -446,7 +447,14 @@ pub(crate) async fn export(
     let all = clippings::all(&state.db, &user.access).await?;
     let ids: Vec<i64> = all.iter().map(|c| c.work_id).collect();
     let others = journal::works(&state.db, &user.access, &ids).await?;
-    let books = gather(found, all, others, year.is_some());
+    let mut books = gather(found, all, others, year.is_some());
+    // The review is carried by the newest read; when that one is outside the chosen year, the
+    // book's export still has it.
+    for book in &mut books {
+        if book.review.is_none() && year.is_some() {
+            book.review = reviews::get(&state.db, user.id, book.work.id).await?;
+        }
+    }
     let title = match year {
         Some(year) => format!("Journal {year}"),
         None => "Journal".to_owned(),
@@ -571,7 +579,13 @@ fn read_line(read: &db::reads::Read) -> String {
     let end = read.finished_on.as_deref();
     match read.date_precision {
         DbPrecision::Unknown => format!("{verb} earlier (date unknown)"),
-        DbPrecision::Month => format!("{verb} {}", end.and_then(|d| d.get(..7)).unwrap_or("")),
+        DbPrecision::Month => {
+            let month = end.and_then(|d| d.get(..7)).unwrap_or("");
+            match read.started_on.as_deref() {
+                Some(start) => format!("{verb} {month} (started {start})"),
+                None => format!("{verb} {month}"),
+            }
+        }
         DbPrecision::Day => match (read.started_on.as_deref(), end) {
             (Some(start), Some(end)) => format!("{verb} {end} (started {start})"),
             (None, Some(end)) => format!("{verb} {end}"),

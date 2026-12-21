@@ -69,6 +69,16 @@ async fn reads_survive_the_rebuild() {
     insert("want", "day").execute(db.pool()).await.unwrap();
     assert!(insert("reading", "day").execute(db.pool()).await.is_err());
     assert!(insert("finished", "day").execute(db.pool()).await.is_err());
+    // A month: the start may be any day of it, not of a later one.
+    let month = |start: &'static str| {
+        sqlx::query(
+            "INSERT INTO reads (user_id, work_id, status, started_on, finished_on, date_precision)
+             VALUES (1, 1, 'finished', ?, '2024-03-01', 'month')",
+        )
+        .bind(start)
+    };
+    month("2024-03-31").execute(db.pool()).await.unwrap();
+    assert!(month("2024-04-01").execute(db.pool()).await.is_err());
     assert!(
         insert("abandoned", "unknown")
             .execute(db.pool())

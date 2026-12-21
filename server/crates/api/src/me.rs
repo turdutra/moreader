@@ -24,6 +24,10 @@ pub struct ReadWork {
     pub title: String,
     /// `/api/v1/works/{id}/cover` when the work has a cover, else null.
     pub cover_url: Option<String>,
+    /// The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is
+    /// 404). What you wrote about it stays. Absent from older servers (means false).
+    #[schema(required = false)]
+    pub gone: bool,
     /// Everyone credited (authors, narrators, translators), in credit order.
     pub authors: Vec<ContributorInfo>,
 }
@@ -44,6 +48,7 @@ impl From<ReadWithWork> for ReadEntry {
                 cover_url: r
                     .has_cover
                     .then(|| format!("/api/v1/works/{}/cover", r.read.work_id)),
+                gone: r.gone,
                 authors: r.authors.into_iter().map(Into::into).collect(),
             },
             read: r.read.into(),

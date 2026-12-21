@@ -3260,6 +3260,11 @@ export interface components {
 			authors: components['schemas']['ContributorInfo'][];
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
+			/**
+			 * @description The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is
+			 *     404). What you wrote about it stays. Absent from older servers (means false).
+			 */
+			gone?: boolean;
 			/** Format: int64 */
 			id: number;
 			title: string;
@@ -3805,6 +3810,7 @@ export interface components {
 		};
 		/** @description A change to a read. Fields left out stay as they are; null clears a date or the hint. */
 		UpdateReadRequest: {
+			date_precision?: components['schemas']['DatePrecision'] | null;
 			finished_on?: string | null;
 			format_hint?: components['schemas']['ReadFormat'] | null;
 			/**

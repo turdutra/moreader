@@ -12739,6 +12739,10 @@
             ],
             "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
           },
+          "gone": {
+            "type": "boolean",
+            "description": "The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is\n404). What you wrote about it stays. Absent from older servers (means false)."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -13962,6 +13966,17 @@
         "type": "object",
         "description": "A change to a read. Fields left out stay as they are; null clears a date or the hint.",
         "properties": {
+          "date_precision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatePrecision",
+                "description": "Left out: stays, unless the status or `finished_on` changes (then `day`). `month` keeps\nonly the month of `finished_on` (stored as its first day); `day` makes a month read an\nexact one, also when the day sent is the stored one; `unknown` drops both dates of a\nfinished read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finished_on": {
             "type": [
               "string",

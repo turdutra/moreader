@@ -24,7 +24,9 @@ CREATE TABLE reads_new (
     deleted_at  INTEGER,
     date_precision TEXT NOT NULL DEFAULT 'day'
         CHECK (date_precision IN ('day', 'month', 'unknown')),
-    CHECK (finished_on IS NULL OR started_on IS NULL OR finished_on >= started_on),
+    -- With only the month known, the start may be any day of that month or earlier.
+    CHECK (finished_on IS NULL OR started_on IS NULL OR finished_on >= started_on
+           OR (date_precision = 'month' AND substr(finished_on, 1, 7) >= substr(started_on, 1, 7))),
     CHECK (status <> 'finished' OR finished_on IS NOT NULL OR date_precision = 'unknown'),
     CHECK (status NOT IN ('want', 'reading') OR finished_on IS NULL),
     CHECK (status <> 'want' OR started_on IS NULL),
@@ -51,7 +53,9 @@ CREATE UNIQUE INDEX reads_one_open ON reads (user_id, work_id)
 
 -- `id` is a UUID, chosen by the client when it creates one offline. A clipping belongs to the
 -- work (it outlives the file: when a missing item is purged, `item_id` becomes NULL and the text
--- and note stay) and points at the item its place is in.
+-- and note stay) and points at the item its place is in. `library_id` is the library that item
+-- was in: what the access check looks at once the item is gone (no foreign key: a library that
+-- was deleted is one a restricted user does not have).
 --   quote   = the words (`quote`) and a Readium Locator (`locator_json`), like a highlight;
 --   region  = a rectangle of a page, `rect_*` as fractions of its width and height, with
 --             `page_index` (0 is the first page; comics, PDF) or a locator (an image in an ebook);
@@ -63,6 +67,7 @@ CREATE TABLE clippings (
     user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     work_id      INTEGER NOT NULL REFERENCES works (id) ON DELETE CASCADE,
     item_id      INTEGER REFERENCES items (id) ON DELETE SET NULL,
+    library_id   INTEGER NOT NULL,
     kind         TEXT    NOT NULL CHECK (kind IN ('quote', 'region', 'page', 'moment')),
     locator_json TEXT    CHECK (locator_json IS NULL OR json_valid(locator_json)),
     quote        TEXT,
@@ -100,6 +105,48 @@ AFTER UPDATE OF work_id ON items
 WHEN NEW.work_id IS NOT OLD.work_id
 BEGIN
     UPDATE clippings SET work_id = NEW.work_id, updated_at = unixepoch() WHERE item_id = NEW.id;
+END;
+
+-- Before the foreign key would do it silently: offline clients have to hear that the place is
+-- gone, so `updated_at` moves (the changes feed filters on it).
+CREATE TRIGGER clippings_lose_item
+BEFORE DELETE ON items
+BEGIN
+    UPDATE clippings SET item_id = NULL, library_id = OLD.library_id, updated_at = unixepoch()
+    WHERE item_id = OLD.id;
+END;
+
+-- ---------------------------------------------------------------------------------------------
+-- Gone works: the purge never deletes a book somebody keeps something on
+-- ---------------------------------------------------------------------------------------------
+
+-- `gone_at` is set by the purge (`db::items::purge_missing`) on a work whose last file it removed
+-- and that has a read, a review or a clipping. Such a work is in no catalogue; only the people
+-- who keep something on it see it, from their Journal (`db::access`). `gone_work_libraries` are
+-- the libraries its files were in, so that a library restriction still applies.
+ALTER TABLE works ADD COLUMN gone_at INTEGER;
+
+CREATE TABLE gone_work_libraries (
+    work_id    INTEGER NOT NULL REFERENCES works (id) ON DELETE CASCADE,
+    library_id INTEGER NOT NULL,
+    PRIMARY KEY (work_id, library_id)
+) WITHOUT ROWID;
+
+-- A file for a gone work (found again by its ISBN, or merged into it): an ordinary work again.
+CREATE TRIGGER gone_work_returns_on_insert
+AFTER INSERT ON items
+BEGIN
+    UPDATE works SET gone_at = NULL, updated_at = unixepoch()
+    WHERE id = NEW.work_id AND gone_at IS NOT NULL;
+    DELETE FROM gone_work_libraries WHERE work_id = NEW.work_id;
+END;
+CREATE TRIGGER gone_work_returns_on_move
+AFTER UPDATE OF work_id ON items
+WHEN NEW.work_id IS NOT OLD.work_id
+BEGIN
+    UPDATE works SET gone_at = NULL, updated_at = unixepoch()
+    WHERE id = NEW.work_id AND gone_at IS NOT NULL;
+    DELETE FROM gone_work_libraries WHERE work_id = NEW.work_id;
 END;
 
 -- ---------------------------------------------------------------------------------------------
