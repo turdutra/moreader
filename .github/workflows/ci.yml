@@ -1,12 +1,31 @@
-# Every action is pinned to a commit (the version is in the comment; Dependabot updates both), the
-# token can only read, and the Android signing key is only in the `android-sign` job, which runs on
-# pushes to main and executes no code from the repository (ADR 0018).
+# Every action is pinned to a commit (the version is in the comment; Dependabot updates both) and the
+# token can only read (ADR 0018).
 name: ci
 
+# Only for changes that can affect the server, the web client or the image: the Android app has its own
+# workflow (android.yml). A newer push to the same branch or pull request cancels the older run.
 on:
   pull_request:
+    paths-ignore:
+      - "android/**"
+      - "**/*.md"
+      - "docs/adr/**"
+      - "LICENSE"
+      - ".github/dependabot.yml"
+      - ".github/workflows/android.yml"
   push:
     branches: [main]
+    paths-ignore:
+      - "android/**"
+      - "**/*.md"
+      - "docs/adr/**"
+      - "LICENSE"
+      - ".github/dependabot.yml"
+      - ".github/workflows/android.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -161,111 +180,6 @@ jobs:
           path: web/test-results/
           if-no-files-found: ignore
 
-  # The Android app (android/): ktlint, Android lint, unit and Robolectric tests, debug and unsigned release APKs to
-  # download from the run page. The API contract test reads openapi.json.
-  android:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: android
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21
-      # Accepts the SDK licences and installs what the build asks for (androidx needs compileSdk 37.1).
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with:
-          packages: "platforms;android-37.1 build-tools;36.1.0"
-      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      # Robolectric downloads the Android framework jar it emulates (API 36) on first use.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
-      # No signing secrets here: this job runs the build scripts and plugins of every dependency, and
-      # pull request code. The release APKs come out unsigned; `android-sign` signs them.
-      - run: ./gradlew --no-daemon ktlintCheck lint lintRelease test assembleDebug assembleRelease
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: moreader-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: moreader-release-apk-unsigned
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/build/outputs/mapping/release/mapping.txt
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
-        with:
-          name: android-reports
-          path: |
-            android/app/build/reports/
-            android/app/build/test-results/
-          if-no-files-found: ignore
-
-  # Signs the release APKs that `android` built. Only on pushes to main, never for a pull request, and with nothing
-  # but GitHub's own artifact actions and the SDK's apksigner: no checkout, no Gradle. The secrets should live in the
-  # `android-signing` environment, restricted to the main branch (Settings → Environments), so that a changed
-  # workflow on another branch cannot read them either. Without the secrets the job does nothing.
-  android-sign:
-    needs: android
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: android-signing
-    permissions: {}
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: moreader-release-apk-unsigned
-          path: release
-      - name: Sign the release APKs (only when the secrets exist)
-        id: sign
-        env:
-          KEYSTORE_BASE64: ${{ secrets.MOREADER_KEYSTORE_BASE64 }}
-          MOREADER_KEYSTORE_PASSWORD: ${{ secrets.MOREADER_KEYSTORE_PASSWORD }}
-          MOREADER_KEY_ALIAS: ${{ secrets.MOREADER_KEY_ALIAS }}
-          MOREADER_KEY_PASSWORD: ${{ secrets.MOREADER_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::notice::No signing secrets: the release APKs stay unsigned."
-            exit 0
-          fi
-          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          keystore="$RUNNER_TEMP/moreader-release.jks"
-          trap 'rm -f "$keystore"' EXIT
-          (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore")
-          export MOREADER_KEY_PASSWORD="${MOREADER_KEY_PASSWORD:-$MOREADER_KEYSTORE_PASSWORD}"
-          mapfile -t apks < <(find release -name '*-unsigned.apk')
-          [ "${#apks[@]}" -gt 0 ]
-          for unsigned in "${apks[@]}"; do
-            signed="${unsigned%-unsigned.apk}.apk"
-            "$tools/zipalign" -c 4 "$unsigned"
-            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$MOREADER_KEY_ALIAS" \
-              --ks-pass env:MOREADER_KEYSTORE_PASSWORD --key-pass env:MOREADER_KEY_PASSWORD \
-              --v4-signing-enabled false --out "$signed" "$unsigned"
-            "$tools/apksigner" verify "$signed"
-            rm "$unsigned"
-          done
-          echo "signed=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.sign.outputs.signed == 'true'
-        with:
-          name: moreader-release-apk-signed
-          path: release/
-          if-no-files-found: error
-
   # Known vulnerabilities, licences and sources of the dependencies (deny.toml, npm audit).
   supply-chain:
     runs-on: ubuntu-latest
@@ -287,7 +201,9 @@ jobs:
           fallback: none
       - run: just audit
 
+  # Pull requests only: on main, image.yml builds (and publishes) the same image.
   docker:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -155,7 +155,8 @@ export MOREADER_KEYSTORE=~/moreader-release.jks MOREADER_KEYSTORE_PASSWORD=... M
 cd android && ./gradlew --no-daemon assembleRelease
 ```
 
-CI (`.github/workflows/ci.yml`) builds the debug and the unsigned release APKs on every run
+CI (`.github/workflows/android.yml`) builds the debug and the unsigned release APKs whenever `android/` or
+`openapi.json` changed
 (`moreader-release-apk-unsigned`). On pushes to `main` a separate job, `android-sign`, signs them with `apksigner` and
 uploads `moreader-release-apk-signed`; pull requests are never signed (ADR 0018). It needs the secrets
 `MOREADER_KEYSTORE_BASE64` (`base64 -w0 ~/moreader-release.jks`), `MOREADER_KEYSTORE_PASSWORD`, `MOREADER_KEY_ALIAS` and
