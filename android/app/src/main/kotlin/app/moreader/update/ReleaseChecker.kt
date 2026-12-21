@@ -19,10 +19,10 @@ sealed interface CheckResult {
         val update: AvailableUpdate,
     ) : CheckResult
 
-    /** [answered]: GitHub replied, so the check counts for the once-a-day limit. */
+    /** [counts]: the check uses up the day's one; false when trying again soon may do better. */
     data class Failed(
         val error: UpdateError,
-        val answered: Boolean = true,
+        val counts: Boolean = true,
     ) : CheckResult
 }
 
@@ -70,8 +70,10 @@ class ReleaseChecker(
         } catch (_: IllegalArgumentException) {
             // Also a SerializationException: an answer that is not what GitHub sends.
             CheckResult.Failed(UpdateError.Server)
+        } catch (e: UpdateException) {
+            CheckResult.Failed(e.error)
         } catch (_: IOException) {
-            CheckResult.Failed(UpdateError.Offline, answered = false)
+            CheckResult.Failed(UpdateError.Offline, counts = false)
         }
     }
 
@@ -79,7 +81,10 @@ class ReleaseChecker(
         if (release.draft || release.prerelease) return CheckResult.UpToDate
         val latest = SemanticVersion.parse(release.tagName) ?: return CheckResult.UpToDate
         if (!latest.isNewerThan(currentVersion)) return CheckResult.UpToDate
-        val asset = release.apkFor(latest, abis) ?: return CheckResult.Failed(UpdateError.NoApkForDevice)
+        val asset =
+            release.apkFor(latest, abis)
+                // Releases are built for this device, so its file is not there yet: ask again at the next start.
+                ?: return CheckResult.Failed(UpdateError.NoApkForDevice, counts = releasedAbi(abis) == null)
         return CheckResult.Available(AvailableUpdate(latest, plainNotes(release.body.orEmpty()), asset))
     }
 }

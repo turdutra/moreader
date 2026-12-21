@@ -14,6 +14,9 @@ class FakeGitHub {
 
     fun url(path: String) = server.baseUrl.resolve(path).toString()
 
+    /** The stand-in is plain http on localhost: what the real rule for GitHub's addresses would refuse. */
+    fun downloader() = ApkDownloader(http, allowed = { it.host == server.baseUrl.host })
+
     fun release(
         tag: String,
         apk: ByteArray = APK,

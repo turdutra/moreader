@@ -4,17 +4,21 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.IntentCompat
 import app.moreader.MoreaderApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 
 interface ApkInstaller {
     /** Whether the user allows this app to install apps ("install unknown apps"). */
@@ -36,52 +40,107 @@ interface ApkInstaller {
 fun unknownSourcesSettings(context: Context): Intent =
     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
 
+/** The calls of Android's PackageInstaller the updater makes. */
+interface InstallSessions {
+    /** The sessions this app has open. */
+    fun mine(): List<Int>
+
+    fun create(params: PackageInstaller.SessionParams): Int
+
+    fun open(id: Int): InstallSession
+
+    fun abandon(id: Int)
+}
+
+interface InstallSession : Closeable {
+    fun openWrite(
+        name: String,
+        length: Long,
+    ): OutputStream
+
+    fun fsync(output: OutputStream)
+
+    fun commit(status: IntentSender)
+}
+
+class AndroidInstallSessions(
+    private val context: Context,
+) : InstallSessions {
+    private val installer get() = context.packageManager.packageInstaller
+
+    override fun mine() = installer.mySessions.map { it.sessionId }
+
+    override fun create(params: PackageInstaller.SessionParams) = installer.createSession(params)
+
+    override fun open(id: Int): InstallSession {
+        val session = installer.openSession(id)
+        return object : InstallSession {
+            override fun openWrite(
+                name: String,
+                length: Long,
+            ) = session.openWrite(name, 0, length)
+
+            override fun fsync(output: OutputStream) = session.fsync(output)
+
+            override fun commit(status: IntentSender) = session.commit(status)
+
+            override fun close() = session.close()
+        }
+    }
+
+    override fun abandon(id: Int) = installer.abandonSession(id)
+}
+
 /** A PackageInstaller session: the APK is copied to the system, which asks the user and installs it. */
 class PackageInstallerApkInstaller(
     private val context: Context,
+    private val sessions: InstallSessions = AndroidInstallSessions(context),
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ApkInstaller {
-    private val installer get() = context.packageManager.packageInstaller
-
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     override suspend fun install(
         apk: File,
         onSession: (Int) -> Unit,
     ) {
-        val id =
-            withContext(io) {
-                // Sessions an earlier try left behind.
-                installer.mySessions.forEach { abandon(it.sessionId) }
-                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                params.setAppPackageName(context.packageName)
-                params.setSize(apk.length())
-                installer.createSession(params)
-            }
-        onSession(id)
+        var created: Int? = null
         try {
+            val id =
+                withContext(io) {
+                    // Sessions an earlier try left behind.
+                    sessions.mine().forEach(::abandon)
+                    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                    params.setAppPackageName(context.packageName)
+                    params.setSize(apk.length())
+                    sessions.create(params).also { created = it }
+                }
+            onSession(id)
             withContext(io) {
-                installer.openSession(id).use { session ->
-                    session.openWrite("moreader.apk", 0, apk.length()).use { output ->
+                sessions.open(id).use { session ->
+                    session.openWrite("moreader.apk", apk.length()).use { output ->
                         apk.inputStream().use { it.copyTo(output) }
                         session.fsync(output)
                     }
                     session.commit(statusIntent(id).intentSender)
                 }
             }
+        } catch (e: CancellationException) {
+            created?.let(::abandon)
+            throw e
         } catch (e: IOException) {
-            abandon(id)
+            created?.let(::abandon)
             throw UpdateException(UpdateError.Install, e)
-        } catch (e: SecurityException) {
-            abandon(id)
+        } catch (e: RuntimeException) {
+            // Android refuses in several ways (SecurityException, IllegalStateException, too many sessions, ...).
+            created?.let(::abandon)
             throw UpdateException(UpdateError.Install, e)
         }
     }
 
     override fun abandon(sessionId: Int) {
         try {
-            installer.abandonSession(sessionId)
-        } catch (_: SecurityException) {
+            sessions.abandon(sessionId)
+        } catch (_: RuntimeException) {
             // Gone already.
         }
     }

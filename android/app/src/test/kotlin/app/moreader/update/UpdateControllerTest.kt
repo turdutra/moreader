@@ -72,7 +72,7 @@ class UpdateControllerTest {
         UpdateController(
             scope = scope,
             checker = ReleaseChecker(github.http, current, listOf("arm64-v8a"), github.latest),
-            downloader = ApkDownloader(github.http),
+            downloader = github.downloader(),
             packages = packages,
             installer = installer,
             prefs = prefs,
@@ -126,6 +126,15 @@ class UpdateControllerTest {
         controller.auto()
         assertEquals(UpdateState.Idle, controller.state.value)
         github.release("v0.2.0")
+        controller.auto()
+        assertTrue(controller.state.value is UpdateState.Available)
+    }
+
+    @Test fun `a release still being uploaded is asked about again at the next start`() {
+        github.release("v0.2.0", abi = "armeabi-v7a")
+        controller.auto()
+        assertEquals(UpdateState.Idle, controller.state.value)
+        available()
         controller.auto()
         assertTrue(controller.state.value is UpdateState.Available)
     }

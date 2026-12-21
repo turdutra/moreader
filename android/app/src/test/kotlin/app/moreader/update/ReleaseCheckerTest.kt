@@ -39,9 +39,15 @@ class ReleaseCheckerTest {
         assertEquals(CheckResult.UpToDate, check())
     }
 
-    @Test fun `a release without an APK for this device says so`() {
-        github.release("v0.2.0", abi = "x86_64")
-        assertEquals(CheckResult.Failed(UpdateError.NoApkForDevice), check())
+    @Test fun `a release whose file for this device is not there yet does not use up the day`() {
+        github.release("v0.2.0", abi = "armeabi-v7a")
+        assertEquals(CheckResult.Failed(UpdateError.NoApkForDevice, counts = false), check())
+    }
+
+    @Test fun `a device that releases are not built for is told, once a day`() {
+        github.release("v0.2.0")
+        val x86 = ReleaseChecker(github.http, "0.1.9", listOf("x86_64", "x86"), github.latest)
+        assertEquals(CheckResult.Failed(UpdateError.NoApkForDevice), runBlocking { x86.check() })
     }
 
     @Test fun `GitHub's refusals are told apart`() {
@@ -61,8 +67,8 @@ class ReleaseCheckerTest {
         assertEquals(CheckResult.Failed(UpdateError.Server), check())
     }
 
-    @Test fun `no network is offline, and GitHub did not answer`() {
+    @Test fun `no network is offline, and does not use up the day`() {
         github.stop()
-        assertEquals(CheckResult.Failed(UpdateError.Offline, answered = false), check())
+        assertEquals(CheckResult.Failed(UpdateError.Offline, counts = false), check())
     }
 }

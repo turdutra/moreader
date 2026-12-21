@@ -48,11 +48,23 @@ val GitHubAsset.sha256: String?
             ?.get(1)
             ?.lowercase()
 
-/** The release's `moreader-<version>-<abi>.apk` for the first of [abis] (the device's, best first) that has one. */
+/** The ABIs every release has an APK for (`splits` in `app/build.gradle.kts`). */
+private val RELEASED_ABIS = setOf("arm64-v8a", "armeabi-v7a")
+
+/** The APK this device should run: the best of [abis] (`Build.SUPPORTED_ABIS`) that releases are built for. */
+fun releasedAbi(abis: List<String>): String? = abis.firstOrNull { it in RELEASED_ABIS }
+
+/**
+ * The release's `moreader-<version>-<abi>.apk` for that ABI only. Never a lesser one instead: a 64-bit phone given the
+ * 32-bit APK would keep it, as the same version is not offered again.
+ */
 fun GitHubRelease.apkFor(
     version: SemanticVersion,
     abis: List<String>,
-): GitHubAsset? = abis.firstNotNullOfOrNull { abi -> assets.firstOrNull { it.name == "moreader-$version-$abi.apk" } }
+): GitHubAsset? {
+    val abi = releasedAbi(abis) ?: return null
+    return assets.firstOrNull { it.name == "moreader-$version-$abi.apk" }
+}
 
 private const val NOTES_LIMIT = 4_000
 

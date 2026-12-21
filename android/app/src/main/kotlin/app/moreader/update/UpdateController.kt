@@ -135,7 +135,7 @@ class UpdateController(
 
     private suspend fun ask(): CheckResult {
         val result = checker.check()
-        if (result !is CheckResult.Failed || result.answered) prefs.setLastCheck(now())
+        if (result !is CheckResult.Failed || result.counts) prefs.setLastCheck(now())
         return result
     }
 

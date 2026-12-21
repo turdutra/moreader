@@ -174,5 +174,15 @@ jobs:
           # apps update to.
           kind=()
           case "$version" in *-*) kind=(--prerelease) ;; esac
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "moreader $version" --generate-notes "${kind[@]}"
-          gh release upload "$TAG" out/*.apk --clobber
+          # Installed apps must never see a release whose APKs are still on their way: a new one stays a draft until both
+          # are attached. One that exists already (made by hand) keeps its state.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/*.apk --clobber
+          else
+            gh release create "$TAG" --verify-tag --draft --title "moreader $version" --generate-notes "${kind[@]}"
+            # On failure the draft goes (the tag stays), so that running the job again starts afresh.
+            if ! { gh release upload "$TAG" out/*.apk --clobber && gh release edit "$TAG" --draft=false; }; then
+              gh release delete "$TAG" --yes
+              exit 1
+            fi
+          fi

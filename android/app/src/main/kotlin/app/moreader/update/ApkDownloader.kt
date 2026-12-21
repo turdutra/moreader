@@ -1,5 +1,9 @@
 package app.moreader.update
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
@@ -10,30 +14,46 @@ import java.security.MessageDigest
 
 private const val BUFFER = 64 * 1024
 
+/** Far above any APK of this app: a release that says more is not taken at its word. */
+const val MAX_APK_BYTES = 300L * 1024 * 1024
+
 /**
  * Downloads a release asset to a file and checks its SHA-256 against GitHub's. A broken or cancelled download leaves
  * `<name>.part`, which the next try continues with a Range request.
  */
 class ApkDownloader(
     private val http: UpdateHttp,
+    private val allowed: (HttpUrl) -> Boolean = ::isGitHubDownload,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val hash: (File) -> String = ::sha256Of,
 ) {
-    /** The verified file [target]. Throws [UpdateException]. */
+    /**
+     * The verified file [target]. Throws [UpdateException]. All of it runs on [io]: hashing an APK takes long enough to
+     * freeze the screen.
+     */
     suspend fun download(
         asset: GitHubAsset,
         target: File,
         onProgress: (received: Long, total: Long) -> Unit,
+    ): File = withContext(io) { fetch(asset, target, onProgress) }
+
+    private suspend fun fetch(
+        asset: GitHubAsset,
+        target: File,
+        onProgress: (Long, Long) -> Unit,
     ): File {
         val expected = asset.sha256 ?: throw UpdateException(UpdateError.NoDigest)
         val url = asset.downloadUrl.toHttpUrlOrNull() ?: throw UpdateException(UpdateError.Server)
+        if (asset.size !in 1..MAX_APK_BYTES) throw UpdateException(UpdateError.Server)
         val part = File(target.path + ".part")
         target.parentFile?.mkdirs()
         if (target.isFile) {
-            if (sha256Of(target) == expected) return target
+            if (hash(target) == expected) return target
             target.delete()
         }
         // A part that is already as long as the asset is either complete or wrong: no range to ask for.
-        if (asset.size > 0 && part.length() >= asset.size) {
-            if (sha256Of(part) == expected) return finish(part, target)
+        if (part.length() >= asset.size) {
+            if (hash(part) == expected) return finish(part, target)
             part.delete()
         }
         var done = false
@@ -50,7 +70,9 @@ class ApkDownloader(
                     .build()
             done =
                 try {
-                    http.get(request) { response, ensureActive -> save(response, part, have, asset.size, ensureActive, onProgress) }
+                    http.get(request, allowed) { response, ensureActive ->
+                        save(response, part, have, asset.size, ensureActive, onProgress)
+                    }
                 } catch (e: UpdateException) {
                     throw e
                 } catch (e: IOException) {
@@ -58,7 +80,7 @@ class ApkDownloader(
                 }
             if (!done && ++restarts > 1) throw UpdateException(UpdateError.Server)
         }
-        if (sha256Of(part) != expected) {
+        if (hash(part) != expected) {
             part.delete()
             throw UpdateException(UpdateError.DigestMismatch)
         }
@@ -109,7 +131,7 @@ class ApkDownloader(
                 if (count < 0) break
                 received += count
                 // More than GitHub said the file has: not the file, and no reason to fill the disk.
-                if (size > 0 && received > size) {
+                if (received > size) {
                     part.delete()
                     throw UpdateException(UpdateError.DigestMismatch)
                 }
@@ -121,7 +143,7 @@ class ApkDownloader(
                 onProgress(received, size)
             }
         }
-        if (size > 0 && received < size) throw IOException("the download stopped early")
+        if (received < size) throw IOException("the download stopped early")
         return true
     }
 
@@ -132,19 +154,19 @@ class ApkDownloader(
         if (!part.renameTo(target)) throw UpdateException(UpdateError.Storage)
         return target
     }
+}
 
-    private fun sha256Of(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(BUFFER)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
+private fun sha256Of(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(BUFFER)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
         }
-        return digest.digest().toHex()
     }
+    return digest.digest().toHex()
 }
 
 internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }

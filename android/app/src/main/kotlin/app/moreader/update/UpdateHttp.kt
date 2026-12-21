@@ -20,11 +20,14 @@ import java.util.concurrent.atomic.AtomicReference
 private const val MAX_REDIRECTS = 5
 private val REDIRECTS = setOf(301, 302, 303, 307, 308)
 
+/** Where a release's files may come from: GitHub itself, over https. */
+fun isGitHubDownload(url: HttpUrl): Boolean = url.isHttps && (url.host == "github.com" || url.host.endsWith(".githubusercontent.com"))
+
 /**
  * The updater's requests to GitHub, over the app's one client (User-Agent `moreader-android/<version>`; the bearer
  * token goes only to the user's own server). That client follows no redirects and GitHub's downloads are one, so they
- * are followed here, each hop through the client's guards, and never from https down to http. No call timeout: an APK
- * takes as long as the network needs.
+ * are followed here, each hop through the client's guards, never from https down to http, and only to addresses the
+ * caller allows. No call timeout: an APK takes as long as the network needs.
  */
 class UpdateHttp(
     client: OkHttpClient,
@@ -32,9 +35,13 @@ class UpdateHttp(
 ) {
     private val client = client.forStreaming()
 
-    /** Runs [read] on the final answer of [request], on an IO thread; cancelling the coroutine aborts the transfer. */
+    /**
+     * Runs [read] on the final answer of [request], on an IO thread; cancelling the coroutine aborts the transfer.
+     * [allowed] is asked about the first address and every redirect.
+     */
     suspend fun <T> get(
         request: Request,
+        allowed: (HttpUrl) -> Boolean = { true },
         read: (Response, ensureActive: () -> Unit) -> T,
     ): T =
         coroutineScope {
@@ -50,7 +57,7 @@ class UpdateHttp(
             try {
                 withContext(io) {
                     try {
-                        follow(request, call).use { response -> read(response) { ensureActive() } }
+                        follow(request, allowed, call).use { response -> read(response) { ensureActive() } }
                     } catch (e: IOException) {
                         // A cancelled call fails with an IOException: that is the cancellation, not an error.
                         ensureActive()
@@ -65,8 +72,10 @@ class UpdateHttp(
 
     private fun follow(
         first: Request,
+        allowed: (HttpUrl) -> Boolean,
         current: AtomicReference<Call?>,
     ): Response {
+        if (!allowed(first.url)) throw UpdateException(UpdateError.Server)
         var request = first
         repeat(MAX_REDIRECTS + 1) {
             val call = client.newCall(request)
@@ -75,7 +84,7 @@ class UpdateHttp(
             if (response.code !in REDIRECTS) return response
             val next = response.header("Location")?.let { request.url.resolve(it) }
             response.close()
-            if (next == null || downgrades(first.url, next)) throw IOException("refused redirect")
+            if (next == null || downgrades(first.url, next) || !allowed(next)) throw UpdateException(UpdateError.Server)
             request = request.newBuilder().url(next).build()
         }
         throw IOException("too many redirects")

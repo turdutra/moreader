@@ -5,11 +5,13 @@ import app.moreader.update.FakeGitHub.Companion.APK
 import app.moreader.update.FakeGitHub.Companion.bytes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -20,13 +22,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class ApkDownloaderTest {
     @get:Rule val folder = TemporaryFolder()
 
     private val github = FakeGitHub()
-    private val downloader = ApkDownloader(github.http)
+    private val downloader = github.downloader()
     private val target by lazy { File(folder.root, "updates/moreader-0.2.0.apk") }
     private val part by lazy { File(target.path + ".part") }
 
@@ -58,7 +61,7 @@ class ApkDownloaderTest {
         assertFalse(part.exists())
     }
 
-    @Test fun `a redirect to plain http on a host nobody confirmed is not followed`() =
+    @Test fun `a redirect to an address that is not allowed is not followed`() =
         runBlocking {
             github.server.on("GET", "/download") {
                 MockResponse
@@ -67,9 +70,66 @@ class ApkDownloaderTest {
                     .addHeader("Location", "http://elsewhere.invalid/apk")
                     .build()
             }
-            assertEquals(UpdateError.Offline, refused())
+            assertEquals(UpdateError.Server, refused())
             assertFalse(target.exists())
         }
+
+    @Test fun `only GitHub's https addresses are downloaded from`() {
+        fun allowed(url: String) = isGitHubDownload(url.toHttpUrl())
+        listOf(
+            "https://github.com/turdutra/moreader/releases/download/v0.2.0/a.apk",
+            "https://objects.githubusercontent.com/a",
+            "https://release-assets.githubusercontent.com/a",
+        ).forEach { assertTrue(it, allowed(it)) }
+        listOf(
+            "http://github.com/a",
+            "https://api.github.com/a",
+            "https://githubusercontent.com/a",
+            "https://evilgithubusercontent.com/a",
+            "https://objects.githubusercontent.com.evil.example/a",
+            "https://github.com.evil.example/a",
+            "https://evil.example/github.com",
+        ).forEach { assertFalse(it, allowed(it)) }
+    }
+
+    @Test fun `the first address is held to the same rule`() =
+        runBlocking {
+            github.serve()
+            val real = ApkDownloader(github.http)
+            val refusal = expectThrows<UpdateException> { real.download(asset(), target) { _, _ -> } }
+            assertEquals(UpdateError.Server, refusal.error)
+            assertTrue(github.requests("/download").isEmpty())
+        }
+
+    @Test fun `an asset of no size or an absurd one is not downloaded`() =
+        runBlocking {
+            github.serve()
+            assertEquals(UpdateError.Server, refused(asset(size = 0)))
+            assertEquals(UpdateError.Server, refused(asset(size = -1)))
+            assertEquals(UpdateError.Server, refused(asset(size = MAX_APK_BYTES + 1)))
+            assertTrue(github.requests("/download").isEmpty())
+        }
+
+    @Test fun `the file is hashed off the calling thread, downloaded or already there`() {
+        val threads = mutableListOf<Thread>()
+        val worker = Executors.newSingleThreadExecutor()
+        val io = worker.asCoroutineDispatcher()
+        try {
+            val watched =
+                ApkDownloader(github.http, allowed = { true }, io = io) {
+                    threads += Thread.currentThread()
+                    FakeGitHub.sha256(it.readBytes())
+                }
+            github.serve()
+            val caller = Thread.currentThread()
+            val ioThread = worker.submit<Thread> { Thread.currentThread() }.get()
+            repeat(2) { runBlocking { watched.download(asset(), target) { _, _ -> } } }
+            assertEquals(listOf(ioThread, ioThread), threads)
+            assertFalse(caller in threads)
+        } finally {
+            io.close()
+        }
+    }
 
     @Test fun `a file that does not match its digest is refused and removed`() =
         runBlocking {

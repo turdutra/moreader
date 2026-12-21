@@ -108,5 +108,11 @@ The Android app is side-loaded, so it updates itself from this repository's GitH
   is only in the `android-signing` environment.
 - `versionName` and `versionCode` come from the release tag.
 
+**A rotated signing key** (APK signature scheme v3 lineage) is refused: the app compares the certificates the two
+APKs are signed with now, not their history. Changing the key means users install that release by hand.
+
+**Downloads** come only over https from `github.com` and `*.githubusercontent.com`, redirects included, and a release
+is published only once its APKs are attached.
+
 **Not covered:** whoever holds the signing key (or can push a `v*` tag and get it signed) can ship an update that
 users are offered; as before, that is what protecting the repository and the environment is for.

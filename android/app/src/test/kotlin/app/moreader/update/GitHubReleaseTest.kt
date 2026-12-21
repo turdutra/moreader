@@ -28,13 +28,17 @@ class GitHubReleaseTest {
         }
     }
 
-    @Test fun `the APK of the device's first ABI that has one is chosen`() {
+    @Test fun `the APK of the device's best released ABI is chosen, and no lesser one in its place`() {
         fun name(vararg abis: String) = release.apkFor(version, abis.toList())?.name
         assertEquals("moreader-0.1.10-arm64-v8a.apk", name("arm64-v8a", "armeabi-v7a", "armeabi"))
         assertEquals("moreader-0.1.10-armeabi-v7a.apk", name("armeabi-v7a", "armeabi"))
         assertEquals("moreader-0.1.10-armeabi-v7a.apk", name("x86_64", "armeabi-v7a"))
         assertNull(name("x86_64", "x86"))
         assertNull(release.apkFor(SemanticVersion(0, 1, 11), listOf("arm64-v8a")))
+        // Its arm64 file not attached yet: a 64-bit phone waits rather than take the 32-bit one.
+        val half = release.copy(assets = release.assets.filterNot { "arm64" in it.name })
+        assertNull(half.apkFor(version, listOf("arm64-v8a", "armeabi-v7a")))
+        assertEquals("moreader-0.1.10-armeabi-v7a.apk", half.apkFor(version, listOf("armeabi-v7a"))?.name)
     }
 
     @Test fun `release notes become plain text`() {
