@@ -742,11 +742,16 @@ export function createEpubEngine(): EpubEngine {
 			selectionListeners.length = 0;
 			markListeners.length = 0;
 			marks.clear();
+			// foliate's paginator watches its inner container for size changes but its destroy() stops
+			// watching the paginator element itself, so a later resize (a rotated phone, a resized
+			// window) re-renders a closed book and throws. Make that last render a no-op.
+			const renderer = (view as unknown as { renderer?: { render?: () => void } } | null)?.renderer;
 			try {
 				view?.close();
 			} catch {
 				// already closed
 			}
+			if (renderer) renderer.render = () => {};
 			view?.remove();
 			view = null;
 			host = null;
