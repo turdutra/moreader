@@ -2699,6 +2699,7 @@ dependencies = [
  "blake3",
  "domain",
  "encoding_rs",
+ "flate2",
  "lofty",
  "lopdf",
  "mobi",
@@ -2707,9 +2708,11 @@ dependencies = [
  "rbook",
  "regex",
  "roxmltree",
+ "scanner",
  "sevenz-rust2",
  "tar",
  "tempfile",
+ "tracing",
  "zip",
 ]
 

@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 base64 = "0.23.1"
 encoding_rs = "0.8.35"
+# The tail reader of huge PDFs (`pdf_tail`) inflates cross-reference and object streams.
+flate2 = "1"
 blake3 = "1.8.9"
 domain = { path = "../domain" }
 lofty = "0.26.0"
@@ -25,6 +27,8 @@ roxmltree = "0.21.3"
 sevenz-rust2 = { version = "0.29.0", default-features = false, features = ["deflate"] }
 # tar for comics (.cbt/.tar).
 tar = { version = "0.4.47", default-features = false }
+# The scan marker files (`isolate`).
+tracing = "0.1.45"
 # Zip: the entry sizes of an EPUB's directory, and cbz/fb2.zip (deflate and deflate64).
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2", "deflate64"] }
 
@@ -36,6 +40,8 @@ testing = ["rars/write", "sevenz-rust2/compress"]
 workspace = true
 
 [dev-dependencies]
+# For the integration tests of this crate, which use `testutil`.
+scanner = { path = ".", features = ["testing"] }
 # The RAR writer builds the RAR files of the tests (nothing else here can).
 rars = { version = "0.13.5", default-features = false, features = ["write"] }
 # The 7z writer builds the 7z files of the tests.

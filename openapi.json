@@ -3345,7 +3345,7 @@
           "libraries"
         ],
         "summary": "Ask for a scan of the library.",
-        "description": "The scan runs in the background; this only records the request (202). Scans run one at a\ntime. A library that is already queued is not queued again, and a request made while it is\nbeing scanned makes it scan once more afterwards. Follow it with `GET .../scan`.",
+        "description": "The scan runs in the background; this only records the request (202). Scans run one at a\ntime. A library that is already queued is not queued again, and a request made while it is\nbeing scanned makes it scan once more afterwards. Follow it with `GET .../scan`.\n\nA scan reads only the files that are new or whose size or time changed; `full=true` reads\nevery file (after a new version of the server, or a file changed without its time).",
         "operationId": "scan_library",
         "parameters": [
           {
@@ -3356,6 +3356,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "full",
+            "in": "query",
+            "description": "Read every file again, not only the new and changed ones.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4062,6 +4071,77 @@
           },
           "401": {
             "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quarantine/{id}/retry": {
+      "post": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Try a file that was set aside again.",
+        "description": "Removes it from the list and asks for a scan of its library, which reads it.",
+        "operationId": "retry_quarantined_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry, from the Inbox",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -7489,7 +7569,8 @@
           "total",
           "limit",
           "offset",
-          "items"
+          "items",
+          "quarantined"
         ],
         "properties": {
           "items": {
@@ -7505,6 +7586,13 @@
           "offset": {
             "type": "integer",
             "format": "int64"
+          },
+          "quarantined": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuarantinedFile"
+            },
+            "description": "Files no scan will read until an admin retries them, newest first (at most 200; not\npaged and not counted in `total`)."
           },
           "total": {
             "type": "integer",
@@ -8246,6 +8334,56 @@
             "type": "integer",
             "format": "int64",
             "description": "When the reader was at this position, unix seconds."
+          }
+        }
+      },
+      "QuarantineReason": {
+        "type": "string",
+        "description": "Why a file is set aside (ADR 0017).",
+        "enum": [
+          "crashed_scanner",
+          "timed_out"
+        ]
+      },
+      "QuarantinedFile": {
+        "type": "object",
+        "description": "A file that scans skip until an admin asks for another try.",
+        "required": [
+          "id",
+          "library_id",
+          "library",
+          "path",
+          "reason",
+          "message",
+          "since"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "message": {
+            "type": "string",
+            "description": "The reason in words, for the Inbox."
+          },
+          "path": {
+            "type": "string",
+            "description": "The file (or folder of images), relative to the library folder."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/QuarantineReason"
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
           }
         }
       },

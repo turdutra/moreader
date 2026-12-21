@@ -23,26 +23,36 @@
 //! never taken for the origin of a moved file. Nothing is deleted: [`purge_missing`] does that,
 //! 30 days later, when the caller schedules it.
 //!
+//! A scan does not open the files that are as they were when last read (ADR 0016): the database
+//! stores their size, modification time and inode. It also does not open the files that crashed
+//! or hung a parser before (ADR 0017); [`record_suspects`] is how those are learnt.
+//!
 //! Running it twice on the same report changes nothing the second time. It does one database
 //! transaction per item (a work with its item, or a batch of moves), never one for the whole scan,
 //! and it needs the caller not to run two ingests of the same library at the same time.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fmt;
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use db::Db;
-use db::items::{FileMove, LibraryFile, NewItem, NewItemFile};
+use db::items::{FileMove, FileStats, LibraryFile, NewItem, NewItemFile};
 use db::libraries::Library;
-use scanner::{CoverSource, ScanReport};
+use db::quarantine;
+use scanner::limits::MAX_COVER_BYTES;
+use scanner::{CoverSource, FileStat, KnownFile, ScanReport, SuspectReason};
 
 pub mod cover;
 mod plan;
 mod work;
 
 pub use cover::{CoverData, CoverError, FsCoverSink};
-pub use scanner::ScanOptions;
+pub use scanner::{MarkerDir, ScanOptions};
 
 use plan::{Entry, Outcome};
 
@@ -82,6 +92,8 @@ pub struct IngestSummary {
     pub new_files: usize,
     /// Files found where and as they were.
     pub unchanged: usize,
+    /// Files (and folders of images) that a parser opened: the others were left closed.
+    pub read: usize,
     /// Files found under a new path (moved or renamed).
     pub relocated: usize,
     /// Files edited in place (same path, new content).
@@ -130,9 +142,10 @@ impl fmt::Display for IngestSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} new works ({} items joined a work, {} new items, {} new files), {} unchanged, \
-             {} relocated, {} changed, {} missing ({} items), {} reappeared, {} need review, \
+            "{} read, {} new works ({} items joined a work, {} new items, {} new files), \
+             {} unchanged, {} relocated, {} changed, {} missing ({} items), {} reappeared, {} need review, \
              {} skipped, {} not read, {} errors",
+            self.read,
             self.new_works,
             self.attached_items,
             self.new_items,
@@ -159,9 +172,12 @@ fn unix_now() -> i64 {
 
 /// Scan the library folder (on a blocking thread, with `options`) and ingest what it found.
 ///
+/// `options.known` and `options.quarantine` are filled from the database here, and the marker is
+/// bound to this library; set `options.full` to read every file again.
+///
 /// Fails with [`Error::RootUnavailable`], changing nothing, if the folder itself cannot be read.
-/// The server passes `ScanOptions::default()`; tests that copy files and scan at once pass a
-/// `min_file_age` of zero.
+/// The server passes `ScanOptions::default()` with its marker and limits; tests that copy files
+/// and scan at once pass a `min_file_age` of zero.
 pub async fn scan_library(
     db: &Db,
     library: &Library,
@@ -169,16 +185,120 @@ pub async fn scan_library(
     options: &ScanOptions,
 ) -> Result<IngestSummary> {
     let root = PathBuf::from(&library.root);
-    let (scan_root, options) = (root.clone(), options.clone());
+    let mut options = options.clone();
+    options.marker = options.marker.map(|m| m.with_library(library.id));
+
+    let rows = db::items::library_files(db, library.id).await?;
+    options.known = Arc::new(known_files(&root, &rows));
+    let set_aside = quarantine::for_library(db, library.id).await?;
+    options.quarantine = Arc::new(
+        set_aside
+            .iter()
+            .map(|q| root.join(OsStr::from_bytes(&q.path)))
+            .collect::<HashSet<_>>(),
+    );
+    drop(rows);
+
+    let (scan_root, scan_options) = (root.clone(), options.clone());
     let report =
-        tokio::task::spawn_blocking(move || scanner::scan_with(&[scan_root], &options)).await?;
+        tokio::task::spawn_blocking(move || scanner::scan_with(&[scan_root], &scan_options))
+            .await?;
+    // Parsers that were given up on: remember them before anything else can go wrong.
+    record_timeouts(db, &options).await?;
     if let Some((path, message)) = report.errors.iter().find(|(path, _)| *path == root) {
         return Err(Error::RootUnavailable {
             path: path.to_string_lossy().into_owned(),
             message: message.clone(),
         });
     }
-    ingest(db, library, report, covers, unix_now()).await
+    // An entry about a file that is gone is of no use. Not when the scan found nothing at all:
+    // that may be an empty mount point, and the files are still to come back.
+    if !report.items.is_empty() || !report.unchanged.is_empty() {
+        for entry in &set_aside {
+            if root
+                .join(OsStr::from_bytes(&entry.path))
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                quarantine::remove(db, entry.id).await?;
+            }
+        }
+    }
+    let summary = ingest(db, library, report, covers, &options, unix_now()).await;
+    record_timeouts(db, &options).await?;
+    summary
+}
+
+/// The files a scan may leave unopened: those that are not missing and were read with the
+/// current fingerprint scheme.
+fn known_files(root: &Path, rows: &[LibraryFile]) -> HashMap<PathBuf, KnownFile> {
+    let current = format!("{}:", scanner::fingerprint::VERSION);
+    rows.iter()
+        .filter(|r| r.missing_since.is_none() && r.fingerprint.starts_with(&current))
+        .filter_map(|r| {
+            let stat = FileStat {
+                size: u64::try_from(r.size).ok()?,
+                mtime_ns: r.mtime_ns?,
+                inode: r.inode?.cast_unsigned(),
+            };
+            let known = KnownFile {
+                stat,
+                fingerprint: r.fingerprint.clone(),
+                group: r.item_id,
+            };
+            Some((root.join(&r.path), known))
+        })
+        .collect()
+}
+
+async fn record_timeouts(db: &Db, options: &ScanOptions) -> Result<()> {
+    if let Some(marker) = &options.marker {
+        record_suspects(db, marker.dir(), false).await?;
+    }
+    Ok(())
+}
+
+/// Move what the scan markers name into the quarantine table. Call it with `crashed_too` at
+/// startup, before any scan: a current marker then means the process died while reading that
+/// file. Returns how many files were set aside.
+pub async fn record_suspects(db: &Db, markers: &MarkerDir, crashed_too: bool) -> Result<usize> {
+    let mut recorded = 0;
+    for suspect in markers.suspects(crashed_too) {
+        let reason = match suspect.reason {
+            SuspectReason::Crashed => quarantine::Reason::Crashed,
+            SuspectReason::TimedOut => quarantine::Reason::TimedOut,
+        };
+        let library = db::libraries::get(db, suspect.library_id).await?;
+        let relative = library
+            .as_ref()
+            .and_then(|l| suspect.path.strip_prefix(&l.root).ok());
+        match relative {
+            Some(relative) => {
+                quarantine::add(
+                    db,
+                    suspect.library_id,
+                    relative.as_os_str().as_bytes(),
+                    reason,
+                    unix_now(),
+                )
+                .await?;
+                recorded += 1;
+                tracing::warn!(
+                    path = %suspect.path.display(),
+                    reason = reason.as_str(),
+                    "a file is set aside: scans skip it until an admin retries it"
+                );
+            }
+            None => tracing::warn!(
+                path = %suspect.path.display(),
+                "a scan marker names a file of no library: ignored"
+            ),
+        }
+        if let Err(e) = suspect.clear() {
+            tracing::warn!(error = %e, "cannot remove a scan marker");
+        }
+    }
+    Ok(recorded)
 }
 
 /// A scanned item with its paths made relative to the library root.
@@ -192,6 +312,8 @@ struct Planned {
 /// Write the scan `report` of `library` to the database. `now` (unix seconds) is stored where a
 /// change is recorded (`updated_at`, `missing_since`). See the crate docs for the rules.
 ///
+/// `options` says how covers are read from the files (deadline, marker).
+///
 /// Problems with single items (a database error, a cover that cannot be stored) go to
 /// [`IngestSummary::errors`] and the rest carries on; an `Err` means the bookkeeping itself
 /// failed.
@@ -200,10 +322,14 @@ pub async fn ingest(
     library: &Library,
     report: ScanReport,
     covers: &FsCoverSink,
+    options: &ScanOptions,
     now: i64,
 ) -> Result<IngestSummary> {
     let root = Path::new(&library.root);
-    let mut s = IngestSummary::default();
+    let mut s = IngestSummary {
+        read: report.files_parsed,
+        ..IngestSummary::default()
+    };
 
     // Paths relative to the library root of what the scan could not read or chose not to read.
     // The database rows under them stay as they are: they may well still be there.
@@ -268,6 +394,16 @@ pub async fn ingest(
         });
     }
 
+    // Files left unopened are still there: they take part in the bookkeeping like the others.
+    for file in report.unchanged {
+        if let Some((path, _)) = plan::relative_path(root, &file.path) {
+            entries.push(Entry {
+                path,
+                fingerprint: file.fingerprint,
+            });
+        }
+    }
+
     let rows = db::items::library_files(db, library.id).await?;
     let classified = plan::classify(&entries, &rows, &unreadable);
 
@@ -328,6 +464,7 @@ pub async fn ingest(
     }
 
     // 4. The items of the scan: update known ones, create new ones.
+    let mut stats = Vec::new();
     for p in &planned {
         let range = p.first..p.first + p.item.files.len();
         let result = apply_item(
@@ -335,17 +472,26 @@ pub async fn ingest(
             library,
             p,
             &entries[range.clone()],
-            &classified.outcomes[range],
+            &classified.outcomes[range.clone()],
             &rows,
             covers,
+            options,
             now,
             &mut s,
         )
         .await;
-        if let Err(e) = result {
-            s.error(p.rel_path.clone(), e.to_string());
+        match result {
+            // Only what is stored may be skipped next time.
+            Ok(()) => stats.extend(new_stats(
+                p,
+                &entries[range.clone()],
+                &classified.outcomes[range],
+                &rows,
+            )),
+            Err(e) => s.error(p.rel_path.clone(), e.to_string()),
         }
     }
+    db::items::record_stats(db, library.id, &stats, now).await?;
 
     Ok(s)
 }
@@ -361,6 +507,34 @@ fn new_file(p: &Planned, entry: &Entry, index: usize) -> NewItemFile {
     }
 }
 
+/// The size, time and inode to remember for the files of an item that differ from the stored ones.
+fn new_stats(
+    p: &Planned,
+    entries: &[Entry],
+    outcomes: &[Outcome],
+    rows: &[LibraryFile],
+) -> Vec<FileStats> {
+    p.item
+        .files
+        .iter()
+        .zip(entries)
+        .zip(outcomes)
+        .filter_map(|((file, entry), outcome)| {
+            let stats = FileStats {
+                path: entry.path.clone(),
+                size: i64::try_from(file.size).unwrap_or(i64::MAX),
+                mtime_ns: file.mtime_ns,
+                inode: file.inode.cast_signed(),
+            };
+            let as_stored = outcome.row().is_some_and(|r| {
+                (rows[r].size, rows[r].mtime_ns, rows[r].inode)
+                    == (stats.size, Some(stats.mtime_ns), Some(stats.inode))
+            });
+            (!as_stored).then_some(stats)
+        })
+        .collect()
+}
+
 /// One scanned item: bring its item up to date, or create it. `entries` and `outcomes` are the
 /// ones of its files.
 #[allow(clippy::too_many_arguments)]
@@ -372,6 +546,7 @@ async fn apply_item(
     outcomes: &[Outcome],
     rows: &[LibraryFile],
     covers: &FsCoverSink,
+    options: &ScanOptions,
     now: i64,
     s: &mut IngestSummary,
 ) -> db::Result<()> {
@@ -386,7 +561,7 @@ async fn apply_item(
         .map(|(id, _)| *id);
 
     let Some(item_id) = primary else {
-        return create_item(db, library, p, entries, covers, now, s).await;
+        return create_item(db, library, p, entries, covers, options, now, s).await;
     };
 
     let stored_root = outcomes
@@ -418,6 +593,25 @@ async fn apply_item(
     {
         db::items::set_pages(db, item_id, i64::from(pages), now).await?;
     }
+    // A cover for a work that has none; a new one when the file it came from was edited. A
+    // cover somebody chose or a provider gave is left alone, and so is a locked one.
+    if let Some(cover) = &p.item.cover
+        && let Some(item) = db::items::get(db, item_id).await?
+    {
+        let edited = outcomes.iter().any(|o| matches!(o, Outcome::Changed(_)));
+        let wanted = match db::covers::get(db, item.work_id).await? {
+            None => true,
+            Some(old) => edited && matches!(old.source.as_str(), "embedded" | "companion"),
+        };
+        if wanted
+            && !db::edit::locked_fields(db, item.work_id)
+                .await?
+                .is_some_and(|fields| fields.iter().any(|f| f == "cover"))
+            && let Err(message) = save_cover(db, covers, item.work_id, cover, options).await
+        {
+            s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
+        }
+    }
     Ok(())
 }
 
@@ -447,12 +641,14 @@ fn warn_unreadable_age_rating(raw: Option<&str>, path: &std::path::Path) {
 
 /// A new item (all its files are new): attach it to the work with the same ISBN or ASIN, or make
 /// a work for it.
+#[allow(clippy::too_many_arguments)]
 async fn create_item(
     db: &Db,
     library: &Library,
     p: &Planned,
     entries: &[Entry],
     covers: &FsCoverSink,
+    options: &ScanOptions,
     now: i64,
     s: &mut IngestSummary,
 ) -> db::Result<()> {
@@ -522,37 +718,71 @@ async fn create_item(
 
     if let Some(cover) = &item.cover
         && (created || db::covers::get(db, work_id).await?.is_none())
-        && let Err(message) = save_cover(db, covers, work_id, cover).await
+        && let Err(message) = save_cover(db, covers, work_id, cover, options).await
     {
         s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
     }
     Ok(())
 }
 
+/// Read one cover and store it. The image lives only here: the scan report names where it is,
+/// so a library's covers are never in memory together.
 async fn save_cover(
     db: &Db,
     covers: &FsCoverSink,
     work_id: i64,
     cover: &scanner::Cover,
+    options: &ScanOptions,
 ) -> std::result::Result<(), String> {
-    let (bytes, source) = match &cover.source {
-        CoverSource::Bytes(bytes) => (bytes.clone(), "embedded"),
-        CoverSource::Path(path) => (
-            tokio::fs::read(path)
-                .await
-                .map_err(|e| format!("{}: {e}", path.display()))?,
-            "companion",
-        ),
+    let source = match &cover.source {
+        CoverSource::Embedded { .. } => "embedded",
+        CoverSource::Path(_) => "companion",
     };
-    let data = CoverData {
-        mime: cover.mime.clone(),
-        bytes,
-    };
+    let (from, mime, options) = (cover.source.clone(), cover.mime.clone(), options.clone());
+    let data = tokio::task::spawn_blocking(move || load_cover(from, mime, &options))
+        .await
+        .map_err(|e| e.to_string())??;
+    let Some(data) = data else { return Ok(()) };
     covers
         .store(db, work_id, data, source)
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Blocking. `None` when the file turns out to hold no cover.
+fn load_cover(
+    from: CoverSource,
+    mime: String,
+    options: &ScanOptions,
+) -> std::result::Result<Option<CoverData>, String> {
+    match from {
+        CoverSource::Embedded { path, kind } => {
+            let parsed = path.clone();
+            let image = options
+                .isolation()
+                .run(&path, move || scanner::read_cover(kind, &parsed))
+                .map_err(|e| format!("{}: {e}", path.display()))??;
+            Ok(image.map(|i| CoverData {
+                mime: i.mime,
+                bytes: i.bytes,
+            }))
+        }
+        CoverSource::Path(path) => {
+            let read = || -> std::io::Result<Vec<u8>> {
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path)?
+                    .take(MAX_COVER_BYTES + 1)
+                    .read_to_end(&mut bytes)?;
+                Ok(bytes)
+            };
+            let bytes = read().map_err(|e| format!("{}: {e}", path.display()))?;
+            if bytes.len() as u64 > MAX_COVER_BYTES {
+                return Err(format!("{}: the image is too large", path.display()));
+            }
+            Ok(Some(CoverData { mime, bytes }))
+        }
+    }
 }
 
 /// What [`purge_missing`] deleted.

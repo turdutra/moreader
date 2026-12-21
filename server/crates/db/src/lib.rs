@@ -34,6 +34,7 @@ pub mod kosync;
 pub mod libraries;
 pub mod matching;
 pub mod progress;
+pub mod quarantine;
 pub mod reads;
 pub mod reviews;
 pub mod series;

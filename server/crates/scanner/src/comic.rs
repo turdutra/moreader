@@ -18,7 +18,7 @@ use crate::comicinfo::{self, ComicInfo};
 use crate::comicname::{self, ComicName, FolderRole};
 use crate::fingerprint::CHUNK;
 use crate::limits::{MAX_COVER_BYTES, MAX_FOLDER_IMAGES, MAX_PAGE_BYTES};
-use crate::model::{ComicMeta, Cover, CoverSource, Metadata, Person, Series};
+use crate::model::{ComicMeta, Cover, CoverImage, CoverSource, Metadata, Person, Series};
 use crate::util::natural_cmp;
 
 /// What was read from a comic archive.
@@ -28,7 +28,7 @@ pub struct ArchiveRead {
     /// A problem with `ComicInfo.xml` (the archive is still a comic).
     pub info_error: Option<String>,
     pub page_count: u32,
-    pub cover: Option<Cover>,
+    pub cover: Option<CoverImage>,
 }
 
 /// Open the archive at `path`, count its pages, parse `ComicInfo.xml` and read the cover page.
@@ -65,16 +65,16 @@ pub fn read_archive(path: &Path) -> Result<ArchiveRead, String> {
     })
 }
 
-fn read_cover(archive: &mut ComicArchive, index: usize) -> Option<Cover> {
+fn read_cover(archive: &mut ComicArchive, index: usize) -> Option<CoverImage> {
     let page = archive.pages().get(index)?;
     let mime = image_mime(&page.name)?;
     if page.size > MAX_COVER_BYTES {
         return None;
     }
     let bytes = archive.read_page(index).ok()?;
-    (!bytes.is_empty() && bytes.len() as u64 <= MAX_COVER_BYTES).then(|| Cover {
+    (!bytes.is_empty() && bytes.len() as u64 <= MAX_COVER_BYTES).then(|| CoverImage {
         mime: mime.to_owned(),
-        source: CoverSource::Bytes(bytes),
+        bytes,
     })
 }
 
@@ -84,6 +84,8 @@ pub struct FolderImage {
     /// The file name (the folder holds no subfolders).
     pub name: String,
     pub size: u64,
+    /// Modification time in nanoseconds since 1970.
+    pub mtime_ns: i64,
 }
 
 /// A name that is not a page and not worth reporting: `ComicInfo.xml`, thumbnail databases,
@@ -115,6 +117,7 @@ pub fn list_folder_images(dir: &Path) -> std::io::Result<Vec<FolderImage>> {
         images.push(FolderImage {
             name,
             size: meta.len(),
+            mtime_ns: crate::model::FileStat::of(&meta).mtime_ns,
         });
         if images.len() > MAX_FOLDER_IMAGES {
             return Err(std::io::Error::other(format!(

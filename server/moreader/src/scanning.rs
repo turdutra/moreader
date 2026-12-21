@@ -106,18 +106,19 @@ impl ScanWorker {
                 return;
             }
         };
-        self.board.start(library_id, unix_now());
-        tracing::info!(library = %library.name, root = %library.root, "scan started");
+        let full = self.board.start(library_id, unix_now());
+        tracing::info!(library = %library.name, root = %library.root, full, "scan started");
         let started = Instant::now();
 
         // In its own task: a panic is a failed scan, not the end of the scanner.
         let job = {
-            let (db, covers, options, library) = (
+            let (db, covers, mut options, library) = (
                 self.db.clone(),
                 self.covers.clone(),
                 self.options.clone(),
                 library.clone(),
             );
+            options.full = full;
             tokio::spawn(
                 async move { ingest::scan_library(&db, &library, &covers, &options).await },
             )
@@ -159,32 +160,38 @@ impl ScanWorker {
     }
 }
 
-/// Ask for a scan of every library.
-pub async fn request_all(db: &Db, trigger: &dyn ScanTrigger) {
+/// Ask for a scan of every library; with `full`, one that reads every file again.
+pub async fn request_all(db: &Db, trigger: &dyn ScanTrigger, full: bool) {
     match db::libraries::list(db).await {
         Ok(libraries) => {
             for library in libraries {
-                trigger.request_scan(library.id);
+                if full {
+                    trigger.request_full_scan(library.id);
+                } else {
+                    trigger.request_scan(library.id);
+                }
             }
         }
         Err(e) => tracing::error!(error = %e, "cannot list the libraries to scan"),
     }
 }
 
-/// Scan every library now (the startup scan), then every `rescan` if it is set.
+/// Scan every library now (the startup scan), then every `rescan` if it is set. Scans read only
+/// new and changed files, except the startup one when `full_at_start` is set.
 pub fn spawn_schedule(
     db: Db,
     trigger: Arc<dyn ScanTrigger>,
     rescan: Option<Duration>,
+    full_at_start: bool,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        request_all(&db, &*trigger).await;
+        request_all(&db, &*trigger, full_at_start).await;
         let Some(period) = rescan else { return };
         let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            request_all(&db, &*trigger).await;
+            request_all(&db, &*trigger, false).await;
         }
     })
 }
@@ -383,7 +390,7 @@ mod tests {
                     .id,
             );
         }
-        let handle = spawn_schedule(rig.db.clone(), Arc::new(rig.trigger.clone()), None);
+        let handle = spawn_schedule(rig.db.clone(), Arc::new(rig.trigger.clone()), None, false);
         handle.await.unwrap(); // with no interval it ends after the first round
         for id in &ids {
             assert_eq!(rig.board.status(*id).state, ScanState::Queued);

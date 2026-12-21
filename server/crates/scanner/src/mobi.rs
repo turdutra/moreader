@@ -14,14 +14,14 @@ use ::mobi::headers::{Encryption, ExthRecord};
 use regex::Regex;
 
 use crate::limits::MAX_COVER_BYTES;
-use crate::model::{Cover, CoverSource, Metadata, Person};
+use crate::model::{CoverImage, Metadata, Person};
 use crate::util::{catch_panic, classify_identifier, push_unique_identifier};
 
 /// What was read from a MOBI file.
 #[derive(Debug)]
 pub struct MobiInfo {
     pub metadata: Metadata,
-    pub cover: Option<Cover>,
+    pub cover: Option<CoverImage>,
     /// The text is encrypted (Amazon or Mobipocket DRM).
     pub drm: bool,
 }
@@ -124,7 +124,7 @@ fn read_inner(path: &Path) -> Result<MobiInfo, String> {
 
 /// The cover image record: `first_image_index + EXTH 201` (the offset of the cover among the
 /// images), read straight from the file.
-fn cover(path: &Path, meta: &MobiMetadata) -> Option<Cover> {
+fn cover(path: &Path, meta: &MobiMetadata) -> Option<CoverImage> {
     let offset = be_u32(meta.exth_record(ExthRecord::CoverOffset)?.first()?)?;
     let first_image = meta.mobi.first_image_index;
     if first_image == u32::MAX {
@@ -146,9 +146,9 @@ fn cover(path: &Path, meta: &MobiMetadata) -> Option<Cover> {
     let mut bytes = Vec::new();
     file.take(end - start).read_to_end(&mut bytes).ok()?;
     let mime = sniff_image(&bytes)?;
-    Some(Cover {
+    Some(CoverImage {
         mime: mime.to_owned(),
-        source: CoverSource::Bytes(bytes),
+        bytes,
     })
 }
 
@@ -201,7 +201,7 @@ mod tests {
         );
         let cover = info.cover.unwrap();
         assert_eq!(cover.mime, "image/png");
-        assert_eq!(cover.source, CoverSource::Bytes(PNG.to_vec()));
+        assert_eq!(cover.bytes, PNG);
     }
 
     #[test]

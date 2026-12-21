@@ -53,6 +53,7 @@ async fn migrations_apply_on_a_fresh_database() {
         "progress",
         "reads",
         "reviews",
+        "scan_quarantine",
         "series",
         "users",
         "work_authors",

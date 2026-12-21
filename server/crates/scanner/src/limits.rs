@@ -25,6 +25,10 @@ pub const AUDIO_TAG_ALLOCATION_LIMIT: usize = 16 * 1024 * 1024;
 /// library, and a half-written file would get a fingerprint that is wrong a minute later.
 pub const MIN_FILE_AGE: Duration = Duration::from_secs(60);
 
+/// The largest PDF loaded into memory to read its title and page count (`MOREADER_PDF_MAX_MB`).
+/// Above it only the end of the file is read.
+pub const DEFAULT_PDF_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Folders nested deeper than this below a library root are not entered (with an error entry).
 /// Real libraries are 2 to 5 levels deep; the limit is a guard against runaway structures.
 pub const MAX_DEPTH: usize = 32;

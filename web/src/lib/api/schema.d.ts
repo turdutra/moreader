@@ -678,6 +678,9 @@ export interface paths {
 		 * @description The scan runs in the background; this only records the request (202). Scans run one at a
 		 *     time. A library that is already queued is not queued again, and a request made while it is
 		 *     being scanned makes it scan once more afterwards. Follow it with `GET .../scan`.
+		 *
+		 *     A scan reads only the files that are new or whose size or time changed; `full=true` reads
+		 *     every file (after a new version of the server, or a file changed without its time).
 		 */
 		post: operations['scan_library'];
 		delete?: never;
@@ -830,6 +833,26 @@ export interface paths {
 		get: operations['list_progress'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/quarantine/{id}/retry': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Try a file that was set aside again.
+		 * @description Removes it from the list and asks for a scan of its library, which reads it.
+		 */
+		post: operations['retry_quarantined_file'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1734,6 +1757,11 @@ export interface components {
 			/** Format: int64 */
 			offset: number;
 			/**
+			 * @description Files no scan will read until an admin retries them, newest first (at most 200; not
+			 *     paged and not counted in `total`).
+			 */
+			quarantined: components['schemas']['QuarantinedFile'][];
+			/**
 			 * Format: int64
 			 * @description How many works wait in all (the badge in the admin menu).
 			 */
@@ -2101,6 +2129,29 @@ export interface components {
 			 * @description When the reader was at this position, unix seconds.
 			 */
 			updated_at: number;
+		};
+		/**
+		 * @description Why a file is set aside (ADR 0017).
+		 * @enum {string}
+		 */
+		QuarantineReason: 'crashed_scanner' | 'timed_out';
+		/** @description A file that scans skip until an admin asks for another try. */
+		QuarantinedFile: {
+			/** Format: int64 */
+			id: number;
+			library: string;
+			/** Format: int64 */
+			library_id: number;
+			/** @description The reason in words, for the Inbox. */
+			message: string;
+			/** @description The file (or folder of images), relative to the library folder. */
+			path: string;
+			reason: components['schemas']['QuarantineReason'];
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			since: number;
 		};
 		/** @description A read in the changes feed. */
 		ReadChange: components['schemas']['ReadInfo'] & {
@@ -5196,7 +5247,10 @@ export interface operations {
 	};
 	scan_library: {
 		parameters: {
-			query?: never;
+			query?: {
+				/** @description Read every file again, not only the new and changed ones. */
+				full?: boolean;
+			};
 			header?: never;
 			path: {
 				/** @description Library id */
@@ -5694,6 +5748,55 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	retry_quarantined_file: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Id of the entry, from the Inbox */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ScanAccepted'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such entry */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

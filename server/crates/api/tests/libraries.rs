@@ -589,3 +589,97 @@ async fn any_user_can_list_the_library_summaries_but_never_sees_the_folders() {
     let admin_only = lib.get("/api/v1/libraries").await;
     assert_eq!(admin_only.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_full_scan_can_be_asked_for() {
+    let db = db::Db::open_in_memory().await.unwrap();
+    let board = Arc::new(ScanBoard::new());
+    let (trigger, mut queue) = ChannelScanTrigger::new(board.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new(db)
+        .with_config_dir(dir.path())
+        .with_scan_board(board.clone())
+        .with_scan_trigger(Arc::new(trigger));
+    let app = App::from_state(state, dir);
+    let admin = app.setup_admin().await;
+    let books = tempfile::tempdir().unwrap();
+    let id = db::libraries::create(app.db(), "B", books.path().to_str().unwrap(), None)
+        .await
+        .unwrap()
+        .id;
+
+    for (query, full) in [("", false), ("?full=false", false), ("?full=true", true)] {
+        let r = app
+            .send(Req::post(&format!("/api/v1/libraries/{id}/scan{query}")).bearer(&admin))
+            .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{query}");
+        assert_eq!(queue.try_recv(), Ok(id));
+        assert_eq!(board.start(id, 1), full, "{query}");
+        board.finish(id, 2, Ok(Default::default()));
+    }
+    let r = app
+        .send(Req::post(&format!("/api/v1/libraries/{id}/scan?full=maybe")).bearer(&admin))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_inbox_lists_files_set_aside_and_an_admin_can_retry_one() {
+    let db = db::Db::open_in_memory().await.unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new(db)
+        .with_config_dir(dir.path())
+        .with_scan_trigger(recorder.clone());
+    let app = App::from_state(state, dir);
+    let admin = app.setup_admin().await;
+    let books = tempfile::tempdir().unwrap();
+    let library = db::libraries::create(app.db(), "Books", books.path().to_str().unwrap(), None)
+        .await
+        .unwrap()
+        .id;
+    db::quarantine::add(
+        app.db(),
+        library,
+        b"Author/bad.pdf",
+        db::quarantine::Reason::Crashed,
+        100,
+    )
+    .await
+    .unwrap();
+    db::quarantine::add(
+        app.db(),
+        library,
+        b"loop.cbr",
+        db::quarantine::Reason::TimedOut,
+        200,
+    )
+    .await
+    .unwrap();
+
+    let r = app.send(Req::get("/api/v1/inbox").bearer(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json["total"], 0, "not works that need a person to match");
+    let list = r.json["quarantined"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["path"], "loop.cbr");
+    assert_eq!(list[0]["reason"], "timed_out");
+    assert_eq!(list[1]["library"], "Books");
+    assert_eq!(list[1]["reason"], "crashed_scanner");
+    assert_eq!(list[1]["message"], "crashed the scanner");
+
+    let entry = list[1]["id"].as_i64().unwrap();
+    let uri = format!("/api/v1/quarantine/{entry}/retry");
+    let r = app.send(Req::post(&uri).bearer(&admin)).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(r.json["library_id"], library);
+    assert_eq!(*recorder.0.lock().unwrap(), [library]);
+    let r = app.send(Req::get("/api/v1/inbox").bearer(&admin)).await;
+    assert_eq!(r.json["quarantined"].as_array().unwrap().len(), 1);
+
+    let r = app.send(Req::post(&uri).bearer(&admin)).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
+}

@@ -199,6 +199,9 @@ mod tests {
             path: path.into(),
             fingerprint: fp.into(),
             missing_since: missing,
+            size: 1,
+            mtime_ns: None,
+            inode: None,
             item_root_path: path.into(),
             item_missing_since: missing,
         }

@@ -1,7 +1,7 @@
 //! EPUB metadata and cover, via `rbook` (EPUB 2 and 3).
 
 use crate::limits::{MAX_COVER_BYTES, MAX_EPUB_OPF_BYTES};
-use crate::model::{Cover, CoverSource, Metadata, Person, Series};
+use crate::model::{CoverImage, Metadata, Person, Series};
 use crate::util::{CappedBuffer, catch_panic, classify_identifier, push_unique_identifier};
 use rbook::Epub;
 use rbook::epub::metadata::EpubMetadata;
@@ -9,7 +9,7 @@ use std::path::Path;
 
 pub struct EpubInfo {
     pub metadata: Metadata,
-    pub cover: Option<Cover>,
+    pub cover: Option<CoverImage>,
 }
 
 /// Reads an EPUB. A malformed file, or a panic inside the parser, is an `Err`.
@@ -102,9 +102,9 @@ fn read_inner(path: &Path) -> Result<EpubInfo, String> {
     let cover = epub.manifest().cover_image().and_then(|img| {
         let mut buffer = CappedBuffer::new(MAX_COVER_BYTES);
         img.copy_bytes(&mut buffer).ok()?;
-        (!buffer.data.is_empty()).then(|| Cover {
+        (!buffer.data.is_empty()).then(|| CoverImage {
             mime: img.media_type().to_string(),
-            source: CoverSource::Bytes(buffer.data),
+            bytes: buffer.data,
         })
     });
 
@@ -227,7 +227,7 @@ mod tests {
 
         let cover = i.cover.unwrap();
         assert_eq!(cover.mime, "image/png");
-        assert_eq!(cover.source, CoverSource::Bytes(PNG.to_vec()));
+        assert_eq!(cover.bytes, PNG);
     }
 
     #[test]
@@ -289,7 +289,7 @@ mod tests {
             &vec![1u8; 4096],
         );
         let c = read(&q).unwrap().cover.unwrap();
-        assert_eq!(c.source, CoverSource::Bytes(vec![1u8; 4096]));
+        assert_eq!(c.bytes, vec![1u8; 4096]);
     }
 
     #[test]
