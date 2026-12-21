@@ -7,7 +7,9 @@
 // The book is a same-origin file the app downloaded with its own HTTP client: this page never
 // reaches the network, and neither can the book (CSP + the app's request policy).
 import '../foliate/view.js'
+import { Overlayer } from '../foliate/overlayer.js'
 import { isMarkupType, sanitizeMarkup } from './sanitize.js'
+import { contextOf, findQuote, sentencesOf } from './marks.js'
 
 const host = document.getElementById('host')
 const post = message => {
@@ -21,6 +23,15 @@ const post = message => {
 let view = null
 let rtl = false
 let fixed = false
+
+// Reader 2 (ADR 0020): the highlights to draw, what is drawn (by CFI), the selection, search and speech.
+let marks = []
+const drawn = new Map()
+let selected = false
+let searching = -1
+const SPEECH_KEY = 'moreader-speech'
+const FOUND_COLOR = '#ff8a00'
+const MAX_HITS = 500
 
 function actionForTap(x, width) {
   if (width <= 0) return 'toggle-chrome'
@@ -50,6 +61,11 @@ const toToc = items => (items ?? []).map(item => ({
   subitems: item.subitems?.length ? toToc(item.subitems) : undefined,
 }))
 
+const languageOf = book => {
+  const l = book.metadata?.language
+  return (Array.isArray(l) ? l[0] : l) ?? null
+}
+
 const titleOf = book => {
   const t = book.metadata?.title
   if (typeof t === 'string') return t
@@ -57,7 +73,220 @@ const titleOf = book => {
   return ''
 }
 
-function onSectionLoaded(doc) {
+const sectionId = index => String(view?.book.sections[index]?.id ?? '')
+
+function reportSelection(doc, index) {
+  const selection = doc.defaultView?.getSelection()
+  const text = selection && !selection.isCollapsed ? selection.toString() : ''
+  if (!text.trim()) {
+    if (selected) {
+      selected = false
+      post({ type: 'selection-cleared' })
+    }
+    return
+  }
+  const range = selection.getRangeAt(0)
+  const context = contextOf(doc, range)
+  const frame = doc.defaultView.frameElement
+  const rect = range.getBoundingClientRect()
+  const area = host.getBoundingClientRect()
+  const middle = (frame?.getBoundingClientRect().top ?? 0) + rect.top + rect.height / 2 - area.top
+  const fraction = view.lastLocation?.fraction
+  selected = true
+  post({
+    type: 'selection',
+    text: text.slice(0, 8000),
+    before: context.before,
+    after: context.after,
+    cfi: view.getCFI(index, range),
+    href: sectionId(index),
+    progression: context.progression,
+    fraction: Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0,
+    title: view.lastLocation?.tocItem?.label?.slice(0, 200) ?? null,
+    lowerHalf: middle > area.height / 2,
+  })
+}
+
+// The highlight under a point of the chapter, if any.
+function markAt(doc, x, y) {
+  for (const entry of Array.from(drawn.values()).reverse()) {
+    if (entry.doc !== doc) continue
+    for (const r of entry.range.getClientRects()) {
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return entry.id
+    }
+  }
+  return null
+}
+
+const contents = () => view?.renderer?.getContents() ?? []
+
+// Draws the highlights of the chapters on screen. A mark without a CFI (made by another client) is found by
+// its words, and then remembered by the CFI that gives.
+function drawMarks() {
+  if (!view) return
+  const wanted = new Set()
+  for (const { doc, index, overlayer } of contents()) {
+    if (!doc || !overlayer) continue
+    for (const mark of marks) {
+      try {
+        if (mark.cfi) {
+          const resolved = view.resolveCFI(mark.cfi)
+          if (resolved.index !== index) continue
+          const range = resolved.anchor(doc)
+          overlayer.add(mark.cfi, range, Overlayer.highlight, { color: mark.color })
+          drawn.set(mark.cfi, { id: mark.id, doc, range, overlayer })
+          wanted.add(mark.cfi)
+        } else {
+          if (sectionId(index) !== mark.href) continue
+          const range = findQuote(doc, mark, mark.progression)
+          if (!range) continue
+          const key = view.getCFI(index, range)
+          overlayer.add(key, range, Overlayer.highlight, { color: mark.color })
+          drawn.set(key, { id: mark.id, doc, range, overlayer })
+          wanted.add(key)
+        }
+      } catch (e) {
+        console.warn('Cannot draw a highlight', e)
+      }
+    }
+  }
+  for (const [key, entry] of drawn) {
+    if (wanted.has(key)) continue
+    entry.overlayer.remove(key)
+    drawn.delete(key)
+  }
+}
+
+function setMarks(list) {
+  const colour = /^#[0-9a-f]{6}$/
+  marks = (Array.isArray(list) ? list : []).filter(m => m && typeof m.id === 'string' && colour.test(m.color))
+  drawMarks()
+}
+
+async function search({ request, query }) {
+  searching = request
+  let count = 0
+  let failed = false
+  try {
+    for await (const result of view.search({ query, draw: Overlayer.outline, drawOptions: { color: FOUND_COLOR } })) {
+      if (searching !== request) return
+      if (!result?.subitems) continue
+      const results = result.subitems.slice(0, MAX_HITS - count).map(item => ({
+        cfi: item.cfi,
+        before: String(item.excerpt?.pre ?? '').slice(-400),
+        match: String(item.excerpt?.match ?? '').slice(0, 800),
+        after: String(item.excerpt?.post ?? '').slice(0, 400),
+        chapter: result.label ? String(result.label).slice(0, 200) : null,
+      }))
+      count += results.length
+      if (results.length) post({ type: 'search-results', request, results })
+      if (count >= MAX_HITS) break
+    }
+  } catch (e) {
+    console.warn('Search failed', e)
+    failed = true
+  }
+  if (searching === request) post({ type: 'search-done', request, failed })
+}
+
+function clearSearch() {
+  searching = -1
+  view?.clearSearch()
+}
+
+// --- reading aloud: foliate's TTS cuts the chapter into blocks and sentences; the app speaks them ---
+
+function highlightSpoken(range) {
+  const current = contents().find(c => c.doc === range.startContainer.ownerDocument)
+  view.renderer.scrollToAnchor(range, false)
+  current?.overlayer?.add(SPEECH_KEY, range, Overlayer.highlight, { color: FOUND_COLOR })
+}
+
+const initSpeech = () => view.initTTS('sentence', highlightSpoken)
+
+const speechIndex = () => contents().find(c => c.doc === view.tts?.doc)?.index ?? contents()[0]?.index ?? 0
+
+// The next block with something to say, going on into the following chapters. [] at the end of the book.
+async function nextSentences(ssml) {
+  let sentences = sentencesOf(ssml)
+  while (!sentences.length) {
+    if (ssml) {
+      ssml = view.tts.next()
+    } else {
+      const next = speechIndex() + 1
+      if (next >= view.book.sections.length) return []
+      await view.renderer.goTo({ index: next })
+      await initSpeech()
+      // A chapter that cannot be shown ends it here, rather than going round for ever.
+      if (speechIndex() !== next) return []
+      ssml = view.tts.start()
+    }
+    sentences = sentencesOf(ssml)
+  }
+  return sentences
+}
+
+async function ttsStart(request) {
+  try {
+    await initSpeech()
+    let ssml
+    try {
+      const range = view.lastLocation?.range
+      ssml = range ? view.tts.from(range) : view.tts.start()
+    } catch {
+      ssml = view.tts.start()
+    }
+    post({ type: 'tts-block', request, sentences: await nextSentences(ssml) })
+  } catch (e) {
+    console.warn('Cannot read aloud', e)
+    post({ type: 'tts-block', request, sentences: [] })
+  }
+}
+
+async function ttsNext(request) {
+  try {
+    post({ type: 'tts-block', request, sentences: await nextSentences(view.tts.next()) })
+  } catch (e) {
+    console.warn('Cannot read on', e)
+    post({ type: 'tts-block', request, sentences: [] })
+  }
+}
+
+async function ttsPrevious(request) {
+  try {
+    let ssml = view.tts.prev()
+    if (!ssml) {
+      const previous = speechIndex() - 1
+      if (previous >= 0) {
+        await view.renderer.goTo({ index: previous })
+        await initSpeech()
+      }
+      ssml = view.tts.start()
+    }
+    post({ type: 'tts-block', request, sentences: await nextSentences(ssml) })
+  } catch (e) {
+    console.warn('Cannot go back', e)
+    post({ type: 'tts-block', request, sentences: [] })
+  }
+}
+
+function ttsStop() {
+  for (const { overlayer } of contents()) overlayer?.remove(SPEECH_KEY)
+  if (view) view.tts = null
+}
+
+function onSectionLoaded(doc, index) {
+  let timer = 0
+  let tappedWithSelection = false
+  doc.addEventListener('selectionchange', () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => reportSelection(doc, index), 200)
+  })
+  doc.addEventListener('pointerdown', () => {
+    tappedWithSelection = !(doc.defaultView?.getSelection()?.isCollapsed ?? true)
+  })
+  // The overlay of a chapter is made after it loads.
+  setTimeout(drawMarks, 0)
   doc.addEventListener('keydown', event => {
     const action = actionForKey(event.key)
     if (action) {
@@ -69,6 +298,13 @@ function onSectionLoaded(doc) {
     // Links are handled by foliate; a text selection must not turn the page.
     if (event.target?.closest?.('a[href]')) return
     if (doc.defaultView?.getSelection()?.toString()) return
+    // A tap that dropped a selection does nothing else; a tap on a highlight opens it.
+    if (tappedWithSelection) return
+    const mark = markAt(doc, event.clientX, event.clientY)
+    if (mark) {
+      post({ type: 'mark-tap', id: mark })
+      return
+    }
     const frame = doc.defaultView?.frameElement
     if (!frame) return
     const x = frame.getBoundingClientRect().left + event.clientX - host.getBoundingClientRect().left
@@ -169,7 +405,8 @@ async function open({ url, fileName, mimeType, restore: target, settings }) {
       detail.data = Promise.resolve(detail.data).then(data => (typeof data === 'string' ? sanitizeMarkup(data, type) : data))
     })
 
-    v.addEventListener('load', event => onSectionLoaded(event.detail.doc))
+    v.addEventListener('load', event => onSectionLoaded(event.detail.doc, event.detail.index))
+    v.addEventListener('create-overlay', () => setTimeout(drawMarks, 0))
     v.addEventListener('external-link', event => {
       event.preventDefault()
       post({ type: 'external', url: String(event.detail.href_ ?? '') })
@@ -182,7 +419,7 @@ async function open({ url, fileName, mimeType, restore: target, settings }) {
     })
 
     apply(settings)
-    post({ type: 'opened', title: titleOf(book), toc: toToc(book.toc), rtl, fixedLayout: fixed })
+    post({ type: 'opened', title: titleOf(book), toc: toToc(book.toc), rtl, fixedLayout: fixed, language: languageOf(book) })
     await restore(target)
   } catch (e) {
     post({ type: 'error', message: e instanceof Error ? e.message : 'Cannot open this book.' })
@@ -197,6 +434,16 @@ window.moreader = {
   prev: () => view?.prev(),
   goToHref: href => view?.goTo(href),
   goToFraction: fraction => view?.goToFraction(fraction),
+  setMarks,
+  goToCfi: cfi => view?.goTo(cfi),
+  clearSelection: () => view?.deselect(),
+  search: request => view && search(request),
+  clearSearch,
+  ttsStart: request => view && ttsStart(request),
+  ttsNext: request => view && ttsNext(request),
+  ttsPrevious: request => view && ttsPrevious(request),
+  ttsMark: id => view?.tts?.setMark(id),
+  ttsStop,
 }
 window.addEventListener('error', event => post({ type: 'error', message: String(event.message ?? 'error') }))
 post({ type: 'ready' })

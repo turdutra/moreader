@@ -204,6 +204,8 @@ class PlaybackManagerTest {
         val controller = Robolectric.buildService(PlaybackService::class.java)
         val service = controller.create().get()
         assertNotNull(service)
+        // Registered with the service: without it Media3 shows no notification (nothing else connects to the session).
+        assertEquals(1, service.sessions.size)
         controller.destroy()
     }
 }

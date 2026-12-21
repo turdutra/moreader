@@ -47,6 +47,35 @@ What works now:
   and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
 
+## Reader 2 (ADR 0020)
+
+| | EPUB | PDF | MOBI, AZW3, FB2 | Comics | Audiobooks |
+| --- | --- | --- | --- | --- | --- |
+| Highlights and notes | yes | no | yes | no | no |
+| Bookmarks | yes | yes | yes | yes (as before) | yes, with a note |
+| Export as Markdown | yes | yes | yes | from the server | yes |
+| Search in the book | yes | no | yes | | |
+| Read aloud | yes | no | yes (foliate) | | |
+| Dictionary and translation | yes | no | yes | | |
+
+PDF has bookmarks only: Readium 3.4.0's `PdfNavigatorFragment` offers no selection, decorations or text.
+
+- **Marks** are in Room at once and sent through the outbox (`annotation_create/update/delete`); other devices' marks come
+  with `/me/changes`. Selecting text opens a panel (not a modal sheet, so the handles keep working): five highlight
+  colours, Note, Copy, Look up. Tapping a highlight edits or deletes it. "Export" downloads the server's `export.md` and
+  offers the share sheet or "Save to…".
+- **Read aloud** uses the phone's text-to-speech voices: Readium's TTS navigator for EPUB, sentence by sentence through
+  `TextToSpeech` for the foliate formats. It goes on in the background with the media notification, shares the one media
+  session with the audiobook player (starting one pauses the other) and stops when the book is left. For MOBI/FB2 it
+  also stops if the screen is recreated (rotation), because the text comes from the page.
+- **Languages** (account menu): download dictionaries (the server's SQLite files, kept in app storage, wiped on
+  sign-out, looked up offline) and ML Kit translation models, and pick what to translate into. ML Kit needs Google Play
+  services; without them the popup says translation is unavailable. A download goes on while the app's process lives;
+  it does not resume after the process is killed.
+- **Privacy:** translated text stays on the phone, but ML Kit itself reports usage metrics to Google (its terms), and
+  models are fetched from Google, not through the app's HTTP client. A voice marked "sends the text to the voice maker's
+  server" does that.
+
 ## Background downloads
 
 The rules (details in the amendment of ADR 0015):
@@ -225,11 +254,15 @@ app/src/main/kotlin/app/moreader/
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
                          BookRepository + BookCache (books opened once; downloaded ones come first)
   data/outbox/           Outbox (Room, ordered, retry with backoff, replace-by-key, temp-id remapping) + OutboxRunner (sender)
+  data/lang/             dictionaries (download, LocalDictionary), Translator, the popup's state machine
+  translate/             ML Kit behind Translator
+  data/export/           the Markdown export of highlights and bookmarks
   data/sync/             the offline-first layer (ADR 0015): outbox payloads and handlers, ProgressStore, ShelfRepository
                          (reads, reviews), HiddenRepository, FolderRepository, BookmarkRepository, SyncRepository (pull)
   data/download/         DownloadManager (plan, queue, run, verify, access), FileFetcher (resumable), manifest, settings
   work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker
-  audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3)
+  audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3),
+                         ReadAloudController + SessionRouter (whose turn the media session is)
   comic/                 PageSource over the API or over a downloaded comic's files, per-series reader settings
   AccountServices.kt     everything of one login that works offline (built by AppContainer.account())
   data/model/            what the UI shows (separate from wire and database types)
@@ -371,6 +404,12 @@ and the comic bookmarks (`OfflineUiTest`, `ComicReaderTest`); and `ApiContractTe
 `DownloadWorkerTest` runs the real worker over a scripted server (waiting for Wi-Fi, a lost network, a stopped job and
 its `Range` resume, a refused foreground service); `NetworkPolicyTest` the "Wi-Fi only" rule on Wi-Fi, mobile data,
 Ethernet and both through a VPN.
+
+**Not tested without a device (reader 2):** text selection and its handles in Readium and in the foliate WebView (and
+that Android's own toolbar stays away), where highlights and the search and speech marks are drawn, tapping a
+highlight, foliate search and speech in a real WebView, any real text-to-speech voice, audio focus, the read-aloud
+notification and background behaviour, ML Kit (download and translation), a real Wiktionary dictionary of full size,
+the share sheet and "Save to…".
 
 **Not tested without a device (phase 7):** WorkManager's real scheduling (constraints, expedited jobs, backoff, the
 periodic jobs surviving a reboot), what a real Tailscale VPN reports about the network under it, the download foreground

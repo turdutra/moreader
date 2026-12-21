@@ -3,6 +3,7 @@ package app.moreader.data.sync
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
+import app.moreader.data.api.CreateAnnotationRequestDto
 import app.moreader.data.api.CreateBookmarkRequestDto
 import app.moreader.data.api.CreateCollectionRequestDto
 import app.moreader.data.api.CreateReadRequestDto
@@ -79,9 +80,14 @@ class OutboxHandlers(
                     api.removeCollectionWork(it.collectionId, it.workId)
                 },
             OutboxKinds.BOOKMARK_CREATE to
-                op(BookmarkCreateOp.serializer(), onRefused = { markBookmarkDeleted(it.id) }) { createBookmark(it) },
+                op(BookmarkCreateOp.serializer(), onRefused = { markAnnotationDeleted(it.id) }) { createBookmark(it) },
             OutboxKinds.BOOKMARK_UPDATE to op(BookmarkUpdateOp.serializer()) { api.updateBookmark(it.id, it.fields) },
             OutboxKinds.BOOKMARK_DELETE to op(BookmarkIdOp.serializer(), missingIsDone = true) { api.deleteBookmark(it.id) },
+            OutboxKinds.ANNOTATION_CREATE to
+                op(AnnotationCreateOp.serializer(), onRefused = { markAnnotationDeleted(it.id) }) { createAnnotation(it) },
+            OutboxKinds.ANNOTATION_UPDATE to
+                op(AnnotationUpdateOp.serializer()) { personal.mergeAnnotation(api.updateAnnotation(it.id, it.fields).toEntity(serverId)) },
+            OutboxKinds.ANNOTATION_DELETE to op(AnnotationIdOp.serializer(), missingIsDone = true) { api.deleteAnnotation(it.id) },
         )
 
     private fun <T> op(
@@ -194,6 +200,11 @@ class OutboxHandlers(
         personal.mergeAnnotation(made.toEntity(serverId))
     }
 
+    private suspend fun createAnnotation(op: AnnotationCreateOp) {
+        val made = api.createAnnotation(op.itemId, CreateAnnotationRequestDto(op.id, op.kind, op.locator, op.color, op.note))
+        personal.mergeAnnotation(made.toEntity(serverId))
+    }
+
     // ---- taking back what the server refused ----
 
     private suspend fun revertHidden(workId: Long) {
@@ -215,7 +226,7 @@ class OutboxHandlers(
         }
     }
 
-    private suspend fun markBookmarkDeleted(id: String) {
+    private suspend fun markAnnotationDeleted(id: String) {
         personal.annotation(serverId, id)?.let { personal.upsertAnnotation(it.copy(deleted = true, updatedAt = clock())) }
     }
 }

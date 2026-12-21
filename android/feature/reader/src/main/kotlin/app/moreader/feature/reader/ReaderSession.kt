@@ -6,7 +6,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.marks.ReaderMark
+import app.moreader.feature.reader.marks.ReaderSelection
+import app.moreader.feature.reader.marks.SearchHit
+import app.moreader.feature.reader.marks.SearchState
+import app.moreader.feature.reader.speech.SpeechEngine
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.serialization.json.JsonObject
 
 /** What the screen can ask an engine to do. Each engine installs its implementation in [ReaderSession.commands]. */
 internal interface ReaderCommands {
@@ -21,6 +27,28 @@ internal interface ReaderCommands {
 
     /** Jump to a saved position (another device's). */
     fun goTo(position: BookPosition)
+
+    /** Draws these highlights, replacing what was drawn. */
+    fun showMarks(marks: List<ReaderMark>) {}
+
+    /** Jumps to a highlight or bookmark. */
+    fun goToMark(mark: ReaderMark) {
+        mark.position?.let(::goTo)
+    }
+
+    /** Drops the text selection on the page. */
+    fun clearSelection() {}
+
+    /** Looks for [query] in the whole book; the hits arrive in [ReaderSession.search]. */
+    fun search(query: String) {}
+
+    fun clearSearch() {}
+
+    /** Jumps to a hit and marks it. */
+    fun showHit(hit: SearchHit) {}
+
+    /** Follows reading aloud: marks the sentence being spoken (null: nothing is). */
+    fun showSentence(sentence: JsonObject?) {}
 }
 
 /** Why the book is not shown. */
@@ -64,7 +92,23 @@ internal class ReaderSession(
 
     /** A link in the book to a web page, waiting for the user to confirm. */
     var externalUrl by mutableStateOf<String?>(null)
-    var commands: ReaderCommands? = null
+    var commands by mutableStateOf<ReaderCommands?>(null)
+
+    /** Where the book is open now, ready to be stored (a bookmark) or to start reading aloud from. */
+    var position by mutableStateOf<BookPosition?>(null)
+
+    /** The text selected on the page, or null. */
+    var selection by mutableStateOf<ReaderSelection?>(null)
+
+    /** A highlight the user tapped, waiting for its dialog. */
+    var tappedMark by mutableStateOf<String?>(null)
+    var search by mutableStateOf(SearchState())
+
+    /** The book's language (`en`, `pt-BR`), when it says. */
+    var language by mutableStateOf<String?>(null)
+
+    /** Reads this book aloud from where it is, when the engine can (not a PDF). */
+    var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
 
     fun handle(action: PageAction) {
         when (action) {

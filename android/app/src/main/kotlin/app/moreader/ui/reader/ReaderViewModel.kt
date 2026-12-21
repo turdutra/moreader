@@ -62,6 +62,8 @@ class ReaderViewModel(
     private val prefsStore: ReaderPrefsStore,
     saveScope: CoroutineScope,
     saveDelayMs: Long = ProgressSaver.DEFAULT_DELAY_MS,
+    /** The book was left (not merely redrawn): reading it aloud stops. */
+    private val onLeave: (bookKey: String) -> Unit = {},
 ) : ViewModel() {
     private val saves = CoroutineScope(saveScope.coroutineContext + Dispatchers.Main.immediate)
 
@@ -132,6 +134,10 @@ class ReaderViewModel(
 
     /** The screen paused or closed: save now. */
     fun flush() = saver.flush()
+
+    override fun onCleared() {
+        (load.value as? ReaderLoad.Ready)?.let { onLeave(it.book.file.path) }
+    }
 
     fun updatePrefs(transform: (ReaderPrefs) -> ReaderPrefs) {
         viewModelScope.launch { prefsStore.update(transform) }

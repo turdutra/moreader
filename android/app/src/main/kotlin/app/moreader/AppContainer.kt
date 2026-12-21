@@ -1,14 +1,18 @@
 package app.moreader
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import app.moreader.audio.ListeningOutbox
 import app.moreader.audio.PlaybackManager
+import app.moreader.audio.PlaybackService
 import app.moreader.audio.PlaybackSession
 import app.moreader.audio.PlayerPrefsStore
+import app.moreader.audio.ReadAloudController
+import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.MoreaderApi
@@ -20,6 +24,11 @@ import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.FileFetcher
+import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.lang.DictionaryFiles
+import app.moreader.data.lang.LanguageDownloads
+import app.moreader.data.lang.LanguagePrefs
+import app.moreader.data.lang.LocalDictionaries
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.CleartextPolicy
@@ -35,6 +44,7 @@ import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
+import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
@@ -46,6 +56,8 @@ import app.moreader.data.sync.SyncResult
 import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.translate.MlKitTranslator
+import app.moreader.ui.lang.LanguageServices
 import app.moreader.work.SyncScheduler
 import app.moreader.work.WorkDownloadScheduler
 import coil3.ImageLoader
@@ -215,6 +227,8 @@ class AppContainer(
             downloads = downloads,
             sync = sync,
             mappers = mappers,
+            annotations = AnnotationRepository(database.personal(), writer),
+            exporter = AnnotationExporter(api, context.cacheDir) { outboxRunner.drainNow(ignoreBackoff = true) },
         )
     }
 
@@ -236,6 +250,7 @@ class AppContainer(
      * sends what the outbox still holds.
      */
     private suspend fun flushBeforeSignOut() {
+        stopReadingAloud()
         if (playbackCreated) playback.closeAndFlush()
         outboxRunner.drainNow(ignoreBackoff = true)
     }
@@ -255,8 +270,65 @@ class AppContainer(
             ),
             listeningOutbox = listeningOutbox,
             onUnauthorized = sessions::onUnauthorized,
+            keepService = { sessionRouter.speaking },
         )
     }
+
+    // ---- read aloud (ADR 0020) ----
+
+    /** Whose turn the media session is: the audiobook player's or reading aloud's. */
+    val sessionRouter: SessionRouter by lazy {
+        SessionRouter(
+            startService = {
+                // Refused from the background on a recent Android: the voice goes on, the notification waits.
+                runCatching { context.startService(Intent(context, PlaybackService::class.java)) }
+            },
+            stopService = { context.stopService(Intent(context, PlaybackService::class.java)) },
+            audiobookLoaded = { playbackCreated && playback.state.value.itemId != null },
+        )
+    }
+
+    @Volatile
+    private var readAloudCreated = false
+
+    val readAloud: ReadAloudController by lazy {
+        readAloudCreated = true
+        ReadAloudController(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            audiobook = { playback },
+            router = sessionRouter,
+            savedSpeed = { languagePrefs.speechSpeed() },
+            saveSpeed = { languagePrefs.setSpeechSpeed(it) },
+        )
+    }
+
+    private suspend fun stopReadingAloud() {
+        if (readAloudCreated) withContext(Dispatchers.Main.immediate) { readAloud.stop() }
+    }
+
+    // ---- dictionaries and translation (ADR 0007) ----
+
+    val languagePrefs: LanguagePrefs by lazy {
+        LanguagePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("languages") })
+    }
+
+    private val dictionaries by lazy { LocalDictionaries(DictionaryFiles.dir(context.filesDir)) }
+
+    val languages: LanguageServices by lazy {
+        val translator = MlKitTranslator(context)
+        val downloads =
+            LanguageDownloads(
+                appScope,
+                dictionaries,
+                translator,
+                networkAllowed = { networkPolicy.allows(wifiOnly = downloadSettings.current().wifiOnly) },
+            )
+        languagesCreated = true
+        LanguageServices(dictionaries, downloads, translator, languagePrefs)
+    }
+
+    @Volatile
+    private var languagesCreated = false
 
     val comicSettings: ComicSettingsStore by lazy {
         ComicSettingsStore(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("comic_settings") })
@@ -294,6 +366,7 @@ class AppContainer(
                     appScope.launch { runCatching { currentAccount()?.downloads?.repair() } }
                 } else {
                     if (state is SessionState.SignedOut) runCatching { SyncScheduler.cancelAll(context) }
+                    stopReadingAloud()
                     if (playbackCreated) withContext(Dispatchers.Main) { playback.close() }
                 }
             }
@@ -380,5 +453,9 @@ class AppContainer(
             runCatching { downloadScheduler.cancelAll() }
             DownloadLayout.clear(context.filesDir)
             comicSettings.clear()
+            // The dictionaries came with this login, and the exports are its notes.
+            if (languagesCreated) languages.downloads.cancelAll()
+            dictionaries.clear()
+            AnnotationExporter.clear(context.cacheDir)
         }
 }

@@ -521,6 +521,19 @@ abstract class PersonalDao {
         itemId: Long,
     ): List<AnnotationEntity>
 
+    /** Everything the user marked in one item: highlights and bookmarks of any kind, oldest first. */
+    @Query("SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0 ORDER BY createdAt, id")
+    abstract fun observeAnnotations(
+        serverId: Long,
+        itemId: Long,
+    ): Flow<List<AnnotationEntity>>
+
+    @Query("SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0 ORDER BY createdAt, id")
+    abstract suspend fun annotations(
+        serverId: Long,
+        itemId: Long,
+    ): List<AnnotationEntity>
+
     @Query("SELECT * FROM annotations WHERE serverId = :serverId AND id = :id")
     abstract suspend fun annotation(
         serverId: Long,

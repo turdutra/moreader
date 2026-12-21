@@ -34,6 +34,19 @@ class ApiContractTest {
     /** Fields of a wire type the server is adding (the app has them with a default): schema name to field names. */
     private val pendingServerFields = mapOf("ChangesInfo" to setOf("resync"))
 
+    // TEMPORARY (ADR 0020): the server side of reader 2 is built in parallel and is not in openapi.json yet.
+    // Remove these two sets after the server merge: the tests below then check the operations and schemas like all others.
+    private val pendingServerOperations =
+        setOf(
+            "create_item_annotation",
+            "update_annotation",
+            "delete_annotation",
+            "export_work_annotations",
+            "list_dictionaries",
+            "download_dictionary",
+        )
+    private val pendingServerSchemas = setOf("AnnotationInfo", "CreateAnnotationRequest", "UpdateAnnotationRequest", "DictionaryInfo")
+
     private val spec: JsonObject =
         run {
             val file = listOf("../../openapi.json", "../openapi.json").map(::File).first { it.exists() }
@@ -52,6 +65,7 @@ class ApiContractTest {
         for (endpoint in Endpoints.all) {
             val operation = paths[endpoint.path]?.jsonObject?.get(endpoint.method.lowercase())?.jsonObject
             if (operation == null) {
+                if (endpoint.operationId in pendingServerOperations) continue // TEMPORARY, ADR 0020
                 problems += "${endpoint.method} ${endpoint.path} is not in openapi.json"
                 continue
             }
@@ -77,6 +91,7 @@ class ApiContractTest {
         for ((name, descriptor) in ApiSchemas.all) {
             val schema = schemas[name]?.jsonObject
             if (schema == null) {
+                if (name in pendingServerSchemas) continue // TEMPORARY, ADR 0020
                 problems += "schema $name is gone"
                 continue
             }
@@ -115,9 +130,11 @@ class ApiContractTest {
                 "UpdateReadRequest" to PatchFields.read,
                 "UpdateCollectionRequest" to PatchFields.collection,
                 "UpdateBookmarkRequest" to PatchFields.bookmark,
+                "UpdateAnnotationRequest" to PatchFields.annotation,
             )
         val problems = mutableListOf<String>()
         for ((name, fields) in bodies) {
+            if (name in pendingServerSchemas && name !in schemas) continue // TEMPORARY, ADR 0020
             val declared = schemas[name]
                 ?.jsonObject
                 ?.get("properties")

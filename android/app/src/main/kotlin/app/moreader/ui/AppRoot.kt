@@ -69,6 +69,8 @@ import app.moreader.AccountServices
 import app.moreader.AppContainer
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
+import app.moreader.audio.PlayerUiState
+import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
@@ -82,7 +84,12 @@ import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
 import app.moreader.data.repo.toBookFormat
+import app.moreader.data.sync.MarkRefusal
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.feature.reader.speech.ReadAloud
+import app.moreader.ui.annotations.ExportDialog
+import app.moreader.ui.annotations.ExportViewModel
+import app.moreader.ui.annotations.ItemNotes
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LogoImage
@@ -103,11 +110,19 @@ import app.moreader.ui.folders.FolderViewModel
 import app.moreader.ui.folders.FoldersActions
 import app.moreader.ui.folders.FoldersScreen
 import app.moreader.ui.folders.FoldersViewModel
+import app.moreader.ui.lang.LanguageServices
+import app.moreader.ui.lang.LanguagesActions
+import app.moreader.ui.lang.LanguagesScreen
+import app.moreader.ui.lang.LanguagesViewModel
+import app.moreader.ui.lang.LookupPanel
+import app.moreader.ui.lang.LookupViewModel
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.player.AudioBookmark
+import app.moreader.ui.player.AudioBookmarks
 import app.moreader.ui.player.MiniPlayer
 import app.moreader.ui.player.PlayerActions
 import app.moreader.ui.player.PlayerScreen
@@ -119,6 +134,7 @@ import app.moreader.ui.series.SeriesListScreen
 import app.moreader.ui.series.SeriesListViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
@@ -153,6 +169,8 @@ fun AppRoot(container: AppContainer) {
                             account = account,
                             syncNow = { container.syncNow() },
                             downloadSettings = container.downloadSettings,
+                            readAloud = container.readAloud,
+                            languages = container.languages,
                         )
                     }
                 SignedInRoot(
@@ -227,6 +245,7 @@ private const val ROUTE_SERIES_DETAIL = "series/{id}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_PLAYER = "player"
+private const val ROUTE_LANGUAGES = "languages"
 private const val ROUTE_READER = "reader/{itemId}"
 private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}"
 
@@ -254,6 +273,9 @@ class SignedInDeps(
     val syncNow: suspend () -> Unit = {},
     /** The downloads settings (Wi-Fi only, limit, comic width). */
     val downloadSettings: DownloadSettingsStore? = null,
+    /** Reading aloud and the dictionaries and translation (ADR 0020); null in tests that need none. */
+    val readAloud: ReadAloud? = null,
+    val languages: LanguageServices? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -333,6 +355,12 @@ fun SignedInRoot(
                         twoPane = twoPane,
                         onOpenWork = ::openWork,
                         onSignOut = { scope.launch { onSignOut() } },
+                        onOpenLanguages =
+                            if (deps.languages == null) {
+                                null
+                            } else {
+                                { navController.navigate(ROUTE_LANGUAGES) { launchSingleTop = true } }
+                            },
                         detailPane = { id ->
                             if (id == null) {
                                 MessageState(stringResource(R.string.select_book), null)
@@ -538,10 +566,11 @@ fun SignedInRoot(
                     }
                 }
                 composable(ROUTE_PLAYER) {
-                    PlayerScreen(
-                        state = player,
-                        actions = playerActions(deps.playback, onClose = { navController.popBackStack() }),
-                    )
+                    PlayerRoute(session, deps, player, onClose = { navController.popBackStack() })
+                }
+                composable(ROUTE_LANGUAGES) {
+                    val languages = deps.languages ?: return@composable
+                    LanguagesRoute(session, deps, languages, onBack = { navController.popBackStack() })
                 }
                 composable(
                     ROUTE_READ_BOOK,
@@ -570,11 +599,12 @@ fun SignedInRoot(
                                         title,
                                         deps.readerPrefs,
                                         deps.saveScope,
+                                        onLeave = { key -> (deps.readAloud as? ReadAloudController)?.stopIf(key) },
                                     )
                                 }
                             },
                         )
-                    ReaderScreen(viewModel, onExit = { navController.popBackStack() })
+                    BookReaderRoute(session, deps, viewModel, itemId, onExit = { navController.popBackStack() })
                 }
                 composable(ROUTE_READER, arguments = listOf(navArgument("itemId") { type = NavType.LongType })) { entry ->
                     val itemId = entry.arguments?.getLong("itemId") ?: return@composable
@@ -649,6 +679,143 @@ fun SignedInRoot(
             }
         }
     }
+}
+
+/** The ebook reader with its highlights, the popup over a selection, reading aloud and the export. */
+@Composable
+private fun BookReaderRoute(
+    session: ActiveSession,
+    deps: SignedInDeps,
+    viewModel: ReaderViewModel,
+    itemId: Long,
+    onExit: () -> Unit,
+) {
+    val account = deps.account
+    val export = exportViewModel(session, account, itemId)
+    val exporting by export.state.collectAsStateWithLifecycle()
+    val tooLong = stringResource(R.string.mark_refused_text)
+    val tooLarge = stringResource(R.string.mark_refused_locator)
+    val tooMany = stringResource(R.string.mark_refused_count)
+    val notes =
+        remember(account, itemId) {
+            account?.let {
+                ItemNotes(it.annotations, itemId, onExport = { export.export(itemId) }) { reason ->
+                    when (reason) {
+                        MarkRefusal.TextTooLong -> tooLong
+                        MarkRefusal.LocatorTooLarge -> tooLarge
+                        MarkRefusal.TooMany -> tooMany
+                    }
+                }
+            }
+        }
+    val lookup: LookupViewModel? =
+        deps.languages?.let { languages ->
+            viewModel(
+                key = "lookup-${session.serverId}-${session.signedInAt}-$itemId",
+                factory = viewModelFactory { initializer { LookupViewModel(languages) } },
+            )
+        }
+    // What other devices marked since the last pull.
+    LaunchedEffect(itemId) { deps.syncNow() }
+    ReaderScreen(
+        viewModel,
+        onExit = onExit,
+        notes = notes,
+        lookup = lookup?.let { model -> { text, language -> LookupPanel(model, text, language) } },
+        readAloud = deps.readAloud,
+    )
+    ExportDialog(exporting, export::dismiss)
+}
+
+@Composable
+private fun exportViewModel(
+    session: ActiveSession,
+    account: AccountServices?,
+    itemId: Long?,
+): ExportViewModel =
+    viewModel(
+        key = "export-${session.serverId}-${session.signedInAt}-$itemId",
+        factory = viewModelFactory { initializer { ExportViewModel(account?.exporter) } },
+    )
+
+/** The full player with the bookmarks of the book that is loaded. */
+@Composable
+private fun PlayerRoute(
+    session: ActiveSession,
+    deps: SignedInDeps,
+    player: PlayerUiState,
+    onClose: () -> Unit,
+) {
+    val account = deps.account
+    val itemId = player.itemId
+    val scope = rememberCoroutineScope()
+    val export = exportViewModel(session, account, itemId)
+    val exporting by export.state.collectAsStateWithLifecycle()
+    val marks by
+        remember(account, itemId) {
+            if (account != null && itemId != null) account.annotations.observe(itemId) else flowOf(emptyList())
+        }.collectAsStateWithLifecycle(emptyList())
+    LaunchedEffect(itemId) { if (itemId != null) deps.syncNow() }
+    val bookmarks =
+        if (account == null || itemId == null) {
+            null
+        } else {
+            AudioBookmarks(
+                items =
+                    marks
+                        .filterNot { it.isHighlight }
+                        .mapNotNull { mark -> mark.audioSeconds?.let { AudioBookmark(mark.id, it, mark.note) } }
+                        .sortedBy { it.positionS },
+                onAdd = { at, note ->
+                    scope.launch { account.annotations.audioBookmark(itemId, at, deps.playback.fileIdAt(at), note) }
+                },
+                onOpen = deps.playback::seekTo,
+                onEdit = { id, note -> scope.launch { account.annotations.edit(id, null, note) } },
+                onDelete = { id -> scope.launch { account.annotations.remove(id) } },
+                onExport = { export.export(itemId) },
+            )
+        }
+    PlayerScreen(state = player, actions = playerActions(deps.playback, onClose), bookmarks = bookmarks)
+    ExportDialog(exporting, export::dismiss)
+}
+
+@Composable
+private fun LanguagesRoute(
+    session: ActiveSession,
+    deps: SignedInDeps,
+    languages: LanguageServices,
+    onBack: () -> Unit,
+) {
+    val viewModel: LanguagesViewModel =
+        viewModel(
+            key = "languages-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory =
+                viewModelFactory {
+                    initializer {
+                        LanguagesViewModel(
+                            deps.api,
+                            languages.dictionaries,
+                            languages.downloads,
+                            languages.translator,
+                            languages.prefs,
+                            deps.onUnauthorized,
+                        )
+                    }
+                },
+        )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LanguagesScreen(
+        state,
+        LanguagesActions(
+            onBack = onBack,
+            onRetry = viewModel::refresh,
+            onTarget = viewModel::setTarget,
+            onDownloadDictionary = viewModel::downloadDictionary,
+            onDeleteDictionary = viewModel::deleteDictionary,
+            onDownloadModel = viewModel::downloadModel,
+            onDeleteModel = viewModel::deleteModel,
+        ),
+    )
 }
 
 @Composable
@@ -752,6 +919,7 @@ private fun LibraryScaffold(
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onSignOut: () -> Unit,
+    onOpenLanguages: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -784,6 +952,15 @@ private fun LibraryScaffold(
                             onClick = {},
                             enabled = false,
                         )
+                        if (onOpenLanguages != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_languages)) },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenLanguages()
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.menu_sign_out)) },
                             onClick = {

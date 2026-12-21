@@ -1,0 +1,115 @@
+package app.moreader.feature.reader
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/** The few icons the reader needs that material-icons-core does not have (Material outlines, 24 x 24). */
+internal object ReaderIcons {
+    private fun icon(
+        name: String,
+        draw: PathBuilder.() -> Unit,
+    ): ImageVector =
+        ImageVector
+            .Builder(name, 24.dp, 24.dp, 24f, 24f)
+            .apply { path(fill = SolidColor(Color.Black), pathBuilder = draw) }
+            .build()
+
+    val Bookmark: ImageVector by lazy {
+        icon("Bookmark") {
+            moveTo(6f, 3f)
+            lineTo(18f, 3f)
+            lineTo(18f, 21f)
+            lineTo(12f, 17f)
+            lineTo(6f, 21f)
+            close()
+        }
+    }
+
+    val BookmarkOutline: ImageVector by lazy {
+        icon("BookmarkOutline") {
+            moveTo(6f, 3f)
+            lineTo(18f, 3f)
+            lineTo(18f, 21f)
+            lineTo(12f, 17f)
+            lineTo(6f, 21f)
+            close()
+            // The hole (wound the other way, so it is cut out).
+            moveTo(8f, 5f)
+            lineTo(8f, 17.2f)
+            lineTo(12f, 14.6f)
+            lineTo(16f, 17.2f)
+            lineTo(16f, 5f)
+            close()
+        }
+    }
+
+    /** A speaker with sound waves: read aloud. */
+    val Speak: ImageVector by lazy {
+        icon("Speak") {
+            moveTo(3f, 9f)
+            lineTo(7f, 9f)
+            lineTo(12f, 4f)
+            lineTo(12f, 20f)
+            lineTo(7f, 15f)
+            lineTo(3f, 15f)
+            close()
+            moveTo(14f, 7.5f)
+            curveTo(17.5f, 9f, 17.5f, 15f, 14f, 16.5f)
+            lineTo(14f, 14.3f)
+            curveTo(15.3f, 13.3f, 15.3f, 10.7f, 14f, 9.7f)
+            close()
+            moveTo(14f, 3.2f)
+            curveTo(23f, 5f, 23f, 19f, 14f, 20.8f)
+            lineTo(14f, 18.7f)
+            curveTo(20f, 17f, 20f, 7f, 14f, 5.3f)
+            close()
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        icon("Pause") {
+            moveTo(6f, 5f)
+            lineTo(10f, 5f)
+            lineTo(10f, 19f)
+            lineTo(6f, 19f)
+            close()
+            moveTo(14f, 5f)
+            lineTo(18f, 5f)
+            lineTo(18f, 19f)
+            lineTo(14f, 19f)
+            close()
+        }
+    }
+
+    val Previous: ImageVector by lazy {
+        icon("Previous") {
+            moveTo(6f, 6f)
+            lineTo(8f, 6f)
+            lineTo(8f, 18f)
+            lineTo(6f, 18f)
+            close()
+            moveTo(9.5f, 12f)
+            lineTo(18f, 6f)
+            lineTo(18f, 18f)
+            close()
+        }
+    }
+
+    val Next: ImageVector by lazy {
+        icon("Next") {
+            moveTo(16f, 6f)
+            lineTo(18f, 6f)
+            lineTo(18f, 18f)
+            lineTo(16f, 18f)
+            close()
+            moveTo(14.5f, 12f)
+            lineTo(6f, 18f)
+            lineTo(6f, 6f)
+            close()
+        }
+    }
+}

@@ -5,6 +5,7 @@ import app.moreader.feature.reader.ReaderPalette
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.RestoreTarget
 import app.moreader.feature.reader.locator.restoreTarget
+import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.prefs.PageMargins
 import app.moreader.feature.reader.prefs.ReaderFont
 import app.moreader.feature.reader.prefs.ReaderPrefs
@@ -13,6 +14,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -55,6 +58,62 @@ object FoliateCommands {
 
     /** Jump to a position (another device's, or one picked in the slider). */
     fun goToPosition(position: BookPosition) = call("restore", restoreJson(position.restoreTarget(useCfi = true)))
+
+    // ---- reader 2 (ADR 0020) ----
+
+    /** The highlights to draw. Each carries its CFI, or (made by another client) the text to look for. */
+    fun setMarks(marks: List<ReaderMark>): String =
+        call(
+            "setMarks",
+            buildJsonArray {
+                for (mark in marks.filter { it.highlight }) {
+                    val position = mark.position ?: continue
+                    add(
+                        buildJsonObject {
+                            put("id", mark.id)
+                            put("color", mark.color.hex)
+                            put("href", position.href)
+                            position.cfi?.let { put("cfi", it) }
+                            position.progression?.let { put("progression", it) }
+                            if (position.cfi == null) {
+                                put("before", mark.textBefore)
+                                put("highlight", mark.quote)
+                                put("after", mark.textAfter)
+                            }
+                        },
+                    )
+                }
+            },
+        )
+
+    fun goToCfi(cfi: String) = call("goToCfi", JsonPrimitive(cfi))
+
+    fun clearSelection() = call("clearSelection", JsonNull)
+
+    fun search(
+        request: Int,
+        query: String,
+    ) = call(
+        "search",
+        buildJsonObject {
+            put("request", request)
+            put("query", query)
+        },
+    )
+
+    fun clearSearch() = call("clearSearch", JsonNull)
+
+    /** The sentences of the block at the position (`start`), or of the one after it. */
+    fun speakStart(request: Int) = call("ttsStart", JsonPrimitive(request))
+
+    fun speakNext(request: Int) = call("ttsNext", JsonPrimitive(request))
+
+    fun speakPrevious(request: Int) = call("ttsPrevious", JsonPrimitive(request))
+
+    /** Marks the sentence being spoken. */
+    fun speakMark(id: String) = call("ttsMark", JsonPrimitive(id))
+
+    fun speakStop() = call("ttsStop", JsonNull)
 
     private fun call(
         name: String,

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,6 +22,9 @@ import app.moreader.audio.SleepTimer
 import app.moreader.data.repo.LoadError
 import app.moreader.support.FakePlayback
 import app.moreader.support.string
+import app.moreader.ui.player.AudioBookmark
+import app.moreader.ui.player.AudioBookmarks
+import app.moreader.ui.player.BookmarkTags
 import app.moreader.ui.player.MiniPlayer
 import app.moreader.ui.player.PlayerActions
 import app.moreader.ui.player.PlayerScreen
@@ -184,5 +188,32 @@ class PlayerUiTest {
         rule.onNodeWithText(string(R.string.error_no_files)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.retry)).performClick()
         assertEquals(listOf("retry"), port.calls)
+    }
+
+    // Typing in the note dialog is not driven here: under Robolectric a text field in a dialog never lets this
+    // module's Compose tests go idle. What a bookmark stores is checked in AnnotationRepositoryTest.
+    @Test fun `bookmarks are listed to open, delete and export, under a button that adds one`() {
+        val calls = mutableListOf<String>()
+        val state = PlayerUiState(itemId = 9, title = "Dune audio", status = PlayerStatus.Ready, positionS = 75.0, totalS = 600.0)
+        val bookmarks =
+            AudioBookmarks(
+                items = listOf(AudioBookmark("b1", 42.0, "the spice")),
+                onAdd = { at, note -> calls += "add $at $note" },
+                onOpen = { calls += "open $it" },
+                onEdit = { id, note -> calls += "edit $id $note" },
+                onDelete = { calls += "delete $it" },
+                onExport = { calls += "export" },
+            )
+        rule.setContent { MoreaderTheme { PlayerScreen(state, actions(FakePlayback(state)), bookmarks = bookmarks) } }
+
+        fun scrollTo(tag: String) = rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(tag))
+        scrollTo(BookmarkTags.ADD)
+        rule.onNodeWithTag(BookmarkTags.ADD).assertIsDisplayed()
+        scrollTo(BookmarkTags.row("b1"))
+        rule.onNodeWithText("the spice").performClick()
+        rule.onNodeWithTag(BookmarkTags.delete("b1")).performClick()
+        scrollTo(BookmarkTags.EXPORT)
+        rule.onNodeWithTag(BookmarkTags.EXPORT).performClick()
+        assertEquals(listOf("open 42.0", "delete b1", "export"), calls)
     }
 }

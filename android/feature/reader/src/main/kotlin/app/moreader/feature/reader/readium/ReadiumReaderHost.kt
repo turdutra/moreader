@@ -200,11 +200,14 @@ private fun epubMount(
                 session.externalUrl = url.toString()
             }
         }
+    val selection = ReadiumSelection(session)
     val fragmentFactory =
         factory.createFragmentFactory(
             initialLocator = locator,
             initialPreferences = prefs.toEpubPreferences(systemDark),
             listener = listener,
+            // Our own panel instead of Android's copy/share toolbar.
+            configuration = EpubNavigatorFragment.Configuration { selectionActionModeCallback = selection },
         )
     val fragment = fragmentFactory.instantiate(EpubNavigatorFragment::class.java.classLoader!!, EpubNavigatorFragment::class.java.name)
     val navigator = fragment as EpubNavigatorFragment
@@ -217,6 +220,12 @@ private fun epubMount(
             onPosition: (BookPosition) -> Unit,
         ) {
             wire(navigator, navigator, book, session, scope, fragment, onPosition)
+            val epub = EpubExtras(navigator, book, session, fragment.viewLifecycleOwner.lifecycleScope)
+            selection.attach(navigator, fragment.viewLifecycleOwner.lifecycleScope)
+            session.commands = epub.commands(checkNotNull(session.commands))
+            navigator.addDecorationListener(EpubExtras.MARKS, epub)
+            session.language = book.publication.metadata.languages
+                .firstOrNull()
             submit(prefs(), systemDark())
         }
 
@@ -308,6 +317,11 @@ private fun <N> wire(
     navigator.addInputListener(
         object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
+                // A tap while text is selected only drops the selection.
+                if (session.selection != null) {
+                    session.commands?.clearSelection()
+                    return true
+                }
                 val width = navigator.publicationView.width.toFloat()
                 session.handle(tapAction(event.point.x, width, session.rtl))
                 return true
@@ -323,6 +337,7 @@ private fun <N> wire(
         navigator.currentLocator.collect { locator ->
             val position = locator.toBookPosition(book.format, book.positionCount)
             session.fraction = (position.totalProgression ?: 0.0).toFloat()
+            session.position = position
             session.chapter = locator.title?.takeIf { it.isNotBlank() }
             if (book.format == BookFormat.Pdf) {
                 val page = locator.locations.position ?: 1

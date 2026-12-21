@@ -162,6 +162,9 @@ dependencies {
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(project(":feature:comic"))
 
+    // On-device translation (ADR 0007), behind the Translator interface.
+    implementation(libs.mlkit.translate)
+    implementation(libs.play.services.base)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
