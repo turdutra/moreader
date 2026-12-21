@@ -1,12 +1,16 @@
 package app.moreader.sync
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.ui.folders.FolderViewModel
 import app.moreader.ui.folders.FoldersViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -28,6 +32,7 @@ class FoldersViewModelTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()
     private lateinit var a: AccountFixture
+    private val models = mutableListOf<ViewModel>()
 
     @Before fun setUp() {
         Dispatchers.setMain(Dispatchers.Unconfined)
@@ -35,7 +40,16 @@ class FoldersViewModelTest {
         a = AccountFixture(fake, folder.newFolder("files"))
     }
 
+    /** A view model still collecting on Main while Main is reset fails the test: stop them first. */
+    private fun <T : ViewModel> tracked(model: T): T = model.also { models += it }
+
     @After fun tearDown() {
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         a.close()
         fake.stop()
@@ -50,7 +64,7 @@ class FoldersViewModelTest {
 
     @Test fun `a folder made, renamed, moved and deleted shows in the tree at once, offline`() =
         runBlocking {
-            val vm = FoldersViewModel(a.folders)
+            val vm = tracked(FoldersViewModel(a.folders))
             vm.create("Fantasy", null, readingList = false)
             vm.create("Order", null, readingList = true)
             val rows = vm.until { s -> s.rows.takeIf { it.size == 2 } }
@@ -103,7 +117,7 @@ class FoldersViewModelTest {
                 },
             )
             fake.stop() // offline: the refresh of the works is silent
-            val vm = FolderViewModel(a.folders, list, null)
+            val vm = tracked(FolderViewModel(a.folders, list, null))
             val state = withTimeout(10_000) { vm.state.first { it.works.size == 3 } }
             assertEquals(listOf("Work 1", "Work 2", "Work 3"), state.works.map { it.title })
             assertEquals(0, state.unknownWorks)

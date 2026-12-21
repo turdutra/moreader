@@ -6,9 +6,28 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+
+/** What happens to a download when the user marks its book as finished. */
+enum class AfterFinish(
+    val key: String,
+) {
+    Ask("ask"),
+    Remove("remove"),
+    Keep("keep"),
+}
+
+/** How the Downloads screen orders what is on the device. */
+enum class DownloadSort(
+    val key: String,
+) {
+    LastOpened("opened"),
+    Size("size"),
+    Title("title"),
+}
 
 /** What the user chose for downloads (device-wide, not per account). */
 data class DownloadSettings(
@@ -18,6 +37,8 @@ data class DownloadSettings(
     val limitBytes: Long = 0,
     /** Comics: the width in pixels the pages are fetched at; 0 = the original images. */
     val comicWidth: Int = DEFAULT_COMIC_WIDTH,
+    val afterFinish: AfterFinish = AfterFinish.Ask,
+    val sort: DownloadSort = DownloadSort.LastOpened,
 ) {
     companion object {
         /** Enough for phones and most tablets, and about a third to a half the size of a 3000 px scan. */
@@ -33,6 +54,8 @@ class DownloadSettingsStore(
     private val wifi = booleanPreferencesKey("wifi_only")
     private val limit = longPreferencesKey("limit_bytes")
     private val width = intPreferencesKey("comic_width")
+    private val afterFinish = stringPreferencesKey("after_finish")
+    private val sort = stringPreferencesKey("sort")
 
     val flow: Flow<DownloadSettings> =
         store.data.map {
@@ -40,6 +63,8 @@ class DownloadSettingsStore(
                 wifiOnly = it[wifi] ?: true,
                 limitBytes = (it[limit] ?: 0L).coerceAtLeast(0),
                 comicWidth = (it[width] ?: DownloadSettings.DEFAULT_COMIC_WIDTH).coerceIn(0, 4096),
+                afterFinish = AfterFinish.entries.firstOrNull { choice -> choice.key == it[afterFinish] } ?: AfterFinish.Ask,
+                sort = DownloadSort.entries.firstOrNull { order -> order.key == it[sort] } ?: DownloadSort.LastOpened,
             )
         }
 
@@ -51,6 +76,14 @@ class DownloadSettingsStore(
 
     suspend fun setLimitBytes(value: Long) {
         store.edit { it[limit] = value.coerceAtLeast(0) }
+    }
+
+    suspend fun setAfterFinish(value: AfterFinish) {
+        store.edit { it[afterFinish] = value.key }
+    }
+
+    suspend fun setSort(value: DownloadSort) {
+        store.edit { it[sort] = value.key }
     }
 
     suspend fun setComicWidth(value: Int) {

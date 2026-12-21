@@ -90,6 +90,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_3_4,
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
+                    MoreaderDatabase.MIGRATION_6_7,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -125,6 +126,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_3_4,
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
+                    MoreaderDatabase.MIGRATION_6_7,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -163,8 +165,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_3_4, MoreaderDatabase.MIGRATION_4_5, MoreaderDatabase.MIGRATION_5_6)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_3_4,
+                    MoreaderDatabase.MIGRATION_4_5,
+                    MoreaderDatabase.MIGRATION_5_6,
+                    MoreaderDatabase.MIGRATION_6_7,
+                ).allowMainThreadQueries()
                 .build()
         try {
             // Room checks every migrated and new table against the exported version 4 schema as it opens
@@ -205,7 +211,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_4_5, MoreaderDatabase.MIGRATION_5_6)
+                .addMigrations(MoreaderDatabase.MIGRATION_4_5, MoreaderDatabase.MIGRATION_5_6, MoreaderDatabase.MIGRATION_6_7)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -240,7 +246,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_5_6)
+                .addMigrations(MoreaderDatabase.MIGRATION_5_6, MoreaderDatabase.MIGRATION_6_7)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -283,6 +289,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_3_4,
                     MoreaderDatabase.MIGRATION_4_5,
                     MoreaderDatabase.MIGRATION_5_6,
+                    MoreaderDatabase.MIGRATION_6_7,
                 ).allowMainThreadQueries()
                 .build()
         try {

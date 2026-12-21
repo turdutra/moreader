@@ -116,6 +116,14 @@
   the APKs automatically). Android signing key in deploy/android-signing/ (git-ignored) and in the
   `android-signing` environment (main + v* tags). Arthur's NAS still runs 0.1.0 (hence 404 on
   /api/v1/dictionaries in the app): he updates to 0.1.3.
+- 2026-12-21: Android downloads (branch `t3/android-uidt-bulk-downloads`, not merged): "Download all" runs as a
+  user-initiated data transfer job on Android 14+ (WorkManager otherwise), in reading order, 2 items at a time;
+  asking again fetches only what is missing; storage section (bar, sort, "Remove finished books"), "After finishing
+  a book" (Ask / Remove with Undo / Keep), no removal while a book is open (ADR 0015, amendment 2; Room v7).
+  Checked after rebasing onto main: the unit tests of the touched packages (277), `assembleDebug`, `ktlintCheck
+  lint`. Left to CI: the full `test`, `assembleRelease`, `lintRelease`. The new strings are English only.
+  Problems: not run on a device (the job itself, its notification, reboot, the Wi-Fi hand-over, removal at close);
+  the branch adds Room migration 6→7, so another branch adding a version 7 must be renumbered.
 - Running (agents): invite links (one-time account creation, ADR 0021); admin installs dictionaries
   from the web UI (download from kaikki.org + build in the background).
 - Also running (agents, started 2026-12-21 after installing mold + line-table debug info so four

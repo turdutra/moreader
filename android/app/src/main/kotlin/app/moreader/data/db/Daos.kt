@@ -294,6 +294,10 @@ abstract class PersonalDao {
         workId: Long,
     ): Flow<List<ReadEntity>>
 
+    /** Every read of the server's signed-in user (the Downloads screen: which books are finished). */
+    @Query("SELECT * FROM reads WHERE serverId = :serverId AND deleted = 0")
+    abstract fun observeAllReads(serverId: Long): Flow<List<ReadEntity>>
+
     @Query("SELECT * FROM reads WHERE serverId = :serverId AND id = :id")
     abstract suspend fun read(
         serverId: Long,
@@ -677,6 +681,23 @@ abstract class DownloadDao {
 
     @Upsert
     abstract suspend fun upsert(row: DownloadEntity)
+
+    // One column each: they are set while a transfer may be writing the rest of the row.
+    @Query("UPDATE downloads SET openedAt = :openedAt WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    abstract suspend fun setOpened(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        openedAt: Long,
+    )
+
+    @Query("UPDATE downloads SET removeWhenClosed = :remove WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    abstract suspend fun setRemoveWhenClosed(
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+        remove: Boolean,
+    )
 
     @Query("DELETE FROM downloads WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
     abstract suspend fun delete(

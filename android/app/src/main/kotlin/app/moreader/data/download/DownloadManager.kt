@@ -8,16 +8,21 @@ import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
 import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.repo.toBookFormat
+import app.moreader.data.sync.saysFinished
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 object DownloadState {
     const val QUEUED = "queued"
@@ -29,7 +34,34 @@ object DownloadState {
     const val WAITING_FOR_WIFI = "waiting-for-wifi"
 }
 
-/** Starts and stops the background jobs (WorkManager in the app, a fake in tests). */
+/** Who runs an unfinished download (the `runner` column): every item has exactly one owner. */
+object DownloadRunner {
+    /** Nobody yet: it waits its turn in a request for several items. */
+    const val HELD = ""
+
+    /** A WorkManager job of its own. */
+    const val WORK = "work"
+
+    /** The user-initiated job that transfers its whole request (Android 14+). */
+    const val JOB = "job"
+}
+
+/** Whether [row] waits for other items of its request to finish first. [all] are the account's downloads. */
+fun waitsItsTurn(
+    row: DownloadEntity,
+    all: List<DownloadEntity>,
+): Boolean =
+    row.state == DownloadState.QUEUED &&
+        row.error == null &&
+        (
+            row.runner == DownloadRunner.HELD ||
+                (
+                    row.runner == DownloadRunner.JOB &&
+                        all.any { it.batchId == row.batchId && it.itemId != row.itemId && it.state == DownloadState.RUNNING }
+                )
+        )
+
+/** Starts and stops the background jobs (WorkManager and JobScheduler in the app, a fake in tests). */
 interface DownloadScheduler {
     fun schedule(
         serverId: Long,
@@ -53,6 +85,23 @@ interface DownloadScheduler {
     )
 
     fun cancelAll()
+
+    /**
+     * Hands a whole request for several items to one user-initiated data transfer job. False when that is not possible
+     * now (Android below 14, the app not on screen, the system refuses): the items then get WorkManager jobs.
+     */
+    fun scheduleBatch(
+        serverId: Long,
+        userId: Long,
+        batchId: Long,
+        /** Bytes still to fetch, about. */
+        bytes: Long,
+    ): Boolean = false
+
+    /** Whether the job of [batchId] is still there (waiting or running). */
+    fun isBatchScheduled(batchId: Long): Boolean = false
+
+    fun cancelBatch(batchId: Long) {}
 }
 
 /** An item the user asked to keep, with what it will cost. */
@@ -116,6 +165,20 @@ sealed interface RunResult {
     data object Gone : RunResult
 }
 
+/** What removing some downloads would free. */
+data class Removal(
+    val itemIds: List<Long>,
+    val bytes: Long,
+)
+
+/** How far a request for several items is. */
+data class BatchProgress(
+    val items: Int,
+    val done: Int,
+    val bytes: Long,
+    val total: Long,
+)
+
 /** A downloaded ebook file. */
 data class LocalBookFile(
     val file: File,
@@ -153,8 +216,17 @@ class DownloadManager(
     private val onUnauthorized: () -> Unit = {},
     private val usableSpace: (File) -> Long = { it.usableSpace },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether a reader or the player has the item open now: its files are not removed under it. */
+    private val isOpen: (Long) -> Boolean = { false },
 ) : LocalDownloads {
     private val dao = db.downloads()
+    private val personal = db.personal()
+
+    /** One at a time decides which item of a request goes next. */
+    private val queueLock = Mutex()
+
+    /** One transfer per item, whoever asks: a job that is stopping and its replacement do not write the same file. */
+    private val itemLocks = ConcurrentHashMap<Long, Mutex>()
 
     private fun dirOf(itemId: Long) = DownloadLayout.itemDir(filesDir, serverId, userId, itemId)
 
@@ -167,6 +239,8 @@ class DownloadManager(
     suspend fun titleOf(itemId: Long): String? = dao.get(serverId, userId, itemId)?.title
 
     suspend fun row(itemId: Long): DownloadEntity? = dao.get(serverId, userId, itemId)
+
+    suspend fun rowsOfWork(workId: Long): List<DownloadEntity> = dao.all(serverId, userId).filter { it.workId == workId }
 
     // ---- planning and queueing ----
 
@@ -183,7 +257,14 @@ class DownloadManager(
         val items = mutableListOf<PlannedItem>()
         var already = 0
         for (workId in workIds.distinct()) {
-            val work = api.work(workId)
+            val work =
+                try {
+                    api.work(workId)
+                } catch (e: ApiException) {
+                    // One book of a series or folder that is gone does not stop the others.
+                    if (workIds.size > 1 && (e.status == 404 || e.status == 403)) continue
+                    throw e
+                }
             val candidates = work.items.filter {
                 !it.missing &&
                     (it.kind == ItemKind.Audio || it.kind == ItemKind.Comic || it.kind.toBookFormat() != null)
@@ -194,11 +275,10 @@ class DownloadManager(
                     else -> candidates.filter { it.kind != ItemKind.Audio }.ifEmpty { candidates.filter { it.kind == ItemKind.Audio } }
                 }
             for (item in chosen) {
-                if (dao.get(serverId, userId, item.id)?.state.let {
-                        it == DownloadState.COMPLETE || it == DownloadState.QUEUED ||
-                            it == DownloadState.RUNNING
-                    }
-                ) {
+                val row = dao.get(serverId, userId, item.id)
+                if (row != null && row.state != DownloadState.FAILED) {
+                    // Asked for again while it waited to be removed: it stays.
+                    if (row.removeWhenClosed) keep(row.itemId)
                     already++
                     continue
                 }
@@ -222,6 +302,8 @@ class DownloadManager(
         val free = usableSpace(filesDir.also { it.mkdirs() })
         if (needed + pending + MIN_FREE_BYTES > free) return EnqueueResult.NoSpace(needed + pending, free)
         val now = clock()
+        // Several items make one request with a reading order; one item is just a tap.
+        val batchId = if (plan.items.size > 1) newBatchId(now) else 0L
         for ((index, item) in plan.items.withIndex()) {
             dao.upsert(
                 DownloadEntity(
@@ -240,37 +322,138 @@ class DownloadManager(
                     error = null,
                     createdAt = now,
                     completedAt = 0,
+                    batchId = batchId,
+                    queuePos = index,
+                    runner = if (batchId == 0L) DownloadRunner.WORK else DownloadRunner.HELD,
                 ),
             )
-            // The first of a tap starts at once; the rest of a series or folder are ordinary background work.
-            scheduler.schedule(serverId, userId, item.itemId, expedited = index == 0)
+        }
+        if (batchId == 0L) {
+            scheduler.schedule(serverId, userId, plan.items.first().itemId, expedited = true)
+        } else {
+            startBatch(batchId, expediteFirst = true)
         }
         return EnqueueResult.Queued(plan.items.size)
     }
 
-    /** Puts a failed download back in the queue. */
+    private suspend fun newBatchId(now: Long): Long = maxOf(now, (dao.all(serverId, userId).maxOfOrNull { it.batchId } ?: 0) + 1)
+
+    /** Puts a failed download back in the queue. It is a tap of its own: it starts at once. */
     suspend fun retry(itemId: Long) {
         val row = dao.get(serverId, userId, itemId) ?: return
-        dao.upsert(row.copy(state = DownloadState.QUEUED, error = null))
+        dao.upsert(
+            row.copy(state = DownloadState.QUEUED, error = null, batchId = 0, queuePos = 0, runner = DownloadRunner.WORK),
+        )
         scheduler.schedule(serverId, userId, itemId, expedited = true)
+    }
+
+    // ---- the queue of a request for several items ----
+
+    /**
+     * Starts a request: one user-initiated job for all of it when the scheduler can (Android 14+, app on screen),
+     * otherwise WorkManager jobs for the first [BULK_CONCURRENCY] items, the next one as each ends ([advance]).
+     */
+    private suspend fun startBatch(
+        batchId: Long,
+        expediteFirst: Boolean = false,
+    ) {
+        val started =
+            queueLock.withLock {
+                val rows = unfinished().filter { it.batchId == batchId }
+                if (rows.size < 2) return@withLock false
+                // Written before the job is asked for: it may start at once and look for its items.
+                for (row in rows) dao.upsert(row.copy(runner = DownloadRunner.JOB))
+                val left = rows.sumOf { (it.totalBytes - it.bytes).coerceAtLeast(0) }
+                scheduler.scheduleBatch(serverId, userId, batchId, left).also { taken ->
+                    if (!taken) for (row in rows) dao.upsert(row.copy(runner = DownloadRunner.HELD))
+                }
+            }
+        if (!started) advance(expediteFirst)
+    }
+
+    /** Gives the next items of each request a WorkManager job, up to [BULK_CONCURRENCY] at a time. */
+    suspend fun advance(expediteFirst: Boolean = false) {
+        queueLock.withLock {
+            val batches = unfinished().filter { it.batchId != 0L }.groupBy { it.batchId }
+            for (rows in batches.values) {
+                if (rows.any { it.runner == DownloadRunner.JOB }) continue
+                val free = BULK_CONCURRENCY - rows.count { it.runner == DownloadRunner.WORK }
+                if (free <= 0) continue
+                val next = rows.filter { it.runner == DownloadRunner.HELD }.sortedBy { it.queuePos }.take(free)
+                for ((index, row) in next.withIndex()) {
+                    dao.upsert(row.copy(runner = DownloadRunner.WORK))
+                    scheduler.schedule(serverId, userId, row.itemId, expedited = expediteFirst && index == 0)
+                }
+            }
+        }
+    }
+
+    /** The unfinished items of the user-initiated job for [batchId], in reading order. */
+    suspend fun jobRows(batchId: Long): List<DownloadEntity> =
+        unfinished().filter { it.batchId == batchId && it.runner == DownloadRunner.JOB }.sortedBy { it.queuePos }
+
+    /** The job of [batchId] cannot go on (no Wi-Fi, or it is gone): WorkManager takes its items, in the same order. */
+    suspend fun releaseBatch(batchId: Long) {
+        queueLock.withLock {
+            for (row in jobRows(batchId)) {
+                dao.upsert(row.copy(state = DownloadState.QUEUED, error = null, runner = DownloadRunner.HELD))
+            }
+        }
+        advance()
+    }
+
+    /** Bytes done and expected over everything that was asked for in [batchId], for its notification. */
+    suspend fun batchProgress(batchId: Long): BatchProgress {
+        val rows = dao.all(serverId, userId).filter { it.batchId == batchId }
+        return BatchProgress(
+            items = rows.size,
+            done = rows.count { it.state == DownloadState.COMPLETE },
+            bytes = rows.sumOf { it.bytes },
+            total = rows.sumOf { maxOf(it.totalBytes, it.bytes) },
+        )
+    }
+
+    /** A download that failed too often: shown as failed (its files stay), and the next one of its request starts. */
+    suspend fun giveUp(itemId: Long) {
+        val row = dao.get(serverId, userId, itemId) ?: return
+        if (row.state != DownloadState.COMPLETE) dao.upsert(row.copy(state = DownloadState.FAILED))
+        advance()
     }
 
     private suspend fun unfinished() =
         dao.all(serverId, userId).filter { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING }
 
-    /** The user changed the Wi-Fi rule: what is queued or running starts over under the new one. */
+    /** The user changed the Wi-Fi rule: what is queued or running starts over under the new one, in the same order. */
     suspend fun rescheduleWaiting() {
-        for (row in unfinished()) {
-            dao.upsert(row.copy(state = DownloadState.QUEUED, error = null))
-            scheduler.schedule(serverId, userId, row.itemId)
+        val rows = unfinished()
+        for (batch in rows.filter { it.runner == DownloadRunner.JOB }.map { it.batchId }.distinct()) {
+            scheduler.cancelBatch(batch)
         }
+        for (row in rows) {
+            if (row.batchId == 0L) {
+                dao.upsert(row.copy(state = DownloadState.QUEUED, error = null, runner = DownloadRunner.WORK))
+                scheduler.schedule(serverId, userId, row.itemId)
+            } else {
+                scheduler.cancel(serverId, userId, row.itemId)
+                dao.upsert(row.copy(state = DownloadState.QUEUED, error = null, runner = DownloadRunner.HELD))
+            }
+        }
+        for (batch in rows.map { it.batchId }.filter { it != 0L }.distinct()) startBatch(batch)
     }
 
-    /** At sign-in: a queued download without a job that will run it gets one. */
+    /**
+     * At sign-in (also after a reboot or a killed process): an unfinished download without a job that will run it gets
+     * one. A persisted user-initiated job that survived is left alone.
+     */
     suspend fun repair() {
-        for (row in unfinished()) {
+        val rows = unfinished()
+        for (row in rows.filter { it.runner == DownloadRunner.WORK }) {
             if (!scheduler.isScheduled(serverId, userId, row.itemId)) scheduler.schedule(serverId, userId, row.itemId)
         }
+        for (batch in rows.filter { it.runner == DownloadRunner.JOB }.map { it.batchId }.distinct()) {
+            if (!scheduler.isBatchScheduled(batch)) releaseBatch(batch)
+        }
+        advance()
     }
 
     suspend fun markWaitingForWifi(itemId: Long) {
@@ -293,24 +476,94 @@ class DownloadManager(
         return 0
     }
 
+    // ---- removing ----
+
+    /**
+     * The user removes a download. A complete one that is open in a reader or the player is only marked, and goes when
+     * it is closed ([removePending]).
+     */
     suspend fun delete(itemId: Long) {
-        scheduler.cancel(serverId, userId, itemId)
-        withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
-        dao.delete(serverId, userId, itemId)
+        val row = dao.get(serverId, userId, itemId)
+        if (row != null && row.state == DownloadState.COMPLETE && isOpen(itemId)) {
+            dao.setRemoveWhenClosed(serverId, userId, itemId, true)
+            return
+        }
+        removeLocal(itemId)
     }
 
-    suspend fun deleteAll() {
-        for (row in dao.all(serverId, userId)) scheduler.cancel(serverId, userId, row.itemId)
-        withContext(Dispatchers.IO) { DownloadLayout.userDir(filesDir, serverId, userId).deleteRecursively() }
-        for (row in dao.all(serverId, userId)) dao.delete(serverId, userId, row.itemId)
+    /** Removes what was marked while it was open and is closed now. */
+    suspend fun removePending() {
+        for (row in dao.all(serverId, userId).filter { it.removeWhenClosed && !isOpen(it.itemId) }) {
+            removeLocal(row.itemId)
+        }
     }
+
+    /** The book is wanted after all: no removal at close. */
+    suspend fun keep(itemId: Long) = dao.setRemoveWhenClosed(serverId, userId, itemId, false)
+
+    suspend fun markOpened(itemId: Long) = dao.setOpened(serverId, userId, itemId, clock())
+
+    /** Removes everything (what is open goes when it is closed). */
+    suspend fun deleteAll() {
+        val rows = dao.all(serverId, userId)
+        for (batch in rows.filter { it.runner == DownloadRunner.JOB }.map { it.batchId }.distinct()) {
+            scheduler.cancelBatch(batch)
+        }
+        // Held items first, so that removing the running ones does not start them.
+        for (row in rows.sortedBy { it.runner == DownloadRunner.WORK }) delete(row.itemId)
+        if (dao.all(serverId, userId).isEmpty()) {
+            withContext(Dispatchers.IO) { DownloadLayout.userDir(filesDir, serverId, userId).deleteRecursively() }
+        }
+    }
+
+    /** What removing all downloads of these works would free. */
+    suspend fun removalOf(workIds: Set<Long>): Removal {
+        val rows = dao.all(serverId, userId).filter { it.workId in workIds }
+        val bytes = withContext(Dispatchers.IO) { rows.sumOf { DownloadLayout.sizeOf(dirOf(it.itemId)) } }
+        return Removal(rows.map { it.itemId }, bytes)
+    }
+
+    /** The downloaded works the user has finished reading (or listening to). */
+    suspend fun finishedWorkIds(): Set<Long> =
+        dao
+            .all(serverId, userId)
+            .map { it.workId }
+            .distinct()
+            .filter { personal.readsOf(serverId, it).saysFinished() }
+            .toSet()
+
+    /** Removes the downloads of finished books. */
+    suspend fun removeFinished() {
+        for (id in removalOf(finishedWorkIds()).itemIds) delete(id)
+    }
+
+    /** The works the user has finished, as the reads change. */
+    fun observeFinishedWorkIds(): Flow<Set<Long>> =
+        personal.observeAllReads(serverId).map { reads ->
+            reads.groupBy { it.workId }.filterValues { it.saysFinished() }.keys
+        }
+
+    /** Room left on the device for more downloads. */
+    suspend fun freeBytes(): Long = withContext(Dispatchers.IO) { usableSpace(filesDir.also { it.mkdirs() }) }
 
     // ---- the job ----
 
-    /** Fetches [itemId] (continuing what is on disk). Called by the background job; safe to call again. */
+    /**
+     * Fetches [itemId] (continuing what is on disk). Called by the background job; safe to call again, and one call per
+     * item runs at a time. When it ends for good, the next item of its request starts.
+     */
     suspend fun run(
         itemId: Long,
         onProgress: suspend (bytes: Long, total: Long) -> Unit = { _, _ -> },
+    ): RunResult {
+        val result = itemLocks.getOrPut(itemId) { Mutex() }.withLock { transfer(itemId, onProgress) }
+        if (result !is RunResult.Retry) withContext(NonCancellable) { advance() }
+        return result
+    }
+
+    private suspend fun transfer(
+        itemId: Long,
+        onProgress: suspend (Long, Long) -> Unit,
     ): RunResult {
         val row = dao.get(serverId, userId, itemId) ?: return RunResult.Gone
         if (row.state == DownloadState.COMPLETE && verify(itemId)) return RunResult.Complete
@@ -323,7 +576,9 @@ class DownloadManager(
             if (!verify(itemId)) return fail(row, "The files on disk do not match what the server listed.", retry = true)
             val now = clock()
             val bytes = DownloadLayout.sizeOf(dir)
-            dao.upsert(row.copy(state = DownloadState.COMPLETE, bytes = bytes, totalBytes = bytes, error = null, completedAt = now))
+            // The row as it is now (opened, or its queue changed, meanwhile), and not one that was deleted.
+            val current = dao.get(serverId, userId, itemId) ?: return RunResult.Gone
+            dao.upsert(current.copy(state = DownloadState.COMPLETE, bytes = bytes, totalBytes = bytes, error = null, completedAt = now))
             RunResult.Complete
         } catch (e: CancellationException) {
             requeueStopped(itemId)
@@ -565,8 +820,13 @@ class DownloadManager(
 
     private suspend fun removeLocal(itemId: Long) {
         scheduler.cancel(serverId, userId, itemId)
-        withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
-        dao.delete(serverId, userId, itemId)
+        // The cancelled job may be the caller (access lost): finish the removal and start what is next all the same.
+        withContext(NonCancellable) {
+            val batch = dao.get(serverId, userId, itemId)?.batchId ?: 0
+            withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
+            dao.delete(serverId, userId, itemId)
+            if (batch != 0L) advance()
+        }
     }
 
     /**
@@ -575,7 +835,8 @@ class DownloadManager(
      */
     suspend fun checkForUpdates(): List<Long> {
         val stale = mutableListOf<Long>()
-        for (row in dao.all(serverId, userId).filter { it.state == DownloadState.COMPLETE && it.kind != ItemKind.Comic.wire }) {
+        val downloaded = dao.all(serverId, userId).filter { it.state == DownloadState.COMPLETE && it.kind != ItemKind.Comic.wire }
+        for (row in downloaded) {
             val manifest = manifest(row.itemId) ?: continue
             try {
                 val listed = api.itemFiles(row.itemId).filter { !it.missing }.associateBy { it.id }
@@ -592,16 +853,23 @@ class DownloadManager(
                 break
             }
         }
+        // What is open is not replaced under the reader: the next check finds it again.
+        stale.removeAll { isOpen(it) }
         for (id in stale) {
             val row = dao.get(serverId, userId, id) ?: continue
             withContext(Dispatchers.IO) { dirOf(id).deleteRecursively() }
-            dao.upsert(row.copy(state = DownloadState.QUEUED, bytes = 0, error = null))
+            dao.upsert(
+                row.copy(state = DownloadState.QUEUED, bytes = 0, error = null, batchId = 0, queuePos = 0, runner = DownloadRunner.WORK),
+            )
             scheduler.schedule(serverId, userId, id)
         }
         return stale
     }
 
     companion object {
+        /** How many items of one request for several are transferred at a time. */
+        const val BULK_CONCURRENCY = 2
+
         /** Room left on the device after the downloads. */
         const val MIN_FREE_BYTES = 100L * 1024 * 1024
         private const val REPORT_BYTES = 256L * 1024
