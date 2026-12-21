@@ -25,6 +25,7 @@ fun serverErrorRes(code: String?): Int? =
         "file_missing" -> R.string.server_error_file_missing
         "path_outside_library" -> R.string.server_error_path_outside_library
         "open_read_exists" -> R.string.server_error_open_read_exists
+        "read_exists" -> R.string.server_error_read_exists
         "read_only" -> R.string.server_error_read_only
         "lookups_disabled" -> R.string.server_error_lookups_disabled
         "metadata_unavailable" -> R.string.server_error_metadata_unavailable

@@ -191,7 +191,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     db.execSQL("CREATE INDEX IF NOT EXISTS `index_clippings_serverId_workId` ON `clippings` (`serverId`, `workId`)")
                     db.execSQL(
                         "CREATE TABLE IF NOT EXISTS `journal_works` (`serverId` INTEGER NOT NULL, `workId` INTEGER NOT NULL, " +
-                            "`title` TEXT NOT NULL, `authorsJson` TEXT NOT NULL, `coverPath` TEXT, PRIMARY KEY(`serverId`, `workId`))",
+                            "`title` TEXT NOT NULL, `authorsJson` TEXT NOT NULL, `coverPath` TEXT, `gone` INTEGER NOT NULL DEFAULT 0, " +
+                            "PRIMARY KEY(`serverId`, `workId`))",
                     )
                     db.execSQL(
                         "CREATE TABLE IF NOT EXISTS `journal_cache` (`serverId` INTEGER NOT NULL, `key` TEXT NOT NULL, " +

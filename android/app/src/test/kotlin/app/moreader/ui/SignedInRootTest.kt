@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -21,22 +22,30 @@ import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
+import app.moreader.data.db.ReadEntity
+import app.moreader.support.AccountFixture
 import app.moreader.support.FakePlayback
 import app.moreader.support.FakeServer
 import app.moreader.support.Json
 import app.moreader.support.TestHttp
 import app.moreader.support.await
+import app.moreader.support.services
 import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.detail.DetailTags
+import app.moreader.ui.detail.PersonalTags
+import app.moreader.ui.journal.JournalTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
+import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.player.PlayerTags
 import app.moreader.ui.theme.MoreaderTheme
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -57,6 +66,10 @@ class SignedInRootTest {
     private val fake = FakeServer()
     private lateinit var db: MoreaderDatabase
     private var signOuts = 0
+
+    /** Set before [show] by the tests that need the account's offline services (journal, downloads). */
+    private var account: AccountFixture? = null
+    private val views = VolatileViewStore()
     private val playback = FakePlayback()
 
     @Before fun setUp() {
@@ -69,6 +82,7 @@ class SignedInRootTest {
     }
 
     @After fun tearDown() {
+        account?.close()
         db.close()
         fake.stop()
     }
@@ -102,12 +116,16 @@ class SignedInRootTest {
                 ),
                 saveScope = scope,
                 onUnauthorized = {},
+                account = account?.services(),
+                viewStore = views,
             )
         rule.setContent {
             MoreaderTheme {
                 SignedInRoot(
                     session = session,
-                    createRepository = { LibraryRepository(session, http.api(fake.baseUrl), db, onUnauthorized = {}) },
+                    createRepository = {
+                        LibraryRepository(session, http.api(fake.baseUrl), account?.db ?: db, onUnauthorized = {})
+                    },
                     onSignOut = { signOuts++ },
                     deps = deps,
                 )
@@ -267,5 +285,50 @@ class SignedInRootTest {
         // the reader (module :feature:comic) takes the whole screen: no tabs, no mini player
         rule.await { fake.requests.any { it.url.encodedPath == "/api/v1/items/12/pages" } }
         rule.onNodeWithTag("tab-${R.string.tab_library}").assertDoesNotExist()
+    }
+
+    private fun withAccount(): AccountFixture =
+        AccountFixture(fake, File.createTempFile("files", "").also { it.delete() }.also { it.mkdirs() }).also { account = it }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `three tabs, with series and folders inside the library`() {
+        withAccount()
+        fake.json("GET", "/api/v1/series", """{"total":0,"limit":50,"offset":0,"items":[]}""")
+        show()
+        rule.waitForText("Dune")
+        for (tab in listOf(R.string.tab_library, R.string.tab_journal, R.string.tab_downloads)) {
+            rule.onNodeWithTag("tab-$tab").assertIsDisplayed()
+        }
+        rule.onNodeWithTag("tab-${R.string.tab_series}").assertDoesNotExist()
+        rule.onNodeWithTag("tab-${R.string.tab_folders}").assertDoesNotExist()
+        rule.onNodeWithTag(LibraryTags.view(LibraryView.Folders)).performClick()
+        rule.waitForText(string(R.string.folders_empty))
+        // The view comes back after a restart, and the search says what it searches.
+        assertEquals(LibraryView.Folders, views.lastView())
+        rule.onNodeWithText(string(R.string.folders_search)).assertIsDisplayed()
+
+        rule.onNodeWithTag("tab-${R.string.tab_journal}").performClick()
+        rule.waitForText(string(R.string.journal_empty_title))
+        rule.onNodeWithTag("tab-${R.string.tab_library}").performClick()
+        rule.waitForText(string(R.string.folders_empty))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the book page leads to its journal entry with the editor open, and back returns`() {
+        val fixture = withAccount()
+        runBlocking { fixture.db.personal().upsertRead(ReadEntity(1, 4, 1, "finished", null, "2026-02-03", null, 1, 1, false)) }
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText("About Dune.")
+        rule.onNodeWithTag(PersonalTags.REVIEW_BODY).performClick()
+
+        rule.await { rule.onAllNodesWithTag(JournalTags.EDITOR).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(JournalTags.entry("read-4")).assertIsDisplayed()
+        rule.onNodeWithTag("tab-${R.string.tab_library}").assertDoesNotExist()
+        rule.onNodeWithContentDescription(string(R.string.back)).performClick()
+        rule.waitForText("About Dune.")
     }
 }

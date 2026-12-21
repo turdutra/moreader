@@ -112,7 +112,10 @@ internal fun EntryCard(
                 CoverImage(
                     entry.book.coverUrl,
                     entry.book.title,
-                    Modifier.width(56.dp).aspectRatio(CoverAspect).clickable { actions.onOpenBook(entry.workId) },
+                    // A book whose files are gone has no page to open.
+                    Modifier.width(56.dp).aspectRatio(CoverAspect).clickable(enabled = !entry.book.gone) {
+                        actions.onOpenBook(entry.workId)
+                    },
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(entry.book.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

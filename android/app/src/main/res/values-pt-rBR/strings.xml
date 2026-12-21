@@ -597,4 +597,5 @@
         <item quantity="many">%1$d recortes neste livro</item>
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
+    <string name="server_error_read_exists">Este livro já tem uma leitura terminada ou abandonada. Edite a resenha.</string>
 </resources>

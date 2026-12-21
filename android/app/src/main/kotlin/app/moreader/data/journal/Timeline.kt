@@ -20,6 +20,8 @@ data class JournalBook(
     /** "A, B". */
     val authors: String = "",
     val coverUrl: String? = null,
+    /** Its files are gone from the server: there is no book page to open. */
+    val gone: Boolean = false,
 )
 
 enum class DatePrecision { Day, Month, Unknown }

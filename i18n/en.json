@@ -159,7 +159,8 @@
 			"unsupported_language": "This language is not supported: {detail}",
 			"job_running": "A dictionary is being installed. Wait or cancel it.",
 			"no_server_file": "There is no file for this language in dictionaries/import.",
-			"scan_running": "A scan is running. Try again when it has finished."
+			"scan_running": "A scan is running. Try again when it has finished.",
+			"read_exists": "This book already has a finished or abandoned read. Edit its review instead."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -1756,7 +1757,8 @@
 			"crop_hint": "Drag the corners, or the frame itself.",
 			"crop_save": "@common.save",
 			"crop_loading_failed": "Could not load the page.",
-			"moments_in_book": "@common.clippingsInBook"
+			"moments_in_book": "@common.clippingsInBook",
+			"server_error_read_exists": "@common.serverError.read_exists"
 		},
 		"reader": {
 			"reader_back": "@common.back",

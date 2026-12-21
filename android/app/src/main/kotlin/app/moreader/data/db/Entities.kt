@@ -375,6 +375,8 @@ data class JournalWorkEntity(
     val authorsJson: String,
     /** Server-relative cover path. */
     val coverPath: String?,
+    /** The book's files are gone from the server: it has no book page. */
+    @ColumnInfo(defaultValue = "0") val gone: Boolean = false,
 )
 
 /** An answer of the server the Journal shows again offline: the stats strip and the charts of a year. */

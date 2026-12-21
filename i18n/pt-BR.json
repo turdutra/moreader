@@ -159,7 +159,8 @@
 			"unsupported_language": "Este idioma não é compatível: {detail}",
 			"job_running": "Um dicionário está sendo instalado. Espere ou cancele.",
 			"no_server_file": "Não há arquivo para este idioma em dictionaries/import.",
-			"scan_running": "Há uma varredura em andamento. Tente de novo quando ela terminar."
+			"scan_running": "Há uma varredura em andamento. Tente de novo quando ela terminar.",
+			"read_exists": "Este livro já tem uma leitura terminada ou abandonada. Edite a resenha."
 		},
 		"books": "{count, plural, one {# livro} other {# livros}}",
 		"addToFolder": "Adicionar à pasta…",
@@ -1756,7 +1757,8 @@
 			"crop_hint": "Arraste os cantos ou a própria moldura.",
 			"crop_save": "@common.save",
 			"crop_loading_failed": "Não foi possível carregar a página.",
-			"moments_in_book": "@common.clippingsInBook"
+			"moments_in_book": "@common.clippingsInBook",
+			"server_error_read_exists": "@common.serverError.read_exists"
 		},
 		"reader": {
 			"reader_back": "@common.back",

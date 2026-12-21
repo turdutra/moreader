@@ -74,7 +74,8 @@ class JournalRepository(
             combine(journal.observeCachedJournalWorks(serverId), journal.observeJournalWorks(serverId)) { cached, named ->
                 val map = HashMap<Long, JournalBook>()
                 named.forEach {
-                    map[it.workId] = JournalBook(it.workId, it.title, JournalNames.read(it.authorsJson), cover(it.coverPath))
+                    map[it.workId] =
+                        JournalBook(it.workId, it.title, JournalNames.read(it.authorsJson), cover(it.coverPath), it.gone)
                 }
                 // The library cache is refreshed more often than the journal's own names.
                 cached.forEach {
@@ -84,6 +85,8 @@ class JournalRepository(
                             it.title,
                             JournalNames.read(JournalNames.fromContributors(it.contributorsJson)),
                             cover(it.coverPath),
+                            // The library cache may still remember a book the server has no files for.
+                            map[it.id]?.gone == true,
                         )
                 }
                 map
@@ -166,7 +169,14 @@ class JournalRepository(
             } while (page.items.isNotEmpty() && clipped < page.total)
             journal.upsertJournalWorks(
                 works.values.map {
-                    JournalWorkEntity(serverId, it.id, it.title, JournalNames.toJson(JournalNames.credited(it.authors)), it.coverUrl)
+                    JournalWorkEntity(
+                        serverId,
+                        it.id,
+                        it.title,
+                        JournalNames.toJson(JournalNames.credited(it.authors)),
+                        it.coverUrl,
+                        it.gone,
+                    )
                 },
             )
             store(READING_KEY, ApiJson.encodeToString(progressSerializer, reading))

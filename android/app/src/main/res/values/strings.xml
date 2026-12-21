@@ -587,4 +587,5 @@
         <item quantity="one">%1$d clipping in this book</item>
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
+    <string name="server_error_read_exists">This book already has a finished or abandoned read. Edit its review instead.</string>
 </resources>

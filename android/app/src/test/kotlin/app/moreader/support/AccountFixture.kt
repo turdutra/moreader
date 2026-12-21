@@ -2,6 +2,7 @@ package app.moreader.support
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.AccountServices
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
@@ -11,6 +12,7 @@ import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
+import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.model.Role
@@ -199,3 +201,26 @@ class AccountFixture(
 
     fun close() = db.close()
 }
+
+/** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */
+fun AccountFixture.services(): AccountServices =
+    AccountServices(
+        session = session(),
+        api = api,
+        db = db,
+        writer = writer,
+        progress = progress,
+        shelf = shelf,
+        hidden = hidden,
+        folders = folders,
+        bookmarks = bookmarks,
+        downloads = downloads,
+        finished = finished,
+        sync = sync,
+        mappers = mappers,
+        annotations = annotations,
+        exporter = AnnotationExporter(api, context.cacheDir) { drain() },
+        libraries = libraries,
+        journal = journal,
+        clippings = clippings,
+    )

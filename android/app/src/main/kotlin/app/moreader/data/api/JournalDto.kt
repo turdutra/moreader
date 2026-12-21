@@ -67,6 +67,8 @@ data class ReadWorkDto(
     val title: String,
     val authors: List<ContributorDto>,
     @SerialName("cover_url") val coverUrl: String? = null,
+    /** The book's files are gone: it has no page; what was written about it stays in the Journal. */
+    val gone: Boolean = false,
 )
 
 @Serializable
