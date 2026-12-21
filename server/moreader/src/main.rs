@@ -13,7 +13,12 @@
 //!   `openapi` and `healthcheck` do not touch it.
 //! - `MOREADER_ADMIN_USER` + `MOREADER_ADMIN_PASSWORD`: if both are set and there are no users
 //!   yet, an admin with these credentials is created at startup. Ignored once any user exists.
-//!   Without them, the first admin is created through `POST /api/v1/setup`.
+//!   Without them, the first admin is created through `POST /api/v1/setup`, which asks for a
+//!   one-time setup code: it is logged at startup and written to `<config>/setup-code.txt`
+//!   (ADR 0019).
+//! - `MOREADER_APP_PASSWORD_MAX_IDLE_DAYS` (default off): revoke app passwords (OPDS, KOReader)
+//!   not used for this many days. Sessions idle for 90 days are always deleted, at startup and
+//!   once a day.
 //! - `MOREADER_TRUST_PROXY` (default off): set to `1`/`true` when a reverse proxy (e.g.
 //!   `tailscale serve`) is in front, so `X-Forwarded-For` is used as the client address for the
 //!   login rate limit. Leave it off when clients connect directly.
@@ -49,6 +54,7 @@
 //!   `MOREADER_SEND_MAX_MB` (default `50`): the biggest file that may be mailed.
 //! - `RUST_LOG` (default `info`).
 
+mod purge;
 mod scanning;
 
 use std::path::PathBuf;
@@ -106,6 +112,26 @@ async fn main() -> anyhow::Result<()> {
         ),
         api::Bootstrap::UsersExist | api::Bootstrap::NotConfigured => {}
     }
+    // Still no users: only whoever can read this log or the config folder may create the admin.
+    let setup_code = api::prepare_setup_code(&db, &config_dir)
+        .await
+        .with_context(|| {
+            format!(
+                "cannot write {} in {}",
+                api::SETUP_CODE_FILE,
+                config_dir.display()
+            )
+        })?;
+    if let Some(code) = &setup_code {
+        tracing::warn!(
+            file = ?code.file(),
+            "no users yet. Open the web page and enter this setup code to create the admin: {}",
+            code.as_str()
+        );
+    }
+    let app_password_max_idle =
+        purge::parse_max_idle_days(non_empty_env("MOREADER_APP_PASSWORD_MAX_IDLE_DAYS").as_deref())
+            .map_err(|e| anyhow::anyhow!("MOREADER_APP_PASSWORD_MAX_IDLE_DAYS: {e}"))?;
     if let Some(text) = non_empty_env("MOREADER_LIBRARIES") {
         let specs = api::parse_library_specs(&text)
             .map_err(|e| anyhow::anyhow!("MOREADER_LIBRARIES: {e}"))?;
@@ -171,6 +197,14 @@ async fn main() -> anyhow::Result<()> {
             env_flag("MOREADER_FULL_RESCAN"),
         ),
         scanning::spawn_purge(db.clone(), busy),
+        // Idle sessions (and, if asked for, app passwords): now and once a day.
+        purge::spawn(
+            db.clone(),
+            purge::Rules {
+                session_idle: api::AuthConfig::default().session_idle,
+                app_password_max_idle,
+            },
+        ),
     ];
     if auto_match {
         // Resumes what a restart interrupted (works not matched yet, failed ones when due).
@@ -211,6 +245,9 @@ async fn main() -> anyhow::Result<()> {
     .with_scan_trigger(Arc::new(trigger));
     if let Some(mail) = mail {
         state = state.with_mail(mail);
+    }
+    if let Some(code) = setup_code {
+        state = state.with_setup_code(code);
     }
 
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());

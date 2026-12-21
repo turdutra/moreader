@@ -19,10 +19,10 @@ async fn setup_works_once_and_then_never_again() {
     );
 
     let r = app
-        .send(
-            Req::post("/api/v1/setup")
-                .json(json!({"username": " root ", "password": PASSWORD, "device_name": "Laptop"})),
-        )
+        .send(Req::post("/api/v1/setup").json(
+            json!({"setup_code": app.setup_code, "username": " root ", "password": PASSWORD,
+                       "device_name": "Laptop"}),
+        ))
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
     assert_eq!(r.json["user"]["username"], "root", "the name is trimmed");
@@ -38,16 +38,18 @@ async fn setup_works_once_and_then_never_again() {
     );
     // Closed for good, with or without credentials.
     let again = app
-        .send(Req::post("/api/v1/setup").json(json!({"username": "evil", "password": PASSWORD})))
+        .send(
+            Req::post("/api/v1/setup").json(
+                json!({"setup_code": app.setup_code, "username": "evil", "password": PASSWORD}),
+            ),
+        )
         .await;
     assert_eq!(again.status, StatusCode::CONFLICT);
     assert_eq!(again.error_code(), "setup_complete");
-    let again = app
-        .send(
-            Req::post("/api/v1/setup")
-                .bearer(&token)
-                .json(json!({"username": "evil2", "password": PASSWORD})),
-        )
+    let again =
+        app.send(Req::post("/api/v1/setup").bearer(&token).json(
+            json!({"setup_code": app.setup_code, "username": "evil2", "password": PASSWORD}),
+        ))
         .await;
     assert_eq!(again.status, StatusCode::CONFLICT);
     let users = app.send(Req::get("/api/v1/users").bearer(&token)).await;
@@ -71,6 +73,8 @@ async fn setup_rejects_bad_input_and_creates_nobody() {
             "password_too_short",
         ),
     ] {
+        let mut body = body;
+        body["setup_code"] = json!(app.setup_code);
         let r = app.send(Req::post("/api/v1/setup").json(body)).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST);
         assert_eq!(r.error_code(), code);
@@ -81,8 +85,11 @@ async fn setup_rejects_bad_input_and_creates_nobody() {
 #[tokio::test]
 async fn concurrent_setups_create_only_one_admin() {
     let app = App::new().await;
-    let one = Req::post("/api/v1/setup").json(json!({"username": "one", "password": PASSWORD}));
-    let two = Req::post("/api/v1/setup").json(json!({"username": "two", "password": PASSWORD}));
+    let request = |name: &str| {
+        Req::post("/api/v1/setup")
+            .json(json!({"setup_code": app.setup_code, "username": name, "password": PASSWORD}))
+    };
+    let (one, two) = (request("one"), request("two"));
     let (a, b) = tokio::join!(app.send(one), app.send(two));
     let mut statuses = [a.status, b.status];
     statuses.sort();
@@ -126,7 +133,10 @@ async fn the_environment_bootstrap_creates_an_admin_only_when_empty() {
     assert_eq!(r.json["user"]["role"], "admin");
     // And /setup is closed.
     let setup = app
-        .send(Req::post("/api/v1/setup").json(json!({"username": "x", "password": PASSWORD})))
+        .send(
+            Req::post("/api/v1/setup")
+                .json(json!({"setup_code": app.setup_code, "username": "x", "password": PASSWORD})),
+        )
         .await;
     assert_eq!(setup.status, StatusCode::CONFLICT);
 }

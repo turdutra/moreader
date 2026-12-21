@@ -1055,6 +1055,16 @@ const PROBES: &[Probe] = &[
     admin("POST", "/api/v1/users", "/api/v1/users"),
     admin("DELETE", "/api/v1/users/{id}", "/api/v1/users/1"),
     admin("PATCH", "/api/v1/users/{id}", "/api/v1/users/1"),
+    admin(
+        "POST",
+        "/api/v1/users/{id}/password",
+        "/api/v1/users/1/password",
+    ),
+    admin(
+        "POST",
+        "/api/v1/users/{id}/sign-out",
+        "/api/v1/users/1/sign-out",
+    ),
     admin("GET", "/api/v1/libraries", "/api/v1/libraries"),
     admin("POST", "/api/v1/libraries", "/api/v1/libraries"),
     admin(
@@ -1132,6 +1142,7 @@ const PROBES: &[Probe] = &[
     exempt("POST", "/api/v1/auth/logout", "the user's own session"),
     exempt("GET", "/api/v1/auth/me", "the user's own account"),
     exempt("GET", "/api/v1/auth/devices", "the user's own sessions"),
+    exempt("DELETE", "/api/v1/auth/devices", "the user's own sessions"),
     exempt(
         "DELETE",
         "/api/v1/auth/devices/{id}",

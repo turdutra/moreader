@@ -50,7 +50,11 @@ export interface paths {
 		get: operations['list_devices'];
 		put?: never;
 		post?: never;
-		delete?: never;
+		/**
+		 * Sign out all your devices at once, or all but this one. App passwords are not sessions: they
+		 *     stay until you revoke them.
+		 */
+		delete: operations['sign_out_everywhere'];
 		options?: never;
 		head?: never;
 		patch?: never;
@@ -132,7 +136,7 @@ export interface paths {
 			cookie?: never;
 		};
 		get?: never;
-		/** Change your own password. Every other device is signed out. */
+		/** Change your own password. Every other device is signed out; app passwords keep working. */
 		put: operations['change_password'];
 		post?: never;
 		delete?: never;
@@ -920,7 +924,10 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Create the first admin. Works only while there are no users. */
+		/**
+		 * Create the first admin. Works only while there are no users, and only with the setup code of
+		 *     this server.
+		 */
 		post: operations['setup'];
 		delete?: never;
 		options?: never;
@@ -965,6 +972,47 @@ export interface paths {
 		 *     from the user's next request. The last admin cannot be demoted.
 		 */
 		patch: operations['update_user'];
+		trace?: never;
+	};
+	'/api/v1/users/{id}/password': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Set a new password for another user, for one who forgot theirs. All their sessions are signed
+		 *     out; their app passwords only if asked. Your own password is changed with
+		 *     `PUT /api/v1/auth/password`.
+		 */
+		post: operations['reset_user_password'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/users/{id}/sign-out': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Sign another user out on all their devices (a lost phone). Their app passwords are revoked too
+		 *     if asked. For your own devices there is `DELETE /api/v1/auth/devices`.
+		 */
+		post: operations['sign_out_user'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
 		trace?: never;
 	};
 	'/api/v1/works': {
@@ -2224,6 +2272,13 @@ export interface components {
 		 * @enum {string}
 		 */
 		ReadingDirection: 'ltr' | 'rtl' | 'webtoon';
+		/** @description What `POST /api/v1/users/{id}/password` takes. */
+		ResetPasswordRequest: {
+			/** @description The new password, at least 8 characters. */
+			password: string;
+			/** @description Also revoke the user's app passwords (OPDS, KOReader). Default false. */
+			revoke_app_passwords?: boolean;
+		};
 		/** @description A review in the changes feed. */
 		ReviewChange: components['schemas']['ReviewInfo'] & {
 			/** @description True: it was deleted. The other fields are then empty. */
@@ -2558,8 +2613,31 @@ export interface components {
 			device_name?: string | null;
 			/** @description At least 8 characters. */
 			password: string;
+			/**
+			 * @description The one-time code the server wrote to its log and to `<config>/setup-code.txt` when it
+			 *     started without users. Case, spaces and dashes do not matter.
+			 */
+			setup_code: string;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. */
 			username: string;
+		};
+		/** @description What `POST /api/v1/users/{id}/sign-out` takes. */
+		SignOutRequest: {
+			/** @description Also revoke the user's app passwords (OPDS, KOReader). Default false. */
+			revoke_app_passwords?: boolean;
+		};
+		/** @description What a password reset or a sign-out removed. */
+		SignedOut: {
+			/**
+			 * Format: int64
+			 * @description App passwords revoked.
+			 */
+			app_passwords: number;
+			/**
+			 * Format: int64
+			 * @description Sessions signed out.
+			 */
+			sessions: number;
 		};
 		/** @description The answer of `POST /api/v1/items/{id}/split`. */
 		SplitResponse: {
@@ -3037,6 +3115,54 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	sign_out_everywhere: {
+		parameters: {
+			query?: {
+				/** @description Keep the session making this request. Default false: it is signed out too. */
+				keep_current?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Signed out; the cookie is cleared unless `keep_current` */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Malformed query */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Cookie request without X-Requested-With (`csrf`) */
+			403: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -6049,8 +6175,26 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
+			/** @description Wrong setup code (`wrong_setup_code`), or the server has none until it is restarted (`setup_unavailable`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
 			/** @description Setup is over: there already are users (`setup_complete`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too many wrong codes from this address (`too_many_attempts`); see `Retry-After` */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -6292,6 +6436,159 @@ export interface operations {
 				};
 			};
 			/** @description It would leave no admin (`last_admin`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	reset_user_password: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description User id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ResetPasswordRequest'];
+			};
+		};
+		responses: {
+			/** @description The password was set */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SignedOut'];
+				};
+			};
+			/** @description The password is too short or too long */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such user */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is you (`cannot_reset_self`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	sign_out_user: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description User id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['SignOutRequest'];
+			};
+		};
+		responses: {
+			/** @description Signed out */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SignedOut'];
+				};
+			};
+			/** @description Malformed request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such user */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It is you (`cannot_sign_out_self`) */
 			409: {
 				headers: {
 					[name: string]: unknown;

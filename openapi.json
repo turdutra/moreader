@@ -220,6 +220,67 @@
             "cookie": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sign out all your devices at once, or all but this one. App passwords are not sessions: they\nstay until you revoke them.",
+        "operationId": "sign_out_everywhere",
+        "parameters": [
+          {
+            "name": "keep_current",
+            "in": "query",
+            "description": "Keep the session making this request. Default false: it is signed out too.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out; the cookie is cleared unless `keep_current`"
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie request without X-Requested-With (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
       }
     },
     "/api/v1/auth/devices/{id}": {
@@ -450,7 +511,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Change your own password. Every other device is signed out.",
+        "summary": "Change your own password. Every other device is signed out; app passwords keep working.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -4495,7 +4556,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Create the first admin. Works only while there are no users.",
+        "summary": "Create the first admin. Works only while there are no users, and only with the setup code of\nthis server.",
         "operationId": "setup",
         "requestBody": {
           "content": {
@@ -4536,8 +4597,28 @@
               }
             }
           },
+          "403": {
+            "description": "Wrong setup code (`wrong_setup_code`), or the server has none until it is restarted (`setup_unavailable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Setup is over: there already are users (`setup_complete`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes from this address (`too_many_attempts`); see `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4849,6 +4930,218 @@
           },
           "409": {
             "description": "It would leave no admin (`last_admin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/password": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Set a new password for another user, for one who forgot theirs. All their sessions are signed\nout; their app passwords only if asked. Your own password is changed with\n`PUT /api/v1/auth/password`.",
+        "operationId": "reset_user_password",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The password was set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The password is too short or too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is you (`cannot_reset_self`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "All password hashing slots are busy (`server_busy`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/sign-out": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Sign another user out on all their devices (a lost phone). Their app passwords are revoked too\nif asked. For your own devices there is `DELETE /api/v1/auth/devices`.",
+        "operationId": "sign_out_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignOutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is you (`cannot_sign_out_self`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8572,6 +8865,23 @@
           "webtoon"
         ]
       },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/users/{id}/password` takes.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The new password, at least 8 characters."
+          },
+          "revoke_app_passwords": {
+            "type": "boolean",
+            "description": "Also revoke the user's app passwords (OPDS, KOReader). Default false."
+          }
+        }
+      },
       "ReviewChange": {
         "allOf": [
           {
@@ -9275,6 +9585,7 @@
       "SetupRequest": {
         "type": "object",
         "required": [
+          "setup_code",
           "username",
           "password"
         ],
@@ -9289,9 +9600,45 @@
             "type": "string",
             "description": "At least 8 characters."
           },
+          "setup_code": {
+            "type": "string",
+            "description": "The one-time code the server wrote to its log and to `<config>/setup-code.txt` when it\nstarted without users. Case, spaces and dashes do not matter."
+          },
           "username": {
             "type": "string",
             "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters."
+          }
+        }
+      },
+      "SignOutRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/users/{id}/sign-out` takes.",
+        "properties": {
+          "revoke_app_passwords": {
+            "type": "boolean",
+            "description": "Also revoke the user's app passwords (OPDS, KOReader). Default false."
+          }
+        }
+      },
+      "SignedOut": {
+        "type": "object",
+        "description": "What a password reset or a sign-out removed.",
+        "required": [
+          "sessions",
+          "app_passwords"
+        ],
+        "properties": {
+          "app_passwords": {
+            "type": "integer",
+            "format": "int64",
+            "description": "App passwords revoked.",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions signed out.",
+            "minimum": 0
           }
         }
       },

@@ -3,7 +3,9 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import CandidateCard from './CandidateCard.svelte';
 import AppPasswords from './AppPasswords.svelte';
+import AuthForm from './AuthForm.svelte';
 import Cover from './Cover.svelte';
+import UserSecurity from './UserSecurity.svelte';
 import KindBadge from './KindBadge.svelte';
 
 describe('KindBadge', () => {
@@ -107,5 +109,44 @@ describe('AppPasswords', () => {
 		expect(html).toContain('Create app password');
 		// Nothing is shown before a password is made.
 		expect(html).not.toContain('shown only once');
+	});
+});
+
+describe('AuthForm', () => {
+	const props = {
+		title: 'Welcome',
+		submitLabel: 'Go',
+		onsubmit: async () => {},
+		describe: String
+	};
+
+	it('asks for the setup code only on the setup page, and says where to find it', () => {
+		const setup = render(AuthForm, { props: { ...props, setupCode: true } }).body;
+		expect(setup).toContain('name="setup_code"');
+		expect(setup).toContain('setup-code.txt');
+		expect(setup).toContain('docker logs moreader');
+		expect(render(AuthForm, { props }).body).not.toContain('setup_code');
+	});
+});
+
+describe('UserSecurity', () => {
+	const user = { id: 3, username: 'kid' };
+
+	it('asks before resetting a password, with a generated one by default', () => {
+		const html = render(UserSecurity, {
+			props: { user, action: 'reset', onclose: () => {} }
+		}).body;
+		expect(html).toContain('Set a new password for kid');
+		expect(html).toContain('Generate a temporary password');
+		expect(html).toContain('Also revoke their app passwords');
+		expect(html).not.toContain('type="password"');
+	});
+
+	it('asks before signing a user out', () => {
+		const html = render(UserSecurity, {
+			props: { user, action: 'sign-out', onclose: () => {} }
+		}).body;
+		expect(html).toContain('Sign kid out on every device?');
+		expect(html).not.toContain('temporary');
 	});
 });

@@ -53,7 +53,8 @@ The defaults assume a home NAS that you and your family reach over Tailscale
    With the TrueNAS Tailscale app this needs *Host Network*. If you do not want `tailscale serve`,
    replace `127.0.0.1` in `ports` with the NAS's Tailscale IP (`tailscale ip -4`), remove
    `MOREADER_TRUST_PROXY`, and use `http://<that IP>:8080`. Do not publish `"8080:8080"`.
-5. **Create the admin** right away ([Accounts and first start](#accounts-and-first-start)).
+5. **Create the admin.** The setup page asks for a one-time code from the server's log or config
+   folder ([Accounts and first start](#accounts-and-first-start)).
 
 **Update:** read what changed, snapshot the config dataset, raise the version in compose.yaml and
 redeploy. **Roll back:** put the old version back; if the newer one migrated the database, restore the
@@ -75,6 +76,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_BIND` | `0.0.0.0:8080` | Address the server listens on |
 | `MOREADER_CONFIG_DIR` | `/config` | Writable state folder, created if missing. Holds the SQLite database `moreader.db` (back it up; ZFS snapshots work). `just dev` uses `./dev-config`. |
 | `MOREADER_ADMIN_USER`, `MOREADER_ADMIN_PASSWORD` | unset | Create the first admin at startup. Used only while there are no users; ignored (and can be removed) afterwards. Set both or neither. |
+| `MOREADER_APP_PASSWORD_MAX_IDLE_DAYS` | unset (never) | Revoke app passwords (OPDS, KOReader) that have not been used for this many days. `0` is the same as unset. Checked at startup and once a day. |
 | `MOREADER_TRUST_PROXY` | off | Set to `1` when a reverse proxy such as `tailscale serve` is in front: `X-Forwarded-For` is then used as the client address for the login rate limit. Leave it off when clients connect directly. |
 | `MOREADER_LIBRARIES` | unset | Library folders to create at startup, e.g. `Books=/books,Audiobooks=/audiobooks`. See [Libraries](#libraries). |
 | `MOREADER_MATCH_THRESHOLD` | `0.85` | Score (0 to 1) a metadata candidate needs to be applied without asking. Below it, or when two different books are close, the book goes to the Inbox. See [Metadata matching](#metadata-matching). |
@@ -95,12 +97,35 @@ A new server has no users. Create the first admin in one of two ways:
 1. **Environment** (good for compose): set `MOREADER_ADMIN_USER` and `MOREADER_ADMIN_PASSWORD`
    (password of at least 8 characters). The admin is created at startup if the database has no
    users, and the variables are ignored from then on.
-2. **`POST /api/v1/setup`** with `{"username": "...", "password": "..."}`. It works only while there
-   are no users (`GET /api/v1/info` says `"setup_required": true`) and answers `409` forever
-   after. The web client shows a setup page for this.
+2. **The setup page** of the web client (`POST /api/v1/setup` with
+   `{"setup_code": "...", "username": "...", "password": "..."}`). It works only while there are no
+   users (`GET /api/v1/info` says `"setup_required": true`), answers `409` forever after, and asks
+   for the **setup code** so that nobody else who reaches the port can claim the server first. A
+   server that starts without users makes a new code and shows it in two places:
+   - its log: `docker logs moreader` (on TrueNAS: Apps → moreader → the container's logs);
+   - the file `setup-code.txt` in the config folder (`<config dataset>/setup-code.txt`), readable
+     only by the server's user (`sudo cat` it).
+
+   Case, spaces and dashes do not matter. The file is deleted when the setup succeeds, and every
+   start before that makes a new code. Five wrong codes from one address lock it out for a while.
 
 Admins create the other users (`POST /api/v1/users`); there is no public sign-up. Anyone can change
 their own password (`PUT /api/v1/auth/password`, which signs out their other devices).
+
+**Forgotten password, lost phone.** On the Admin page an admin can, for any *other* user:
+
+- **Reset password** (`POST /api/v1/users/{id}/password`): set a new one, or a generated temporary
+  one that is shown once. All the user's sessions end.
+- **Sign out all devices** (`POST /api/v1/users/{id}/sign-out`).
+
+Under Settings everyone can sign out all their other devices, or all devices including this one
+(`DELETE /api/v1/auth/devices?keep_current=true|false`).
+
+**App passwords are not sessions:** they keep working after a password change, a reset or a
+sign-out. Both admin actions revoke them too if you tick the box (`"revoke_app_passwords": true`),
+which a lost device with a reading app on it calls for. Who reset or signed out whom is logged.
+
+An admin who forgot their own password needs a second admin to reset it.
 
 How clients sign in (details in `openapi.json`):
 
@@ -115,7 +140,8 @@ How clients sign in (details in `openapi.json`):
   `X-Requested-With` header (any non-empty value, the web client sends `moreader`), otherwise the
   server answers `403 csrf`. GET endpoints never change anything.
 - Tokens are 256 random bits; the server stores only their SHA-256. A session unused for 90 days is
-  signed out. Passwords are hashed with argon2id.
+  signed out (and its row is deleted at the next startup or daily clean-up). Passwords are hashed
+  with argon2id.
 - After 5 failed logins for the same username from the same address, further attempts get
   `429` with `Retry-After` (30 s, doubling per extra failure, at most 15 min), even with the right
   password. The counters live in memory and reset on restart.

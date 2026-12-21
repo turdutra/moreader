@@ -128,6 +128,94 @@ pub async fn set_password(db: &Db, id: i64, password_hash: &str) -> Result<bool>
     Ok(done.rows_affected() > 0)
 }
 
+/// Like [`set_password`], but only while the hash is still `old_hash`: a password change that
+/// verified the old password must not overwrite a reset made meanwhile. Returns false if the
+/// password (or the user) is gone.
+pub async fn set_password_if_unchanged(
+    db: &Db,
+    id: i64,
+    old_hash: &str,
+    new_hash: &str,
+) -> Result<bool> {
+    let done = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?")
+        .bind(new_hash)
+        .bind(id)
+        .bind(old_hash)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// What [`reset_password`] and [`sign_out`] removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Revoked {
+    pub sessions: u64,
+    pub app_passwords: u64,
+}
+
+/// Set a new password hash for a user and sign out all their devices, in one transaction; with
+/// `app_passwords`, revoke those too. `None` if the user does not exist.
+pub async fn reset_password(
+    db: &Db,
+    id: i64,
+    password_hash: &str,
+    app_passwords: bool,
+) -> Result<Option<Revoked>> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let done = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(password_hash)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let revoked = revoke(&mut tx, id, app_passwords).await?;
+    tx.commit().await?;
+    Ok(Some(revoked))
+}
+
+/// Sign out all devices of a user; with `app_passwords`, revoke those too. `None` if the user
+/// does not exist.
+pub async fn sign_out(db: &Db, id: i64, app_passwords: bool) -> Result<Option<Revoked>> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = ?)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !exists {
+        return Ok(None);
+    }
+    let revoked = revoke(&mut tx, id, app_passwords).await?;
+    tx.commit().await?;
+    Ok(Some(revoked))
+}
+
+async fn revoke(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    app_passwords: bool,
+) -> Result<Revoked> {
+    let sessions = sqlx::query("DELETE FROM devices WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    let app_passwords = if app_passwords {
+        sqlx::query("DELETE FROM app_passwords WHERE user_id = ?")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected()
+    } else {
+        0
+    };
+    Ok(Revoked {
+        sessions,
+        app_passwords,
+    })
+}
+
 /// What [`delete`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteOutcome {

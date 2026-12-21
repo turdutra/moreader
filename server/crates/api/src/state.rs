@@ -1,7 +1,7 @@
 //! Shared state handed to the router: [`AppState`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use db::Db;
@@ -13,6 +13,7 @@ use crate::limiter::{LimiterConfig, LoginLimiter};
 use crate::mail::Mail;
 use crate::password::HashPool;
 use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
+use crate::setup::SetupCode;
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
 #[derive(Debug, Clone)]
@@ -58,6 +59,8 @@ pub(crate) struct AuthShared {
 pub struct AppState {
     pub db: Db,
     pub(crate) auth: Arc<AuthShared>,
+    /// The code `POST /api/v1/setup` asks for. `None` (the default): setup is refused.
+    setup_code: Arc<Mutex<Option<SetupCode>>>,
     config_dir: Arc<PathBuf>,
     scan: Arc<dyn ScanTrigger>,
     scan_board: Arc<ScanBoard>,
@@ -90,6 +93,7 @@ impl AppState {
                 limiter,
                 hasher,
             }),
+            setup_code: Arc::new(Mutex::new(None)),
             config_dir: Arc::new(PathBuf::from("/config")),
             scan: Arc::new(LoggingScanTrigger),
             scan_board: Arc::new(ScanBoard::new()),
@@ -98,6 +102,35 @@ impl AppState {
             matcher: None,
             match_trigger: MatchTrigger::new(),
             mail: None,
+        }
+    }
+
+    /// The one-time code that the first-run setup asks for (see
+    /// [`prepare_setup_code`](crate::prepare_setup_code)). Without one, setup is refused.
+    #[must_use]
+    pub fn with_setup_code(mut self, code: SetupCode) -> Self {
+        self.setup_code = Arc::new(Mutex::new(Some(code)));
+        self
+    }
+
+    /// Whether `given` is the setup code; `None` if there is no code.
+    pub(crate) fn check_setup_code(&self, given: &str) -> Option<bool> {
+        self.setup_code
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|code| code.matches(given))
+    }
+
+    /// Setup is done: forget the code and delete its file.
+    pub(crate) fn retire_setup_code(&self) {
+        let code = self
+            .setup_code
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(code) = code {
+            code.delete_file();
         }
     }
 

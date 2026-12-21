@@ -12,6 +12,7 @@
 	import { ageRatings, organisationSupported, userAccessOf } from '../api/organise';
 	import { accessSummary } from '../organise/access';
 	import UserAccess from './UserAccess.svelte';
+	import UserSecurity from './UserSecurity.svelte';
 	import { errorMessage, formatTimestamp } from '../format';
 	import { session } from '../session.svelte';
 
@@ -27,6 +28,8 @@
 
 	let libraries = $state<LibraryInfo[]>([]);
 	let accessOpen = $state<number | null>(null); // the user whose access panel is open
+	// The open password reset or sign-out panel, one at a time.
+	let security = $state<{ id: number; action: 'reset' | 'sign-out' } | null>(null);
 	const organise = $derived(organisationSupported(session.info));
 
 	let confirming = $state<number | null>(null); // the user whose deletion waits for a click
@@ -115,36 +118,64 @@
 							</div>
 						{/if}
 					</div>
-					{#if accessOf(user)}
-						<button
-							class="btn secondary small"
-							type="button"
-							aria-expanded={accessOpen === user.id}
-							aria-controls="access-panel-{user.id}"
-							onclick={() => (accessOpen = accessOpen === user.id ? null : user.id)}
-						>
-							Access<span class="visually-hidden"> of {user.username}</span>
-						</button>
-					{/if}
-					{#if confirming === user.id}
-						<div class="row" role="group" aria-label="Confirm deleting {user.username}">
-							<span>Delete {user.username} and their sessions?</span>
-							<button class="btn danger small" disabled={deleting} onclick={() => remove(user)}>
-								Delete
+					<div class="actions">
+						{#if accessOf(user)}
+							<button
+								class="btn secondary small"
+								type="button"
+								aria-expanded={accessOpen === user.id}
+								aria-controls="access-panel-{user.id}"
+								onclick={() => (accessOpen = accessOpen === user.id ? null : user.id)}
+							>
+								Access<span class="visually-hidden"> of {user.username}</span>
 							</button>
-							<button class="btn secondary small" onclick={() => (confirming = null)}>
-								Cancel
+						{/if}
+						{#if user.id !== session.user?.id}
+							<button
+								class="btn secondary small"
+								type="button"
+								aria-expanded={security?.id === user.id && security.action === 'reset'}
+								onclick={() => (security = { id: user.id, action: 'reset' })}
+							>
+								Reset password<span class="visually-hidden"> of {user.username}</span>
 							</button>
+							<button
+								class="btn secondary small"
+								type="button"
+								aria-expanded={security?.id === user.id && security.action === 'sign-out'}
+								onclick={() => (security = { id: user.id, action: 'sign-out' })}
+							>
+								Sign out all devices<span class="visually-hidden"> of {user.username}</span>
+							</button>
+						{/if}
+						{#if confirming === user.id}
+							<div class="row" role="group" aria-label="Confirm deleting {user.username}">
+								<span>Delete {user.username} and their sessions?</span>
+								<button class="btn danger small" disabled={deleting} onclick={() => remove(user)}>
+									Delete
+								</button>
+								<button class="btn secondary small" onclick={() => (confirming = null)}>
+									Cancel
+								</button>
+							</div>
+						{:else}
+							<button
+								class="btn secondary small"
+								disabled={user.id === session.user?.id}
+								title={user.id === session.user?.id ? 'You cannot delete yourself' : undefined}
+								onclick={() => (confirming = user.id)}
+							>
+								Delete<span class="visually-hidden"> {user.username}</span>
+							</button>
+						{/if}
+					</div>
+					{#if security?.id === user.id}
+						<div class="access">
+							<!-- A new panel per action: its fields and any shown password start empty. -->
+							{#key security.action}
+								<UserSecurity {user} action={security.action} onclose={() => (security = null)} />
+							{/key}
 						</div>
-					{:else}
-						<button
-							class="btn secondary small"
-							disabled={user.id === session.user?.id}
-							title={user.id === session.user?.id ? 'You cannot delete yourself' : undefined}
-							onclick={() => (confirming = user.id)}
-						>
-							Delete<span class="visually-hidden"> {user.username}</span>
-						</button>
 					{/if}
 					{#if accessOf(user) && accessOpen === user.id}
 						<div class="access" id="access-panel-{user.id}">
@@ -219,6 +250,13 @@
 
 	.small {
 		font-size: 0.85rem;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
 	}
 
 	.access {

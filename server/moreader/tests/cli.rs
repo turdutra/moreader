@@ -108,8 +108,9 @@ fn the_admin_from_the_environment_can_log_in_and_setup_is_closed() {
     let setup = post_json(
         port,
         "/api/v1/setup",
-        r#"{"username":"evil","password":"another long password"}"#,
+        r#"{"setup_code":"AAAA-AAAA-AAAA","username":"evil","password":"another long password"}"#,
     );
+    assert!(!config.join("setup-code.txt").exists());
     child.kill().unwrap();
     child.wait().unwrap();
 
@@ -118,4 +119,68 @@ fn the_admin_from_the_environment_can_log_in_and_setup_is_closed() {
     assert!(login.contains("\"role\":\"admin\""), "{login}");
     assert!(login.contains("set-cookie: moreader_session="), "{login}");
     assert!(setup.starts_with("HTTP/1.0 409"), "{setup}");
+}
+
+/// Start the server on a free port and wait until it answers.
+fn serve(config: &Path) -> (std::process::Child, u16) {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let child = moreader(config)
+        .env("MOREADER_BIND", format!("127.0.0.1:{port}"))
+        .env_remove("RUST_LOG")
+        .env_remove("MOREADER_ADMIN_USER")
+        .env_remove("MOREADER_ADMIN_PASSWORD")
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "the server did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    (child, port)
+}
+
+#[test]
+fn a_fresh_server_logs_a_setup_code_once_and_asks_for_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let (mut child, port) = serve(&config);
+    let file = config.join("setup-code.txt");
+    let code = std::fs::read_to_string(&file).unwrap().trim().to_owned();
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+
+    let setup = |code: &str| {
+        post_json(
+            port,
+            "/api/v1/setup",
+            &format!(
+                r#"{{"setup_code":"{code}","username":"arthur","password":"a long enough password"}}"#
+            ),
+        )
+    };
+    let wrong = setup("AAAA-AAAA-AAAA");
+    let right = setup(&code);
+    let file_left = file.exists();
+    child.kill().unwrap();
+    let out = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(code.len(), 14, "{code}");
+    assert_eq!(mode & 0o777, 0o600);
+    assert!(wrong.starts_with("HTTP/1.0 403"), "{wrong}");
+    assert!(wrong.contains("wrong_setup_code"), "{wrong}");
+    assert!(right.starts_with("HTTP/1.0 201"), "{right}");
+    assert!(!file_left, "the used code is deleted");
+    assert_eq!(log.matches(&code).count(), 1, "{log}");
+
+    // With users, the next start makes no code.
+    let (mut child, _) = serve(&config);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!file.exists());
 }

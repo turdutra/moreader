@@ -131,3 +131,13 @@ pub async fn touch(db: &Db, id: i64, now: i64) -> Result<()> {
         .await?;
     Ok(())
 }
+
+/// Revoke the app passwords (of every user) not used since `cutoff` (unix seconds); one that was
+/// never used counts from when it was made. Returns how many were removed.
+pub async fn delete_idle(db: &Db, cutoff: i64) -> Result<u64> {
+    let done = sqlx::query("DELETE FROM app_passwords WHERE COALESCE(last_used, created_at) < ?")
+        .bind(cutoff)
+        .execute(db.pool())
+        .await?;
+    Ok(done.rows_affected())
+}
