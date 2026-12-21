@@ -226,6 +226,12 @@
 - Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
   phone" filter in Library (only after local-first has been tried on a real phone); the account button
   becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
+- 2026-12-21 22:05 UTC, v0.1.7: in main: #13/#18 Journal server, #16/#21 web Journal and Library, #17 phone
+  books and the new Downloads tab, #20 test helper. Still open and stacked, landing together through #22
+  (local-first offline, release candidate): #19 app Journal incl. #15 first-login setup, #23 "On this
+  phone". Position rule: a device never replaces a place another device moved further without asking.
+  Known limits: no text selection in the app's PDF reader, no clipping of images inside EPUBs, smart
+  folders and never-opened series need the server.
 - v0.1.7 plan (Arthur, 2026-12-21): first-login setup + Journal/Clippings/3 tabs + books from the phone
   together; phone books built in parallel except the Library badge/chip, added after the Journal Library merges.
   Merge order: #11 pt-BR first, then #10 updater, #13 Journal server API.
