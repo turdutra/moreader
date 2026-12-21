@@ -1,5 +1,5 @@
-//! What the book page and its gear need from the server: the admin's `match_state` filter and
-//! badge, the matching state of one work, and the libraries a user chose not to see. (Who may
+//! What the book page and its gear need from the server: the `match_state` filter and badge (for
+//! those who may identify books), the matching state of one work, and the libraries a user chose not to see. (Who may
 //! reach which route is in `access.rs`.)
 
 mod common;
@@ -190,8 +190,23 @@ async fn unticked_libraries_leave_the_lists_but_their_books_still_open() {
     assert_eq!(e.titles(&user, "/api/v1/works").await.len(), 3);
 }
 
+/// Take the "may identify books" permission away from the reader.
+async fn no_identify(e: &Env) {
+    let me = e.get(&e.lib.user, "/api/v1/auth/me").await;
+    let r = e
+        .lib
+        .app
+        .send(
+            Req::patch(&format!("/api/v1/users/{}", me.json["id"]))
+                .bearer(&e.lib.admin)
+                .json(json!({"can_identify": false})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}
+
 #[tokio::test]
-async fn admins_find_the_books_that_need_review() {
+async fn those_who_may_identify_find_the_books_that_need_review() {
     let e = env().await;
     let user = e.lib.user.clone();
     let admin = e.lib.admin.clone();
@@ -205,6 +220,9 @@ async fn admins_find_the_books_that_need_review() {
 
     let review = filtered(json!({"match_state": "needs_review"}));
     assert_eq!(e.titles(&admin, &review).await, ["Other"]);
+    // A user may identify books unless the admin says otherwise (ADR 0022).
+    assert_eq!(e.titles(&user, &review).await, ["Other"]);
+    no_identify(&e).await;
     // Never looked at is `unmatched`.
     let unmatched = filtered(json!({"match_state": ["unmatched", "confirmed"]}));
     assert_eq!(e.titles(&admin, &unmatched).await, ["Both", "Here"]);
@@ -227,7 +245,7 @@ async fn admins_find_the_books_that_need_review() {
     assert_eq!(e.titles(&admin, &works).await, ["Other"]);
     assert_eq!(e.titles(&user, &works).await.len(), 0);
 
-    // The badge: only admins are told.
+    // The badge: only those who may identify are told.
     for (token, expected) in [(&admin, true), (&user, false)] {
         let list = e.get(token, "/api/v1/works?q=other").await;
         assert_eq!(list.json["items"][0]["needs_review"], expected);
@@ -275,6 +293,11 @@ async fn the_match_of_one_work_has_its_candidates_files_and_set_aside_files() {
 
     let missing = e.get(&admin, "/api/v1/works/9999/match").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    // A user who may identify books gets the same, without the set-aside files.
     let user = e.get(&e.lib.user, &uri).await;
-    assert_eq!(user.status, StatusCode::FORBIDDEN);
+    assert_eq!(user.status, StatusCode::OK, "{:?}", user.json);
+    assert_eq!(user.json["quarantined"], json!([]));
+    no_identify(&e).await;
+    let user = e.get(&e.lib.user, &uri).await;
+    assert_eq!(user.status, StatusCode::NOT_FOUND);
 }

@@ -318,7 +318,8 @@ describe('admin: what a user may see', () => {
 			library_access: 'some',
 			library_ids: [2],
 			max_age_rating: 'PG',
-			allow_unrated: true
+			allow_unrated: true,
+			can_identify: true
 		};
 		expect(userAccessOf(base)).toEqual({
 			library_access: 'some',
@@ -379,6 +380,7 @@ describe('what the server can do', () => {
 			items: [],
 			library_ids: [],
 			locked_fields: [],
+			can_identify: false,
 			created_at: 0,
 			updated_at: 0,
 			hidden: true,

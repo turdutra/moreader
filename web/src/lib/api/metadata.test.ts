@@ -24,18 +24,32 @@ describe('metadata API', () => {
 		expect(new URL(sent(fetchFn).url).pathname).toBe('/api/v1/works/7/match');
 	});
 
+	it('sends a typed ISBN with the search', async () => {
+		const fetchFn = jsonFetch({ candidates: [], errors: [] });
+		await searchCandidates(
+			3,
+			'Dune',
+			'',
+			' 0-306-40615-2 ',
+			createApi({ fetch: fetchFn, baseUrl: 'http://test' })
+		);
+		expect(new URL(sent(fetchFn).url).searchParams.get('isbn')).toBe('0-306-40615-2');
+	});
+
 	it('leaves empty search fields out so the work’s own are used', async () => {
 		const fetchFn = jsonFetch({ candidates: [], errors: [] });
 		await searchCandidates(
 			3,
 			' Dune ',
 			'  ',
+			'',
 			createApi({ fetch: fetchFn, baseUrl: 'http://test' })
 		);
 		const url = new URL(sent(fetchFn).url);
 		expect(url.pathname).toBe('/api/v1/works/3/candidates');
 		expect(url.searchParams.get('q')).toBe('Dune');
 		expect(url.searchParams.has('author')).toBe(false);
+		expect(url.searchParams.has('isbn')).toBe(false);
 	});
 
 	it('uploads a cover as multipart form data with the CSRF header', async () => {

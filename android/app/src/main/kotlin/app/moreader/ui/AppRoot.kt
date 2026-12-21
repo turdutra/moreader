@@ -125,6 +125,10 @@ import app.moreader.ui.folders.FolderViewModel
 import app.moreader.ui.folders.FoldersActions
 import app.moreader.ui.folders.FoldersScreen
 import app.moreader.ui.folders.FoldersViewModel
+import app.moreader.ui.identify.IdentifyActions
+import app.moreader.ui.identify.IdentifyScreen
+import app.moreader.ui.identify.IdentifyViewModel
+import app.moreader.ui.identify.forget
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.lang.LanguagesActions
 import app.moreader.ui.lang.LanguagesScreen
@@ -153,6 +157,7 @@ import app.moreader.ui.series.SeriesListViewModel
 import app.moreader.ui.settings.LibrariesScreen
 import app.moreader.ui.settings.LibrariesViewModel
 import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -344,6 +349,7 @@ private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SERIES_DETAIL = "series/{id}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
+private const val ROUTE_IDENTIFY = "identify/{id}"
 private const val ROUTE_PLAYER = "player"
 private const val ROUTE_LANGUAGES = "languages"
 private const val ROUTE_LIBRARIES = "settings/libraries"
@@ -492,6 +498,7 @@ fun SignedInRoot(
                                     onRead = ::read,
                                     onOpenSeries = { navController.navigate("series/$it") },
                                     onOpenFolder = { navController.navigate("folder/$it") },
+                                    onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                 )
                             }
                         },
@@ -565,6 +572,7 @@ fun SignedInRoot(
                             onRead = ::read,
                             onOpenSeries = { navController.navigate("series/$it") },
                             onOpenFolder = { navController.navigate("folder/$it") },
+                            onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                         )
                     }
                 }
@@ -582,7 +590,12 @@ fun SignedInRoot(
                         onRead = ::read,
                         onOpenSeries = { navController.navigate("series/$it") },
                         onOpenFolder = { navController.navigate("folder/$it") },
+                        onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                     )
+                }
+                composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: return@composable
+                    IdentifyRoute(libraryViewModel.repository, id, onBack = { navController.popBackStack() })
                 }
                 composable(ROUTE_FOLDERS) {
                     val account = deps.account
@@ -1037,6 +1050,7 @@ private fun WorkDetailRoute(
     onRead: (WorkItem, title: String) -> Unit,
     onOpenSeries: (Long) -> Unit,
     onOpenFolder: (Long) -> Unit,
+    onIdentify: (Long) -> Unit,
 ) {
     val viewModel: WorkDetailViewModel =
         viewModel(
@@ -1071,6 +1085,7 @@ private fun WorkDetailRoute(
                 }
             },
         onOpenFolder = onOpenFolder,
+        onIdentify = { onIdentify(workId) },
         onRetry = viewModel::refresh,
         onBack = onBack,
         onListen = onListen,
@@ -1086,6 +1101,47 @@ private fun WorkDetailRoute(
         onOpenSeries = onOpenSeries,
     )
     ExportDialog(exporting, export::dismiss)
+}
+
+@Composable
+private fun IdentifyRoute(
+    repository: LibraryRepository,
+    workId: Long,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val viewModel: IdentifyViewModel =
+        viewModel(
+            key = "identify-$workId",
+            factory =
+                viewModelFactory {
+                    initializer {
+                        IdentifyViewModel(repository, workId) { urls -> SingletonImageLoader.get(context).forget(urls) }
+                    }
+                },
+        )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val done = state.done
+    LaunchedEffect(done) { if (done) onBack() }
+    IdentifyScreen(
+        state,
+        title = viewModel.title,
+        author = viewModel.author,
+        isbn = viewModel.isbn,
+        actions =
+            IdentifyActions(
+                onTitle = { viewModel.title = it },
+                onAuthor = { viewModel.author = it },
+                onIsbn = { viewModel.isbn = it },
+                onSearch = viewModel::search,
+                onChoose = viewModel::choose,
+                onApply = viewModel::apply,
+                onAskNoMatch = viewModel::askNoMatch,
+                onNoMatch = viewModel::noMatch,
+                onDismiss = viewModel::dismiss,
+            ),
+        onBack = onBack,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -1183,8 +1183,8 @@ export interface paths {
 		options?: never;
 		head?: never;
 		/**
-		 * Change a user's role and what they may see: libraries and age rating (ADR 0014). It applies
-		 *     from the user's next request. The last admin cannot be demoted.
+		 * Change a user's role, what they may see (libraries and age rating, ADR 0014) and whether they
+		 *     may identify books (ADR 0022). It applies from the user's next request. The last admin cannot be demoted.
 		 */
 		patch: operations['update_user'];
 		trace?: never;
@@ -1326,6 +1326,7 @@ export interface paths {
 		 *     locked (title, subtitle, description, series, language, year, ISBN/ASIN, authors, narrators),
 		 *     downloads the cover unless it is locked, and marks the work `confirmed`. The candidate comes
 		 *     from the stored ones or a recent search; the provider is asked for a fresh copy when it can be.
+		 *     The library is shared, so this changes the book for everyone; who did it and when is recorded.
 		 */
 		post: operations['apply_candidate'];
 		delete?: never;
@@ -1342,9 +1343,10 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * Search the providers by hand, for a work. `q` and `author` replace the work's own title and
-		 *     author (and then its ISBN/ASIN are not used). Nothing is stored: pick a result with
-		 *     `POST /api/v1/works/{id}/apply` (soon after, results are only kept in memory).
+		 * Search the providers by hand, for a work. `q`, `author` and `isbn` replace the work's own
+		 *     title, author and ISBN/ASIN. Nothing is stored: pick a result with
+		 *     `POST /api/v1/works/{id}/apply` (soon after, results are only kept in memory). Each user can
+		 *     search 30 times in 5 minutes.
 		 */
 		get: operations['search_candidates'];
 		put?: never;
@@ -1388,8 +1390,8 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * Where a work stands in matching: its state, the stored candidates, where its files are and
-		 *     which of them the scanner set aside.
+		 * Where a work stands in matching: its state, the stored candidates, where its files are and,
+		 *     for admins, which of them the scanner set aside. Only the files you may access are listed.
 		 */
 		get: operations['get_work_match'];
 		put?: never;
@@ -2421,7 +2423,10 @@ export interface components {
 		};
 		/** @description One file or folder of an item: where a book comes from. */
 		MatchItem: {
-			/** @description The first files (at most 5; audiobooks may have hundreds). */
+			/**
+			 * @description The first files (at most 5; audiobooks may have hundreds). Only their names for a user
+			 *     who is not an admin.
+			 */
 			files: string[];
 			/** Format: int64 */
 			files_count: number;
@@ -2429,7 +2434,10 @@ export interface components {
 			id: number;
 			kind: components['schemas']['ItemKind'];
 			library: string;
-			/** @description The file, or the folder of an audiobook, relative to the library folder. */
+			/**
+			 * @description The file, or the folder of an audiobook, relative to the library folder. Only its name
+			 *     for a user who is not an admin.
+			 */
 			path: string;
 		};
 		/** @description The answer of `POST /api/v1/works/{id}/match`. */
@@ -3199,6 +3207,8 @@ export interface components {
 			 *     exists keeps the current value.
 			 */
 			allow_unrated?: boolean | null;
+			/** @description Whether the user may identify books (ADR 0022). Takes effect on their next request. */
+			can_identify?: boolean | null;
 			library_access?: components['schemas']['LibraryAccess'] | null;
 			/** @description Replaces the user's list of libraries (ids of existing libraries). */
 			library_ids?: number[] | null;
@@ -3214,6 +3224,11 @@ export interface components {
 		UserDetail: {
 			/** @description Works with no (or an unknown) age rating stay visible while a limit is set. */
 			allow_unrated: boolean;
+			/**
+			 * @description May identify books (ADR 0022): search the metadata providers and apply a result to a
+			 *     book they can see. On by default. Admins may whatever this says.
+			 */
+			can_identify: boolean;
 			/**
 			 * Format: int64
 			 * @description Unix seconds.
@@ -3235,6 +3250,11 @@ export interface components {
 		};
 		/** @description The signed-in user. */
 		UserInfo: {
+			/**
+			 * @description May search the metadata providers and apply a result to a book (ADR 0022): always true
+			 *     for admins.
+			 */
+			can_identify: boolean;
 			/** Format: int64 */
 			id: number;
 			role: components['schemas']['Role'];
@@ -3278,6 +3298,11 @@ export interface components {
 			asin?: string | null;
 			authors: components['schemas']['ContributorInfo'][];
 			/**
+			 * @description May you identify this book (ADR 0022): search the providers, apply a candidate, mark it
+			 *     as having no match? Use it to offer "Identify".
+			 */
+			can_identify: boolean;
+			/**
 			 * Format: double
 			 * @description Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
 			 */
@@ -3296,6 +3321,16 @@ export interface components {
 			hidden: boolean;
 			/** Format: int64 */
 			id: number;
+			/**
+			 * Format: int64
+			 * @description When that was (unix seconds). Only admins are told.
+			 */
+			identified_at?: number | null;
+			/**
+			 * @description Who last applied a candidate to the work. Only admins are told; null for others, when
+			 *     nobody did, and when that account was deleted since (`identified_at` is still set then).
+			 */
+			identified_by?: string | null;
 			isbn?: string | null;
 			items: components['schemas']['ItemInfo'][];
 			/** @description Language code, e.g. `en`. */
@@ -3372,7 +3407,7 @@ export interface components {
 			/** @description At most 500. */
 			work_ids: number[];
 		};
-		/** @description Where one work stands in metadata matching, with what an admin needs to settle it. */
+		/** @description Where one work stands in metadata matching, with what a person needs to settle it. */
 		WorkMatchInfo: {
 			/**
 			 * Format: double
@@ -3382,7 +3417,10 @@ export interface components {
 			/** @description The candidates stored by the last match (at most 5), best first. */
 			candidates: components['schemas']['CandidateInfo'][];
 			items: components['schemas']['MatchItem'][];
-			/** @description Files of this book that no scan reads until an admin retries them. */
+			/**
+			 * @description Files of this book that no scan reads until an admin retries them. Admins only: empty for
+			 *     others.
+			 */
 			quarantined: components['schemas']['QuarantinedFile'][];
 			state?: components['schemas']['MatchState'] | null;
 		};
@@ -3430,8 +3468,8 @@ export interface components {
 			my_rating_half_stars?: number | null;
 			my_read_status?: components['schemas']['ReadStatus'] | null;
 			/**
-			 * @description Its metadata waits for a person (`match_state` `needs_review`). Only admins are told:
-			 *     always false for other users.
+			 * @description Its metadata waits for a person (`match_state` `needs_review`). Only those who may
+			 *     identify books are told (ADR 0022): always false for other users.
 			 */
 			needs_review: boolean;
 			series?: components['schemas']['SeriesRef'] | null;
@@ -4166,16 +4204,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin (`admin_required`) */
-			403: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-			/** @description Unknown candidate, no cover or it cannot be fetched (`no_cover`) */
+			/** @description No such work (or you may not identify books), or an unknown candidate, no cover or it cannot be fetched (`no_cover`) */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -8279,7 +8308,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			/** @description CSRF header missing (`csrf`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -8288,7 +8317,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description No such work, or the candidate is not known any more (`candidate_gone`: search again) */
+			/** @description No such work (or you may not identify books), or the candidate is not known any more (`candidate_gone`: search again) */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -8324,6 +8353,11 @@ export interface operations {
 				q?: string;
 				/** @description An author to search for instead of the work's. */
 				author?: string;
+				/**
+				 * @description An ISBN-10 or ISBN-13 (hyphens allowed) to look up first; the title and author search
+				 *     runs when it finds nothing that fits.
+				 */
+				isbn?: string;
 			};
 			header?: never;
 			path: {
@@ -8342,7 +8376,7 @@ export interface operations {
 					'application/json': components['schemas']['CandidateList'];
 				};
 			};
-			/** @description A search text is too long (`invalid_request`) */
+			/** @description A search text is too long (`invalid_request`) or the ISBN is not one (`invalid_isbn`) */
 			400: {
 				headers: {
 					[name: string]: unknown;
@@ -8360,16 +8394,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin (`admin_required`) */
-			403: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-			/** @description No such work */
+			/** @description No such work, or you may not identify books */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -8380,6 +8405,15 @@ export interface operations {
 			};
 			/** @description Online lookups are turned off for this library (`lookups_disabled`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You searched too often (`rate_limited`); see `Retry-After` */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -8567,16 +8601,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin (`admin_required`) */
-			403: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['ErrorBody'];
-				};
-			};
-			/** @description No such work */
+			/** @description No such work, or you may not identify books */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -8682,7 +8707,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			/** @description CSRF header missing (`csrf`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -8691,7 +8716,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description No such work */
+			/** @description No such work, or you may not identify books */
 			404: {
 				headers: {
 					[name: string]: unknown;

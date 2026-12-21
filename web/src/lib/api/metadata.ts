@@ -21,18 +21,26 @@ export function matchWork(id: number, client: Api = api): Promise<MatchResponse>
 	return call(client.POST('/api/v1/works/{id}/match', { params: { path: { id } } }));
 }
 
-/** Search the providers by hand; empty `q`/`author` use the work's own. */
+/**
+ * Search the providers by hand; empty `q`/`author` use the work's own. A typed `isbn` is looked up
+ * first.
+ */
 export function searchCandidates(
 	id: number,
 	q: string,
 	author: string,
+	isbn = '',
 	client: Api = api
 ): Promise<CandidateList> {
 	return call(
 		client.GET('/api/v1/works/{id}/candidates', {
 			params: {
 				path: { id },
-				query: { q: q.trim() || undefined, author: author.trim() || undefined }
+				query: {
+					q: q.trim() || undefined,
+					author: author.trim() || undefined,
+					isbn: isbn.trim() || undefined
+				}
 			}
 		})
 	);

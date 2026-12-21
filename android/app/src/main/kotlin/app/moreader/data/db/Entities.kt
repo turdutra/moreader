@@ -90,8 +90,13 @@ data class WorkDetailEntity(
     /** JSON arrays of strings. */
     @ColumnInfo(defaultValue = "[]") val genresJson: String = "[]",
     @ColumnInfo(defaultValue = "[]") val tagsJson: String = "[]",
-    /** Where the work is in metadata matching (database version 5); `needs_review` is shown to admins. */
+    /** Where the work is in metadata matching (database version 5); `needs_review` is shown to who may identify. */
     val matchState: String? = null,
+    /** May this user identify the book (database version 7, ADR 0022)? Kept so the menu knows offline too. */
+    @ColumnInfo(defaultValue = "0") val canIdentify: Boolean = false,
+    /** Who last identified it, and when (unix seconds); the server tells admins only. */
+    val identifiedBy: String? = null,
+    val identifiedAt: Long? = null,
 )
 
 @Entity(tableName = "items", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])

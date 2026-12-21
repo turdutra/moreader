@@ -3,6 +3,7 @@ import { ApiError } from '../api/client';
 import type { Bookmark, UserAccess } from '../api/organise';
 import {
 	accessSummary,
+	identifyNote,
 	accessWarning,
 	formOf,
 	patchOf,
@@ -104,6 +105,8 @@ describe('user access form', () => {
 
 	it('summarises and warns', () => {
 		expect(accessSummary(access, 4)).toBe('2 of 4 libraries · up to Teen, no unrated');
+		expect(identifyNote(true)).toBe('');
+		expect(identifyNote(false)).toBe(' · cannot identify books');
 		expect(accessSummary({ ...access, library_access: 'all', max_age_rating: null }, 4)).toBe(
 			'All libraries · no age limit'
 		);

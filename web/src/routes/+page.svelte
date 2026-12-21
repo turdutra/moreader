@@ -54,8 +54,9 @@
 
 	const hasMore = $derived(works.length < total);
 	const isAdmin = $derived(session.user?.role === 'admin');
-	/** Admins: only the books whose metadata needs a person. */
-	const reviewOnly = $derived(isAdmin && organise && filter.review === true);
+	const mayIdentify = $derived(session.user?.can_identify === true);
+	/** Those who may identify books: only the ones whose metadata needs a person. */
+	const reviewOnly = $derived(mayIdentify && organise && filter.review === true);
 	const filtered = $derived(
 		filter.q !== '' ||
 			filter.kind !== null ||
@@ -64,11 +65,11 @@
 			reviewOnly
 	);
 
-	// How many books need review, for the admin's switch (shown only when there are some). A
+	// How many books need review, for the switch (shown only when there are some). A
 	// failure just hides it.
 	let toReview = $state(0);
 	$effect(() => {
-		if (!isAdmin || !organise) return;
+		if (!mayIdentify || !organise) return;
 		void works.length; // after an action or a reload, count again
 		listWorks({ filter: withNeedsReview(null, true), limit: 1 }).then(
 			(page) => (toReview = page.total),
@@ -128,7 +129,7 @@
 				kind: f.kind ?? undefined,
 				libraryId: f.library ?? undefined,
 				filter: enabled
-					? withNeedsReview(f.filter ?? null, isAdmin && f.review === true)
+					? withNeedsReview(f.filter ?? null, mayIdentify && f.review === true)
 					: undefined,
 				sort: enabled ? (f.sort ?? undefined) : undefined,
 				includeHidden: enabled && f.hidden === true,
@@ -316,7 +317,7 @@
 			/>
 			Show hidden
 		</label>
-		{#if isAdmin && (toReview > 0 || filter.review)}
+		{#if mayIdentify && (toReview > 0 || filter.review)}
 			<label class="check">
 				<input
 					type="checkbox"

@@ -394,3 +394,41 @@ pub async fn needs_review(db: &Db, limit: i64, offset: i64) -> Result<Vec<WorkMa
     .await?;
     Ok(rows)
 }
+
+/// Who last applied a candidate to a work, and when (ADR 0022).
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct Identified {
+    /// The username; `None` when that account was deleted since.
+    pub by: Option<String>,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+/// Record that `user_id` identified the work at `now`. `updated_at` moves too: clients cache
+/// covers by it, and a candidate may change nothing but the cover.
+pub async fn record_identified(db: &Db, work_id: i64, user_id: i64, now: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE works SET last_identified_by = ?1, last_identified_at = ?2, updated_at = ?2
+         WHERE id = ?3",
+    )
+    .bind(user_id)
+    .bind(now)
+    .bind(work_id)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// The last identification of a work, or `None` if nobody identified it (or there is no such
+/// work).
+pub async fn identified(db: &Db, work_id: i64) -> Result<Option<Identified>> {
+    let row = sqlx::query_as(
+        "SELECT u.username AS by, w.last_identified_at AS at
+         FROM works w LEFT JOIN users u ON u.id = w.last_identified_by
+         WHERE w.id = ? AND w.last_identified_at IS NOT NULL",
+    )
+    .bind(work_id)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(row)
+}

@@ -45,6 +45,7 @@ import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
+import app.moreader.data.repo.LoadError
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -54,6 +55,8 @@ import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.downloads.DownloadPromptDialog
+import java.text.DateFormat
+import java.util.Date
 
 object DetailTags {
     const val TITLE = "detail-title"
@@ -70,6 +73,8 @@ object DetailTags {
     const val ADMIN_SECTION = "detail-admin"
     const val FILE_DETAILS = "detail-file-details"
     const val OPEN_IN_BROWSER = "detail-open-in-browser"
+    const val IDENTIFY = "detail-identify"
+    const val IDENTIFIED_BY = "detail-identified-by"
     const val NEEDS_REVIEW = "detail-needs-review"
     const val SHOW_ALL = "detail-show-all"
 
@@ -97,6 +102,8 @@ fun WorkDetailScreen(
     /** The book in the web client, for admins only; null for everyone else. */
     onOpenInBrowser: (() -> Unit)? = null,
     onOpenFolder: (folderId: Long) -> Unit = {},
+    /** "Identify" for this book (ADR 0022); offered only when the server says this user may. */
+    onIdentify: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -133,7 +140,7 @@ fun WorkDetailScreen(
                             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            Header(work, sideBySide, state.personal, onOpenSeries, isAdmin = onOpenInBrowser != null)
+                            Header(work, sideBySide, state.personal, onOpenSeries)
                             // Keyed: on a tablet the pane is reused, and a half-done "clear the rating?" must not move to the next book.
                             key(work.summary.id) {
                                 BookActions(
@@ -146,6 +153,9 @@ fun WorkDetailScreen(
                                     onRead = onRead,
                                     onOpenInBrowser = onOpenInBrowser,
                                     onOpenFolder = onOpenFolder,
+                                    onIdentify = onIdentify?.takeIf { work.canIdentify },
+                                    offline = state.error == LoadError.Offline,
+                                    onRetry = onRetry,
                                 )
                             }
                             work.description?.let { Description(it) }
@@ -183,7 +193,6 @@ private fun Header(
     sideBySide: Boolean,
     personal: WorkPersonal?,
     onOpenSeries: (Long) -> Unit,
-    isAdmin: Boolean,
 ) {
     val cover: @Composable () -> Unit = {
         CoverImage(
@@ -192,7 +201,7 @@ private fun Header(
             Modifier.width(if (sideBySide) 180.dp else 200.dp).aspectRatio(CoverAspect),
         )
     }
-    val facts: @Composable () -> Unit = { Facts(work, onOpenSeries, personal?.hidden == true, isAdmin) }
+    val facts: @Composable () -> Unit = { Facts(work, onOpenSeries, personal?.hidden == true) }
     if (sideBySide) {
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             cover()
@@ -212,7 +221,6 @@ private fun Facts(
     work: WorkDetail,
     onOpenSeries: (Long) -> Unit,
     hidden: Boolean,
-    isAdmin: Boolean,
 ) {
     val summary = work.summary
     Text(
@@ -246,7 +254,7 @@ private fun Facts(
         Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag(DetailTags.VOLUME))
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (isAdmin && work.needsReview) {
+        if (work.needsReview && work.canIdentify) {
             Chip(stringResource(R.string.detail_needs_review), DetailTags.NEEDS_REVIEW, MaterialTheme.colorScheme.tertiaryContainer)
         }
         work.ageRating?.let { Chip(stringResource(R.string.detail_age_rating, it)) }
@@ -256,6 +264,20 @@ private fun Facts(
         work.publishedYear?.let { Chip(it.toString()) }
         work.readingDirection?.takeIf { it != ReadingDirection.Unknown }?.let { Chip(it.label(), DetailTags.DIRECTION) }
         if (hidden) Chip(stringResource(R.string.work_hidden), PersonalTags.HIDDEN_BADGE)
+    }
+    // The server says who identified a book to admins only.
+    work.identifiedAt?.let { at ->
+        val day = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at * 1_000))
+        Text(
+            stringResource(
+                R.string.detail_identified_by,
+                work.identifiedBy ?: stringResource(R.string.detail_identified_deleted_user),
+                day,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(DetailTags.IDENTIFIED_BY),
+        )
     }
 }
 

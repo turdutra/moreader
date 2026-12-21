@@ -614,12 +614,24 @@ impl Matcher {
         title: Option<&str>,
         author: Option<&str>,
     ) -> Result<SearchResult> {
+        self.search_with_isbn(work_id, title, author, None).await
+    }
+
+    /// Like [`Self::search`], with an ISBN a person typed (an ISBN-13): it is looked up first,
+    /// and the title and author search runs when that finds nothing good enough.
+    pub async fn search_with_isbn(
+        &self,
+        work_id: i64,
+        title: Option<&str>,
+        author: Option<&str>,
+        isbn: Option<&str>,
+    ) -> Result<SearchResult> {
         let work = db::works::get(&self.db, work_id)
             .await?
             .ok_or(Error::NoSuchWork)?;
         self.require_lookups(work_id).await?;
         let mut query = self.query_for(&work).await?;
-        let typed = title.is_some() || author.is_some();
+        let typed = title.is_some() || author.is_some() || isbn.is_some();
         if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
             query.title = t.to_owned();
         }
@@ -631,7 +643,12 @@ impl Matcher {
             query.isbn = None;
             query.asin = None;
         }
-        let g = self.gather(&query, !typed, job::unix_now()).await;
+        if let Some(isbn) = isbn {
+            query.isbn = Some(isbn.to_owned());
+        }
+        // The work's own identifiers are looked up when nothing was typed; a typed ISBN always is.
+        let lookup_ids = !typed || isbn.is_some();
+        let g = self.gather(&query, lookup_ids, job::unix_now()).await;
         let candidates: Vec<ScoredCandidate> = g
             .ranked
             .iter()

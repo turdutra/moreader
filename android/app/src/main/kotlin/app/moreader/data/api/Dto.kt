@@ -142,6 +142,11 @@ data class WorkDetailDto(
     val tags: List<String> = emptyList(),
     val hidden: Boolean = false,
     @SerialName("match_state") val matchState: String? = null,
+    /** May this user identify the book (ADR 0022)? */
+    @SerialName("can_identify") val canIdentify: Boolean = false,
+    /** Who last identified it and when; admins only. */
+    @SerialName("identified_by") val identifiedBy: String? = null,
+    @SerialName("identified_at") val identifiedAt: Long? = null,
     /** The libraries holding an item of the work that this user may access. */
     @SerialName("library_ids") val libraryIds: List<Long> = emptyList(),
 )

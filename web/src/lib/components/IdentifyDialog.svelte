@@ -1,6 +1,7 @@
 <script lang="ts">
-	// Identify a book by hand (admins): the stored candidates side by side, a search of the
-	// providers, and "No match". Nothing is written to the book files.
+	// Identify a book by hand (ADR 0022): the stored candidates side by side, a search of the
+	// providers, and "No match". Nothing is written to the book files. Running the automatic match
+	// again ("Try again") is for admins.
 	import { onMount } from 'svelte';
 	import {
 		applyCandidate,
@@ -20,12 +21,13 @@
 
 	interface Props {
 		work: WorkDetail;
+		admin: boolean;
 		/** The work changed on the server; `note` says what happened. */
 		onchanged: (note: string) => void;
 		onclose: () => void;
 	}
 
-	let { work, onchanged, onclose }: Props = $props();
+	let { work, admin, onchanged, onclose }: Props = $props();
 
 	let info = $state<WorkMatchInfo | null>(null);
 	let busy = $state(false);
@@ -133,9 +135,11 @@
 				Search by hand
 			</button>
 		{/if}
-		<button class="btn secondary small" type="button" disabled={busy} onclick={again}>
-			Try again
-		</button>
+		{#if admin}
+			<button class="btn secondary small" type="button" disabled={busy} onclick={again}>
+				Try again
+			</button>
+		{/if}
 		<button class="btn secondary small" type="button" disabled={busy} onclick={noMatch}>
 			No match
 		</button>

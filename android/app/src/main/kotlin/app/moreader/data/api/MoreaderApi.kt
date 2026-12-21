@@ -137,6 +137,55 @@ class MoreaderApi(
 
     suspend fun work(id: Long): WorkDetailDto = get(Endpoints.getWork, WorkDetailDto.serializer(), pathArgs = mapOf("id" to id.toString()))
 
+    // ---- identify (ADR 0022) ----
+
+    /** The candidates stored for a work by the automatic match. */
+    suspend fun workMatch(id: Long): WorkMatchDto = get(Endpoints.getWorkMatch, WorkMatchDto.serializer(), pathArgs = idArg(id))
+
+    /** Searches the providers; a blank value uses the work's own. */
+    suspend fun searchCandidates(
+        id: Long,
+        title: String,
+        author: String,
+        isbn: String,
+    ): CandidateListDto =
+        get(
+            Endpoints.searchCandidates,
+            CandidateListDto.serializer(),
+            pathArgs = idArg(id),
+            query =
+                buildMap {
+                    if (title.isNotBlank()) put("q", title.trim())
+                    if (author.isNotBlank()) put("author", author.trim())
+                    if (isbn.isNotBlank()) put("isbn", isbn.trim())
+                },
+        )
+
+    /** Applies a candidate; the work as it is now. */
+    suspend fun applyCandidate(
+        id: Long,
+        provider: String,
+        externalId: String,
+    ): WorkDetailDto =
+        send(
+            Endpoints.applyCandidate,
+            WorkDetailDto.serializer(),
+            body = json.encodeToString(ApplyRequestDto.serializer(), ApplyRequestDto(provider, externalId)),
+            pathArgs = idArg(id),
+        )
+
+    /** Says that the work has no match. */
+    suspend fun markNoMatch(id: Long) = sendNoContent(Endpoints.markNoMatch, pathArgs = idArg(id), body = "")
+
+    /**
+     * Where the image of a candidate is, from its `cover_url`: only ever this server's candidate cover route, so that
+     * an answer cannot send the app (and its token) anywhere else.
+     */
+    fun candidateCoverUrl(coverUrl: String): HttpUrl? =
+        coverUrl
+            .takeIf { it.startsWith(Endpoints.getCandidateCover.path + "?") }
+            ?.let { baseUrl.resolve(it.trimStart('/')) }
+
     suspend fun continueReading(
         limit: Int,
         includeHidden: Boolean = false,

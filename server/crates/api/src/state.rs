@@ -11,7 +11,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::error::ApiError;
 use crate::limiter::{LimiterConfig, LoginLimiter};
-use crate::mail::Mail;
+use crate::mail::{Mail, SendLimiter};
 use crate::password::HashPool;
 use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
 use crate::setup::SetupCode;
@@ -79,6 +79,8 @@ pub struct AppState {
     translator: Option<Arc<Translator>>,
     /// Limits how many dictionary lookups have a database open at once.
     dictionary_gate: Arc<Semaphore>,
+    /// Candidate searches per user: every one asks the providers, which have quotas (ADR 0022).
+    pub(crate) search_limiter: Arc<SendLimiter>,
 }
 
 /// How many cover thumbnails may be generated at the same time.
@@ -86,6 +88,9 @@ const THUMBNAIL_JOBS: usize = 2;
 /// How many dictionary lookups may run at the same time, and how long one waits for its turn.
 const DICTIONARY_LOOKUPS: usize = 4;
 const DICTIONARY_WAIT: Duration = Duration::from_secs(5);
+/// Candidate searches one user may make in [`SEARCH_WINDOW`].
+pub const SEARCHES_PER_WINDOW: usize = 30;
+pub const SEARCH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 impl AppState {
     pub fn new(db: Db) -> Self {
@@ -113,7 +118,15 @@ impl AppState {
             mail: None,
             translator: None,
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
+            search_limiter: Arc::new(SendLimiter::new(SEARCHES_PER_WINDOW, SEARCH_WINDOW)),
         }
+    }
+
+    /// Change how often one user may search the providers (tests).
+    #[must_use]
+    pub fn with_search_limit(mut self, searches: usize, window: Duration) -> Self {
+        self.search_limiter = Arc::new(SendLimiter::new(searches, window));
+        self
     }
 
     /// The one-time code that the first-run setup asks for (see

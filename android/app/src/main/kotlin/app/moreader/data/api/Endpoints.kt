@@ -71,6 +71,14 @@ object Endpoints {
     val listDictionaries = Endpoint("list_dictionaries", "GET", "/api/v1/dictionaries")
     val getDictionaryFile = Endpoint("download_dictionary", "GET", "/api/v1/dictionaries/{lang}/file")
 
+    // ---- identify (ADR 0022) ----
+    val getWorkMatch = Endpoint("get_work_match", "GET", "/api/v1/works/{id}/match")
+    val searchCandidates = Endpoint("search_candidates", "GET", "/api/v1/works/{id}/candidates", setOf("q", "author", "isbn"))
+    val applyCandidate = Endpoint("apply_candidate", "POST", "/api/v1/works/{id}/apply")
+    val markNoMatch = Endpoint("mark_no_match", "POST", "/api/v1/works/{id}/no-match")
+    val getCandidateCover =
+        Endpoint("get_candidate_cover", "GET", "/api/v1/candidates/cover", setOf("work_id", "provider", "external_id"))
+
     val all =
         listOf(
             info,
@@ -124,6 +132,11 @@ object Endpoints {
             exportAnnotations,
             listDictionaries,
             getDictionaryFile,
+            getWorkMatch,
+            searchCandidates,
+            applyCandidate,
+            markNoMatch,
+            getCandidateCover,
         )
 }
 
@@ -187,5 +200,9 @@ object ApiSchemas {
             "MyLibraries" to MyLibrariesDto.serializer().descriptor,
             "AnnotationInfo" to BookmarkInfoDto.serializer().descriptor,
             "DictionaryInfo" to DictionaryInfoDto.serializer().descriptor,
+            "CandidateInfo" to CandidateDto.serializer().descriptor,
+            "CandidateList" to CandidateListDto.serializer().descriptor,
+            "WorkMatchInfo" to WorkMatchDto.serializer().descriptor,
+            "ApplyRequest" to ApplyRequestDto.serializer().descriptor,
         )
 }

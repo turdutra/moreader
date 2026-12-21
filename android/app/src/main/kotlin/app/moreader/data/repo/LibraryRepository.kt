@@ -6,9 +6,13 @@ import androidx.paging.PagingData
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
+import app.moreader.data.api.CandidateDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.model.Candidate
+import app.moreader.data.model.CandidateSearch
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
@@ -113,12 +117,7 @@ class LibraryRepository(
     suspend fun refreshWork(id: Long): List<WorkItem> =
         guardedValue {
             val dto = api.work(id)
-            val now = clock()
-            dao.saveWorkDetail(
-                mappers.toEntity(dto, now),
-                mappers.detailEntity(dto, now),
-                dto.items.map { mappers.itemEntity(dto.id, it) },
-            )
+            save(dto)
             dto.items.map {
                 WorkItem(
                     it.id,
@@ -132,6 +131,64 @@ class LibraryRepository(
                 )
             }
         }
+
+    private suspend fun save(dto: WorkDetailDto) {
+        val now = clock()
+        dao.saveWorkDetail(
+            mappers.toEntity(dto, now),
+            mappers.detailEntity(dto, now),
+            dto.items.map { mappers.itemEntity(dto.id, it) },
+        )
+    }
+
+    // ---- identify (ADR 0022): online only, nothing is queued ----
+
+    /** The candidates the server stored for a book. @throws java.io.IOException @throws ApiException */
+    suspend fun storedCandidates(workId: Long): List<Candidate> = guardedValue { api.workMatch(workId).candidates.map(::candidate) }
+
+    /** Searches the providers for a book. @throws java.io.IOException @throws ApiException */
+    suspend fun searchCandidates(
+        workId: Long,
+        title: String,
+        author: String,
+        isbn: String,
+    ): CandidateSearch =
+        guardedValue {
+            val found = api.searchCandidates(workId, title, author, isbn)
+            CandidateSearch(found.candidates.map(::candidate), found.errors)
+        }
+
+    /**
+     * Applies a candidate and caches the book as it is now, so every screen shows it. Returns the addresses of its
+     * cover, whose old images must be dropped: the image cache would keep showing them.
+     * @throws java.io.IOException @throws ApiException
+     */
+    suspend fun applyCandidate(
+        workId: Long,
+        candidate: Candidate,
+    ): List<String> =
+        guardedValue {
+            val dto = api.applyCandidate(workId, candidate.provider, candidate.externalId)
+            save(dto)
+            dto.coverUrl?.let { mappers.coverUrls(it) }.orEmpty()
+        }
+
+    /** Says a book has no match, and reloads it. @throws java.io.IOException @throws ApiException */
+    suspend fun markNoMatch(workId: Long) {
+        guardedValue { api.markNoMatch(workId) }
+        refreshWork(workId)
+    }
+
+    private fun candidate(dto: CandidateDto) =
+        Candidate(
+            provider = dto.provider,
+            externalId = dto.externalId,
+            title = dto.title,
+            subtitle = dto.subtitle,
+            authors = dto.authors,
+            year = dto.publishedYear?.toInt(),
+            coverUrl = dto.coverUrl?.let { api.candidateCoverUrl(it)?.toString() },
+        )
 
     /** Where the user is in an item (audio position or comic page), or null. @throws java.io.IOException @throws ApiException */
     suspend fun progress(itemId: Long): ItemProgress? =

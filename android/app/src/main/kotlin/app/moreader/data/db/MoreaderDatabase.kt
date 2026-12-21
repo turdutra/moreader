@@ -51,7 +51,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         HiddenLibraryEntity::class,
         LibraryEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -128,6 +128,16 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** Identify (ADR 0022): whether the user may, and who last did. */
+        val MIGRATION_6_7 =
+            object : Migration(6, 7) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `work_details` ADD COLUMN `canIdentify` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `work_details` ADD COLUMN `identifiedBy` TEXT")
+                    db.execSQL("ALTER TABLE `work_details` ADD COLUMN `identifiedAt` INTEGER")
+                }
+            }
+
         /** A work row says which libraries it is in (the server sends it), replacing the table of memberships. */
         val MIGRATION_5_6 =
             object : Migration(5, 6) {
@@ -148,7 +158,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
 
         fun inMemory(context: Context): MoreaderDatabase =

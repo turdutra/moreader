@@ -40,6 +40,12 @@ export function formatBytes(bytes: number): string {
 }
 
 /** A Unix-seconds or ISO timestamp as a local date and time; `fallback` when unknown. */
+/** The admin's line about the last identification of a book (ADR 0022). */
+export function identifiedText(by: string | null | undefined, at: number): string {
+	const date = new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
+	return `Identified by ${by ?? 'a deleted user'} · ${date}`;
+}
+
 export function formatTimestamp(
 	value: number | string | null | undefined,
 	fallback = 'never'

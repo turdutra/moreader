@@ -510,7 +510,8 @@ pub struct WorkSummary {
     pub missing: bool,
     /// The viewer hid it (only listed when they ask for hidden works too).
     pub hidden: bool,
-    /// It waits for a person to pick its metadata. Always false for a viewer who is not an admin.
+    /// It waits for a person to pick its metadata. Always false for a viewer who may not identify
+    /// books ([`Access::may_identify`]).
     pub needs_review: bool,
 }
 
@@ -745,12 +746,12 @@ pub(crate) async fn search_ext(
                      ORDER BY library_id)) AS library_ids,
                 EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
                         AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden,
-                ({admin} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
+                ({may_identify} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
                         AND wm.state = 'needs_review')) AS needs_review
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
         item_cond = access.item_cond("i"),
         user_id = access.user_id,
-        admin = i64::from(access.admin),
+        may_identify = i64::from(access.may_identify()),
     ));
     push_filters(&mut page, access, filter, extra);
     push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
