@@ -69,29 +69,30 @@
   last page turn and on pause, `409` offers "jump to the newer position from <device>". Found: Readium does
   **not** disable book scripts or add a CSP (verified in the 3.4.0 sources); EPUB pages therefore go through a
   sanitizing container plus a CSP `<meta>`. Not run on a device. Details in `android/README.md`.
+- 2026-12-20: ADR 0012 formats: comics/manga (CBZ/CBR(pure-Rust rars)/CB7/CBT, image folders,
+  ComicInfo, Kavita-style names, series pages, comic reader RTL/double/webtoon, OPDS-PSE),
+  MOBI/AZW3/FB2 (migration 0007). Visual identity from the logo (docs/brand, tokens, fonts).
+- 2026-12-20: Android phase 6: skeleton (login, library, Room, cleartext guard), comic reader
+  module, Readium EPUB/PDF + foliate WebView for MOBI/FB2 (ADR 0013), Media3 audio player,
+  series; review fixes (sign-out wipe, EPUB CSP that would have blocked Readium, page memory
+  caps, outbox for listening time, generation-checked 401s, MediaSession gate). CI builds the APK.
+- 2026-12-21: ADR 0014: access control on every route (db::access + completeness test from the
+  real router), age ratings normalised (unknown spellings restricted), resync after access
+  changes, hiding, folders/reading lists/smart folders, filters, comic bookmarks, user access
+  admin, send to e-reader (migrations 0008, 0009); web screens + generated types + e2e steps.
+
 
 ## Next
-- In progress: cross-phase integration (merge moves reviews/reads, KOReader <-> web progress,
-  Playwright test over reader/player/stats/inbox/OPDS pages); Opus reviews of phases 2+4 and 3+5.
-- In progress: ADR 0012 formats on par with Kavita (comics/manga archives CBZ/CBR/CB7/CBT and image
-  folders, MOBI/AZW3, FB2, series/volume/chapter grouping, comic reader with RTL/double/webtoon,
-  OPDS-PSE); server agent (migration 0007) and web agent (against the ADR contract) in parallel.
-- In progress: review fixes (matcher lock race, SSRF guard for cover downloads, reader sanitizer,
-  CSP regression test, sync since-margin, stats timezone).
-- Then: Android app (phases 6-7). Toolchain ready: `. ~/projects/.toolchains/android/env.sh`
-  (JDK 21 conda-forge, SDK platform 36, build-tools 36.1.0, GRADLE_USER_HOME on the dataset).
-- CI e2e is red until the integration merge: the smoke test still expects the old per-page audio
-  player (phase 2 replaced it with the mini player).
-- Deploy test on TrueNAS deferred to the end (Arthur's choice): needs real dataset paths in
-  `compose.yaml` and ghcr.io access (registry login or public package).
-- Not browser-tested by a human yet: reader, PDF, audio player on a phone lock screen.
-
-- Next after the Android 6b agents finish (RAM): ADR 0014 personal organisation and access
-  (hide per user, virtual folders/reading lists/smart folders, filters, comic bookmarks, library
-  access + age limits enforced everywhere, send to e-reader), server + web agents, migration 0008.
-- Final step (Arthur, 2026-12-20): after phases 6b and 7 are merged, a Claude Fable 5.2 agent
-  reviews the whole codebase (server, web, Android, Docker/CI) for security and memory
-  efficiency and PROPOSES changes (no edits); the orchestrator brings the list to Arthur.
+- In progress: Android phase 7 (downloads, offline outbox + sync with resync, folders/hiding in
+  the app, release builds with R8 and ABI splits, signing from env/secrets).
+- Then: the Fable 5.2 review (security + memory, proposals only), then deploy on TrueNAS.
+- Deploy needs from Arthur: dataset paths for `compose.yaml`; ghcr.io access (registry login with
+  a `read:packages` token, or a public package); optionally SMTP settings for send to e-reader.
+- Not tested by a human yet: every client on a real device/browser (readers, player, lock screen,
+  gestures); RAR support against real `.cbr` files (`MOREADER_TEST_COMICS`).
+- Final step (Arthur, 2026-12-20): after phase 7 is merged, a Claude Fable 5.2 agent reviews the
+  whole codebase (server, web, Android, Docker/CI) for security and memory efficiency and
+  PROPOSES changes (no edits); the orchestrator brings the list to Arthur.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
