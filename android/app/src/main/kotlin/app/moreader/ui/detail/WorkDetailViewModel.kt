@@ -163,6 +163,8 @@ class WorkDetailViewModel(
             )
         }
 
+    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
+
     init {
         refresh()
         viewModelScope.launch {
@@ -178,8 +180,6 @@ class WorkDetailViewModel(
         repository.reachability?.retryNow()
         refresh()
     }
-
-    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
 
     fun refresh() {
         later.cancel()

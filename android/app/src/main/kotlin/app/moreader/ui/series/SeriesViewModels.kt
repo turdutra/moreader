@@ -50,6 +50,12 @@ class SeriesListViewModel(
 
     private val queries = MutableStateFlow("")
 
+    private val retry = RetryAfterFailure(repository.reachability, viewModelScope)
+
+    private var sort = SeriesSort()
+
+    private var includeHidden = false
+
     init {
         load(reset = true)
         viewModelScope.launch {
@@ -85,16 +91,12 @@ class SeriesListViewModel(
         load(reset = _state.value.items.isEmpty())
     }
 
-    private var includeHidden = false
-
     /** "Show hidden" of the Series view. */
     fun setIncludeHidden(value: Boolean) {
         if (value == includeHidden) return
         includeHidden = value
         load(reset = true)
     }
-
-    private var sort = SeriesSort()
 
     /** The order chosen for the Series view. */
     fun setSort(value: SeriesSort) {
@@ -105,8 +107,6 @@ class SeriesListViewModel(
 
     /** The user's choice of libraries changed: the server's list is another one now. */
     fun reload() = load(reset = true)
-
-    private val retry = RetryAfterFailure(repository.reachability, viewModelScope)
 
     private fun load(reset: Boolean) {
         retry.cancel()
@@ -173,6 +173,8 @@ class SeriesDetailViewModel(
     /** The books the Library's filter leaves, for a series opened from it: only those volumes are listed. Null: all. */
     filtered: Flow<Set<Long>?> = flowOf(null),
 ) : ViewModel() {
+    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
+
     private val _state = MutableStateFlow(SeriesDetailState())
     val state: StateFlow<SeriesDetailState> =
         combine(_state, excluded, filtered) { state, out, left ->
@@ -224,8 +226,6 @@ class SeriesDetailViewModel(
         repository.reachability?.retryNow()
         refresh()
     }
-
-    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
 
     fun refresh() {
         later.cancel()
