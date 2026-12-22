@@ -4,19 +4,21 @@ import type { JournalEntry, UnreadReview } from '../api/journal';
 import type { ReadInfo, ReviewInfo } from '../api/reviews';
 import { describeDates, isValidDate, monthName } from '../dates';
 
-export interface MonthGroup {
+export interface MonthGroup<T = JournalEntry> {
 	/** `YYYY-MM`, or `earlier` for reads of unknown date. */
 	key: string;
 	year: number | null;
 	month: number | null;
-	entries: JournalEntry[];
+	entries: T[];
 }
 
 export const EARLIER = 'earlier';
 
 /** Group entries (already newest first, unknown dates last) by month. */
-export function groupByMonth(entries: readonly JournalEntry[]): MonthGroup[] {
-	const groups: MonthGroup[] = [];
+export function groupByMonth<T extends { date?: string | null }>(
+	entries: readonly T[]
+): MonthGroup<T>[] {
+	const groups: MonthGroup<T>[] = [];
 	for (const entry of entries) {
 		const date = entry.date && isValidDate(entry.date) ? entry.date : null;
 		const key = date ? date.slice(0, 7) : EARLIER;

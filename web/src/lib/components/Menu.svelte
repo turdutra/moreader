@@ -143,7 +143,12 @@
 										<span class="tick" aria-hidden="true">{item.checked ? '✓' : ''}</span>
 									{/if}{item.label}
 								</span>
-								{#if item.detail}<span class="detail">{item.detail}</span>{/if}
+								{#if item.spoken}<span class="visually-hidden">, {item.spoken}</span>{/if}
+								{#if item.detail}
+									<span class="detail" aria-hidden={item.spoken ? 'true' : undefined}>
+										{item.detail}
+									</span>
+								{/if}
 							</button>
 						{/if}
 					{/each}

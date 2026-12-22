@@ -2,7 +2,7 @@
 	// One entry of the Journal: the book, when it was read, my stars and review (expand, edit in
 	// place, or "Write a review") and its clippings.
 	import { resolve } from '$app/paths';
-	import type { JournalWork } from '../../api/journal';
+	import type { ClippingPreview, JournalWork } from '../../api/journal';
 	import type { ReviewInfo } from '../../api/reviews';
 	import { isLongReview } from '../../bookPage';
 	import { groupCredits, joinNames } from '../../format';
@@ -12,7 +12,7 @@
 	import { hasText } from '../../journal/timeline';
 	import Cover from '../Cover.svelte';
 	import Stars from '../Stars.svelte';
-	import EntryClippings from './EntryClippings.svelte';
+	import ClippingsRow from './ClippingsRow.svelte';
 	import ReviewEditor, { type Written } from './ReviewEditor.svelte';
 
 	interface Props {
@@ -25,6 +25,9 @@
 		/** The book has a review (on this entry or another): no "Write a review". */
 		hasReview: boolean;
 		clippings: number;
+		previews?: ClippingPreview[];
+		/** The clipping the search found. */
+		matched?: ClippingPreview | null;
 		/** The entry a link points at: highlighted, unfolded. */
 		target?: boolean;
 		editing?: boolean;
@@ -54,6 +57,8 @@
 		review,
 		hasReview,
 		clippings,
+		previews = [],
+		matched = null,
 		target = false,
 		editing = false,
 		askWhen = false,
@@ -178,7 +183,9 @@
 			</p>
 		{/if}
 
-		{#if clippings > 0}<EntryClippings workId={work.id} count={clippings} />{/if}
+		{#if clippings > 0}
+			<ClippingsRow workId={work.id} count={clippings} {previews} {matched} />
+		{/if}
 	</div>
 </article>
 

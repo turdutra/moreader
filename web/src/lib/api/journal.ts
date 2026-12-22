@@ -11,6 +11,9 @@ export type JournalEntry = Schemas['JournalEntry'];
 export type UnreadReview = Schemas['UnreadReview'];
 export type JournalSummary = Schemas['JournalSummary'];
 export type JournalWork = Schemas['ReadWork'];
+export type ClippedBook = Schemas['ClippedBook'];
+export type ClippingPreview = Schemas['ClippingPreview'];
+export type ClippingOrder = Schemas['ClippingOrder'];
 export type PastReadRequest = Schemas['PastReadRequest'];
 export type PastReadResponse = Schemas['PastReadResponse'];
 export type ClippingInfo = Schemas['ClippingInfo'];
@@ -43,7 +46,8 @@ export function getJournal(query: JournalQuery = {}, client: Api = api): Promise
 					q: query.q || undefined,
 					limit: query.limit,
 					offset: query.offset,
-					read: query.read
+					read: query.read,
+					include_clipped: true
 				}
 			}
 		})
@@ -114,7 +118,7 @@ export function listClippings(query: ClippingQuery = {}, client: Api = api): Pro
 
 export function listWorkClippings(
 	workId: number,
-	query: { limit?: number; offset?: number } = {},
+	query: { limit?: number; offset?: number; sort?: ClippingOrder; kind?: ClippingKind } = {},
 	client: Api = api
 ): Promise<ClippingPage> {
 	return call(

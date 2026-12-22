@@ -277,6 +277,16 @@
   in-app updater: not confirmed on a phone yet.
 - v0.1.8 (Arthur, 2026-12-22): clippings inside the book's Journal card, no Clippings view; one Filter button in
   Library with Apply and Make default (ADR 0023 amendment); genres and tags from the providers (ADR 0026).
+  Still an idea: tabs Library, Journal, Menu, after offline mode has been tried on a real phone.
+- 2026-12-22, v0.1.8 web, same PR: review fixes (defaults never erased by tags or conditions, commas in tags,
+  hidden books on series and reading lists, linked books beyond the first page, note drafts), the gear in the
+  book page's top right corner, and sorting (Sort button, "Use as default", Library section in the settings).
+- 2026-12-22, v0.1.8 web (branch `t3/journal-clippings-library-filters`, on the server's `t3/v018-server`):
+  the Journal is one list with books that only have clippings and a clippings row per card; a page per book at
+  `/journal/works/<id>/clippings` (old addresses redirect); one Filter button with Apply, Make default (account,
+  copy in localStorage) and Clear; genres and tags on book and series pages and in the editor; books per genre
+  in the statistics. Web choices: filter-builder conditions stay as "More conditions" in the dialog (not part of
+  a default, nor are tags); the active-filters line also shows "Back to default" when nothing is on.
   Also in: Sort button and default sorting, gear at the top right, goal on the collapsed card.
   Planned for v0.1.9, not confirmed: tabs Library, Journal, Menu. Downloaded books only in Library ("On this
   phone"); Menu > Downloads and storage is one page with running downloads, space used and the settings

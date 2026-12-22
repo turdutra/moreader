@@ -15,6 +15,7 @@
 	import Cover from '../../../lib/components/Cover.svelte';
 	import { errorMessage, groupCredits, identifiedText, joinNames } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
+	import { genreName } from '../../../lib/library/genres';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
 	import { session } from '../../../lib/session.svelte';
@@ -184,8 +185,17 @@
 					label={t('web.series.ageRating')}
 					tone="accent"
 				/>
-				<Chips items={comic?.genres ?? []} label={t('web.series.genres')} />
-				<Chips items={comic?.tags ?? []} label={t('web.series.tags')} />
+				<Chips
+					items={comic?.genres ?? []}
+					label={t('web.series.genres')}
+					text={genreName}
+					href={(g) => `/?genre=${encodeURIComponent(g)}`}
+				/>
+				<Chips
+					items={comic?.tags ?? []}
+					label={t('web.series.tags')}
+					href={(tag) => `/?tag=${encodeURIComponent(tag)}`}
+				/>
 				<Chips items={facts} label={t('web.book.languageYear')} />
 				{#if mine.hidden}<span class="hidden-badge" data-testid="hidden-badge">
 						{t('web.work.hiddenBadge')}
@@ -233,6 +243,8 @@
 
 <style>
 	.work {
+		/* The gear sits in its top right corner (BookActions). */
+		position: relative;
 		display: grid;
 		grid-template-columns: minmax(9rem, 16rem) 1fr;
 		gap: 1.5rem 2rem;
@@ -243,6 +255,8 @@
 	@media (max-width: 36rem) {
 		.work {
 			grid-template-columns: 1fr;
+			/* A first line of its own for the gear. */
+			padding-top: 3rem;
 		}
 
 		.cover {
@@ -269,6 +283,12 @@
 
 	.info {
 		min-width: 0;
+	}
+
+	@media (min-width: 36.01rem) {
+		.info h1 {
+			padding-right: 3.5rem;
+		}
 	}
 
 	h1 {

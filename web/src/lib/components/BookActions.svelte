@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The one row of buttons of a book page (Read or Listen, Download, the stars, Status and the
-	// gear), one line about my review under it (it lives in the Journal, ADR 0023), and the dialogs
+	// The one row of buttons of a book page (Read or Listen, Download, the stars and Status), the
+	// gear in the page's top right corner, one line about my review under it (it lives in the Journal, ADR 0023), and the dialogs
 	// they open.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -42,7 +42,8 @@
 	import { reviewState, sameReview } from '../journal/drafts';
 	import { draftOf, setDraft } from '../journal/drafts.svelte';
 	import { hasText, reviewReadId } from '../journal/timeline';
-	import { journalHref } from '../journal/url';
+	import { clippingsHref, journalHref } from '../journal/url';
+	import { listWorkClippings } from '../api/journal';
 	import { openAudio, player, togglePlay } from '../player/player.svelte';
 	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
@@ -127,7 +128,17 @@
 		quarantined = (await getWorkMatch(work.id).catch(() => null))?.quarantined ?? [];
 	}
 
+	/** For the line to the book's clippings (ADR 0023); a failure just leaves it out. */
+	let clippings = $state(0);
+
 	onMount(() => {
+		listWorkClippings(
+			untrack(() => work.id),
+			{ limit: 1 }
+		).then(
+			(page) => (clippings = page.total),
+			() => {}
+		);
 		void loadMine();
 		void loadQuarantined();
 	});
@@ -343,6 +354,26 @@
 	}
 </script>
 
+<!-- In the top right corner of the page's content (the page leaves it room). -->
+<div class="corner" data-testid="book-gear">
+	<Menu
+		label={t('common.bookMenu')}
+		sections={gear}
+		onselect={chooseGear}
+		buttonClass="btn secondary gear"
+		end
+	>
+		{#snippet icon()}
+			<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+				<path
+					d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6a.5.5 0 0 0 .1-.6l-1.9-3.3a.5.5 0 0 0-.6-.2l-2.4 1a7.3 7.3 0 0 0-1.7-1l-.4-2.5a.5.5 0 0 0-.5-.4h-3.8a.5.5 0 0 0-.5.4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.4-1a.5.5 0 0 0-.6.2L2.7 8.8a.5.5 0 0 0 .1.6L4.8 11a7.6 7.6 0 0 0 0 2l-2 1.6a.5.5 0 0 0-.1.6l1.9 3.3c.1.2.4.3.6.2l2.4-1c.5.4 1.1.7 1.7 1l.4 2.5c0 .2.3.4.5.4h3.8c.3 0 .5-.2.5-.4l.4-2.5a7.3 7.3 0 0 0 1.7-1l2.4 1c.2.1.5 0 .6-.2l1.9-3.3a.5.5 0 0 0-.1-.6zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"
+					fill="currentColor"
+				/>
+			</svg>
+		{/snippet}
+	</Menu>
+</div>
+
 <div class="actions" data-testid="book-actions">
 	{#if primary}
 		<div class="split">
@@ -388,22 +419,6 @@
 		onselect={chooseStatus}
 		disabled={busy}
 	/>
-
-	<Menu
-		label={t('common.bookMenu')}
-		sections={gear}
-		onselect={chooseGear}
-		buttonClass="btn secondary gear"
-	>
-		{#snippet icon()}
-			<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
-				<path
-					d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6a.5.5 0 0 0 .1-.6l-1.9-3.3a.5.5 0 0 0-.6-.2l-2.4 1a7.3 7.3 0 0 0-1.7-1l-.4-2.5a.5.5 0 0 0-.5-.4h-3.8a.5.5 0 0 0-.5.4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.4-1a.5.5 0 0 0-.6.2L2.7 8.8a.5.5 0 0 0 .1.6L4.8 11a7.6 7.6 0 0 0 0 2l-2 1.6a.5.5 0 0 0-.1.6l1.9 3.3c.1.2.4.3.6.2l2.4-1c.5.4 1.1.7 1.7 1l.4 2.5c0 .2.3.4.5.4h3.8c.3 0 .5-.2.5-.4l.4-2.5a7.3 7.3 0 0 0 1.7-1l2.4 1c.2.1.5 0 .6-.2l1.9-3.3a.5.5 0 0 0-.1-.6zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"
-					fill="currentColor"
-				/>
-			</svg>
-		{/snippet}
-	</Menu>
 </div>
 
 {#if clearing}
@@ -425,6 +440,15 @@
 		{#if note.workId}
 			<a href={resolve('/works/[id]', { id: String(note.workId) })}>{t('web.book.openIt')}</a>
 		{/if}
+	</p>
+{/if}
+
+{#if clippings > 0}
+	<p class="clippings">
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
+		<a href={clippingsHref(work.id)}>
+			{t('web.clippings.count', { count: clippings })} <span aria-hidden="true">→</span>
+		</a>
 	</p>
 {/if}
 
@@ -505,6 +529,11 @@
 {/if}
 
 <style>
+	.clippings {
+		margin: 0 0 var(--space-3);
+		font-size: var(--text-sm);
+	}
+
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
@@ -535,7 +564,13 @@
 		height: 100%;
 	}
 
-	.actions :global(.gear) {
+	.corner {
+		position: absolute;
+		top: 0;
+		right: 0;
+	}
+
+	.corner :global(.gear) {
 		display: inline-flex;
 		align-items: center;
 		padding: 0.55rem 0.7rem;

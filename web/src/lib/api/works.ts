@@ -18,7 +18,7 @@ export interface WorkQuery {
 	libraryId?: number;
 	/** A filter as JSON text (`filter.ts`, ADR 0014). */
 	filter?: string;
-	/** `title`, `added`, `series`, `rating` or `last_read`, `-` in front reverses. */
+	/** `title`, `author`, `added`, `published`, `series`, `rating` or `last_read`, `-` reverses. */
 	sort?: string;
 	/** Also list the works I hid. */
 	includeHidden?: boolean;
@@ -64,4 +64,19 @@ export function coverUrl(
 /** URL of the bytes of a file; `download` asks for `Content-Disposition: attachment`. */
 export function fileContentUrl(fileId: number, download = false): string {
 	return `/api/v1/files/${fileId}/content${download ? buildQuery({ download: 1 }) : ''}`;
+}
+
+export type Facets = components['schemas']['Facets'];
+
+/** The genres, formats and languages of the books a search and filter leave, with counts. */
+export function getFacets(
+	query: Pick<WorkQuery, 'q' | 'filter' | 'includeHidden' | 'signal'>,
+	client: Api = api
+): Promise<Facets> {
+	const params = {
+		q: query.q || undefined,
+		filter: query.filter || undefined,
+		include_hidden: query.includeHidden ? true : undefined
+	};
+	return call(client.GET('/api/v1/facets', { params: { query: params }, signal: query.signal }));
 }

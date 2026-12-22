@@ -98,6 +98,16 @@ describe('formFromWork', () => {
 });
 
 describe('buildEdit', () => {
+	it('sends genres and tags only when they changed', () => {
+		const w = work({ genres: ['fantasy'], tags: ['Trojan War'] });
+		const form = formFromWork(w);
+		expect(buildEdit(w, form).edit).toEqual({});
+		expect(
+			buildEdit(w, { ...form, genres: 'fantasy\nhorror', tags: 'Trojan War\n Greece; old \n' }).edit
+		).toEqual({ genres: ['fantasy', 'horror'], tags: ['Trojan War', 'Greece; old'] });
+		expect(buildEdit(w, { ...form, genres: '' }).edit).toEqual({ genres: [] });
+	});
+
 	it('sends nothing when nothing changed', () => {
 		const w = work();
 		const built = buildEdit(w, formFromWork(w));

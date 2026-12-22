@@ -6,6 +6,7 @@
 	import { monthName, monthShort } from '../../dates';
 	import { errorMessage } from '../../format';
 	import { intlLocale, t } from '../../i18n/index.svelte';
+	import { genreName } from '../../library/genres';
 
 	interface Props {
 		/** The year of the strip (the server's current one when left out). */
@@ -230,6 +231,26 @@
 								></span>
 							</span>
 							<span class="n">{author.books}</span>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</section>
+
+		<section class="card" aria-labelledby="genres-h">
+			<h3 id="genres-h">{t('web.stats.topGenres', { scope: scopeName })}</h3>
+			{#if shown.genres.length === 0}
+				<p class="muted">{t('web.stats.noFinished')}</p>
+			{:else}
+				<ol class="authors">
+					{#each shown.genres as genre (genre.slug)}
+						<li>
+							<span class="name">{genreName(genre.slug)}</span>
+							<span class="bar" aria-hidden="true">
+								<span class="fill" style:width="{(genre.books / shown.genres[0].books) * 100}%"
+								></span>
+							</span>
+							<span class="n">{genre.books}</span>
 						</li>
 					{/each}
 				</ol>

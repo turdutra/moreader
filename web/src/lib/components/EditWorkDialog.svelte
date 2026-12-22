@@ -13,8 +13,11 @@
 		formFromWork,
 		hasChanges,
 		isLocked,
+		namesText,
+		splitNames,
 		type EditForm
 	} from '../metadata';
+	import { allGenres, genreName, MAX_GENRES } from '../library/genres';
 	import Modal from './Modal.svelte';
 	import ReadingDirection from './ReadingDirection.svelte';
 
@@ -37,6 +40,8 @@
 		published_year: 'common.year',
 		authors: 'common.authors',
 		narrators: 'common.narrators',
+		genres: 'web.series.genres',
+		tags: 'web.series.tags',
 		cover: 'common.cover'
 	};
 
@@ -53,6 +58,17 @@
 	let form = $state<EditForm>(untrack(() => formFromWork(work)));
 	let unlock = $state<string[]>([]);
 	let file = $state<File | null>(null);
+
+	const genres = $derived(splitNames(form.genres));
+	const genreChoices = $derived(
+		[...new Set([...allGenres(), ...genres])].sort((a, b) =>
+			genreName(a).localeCompare(genreName(b))
+		)
+	);
+
+	function setGenre(slug: string, on: boolean) {
+		form.genres = namesText(on ? [...genres, slug] : genres.filter((g) => g !== slug));
+	}
 
 	function lockMark(field: keyof EditForm): boolean {
 		return isLocked(work, FIELD_LOCKS[field]);
@@ -167,6 +183,24 @@
 				<span>{t('common.description')} {@render lock('description')}</span>
 				<textarea bind:value={form.description} rows="6" maxlength="20000"></textarea>
 			</label>
+			<fieldset class="wide genres">
+				<legend>{t('web.edit.genres', { max: MAX_GENRES })} {@render lock('genres')}</legend>
+				{#each genreChoices as slug (slug)}
+					<label class="check">
+						<input
+							type="checkbox"
+							checked={genres.includes(slug)}
+							disabled={!genres.includes(slug) && genres.length >= MAX_GENRES}
+							onchange={(e) => setGenre(slug, e.currentTarget.checked)}
+						/>
+						{genreName(slug)}
+					</label>
+				{/each}
+			</fieldset>
+			<label class="field wide">
+				<span>{t('web.edit.tagsLines')} {@render lock('tags')}</span>
+				<textarea bind:value={form.tags} rows="3"></textarea>
+			</label>
 		</div>
 
 		{#if work.locked_fields.length > 0}
@@ -265,6 +299,11 @@
 		font-size: var(--text-sm);
 		color: var(--muted);
 		padding: 0 0.35rem;
+	}
+
+	.genres {
+		max-height: 10rem;
+		overflow-y: auto;
 	}
 
 	.check {
