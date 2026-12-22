@@ -21,6 +21,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 pub mod access;
 pub mod annotations;
 pub mod app_passwords;
+pub mod authors;
 pub mod catalog;
 pub mod clippings;
 pub mod collections;
@@ -210,6 +211,8 @@ impl Db {
         MIGRATOR.run(&pool).await?;
         let db = Self { pool: pool.clone() };
         genres::convert_pending(&db).await?;
+        authors::fill_sort_names(&db).await?;
+        genres::recompute_if_rules_changed(&db).await?;
         // Rows from before migration 0002 have no name key yet (SQL cannot compute it).
         backfill_keys(
             &pool,

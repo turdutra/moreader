@@ -187,9 +187,15 @@ computed again. When a candidate is applied, other providers' candidates for the
 
 Open Library is asked for the work also when the edition has no subjects (one request more).
 
-**Books matched before this** are filled once: from the stored records at start-up (no network),
-then, for records without genres, by looking the book up again, one book every 20 seconds within
-the usual rate limits, at most 3 failed tries each. This step is part of the matching job
-(`MOREADER_AUTO_MATCH=off` stops it), skips libraries with lookups turned off and does not count
-as a match attempt.
+**Books matched before this** are filled once: from the stored records at start-up (no network;
+only records of the same book as the latest applied one), then, for records without genres, by
+looking the book up again. This step is part of the matching job (`MOREADER_AUTO_MATCH=off` stops
+it), skips libraries with lookups turned off and does not count as a match attempt:
 
+- books waiting to be matched go first, and at least 20 seconds pass after the last request;
+- its own daily budget, kept in the database: Google Books 300 requests, Audnexus 500, Open
+  Library and Hardcover 1000;
+- a provider that is rate limited, out of budget or refuses the key is waited for without using a
+  try (a refused key for 6 hours); the other providers' answers are kept and only the missing one
+  is asked later;
+- after 3 other failures a book is left as it is.

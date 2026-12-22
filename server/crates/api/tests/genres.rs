@@ -483,3 +483,165 @@ async fn series_sort_by_name_newest_book_and_last_read_and_the_default_sort_is_k
     .await;
     assert!(cleared["library_sort"].is_null());
 }
+
+/// Authors are filed by surname, or as their file says; the client is told how.
+#[tokio::test]
+async fn the_author_sort_goes_by_surname_or_the_files_own_name() {
+    let lib = Library::new().await;
+    let add = async |title: &str, author: &str, file_as: Option<&str>| {
+        let id = db::works::insert(
+            lib.app.db(),
+            &db::works::NewWork {
+                title: title.into(),
+                authors: vec![db::works::NewContributor {
+                    sort_name: file_as.map(str::to_owned),
+                    ..db::works::NewContributor::new(author, db::ContributorRole::Author)
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let name = format!("{id}.epub");
+        lib.item(id, ItemKind::Epub, &name, &[(name.as_str(), 1)])
+            .await;
+        id
+    };
+    let circe = add("Circe", "Madeline Miller", None).await;
+    add("Dom Casmurro", "Machado de Assis", None).await;
+    add("Cem anos", "Gabriel García Márquez", None).await;
+    let listed = async || {
+        get(&lib, "/api/v1/works?sort=author").await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["author_sort"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed().await,
+        [
+            "Assis, Machado de",
+            "Márquez, Gabriel García",
+            "Miller, Madeline"
+        ]
+    );
+    // A later file says how this one is filed, and the order follows.
+    add(
+        "Cem anos, outra vez",
+        "Gabriel García Márquez",
+        Some("García Márquez, Gabriel"),
+    )
+    .await;
+    assert_eq!(listed().await[1], "García Márquez, Gabriel");
+    // An edit of the authors moves the book.
+    db::edit::apply(
+        lib.app.db(),
+        circe,
+        &db::edit::WorkPatch {
+            authors: Some(vec!["Jane Austen".into()]),
+            ..Default::default()
+        },
+        &[],
+        &[],
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed().await[0], "Assis, Machado de");
+    assert_eq!(listed().await[1], "Austen, Jane");
+}
+
+/// Every sort, both ways, over pages of two: ties go by title, books without the value come
+/// last, and no book is seen twice or missed.
+#[tokio::test]
+async fn every_sort_pages_without_overlap_in_both_directions() {
+    let lib = Library::new().await;
+    let saga = db::works::series_get_or_create(lib.app.db(), "Saga")
+        .await
+        .unwrap();
+    // (title, series position, year, added, stars, last read)
+    let books = [
+        ("A", Some(2.0), Some(2000), 100, Some(8), Some(50)),
+        ("B", Some(1.0), Some(2000), 100, Some(8), Some(50)),
+        ("C", None, None, 100, None, None),
+        ("D", None, Some(1990), 200, Some(4), Some(90)),
+        ("E", None, None, 200, None, None),
+    ];
+    let mut ids = Vec::new();
+    for (title, index, year, added, _, _) in books {
+        let (id, _) = book(&lib, title, &[], "en").await;
+        sqlx::query(
+            "UPDATE works SET series_id = ?, series_index = ?, published_year = ?,
+                 created_at = ? WHERE id = ?",
+        )
+        .bind(index.map(|_| saga))
+        .bind(index)
+        .bind(year)
+        .bind(added)
+        .bind(id)
+        .execute(lib.app.db().pool())
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users WHERE role = 'user'")
+        .fetch_one(lib.app.db().pool())
+        .await
+        .unwrap();
+    for (id, (.., stars, read)) in ids.iter().zip(books) {
+        if let Some(stars) = stars {
+            let (status, _) = send(
+                &lib,
+                Req::put(&format!("/api/v1/works/{id}/review"))
+                    .json(json!({"rating_half_stars": stars, "body": ""})),
+                &lib.user,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        if let Some(read) = read {
+            sqlx::query(
+                "INSERT INTO progress (user_id, item_id, locator_json, percent, updated_at,
+                     changed_at)
+                 SELECT ?, id, '{}', 10, ?, ? FROM items WHERE work_id = ?",
+            )
+            .bind(user)
+            .bind(read)
+            .bind(read)
+            .bind(id)
+            .execute(lib.app.db().pool())
+            .await
+            .unwrap();
+        }
+    }
+    for (sort, want) in [
+        ("title", "ABCDE"),
+        ("-title", "EDCBA"),
+        ("author", "ABCDE"),
+        ("-author", "ABCDE"),
+        ("added", "DEABC"),
+        ("-added", "ABCDE"),
+        ("published", "ABDCE"),
+        ("-published", "DABCE"),
+        ("series", "BACDE"),
+        ("-series", "ABCDE"),
+        ("rating", "ABDCE"),
+        ("-rating", "DABCE"),
+        ("last_read", "DABCE"),
+        ("-last_read", "ABDCE"),
+    ] {
+        let mut got = String::new();
+        for offset in [0, 2, 4] {
+            let page = get(
+                &lib,
+                &format!("/api/v1/works?sort={sort}&limit=2&offset={offset}"),
+            )
+            .await;
+            for work in page["items"].as_array().unwrap() {
+                got.push_str(work["title"].as_str().unwrap());
+            }
+        }
+        assert_eq!(got, want, "{sort}");
+    }
+}

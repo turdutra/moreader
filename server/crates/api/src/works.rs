@@ -124,6 +124,9 @@ pub struct WorkSummary {
     pub published_year: Option<i64>,
     /// When you last read or listened to it, unix seconds (the `last_read` sort); null: never.
     pub last_read_at: Option<i64>,
+    /// The first author's name as the `author` sort files it ("Miller, Madeline"); null without
+    /// an author.
+    pub author_sort: Option<String>,
     /// Comics: the chapter this work is, if it is one.
     pub chapter_number: Option<f64>,
     /// The formats this work is available in, without repeats.
@@ -375,6 +378,7 @@ pub(crate) async fn summaries_for(
             added_at: s.work.created_at,
             published_year: s.work.published_year,
             last_read_at: s.last_read_at,
+            author_sort: s.author_sort,
             genres: s.work.genre_list(),
             language: s.work.language.clone(),
             my_rating_half_stars: marks.get(&s.work.id).and_then(|m| m.rating_half_stars),

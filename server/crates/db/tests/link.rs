@@ -750,3 +750,27 @@ async fn identifiers_and_missing_numbers_count_within_a_format_only() {
         ]
     );
 }
+
+#[tokio::test]
+async fn genres_and_tags_set_by_hand_stay_with_their_locks() {
+    // Two books that were both edited are left for a person, so one of the two has the edits;
+    // either one.
+    for edited in [0, 1] {
+        let shelf = Shelf::new().await;
+        let (a, b) = shelf.pair("Circe").await;
+        sqlx::query(
+            r#"UPDATE works SET genres = '["mythology"]', tags = '["Witches"]',
+                 locked_fields = '["genres","tags"]' WHERE id = ?"#,
+        )
+        .bind([a, b][edited])
+        .execute(shelf.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(shelf.run().await.merged, 1);
+        let survivor = shelf.ids().await[0];
+        let work = works::get(&shelf.db, survivor).await.unwrap().unwrap().work;
+        assert_eq!(work.genre_list(), ["mythology"]);
+        assert_eq!(work.tag_list(), ["Witches"]);
+        assert_eq!(work.locked(), ["genres", "tags"]);
+    }
+}

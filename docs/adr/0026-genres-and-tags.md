@@ -29,6 +29,21 @@ places and times; Google Books broad categories; Audnexus Audible's genres. Arth
   general").
 - Letting users invent genres: tags are for that.
 
+## Rather no genre than a wrong one (review of 2026-12-22)
+- A source that says fiction loses its nonfiction genres, and the other way round; with both,
+  the true crime label wins, else the majority. `true-crime` also removes humor, romance and
+  mystery.
+- Open Library's subject lists are ranked by how many subjects say a genre and how specific it is;
+  at most 3, and on a long list a genre said by few of them is dropped.
+- `comics` only for comics. A lone "History" or "Historical" is not a historical novel. In
+  Portuguese "romance" means novel. Poetry is not literary fiction.
+- `domain/tests/quality.rs` holds the real subjects of 52 books with the acceptable genres,
+  written before the tuning: at least 85 % of the books with a genre lead with an acceptable one,
+  at most 5 % have a wrong one.
+- The mapping has a version (a hash of its tables and `RULES_REVISION`): after a change the
+  stored lists are computed again at start; locked ones stay. A change of the rules that does not
+  touch a table needs `RULES_REVISION` raised.
+
 ## API
 The contract is `openapi.json`; this is what a client needs to know.
 

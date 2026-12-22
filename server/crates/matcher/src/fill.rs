@@ -11,6 +11,18 @@ use crate::{Matcher, plan};
 
 /// Failed tries after which a book is left as it is.
 const MAX_ASKS: i64 = 3;
+/// How long a provider that refused the key is left alone by the fill.
+const REFUSED_SECS: i64 = 6 * 60 * 60;
+const DAY_SECS: i64 = 86_400;
+
+/// The fill's requests a day, well below each provider's quota (Google Books: 1000).
+pub fn daily_budget(provider: &str) -> i64 {
+    match provider {
+        "hardcover" | "openlibrary" => 1000,
+        "audnexus" => 500,
+        _ => 300,
+    }
+}
 
 /// The genres, subjects and tags of a candidate. Records stored before candidates had the lists
 /// are read from their raw form.
@@ -53,14 +65,21 @@ fn sources(list: Vec<(String, Vec<String>)>) -> Vec<(Source, Vec<String>)> {
         .collect()
 }
 
-/// The applied records of a work, as candidates.
+/// The applied records of a work that are about the same book as the latest one: an earlier
+/// match that was wrong does not come back.
 async fn applied(db: &Db, work_id: i64) -> db::Result<Vec<Candidate>> {
-    Ok(db::matching::sources(db, work_id)
-        .await?
+    let mut records = db::matching::sources(db, work_id).await?;
+    records.retain(|s| s.applied_at.is_some());
+    records.sort_by_key(|s| std::cmp::Reverse((s.applied_at, s.id)));
+    let mut records = records
         .into_iter()
-        .filter(|s| s.applied_at.is_some())
-        .filter_map(|s| serde_json::from_str(&s.raw_json).ok())
-        .collect())
+        .filter_map(|s| serde_json::from_str::<Candidate>(&s.raw_json).ok());
+    let Some(latest) = records.next() else {
+        return Ok(Vec::new());
+    };
+    let mut same: Vec<Candidate> = records.filter(|c| plan::same_book(c, &latest)).collect();
+    same.insert(0, latest);
+    Ok(same)
 }
 
 /// Fill the works that still wait for their stored records to be read. No network. Returns how
@@ -68,7 +87,7 @@ async fn applied(db: &Db, work_id: i64) -> db::Result<Vec<Candidate>> {
 pub async fn from_records(db: &Db, now: i64) -> db::Result<usize> {
     let ids = db::genres::pending_local(db).await?;
     for id in &ids {
-        // Newest first: the latest applied record of each provider is the one that counts.
+        // Newest first: the latest record of each provider is the one that counts.
         let mut records = applied(db, *id).await?;
         let mut seen = Vec::new();
         records.retain(|c| {
@@ -82,26 +101,123 @@ pub async fn from_records(db: &Db, now: i64) -> db::Result<usize> {
     Ok(ids.len())
 }
 
-/// What [`ask_next`] did.
+/// What [`Matcher::ask_next_genres`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked {
     /// Nothing is waiting (or no provider is enabled).
     Idle,
+    /// Not now: books wait to be matched, or the last request was a moment ago.
+    Waiting,
     /// One book was finished.
     Done(i64),
     /// A provider could not be asked: the book stays for later.
     Later(i64),
 }
 
+/// How one provider took the questions about one book.
+enum Answer {
+    Answered,
+    /// Not to be asked before then: rate limited, out of budget, key refused.
+    Blocked(i64),
+    Failed,
+}
+
 impl Matcher {
-    /// Ask the providers about one book whose stored records had no genres.
-    pub async fn ask_next_genres(&self, now: i64) -> db::Result<Asked> {
+    /// Ask `provider` about a book whose records are `records`.
+    #[allow(clippy::too_many_arguments)]
+    async fn ask_one(
+        &self,
+        provider: &dyn metadata::MetadataProvider,
+        records: &[Candidate],
+        isbn: Option<&str>,
+        asin: Option<&str>,
+        found: &mut Vec<Candidate>,
+        now: i64,
+    ) -> db::Result<Answer> {
+        let name = provider.name();
+        if let Some(until) = self.cooldowns.until(name, now) {
+            return Ok(Answer::Blocked(until));
+        }
+        if let Some(until) = self.fill_refused(name, now) {
+            return Ok(Answer::Blocked(until));
+        }
+        enum Question<'a> {
+            Record(&'a str),
+            Isbn(&'a str),
+            Asin(&'a str),
+        }
+        let questions = records
+            .iter()
+            .filter(|c| c.provider == name)
+            .map(|c| Question::Record(&c.external_id))
+            .chain(isbn.map(Question::Isbn))
+            .chain(asin.map(Question::Asin));
+        let mut failed = false;
+        for question in questions {
+            let day = now.div_euclid(DAY_SECS);
+            if db::genres::requests_on(&self.db, name, day).await? >= daily_budget(name) {
+                return Ok(Answer::Blocked((day + 1) * DAY_SECS));
+            }
+            let answer = match question {
+                Question::Record(id) => provider.lookup_record(id).await,
+                Question::Isbn(isbn) => provider.lookup_isbn(isbn).await,
+                Question::Asin(asin) => provider.lookup_asin(asin).await,
+            };
+            // What a provider cannot do made no request.
+            if !matches!(
+                answer,
+                Err(metadata::Error::Unsupported { .. } | metadata::Error::InvalidInput(_))
+            ) {
+                db::genres::count_request(&self.db, name, now).await?;
+            }
+            match answer {
+                Ok(candidate) => found.extend(candidate),
+                Err(
+                    metadata::Error::Unsupported { .. }
+                    | metadata::Error::InvalidInput(_)
+                    | metadata::Error::NotFound { .. },
+                ) => {}
+                Err(metadata::Error::RateLimited { retry_after, .. }) => {
+                    let wait = self.cooldowns.rate_limited(name, retry_after, now);
+                    let wait = i64::try_from(wait.as_secs()).unwrap_or(DAY_SECS);
+                    return Ok(Answer::Blocked(now + wait.max(1)));
+                }
+                Err(e @ metadata::Error::Auth { .. }) => {
+                    tracing::warn!(provider = name, error = %e, "the provider refuses the key");
+                    self.refuse_fill(name, now + REFUSED_SECS);
+                    return Ok(Answer::Blocked(now + REFUSED_SECS));
+                }
+                Err(e) => {
+                    tracing::debug!(provider = name, error = %e, "cannot ask for genres");
+                    failed = true;
+                }
+            }
+        }
+        Ok(if failed {
+            Answer::Failed
+        } else {
+            Answer::Answered
+        })
+    }
+
+    /// Ask the providers about one book whose stored records had no genres. Matching goes
+    /// first, and at least `pace` seconds pass after the last request.
+    pub async fn ask_next_genres(&self, now: i64, pace: i64) -> db::Result<Asked> {
         if self.providers.is_empty() {
             return Ok(Asked::Idle);
         }
         let Some(work_id) = db::genres::next_to_ask(&self.db, now).await? else {
             return Ok(Asked::Idle);
         };
+        if !db::matching::pending_works(&self.db, now, 1)
+            .await?
+            .is_empty()
+            || db::genres::last_ask(&self.db)
+                .await?
+                .is_some_and(|at| (0..pace).contains(&(now - at)))
+        {
+            return Ok(Asked::Waiting);
+        }
         let Some(work) = db::works::get(&self.db, work_id).await? else {
             return Ok(Asked::Idle);
         };
@@ -117,52 +233,65 @@ impl Matcher {
             .clone()
             .or_else(|| records.iter().find_map(|c| c.asin.clone()));
 
+        let mut answered = db::genres::answered(&self.db, work_id).await?;
         let mut found: Vec<Candidate> = Vec::new();
-        let (mut failed, mut cooling) = (false, false);
+        let (mut blocked, mut failed): (Option<i64>, bool) = (None, false);
         for provider in &self.providers {
             let name = provider.name();
-            if self.cooldowns.until(name, now).is_some() {
-                cooling = true;
+            if answered.iter().any(|a| a == name) {
                 continue;
             }
-            let mut answers = Vec::new();
-            for record in records.iter().filter(|c| c.provider == name) {
-                answers.push(provider.lookup_record(&record.external_id).await);
-            }
-            if let Some(isbn) = &isbn {
-                answers.push(provider.lookup_isbn(isbn).await);
-            }
-            if let Some(asin) = &asin {
-                answers.push(provider.lookup_asin(asin).await);
-            }
-            for answer in answers {
-                match answer {
-                    Ok(candidate) => found.extend(candidate),
-                    Err(
-                        metadata::Error::Unsupported { .. }
-                        | metadata::Error::InvalidInput(_)
-                        | metadata::Error::NotFound { .. },
-                    ) => {}
-                    Err(e) => {
-                        if let metadata::Error::RateLimited { retry_after, .. } = &e {
-                            self.cooldowns.rate_limited(name, *retry_after, now);
-                        }
-                        tracing::debug!(provider = name, error = %e, "cannot ask for genres");
-                        failed = true;
-                    }
+            let answer = self
+                .ask_one(
+                    provider.as_ref(),
+                    &records,
+                    isbn.as_deref(),
+                    asin.as_deref(),
+                    &mut found,
+                    now,
+                )
+                .await?;
+            match answer {
+                Answer::Answered => answered.push(name.to_owned()),
+                Answer::Blocked(until) => {
+                    blocked = Some(blocked.map_or(until, |b| b.min(until)));
                 }
+                Answer::Failed => failed = true,
             }
         }
-        let found = by_provider(&found);
-        if found.is_empty() && failed {
+        db::genres::record_answers(
+            &self.db,
+            work_id,
+            &sources(by_provider(&found)),
+            &answered,
+            now,
+        )
+        .await?;
+        if let Some(until) = blocked {
+            db::genres::postpone_ask(&self.db, work_id, until, false, MAX_ASKS).await?;
+        } else if failed {
             let retry_at = now + plan::backoff_secs(1, None);
-            db::genres::postpone_ask(&self.db, work_id, retry_at, MAX_ASKS).await?;
-            return Ok(Asked::Later(work_id));
+            db::genres::postpone_ask(&self.db, work_id, retry_at, true, MAX_ASKS).await?;
+        } else {
+            db::genres::finish_ask(&self.db, work_id).await?;
+            return Ok(Asked::Done(work_id));
         }
-        if found.is_empty() && cooling {
-            return Ok(Asked::Later(work_id));
-        }
-        db::genres::finish_ask(&self.db, work_id, &sources(found), now).await?;
-        Ok(Asked::Done(work_id))
+        Ok(Asked::Later(work_id))
+    }
+
+    fn fill_refused(&self, provider: &str, now: i64) -> Option<i64> {
+        self.refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(provider)
+            .copied()
+            .filter(|until| *until > now)
+    }
+
+    fn refuse_fill(&self, provider: &'static str, until: i64) {
+        self.refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(provider, until);
     }
 }

@@ -659,17 +659,28 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
                 .push(")");
         }
         Cond::Genre(values) => {
-            // Slugs, or words from before genres were slugs (an older smart folder).
+            // Slugs, or words from before genres were slugs (an older smart folder). A word
+            // that is no genre is looked for in the tags, so that the folder does not go empty.
             let slugs: Vec<&str> = values
                 .iter()
                 .flat_map(|v| domain::genre::slugs_of(v))
                 .collect();
+            let words: Vec<String> = values
+                .iter()
+                .filter(|v| domain::genre::slugs_of(v).is_empty())
+                .map(|v| v.to_ascii_lowercase())
+                .collect();
             qb.push(
-                "EXISTS (SELECT 1 FROM json_each(w.genres) fg \
+                "(EXISTS (SELECT 1 FROM json_each(w.genres) fg \
                  WHERE fg.value IN (SELECT value FROM json_each(",
             )
             .push_bind(json_list(&slugs))
-            .push(")))");
+            .push(
+                "))) OR EXISTS (SELECT 1 FROM json_each(w.tags) ft \
+                 WHERE lower(ft.value) IN (SELECT value FROM json_each(",
+            )
+            .push_bind(Value::from(words).to_string())
+            .push("))))");
         }
         Cond::Tag(t) => {
             qb.push("EXISTS (SELECT 1 FROM json_each(w.tags) ft WHERE lower(ft.value) = lower(")
