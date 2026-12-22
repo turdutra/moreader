@@ -70,12 +70,28 @@ class SimilarRepositoryTest {
         assertEquals("About Elsewhere.", other.description)
     }
 
-    @Test fun `only https pages of hardcover are linked`() {
-        assertNotNull(SimilarRepository.hardcoverUrl("https://hardcover.app/books/dune"))
-        assertNull(SimilarRepository.hardcoverUrl("http://hardcover.app/books/dune"))
-        assertNull(SimilarRepository.hardcoverUrl("https://hardcover.app.evil.example/books/dune"))
-        assertNull(SimilarRepository.hardcoverUrl("https://evilhardcover.app/x"))
-        assertNull(SimilarRepository.hardcoverUrl("intent://hardcover.app/x"))
+    @Test fun `only https pages of the provider's own site are linked`() {
+        fun link(url: String) = SimilarRepository.externalUrl("hardcover", url)
+        assertNotNull(link("https://hardcover.app/books/dune"))
+        assertNull(link("http://hardcover.app/books/dune"))
+        assertNull(link("https://hardcover.app.evil.example/books/dune"))
+        assertNull(link("https://evilhardcover.app/x"))
+        assertNull(link("intent://hardcover.app/x"))
+        assertNotNull(SimilarRepository.externalUrl("anilist", "https://anilist.co/manga/1"))
+        assertNull(SimilarRepository.externalUrl("anilist", "https://hardcover.app/books/dune"))
+        assertNull(link("https://anilist.co/manga/1"))
+        assertNull(SimilarRepository.externalUrl("other", "https://anilist.co/manga/1"))
+    }
+
+    @Test fun `a suggestion says who made it, and one kept from before is Hardcover's`() {
+        val manga =
+            SimilarJson
+                .external(50, "Monster", url = "https://anilist.co/manga/50")
+                .replace("\"external\":{", "\"external\":{\"provider\":\"anilist\",")
+        similar(1, SimilarJson.answer(manga, SimilarJson.external(50, "Elsewhere")))
+        val (anilist, old) = load(1).single()
+        assertEquals("anilist" to "https://anilist.co/manga/50", anilist.provider to anilist.url)
+        assertEquals("hardcover" to "https://hardcover.app/books/x", old.provider to old.url)
     }
 
     @Test fun `for you names the liked book`() {

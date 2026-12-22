@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0029 Android, on `t3/manga-android` (with the server's contract): Identify for comics (series note,
+  no ISBN, "Identify…" in a comic series' menu), series description, year and "From AniList", "See on AniList". Also
+  the review findings on "Look up" and "Translate". Android lint left to CI; not run on a device.
 - 2026-12-22: ADR 0020 (v0.2.0) web, on `t3/lookup-translate-web`: "Look up" and "Translate" are two buttons, closed
   until pressed; "Look up" only for 1 to 3 words (8 characters in Japanese, Chinese and other unspaced languages);
   the two groups on first login and in Settings; "More languages" on the Admin page. Needs PR #35 first. Not run in

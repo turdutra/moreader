@@ -172,6 +172,9 @@ class SeriesRepository(
             readingDirection = dto.readingDirection,
             coverUrl = thumb(dto.coverUrl),
             volumes = dto.works.map(::volume),
+            description = dto.description?.takeIf { it.isNotBlank() },
+            publishedYear = dto.publishedYear?.toInt(),
+            source = dto.source?.toSource(),
         )
 
     private fun volume(dto: SeriesWorkDto) =

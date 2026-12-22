@@ -485,6 +485,7 @@
     <string name="source_openlibrary">Open Library</string>
     <string name="source_googlebooks">Google Books</string>
     <string name="source_hardcover">Hardcover</string>
+    <string name="source_anilist">AniList</string>
     <string name="source_audnexus">Audnexus</string>
     <string name="gear_admin">Admin</string>
     <string name="personal_in_folders">Nas minhas pastas:</string>

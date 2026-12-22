@@ -1791,6 +1791,7 @@
 			"source_openlibrary": "Open Library",
 			"source_googlebooks": "Google Books",
 			"source_hardcover": "Hardcover",
+			"source_anilist": "AniList",
 			"source_audnexus": "Audnexus",
 			"gear_admin": "@common.admin",
 			"personal_in_folders": "In my folders:",
