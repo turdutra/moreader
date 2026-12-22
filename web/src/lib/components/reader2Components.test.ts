@@ -143,6 +143,16 @@ describe('save as clipping', () => {
 		expect(made.clipError).toBe('no');
 	});
 
+	it('adds the note to the clipping a highlight already had', async () => {
+		const { made, calls } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		vi.mocked(saveClipping).mockResolvedValueOnce({ id: 'first', note: 'old' } as never);
+		await made.saveClip('new');
+		expect(calls).toContain('PATCH');
+		expect(made.clip).toBeNull();
+	});
+
 	it('shows the dialog with the words and a note field', () => {
 		const { made } = tools({ translate: false });
 		made.select(selected);

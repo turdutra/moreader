@@ -20,7 +20,8 @@ import {
 	textOf
 } from '../annotations/list';
 import { AnnotationStore } from '../annotations/store.svelte';
-import type { CreateClipping } from '../api/journal';
+import { updateClipping, type CreateClipping } from '../api/journal';
+import { errorMessage } from '../format';
 import { saveClipping } from '../journal/saved.svelte';
 import { baseLanguage, loadTargetLanguage, safeStorage } from '../dictionary/language';
 import { EMPTY_LOOKUP, createLookup, type LookupState } from '../dictionary/lookup';
@@ -207,11 +208,23 @@ export class ReaderTools {
 		if (this.clipBusy || !clip) return;
 		this.clipBusy = true;
 		this.clipError = null;
+		const typed = note.trim();
 		const made = await saveClipping(
 			this.options.itemId,
-			{ ...clip.body, ...(note.trim() ? { note: note.trim() } : {}) },
+			{ ...clip.body, ...(typed ? { note: typed } : {}) },
 			(message) => (this.clipError = message)
 		);
+		// A highlight saved before gives its first clipping back: add the note to that one.
+		if (made && typed && made.note !== typed) {
+			try {
+				const both = [made.note, typed].filter(Boolean).join('\n');
+				await updateClipping(made.id, { note: both }, this.options.client);
+			} catch (e) {
+				this.clipError = errorMessage(e);
+				this.clipBusy = false;
+				return;
+			}
+		}
 		this.clipBusy = false;
 		if (!made) return;
 		this.clip = null;
