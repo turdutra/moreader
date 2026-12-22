@@ -27,6 +27,70 @@ pub struct SeriesFilter {
     /// [`SeriesRow::matching_count`] counts the matches (also for `library_id`).
     pub kind: Option<ItemKind>,
     pub expr: Option<Filter>,
+    /// The order. By default by name.
+    pub sort: SeriesSort,
+}
+
+/// What to order series by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SeriesKey {
+    /// By name, ignoring case and accents. Ascending by default.
+    #[default]
+    Name,
+    /// By when a book was last added to it. Newest first by default.
+    Added,
+    /// By when the viewer last read one of its books. Latest first by default; series they
+    /// never opened last.
+    LastRead,
+}
+
+/// A [`SeriesKey`] and its direction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SeriesSort {
+    pub key: SeriesKey,
+    /// The opposite of the key's default direction.
+    pub reverse: bool,
+}
+
+impl SeriesSort {
+    /// `name`, `added` or `last_read`, with a `-` in front for the opposite direction.
+    pub fn parse(text: &str) -> std::result::Result<Self, String> {
+        let (reverse, name) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let key = match name {
+            "name" => SeriesKey::Name,
+            "added" => SeriesKey::Added,
+            "last_read" => SeriesKey::LastRead,
+            _ => {
+                return Err(format!(
+                    "{text:?} is not a sort. Use name, added or last_read, optionally with a - \
+                     in front to reverse it."
+                ));
+            }
+        };
+        Ok(Self { key, reverse })
+    }
+
+    fn order_by(self) -> String {
+        let dir = |default_desc: bool| {
+            if default_desc != self.reverse {
+                " DESC"
+            } else {
+                ""
+            }
+        };
+        const BY_NAME: &str = "s.name COLLATE folded, s.id";
+        match self.key {
+            SeriesKey::Name => format!("s.name COLLATE folded{0}, s.id{0}", dir(false)),
+            SeriesKey::Added => format!("agg.added_at{}, {BY_NAME}", dir(true)),
+            SeriesKey::LastRead => format!(
+                "agg.last_read_at IS NULL, agg.last_read_at{}, {BY_NAME}",
+                dir(true)
+            ),
+        }
+    }
 }
 
 /// The condition for a work `w` of a series to count for this viewer: visible to them and, unless
@@ -118,9 +182,15 @@ fn push_counts(
     };
     push_match(qb, access, &chips);
     qb.push(format!(
-        ") AS matching_count, COUNT(*) FILTER (WHERE {finished}) AS finished_count
+        ") AS matching_count, COUNT(*) FILTER (WHERE {finished}) AS finished_count,
+         MAX(w.created_at) AS added_at, MAX({last_read}) AS last_read_at
          FROM works w WHERE w.series_id IS NOT NULL AND {vis}",
         finished = finished_sql(access.user_id, "w"),
+        last_read = if filter.sort.key == SeriesKey::LastRead {
+            crate::works::last_read_sql(access, "w")
+        } else {
+            "NULL".to_owned()
+        },
         vis = counts(access, filter.include_hidden, "w"),
     ));
     if let Some(id) = only {
@@ -168,7 +238,7 @@ pub async fn list(
     push_counts(&mut page, access, filter, None);
     page.push(select_series(access, filter.include_hidden));
     push_series(&mut page, access, filter);
-    page.push(" ORDER BY s.name COLLATE NOCASE, s.id LIMIT ")
+    page.push(format!(" ORDER BY {} LIMIT ", filter.sort.order_by()))
         .push_bind(limit)
         .push(" OFFSET ")
         .push_bind(offset);

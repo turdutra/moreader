@@ -6980,7 +6980,7 @@
         "tags": [
           "works"
         ],
-        "summary": "The series, by name.",
+        "summary": "The series, by name or as `sort` says.",
         "operationId": "list_series",
         "parameters": [
           {
@@ -7044,6 +7044,15 @@
             "name": "filter",
             "in": "query",
             "description": "As on `GET /api/v1/works` (JSON text): only series with a matching work are listed.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name` (default), `added` (a book added last first) or `last_read` (yours, latest first);\na `-` in front reverses it.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7956,7 +7965,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "`title` (default), `added` (newest first), `series`, `rating` (yours, best first) or\n`last_read` (yours, latest first); a `-` in front reverses it (`-title`).",
+            "description": "`title` (default), `author` (first author), `added` (newest first), `published` (newest\nyear first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);\na `-` in front reverses it (`-title`). Works without the value come last either way, ties\nare by title; case and accents do not matter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9661,6 +9670,13 @@
                 "type": "null"
               }
             ]
+          },
+          "library_sort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title."
           },
           "setup_done": {
             "type": "boolean",
@@ -15062,6 +15078,13 @@
               }
             ]
           },
+          "library_sort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A works sort (`title`, `author`, `-added`, ...); `null` removes the default."
+          },
           "setup_done": {
             "type": [
               "boolean",
@@ -15771,6 +15794,11 @@
           "needs_review"
         ],
         "properties": {
+          "added_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was added to the library, unix seconds (the `added` sort)."
+          },
           "authors": {
             "type": "array",
             "items": {
@@ -15822,6 +15850,14 @@
             ],
             "description": "Language code, e.g. `en` or `pt-br`."
           },
+          "last_read_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When you last read or listened to it, unix seconds (the `last_read` sort); null: never."
+          },
           "library_ids": {
             "type": "array",
             "items": {
@@ -15856,6 +15892,14 @@
           "needs_review": {
             "type": "boolean",
             "description": "Its metadata waits for a person (`match_state` `needs_review`). Only those who may\nidentify books are told (ADR 0022): always false for other users."
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The year it was published (the `published` sort)."
           },
           "series": {
             "oneOf": [

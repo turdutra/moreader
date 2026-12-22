@@ -223,6 +223,18 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - Search works within the filter; an empty result offers "Search without filters".
 - The same filter applies to Series and Folders (counts, and the books inside), as the chips did.
 
+**Also decided on 2026-12-22**
+- **Sorting.** A Sort button next to Filter, on web and app: Title, Author, Recently added, Recently read, Year
+  published, Series, My rating; choosing the active one again reverses it. Books without the value come last in both
+  directions. Series sorts by name, recently added or recently read; folders keep their own order. The choice holds
+  until the app or page is closed.
+- **Default sorting** is an account setting of its own (`library_sort`), independent of the default filter. It is set
+  from the Sort menu ("Use as default") or in the settings, where a **Library** section shows the default sorting
+  (changeable there) and the default filter (named, with Change and Remove). In the app this section is reached from
+  the account menu.
+- **The gear** of a book page is at the top right, on web and app.
+- **The reading goal** is visible and settable on the Journal's collapsed statistics card; it counts distinct books.
+
 ### API (amendment of 2026-12-22)
 - `GET /api/v1/me/journal?include_clipped=true` (always send it; without it the answer is as
   before, for older clients): books with clippings and no read come in `clipped`, a list beside
@@ -240,3 +252,19 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - A book's clippings: `GET /api/v1/works/{id}/clippings?sort=newest|book&kind=&q=&limit=&offset=`.
   For a link to one clipping add `clipping=<id>`: the answer is the page that has it, and
   `offset` says where that page starts.
+
+### API (sorting)
+- `GET /api/v1/works?sort=`: `title` (default, A to Z), `author` (name of the first author, A to
+  Z), `added` (newest first), `published` (newest year first), `series`, `rating` (yours, best
+  first), `last_read` (yours, latest first). `-` in front reverses any of them. Books without the
+  value come last in both directions; ties are by title (A to Z), then id. Titles and names are
+  compared without case and accents. The same applies to a folder's works.
+- There is no separate "sort name" of authors in the data yet, so `author` sorts by the name as
+  shown (first credit with the role `author`, `WorkSummary.authors`).
+- `GET /api/v1/series?sort=`: `name` (default), `added` (a book added last first), `last_read`
+  (yours, latest first), with `-`.
+- To sort offline, `WorkSummary` has `added_at`, `published_year`, `last_read_at`,
+  `my_rating_half_stars`, `authors` and `series.index`.
+- `AccountSettings.library_sort`: one of the works sorts, or null (by title). PATCH it with the
+  value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
+
