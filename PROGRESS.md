@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
+  page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
+  stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading
+  goal on the collapsed stats card (distinct books). Room 12. Not run on a device.
 - 2026-12-22: v0.1.8 server, on `t3/v018-server` (PR #24): genres and tags (ADR 0026: 44 slugs,
   mapping in `domain::genre`, migration 0019, fill of older books), `/api/v1/genres` and
   `/api/v1/facets`, several genres and languages per filter, `genres` and `language` on work

@@ -1,5 +1,8 @@
 package app.moreader.repo
 
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.content.Context
 import androidx.paging.PagingSource
 import androidx.paging.testing.asSnapshot
@@ -126,7 +129,8 @@ class LibraryRepositoryTest {
 
             val all = repo.works(null).asSnapshot()
             assertEquals(listOf("Dune", "Emma", "Ulysses"), all.map { it.title })
-            assertTrue(repo.offline.value)
+            // "Offline" is declared once /info confirms it, which can be a moment after the page.
+            withContext(Dispatchers.Default) { withTimeout(5_000) { repo.offline.first { it } } }
             assertEquals(listOf("Emma"), repo.works("austen").asSnapshot().map { it.title })
             assertEquals(listOf("Dune"), repo.works("HERBERT frank").asSnapshot().map { it.title })
             assertEquals(listOf("Emma"), repo.works(null, LibraryFilter(formats = setOf(ItemKind.Audio))).asSnapshot().map { it.title })
