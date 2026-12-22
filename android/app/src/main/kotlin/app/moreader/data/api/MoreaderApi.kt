@@ -144,7 +144,7 @@ class MoreaderApi(
                 },
         )
 
-    suspend fun genres(): List<GenreCountDto> = get(Endpoints.listGenres, ListSerializer(GenreCountDto.serializer()))
+    suspend fun facets(): FacetsDto = get(Endpoints.getFacets, FacetsDto.serializer())
 
     suspend fun work(id: Long): WorkDetailDto = get(Endpoints.getWork, WorkDetailDto.serializer(), pathArgs = mapOf("id" to id.toString()))
 

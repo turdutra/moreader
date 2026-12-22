@@ -111,6 +111,13 @@ class LibraryViewModel(
         viewModelScope.launch { source.save(filter) }
     }
 
+    /** A genre tapped on a book page: the books of that genre, applied like a choice in the sheet. */
+    fun showGenre(slug: String) {
+        onViewChange(LibraryView.Books)
+        queries.value = queries.value - LibraryView.Books
+        applyFilter(LibraryFilter(genres = setOf(slug), showHidden = filter.value.showHidden))
+    }
+
     fun clearFilter() = applyFilter(LibraryFilter.NONE)
 
     fun backToDefault() {

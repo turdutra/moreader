@@ -700,6 +700,12 @@ fun SignedInRoot(
         navController.navigate("book-clippings?work=${workId ?: 0L}&clip=${clipping.orEmpty()}") { launchSingleTop = true }
     }
 
+    /** A genre tapped on a book page: the Library's books, filtered by it. */
+    fun filterByGenre(slug: String) {
+        libraryViewModel.showGenre(slug)
+        navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+    }
+
     /** A clipping: the reader at the exact spot, or the moment playing. Back returns to where this was tapped. */
     fun openClipping(
         clipping: Clipping,
@@ -878,6 +884,7 @@ fun SignedInRoot(
                                         onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                         onJournal = ::openJournal,
                                         onClippings = { openClippings(workId = it) },
+                                        onGenre = ::filterByGenre,
                                     )
                                 }
                             },
@@ -941,6 +948,7 @@ fun SignedInRoot(
                                 onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                 onJournal = ::openJournal,
                                 onClippings = { openClippings(workId = it) },
+                                onGenre = ::filterByGenre,
                             )
                         }
                     }
@@ -961,6 +969,7 @@ fun SignedInRoot(
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onJournal = ::openJournal,
                             onClippings = { openClippings(workId = it) },
+                            onGenre = ::filterByGenre,
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -1918,6 +1927,7 @@ private fun WorkDetailRoute(
     onIdentify: (Long) -> Unit,
     onJournal: (workId: Long, edit: Boolean) -> Unit,
     onClippings: (workId: Long) -> Unit,
+    onGenre: (slug: String) -> Unit,
 ) {
     // A book from the phone (ADR 0024) has a page of its own.
     if (PhoneIds.isPhone(workId) && account != null) {
@@ -1960,6 +1970,7 @@ private fun WorkDetailRoute(
         onIdentify = { onIdentify(workId) },
         onJournal = if (account == null) null else ({ edit -> onJournal(workId, edit) }),
         onClippings = { onClippings(workId) },
+        onGenre = onGenre,
         onRetry = viewModel::retry,
         onBack = onBack,
         onListen = onListen,

@@ -20,7 +20,7 @@ object Endpoints {
     val checkInvite = Endpoint("check_invite", "POST", "/api/v1/invite/check")
     val redeemInvite = Endpoint("redeem_invite", "POST", "/api/v1/invite/redeem")
     val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "filter", "include_hidden"))
-    val listGenres = Endpoint("list_genres", "GET", "/api/v1/genres")
+    val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
@@ -106,7 +106,7 @@ object Endpoints {
             checkInvite,
             redeemInvite,
             listWorks,
-            listGenres,
+            getFacets,
             getWork,
             getCover,
             listContinue,
@@ -180,6 +180,9 @@ object ApiSchemas {
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
+            "LanguageCount" to LanguageCountDto.serializer().descriptor,
+            "FormatCount" to FormatCountDto.serializer().descriptor,
+            "Facets" to FacetsDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,
@@ -255,6 +258,7 @@ object ApiSchemas {
             "JournalSummary" to JournalSummaryDto.serializer().descriptor,
             "MonthCount" to MonthCountDto.serializer().descriptor,
             "ScopeInfo" to ScopeInfoDto.serializer().descriptor,
+            "GenreBooks" to GenreBooksDto.serializer().descriptor,
             "StatsInfo" to StatsInfoDto.serializer().descriptor,
             "PastReadRequest" to PastReadRequestDto.serializer().descriptor,
             "PastReadResponse" to PastReadResponseDto.serializer().descriptor,

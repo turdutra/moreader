@@ -167,7 +167,8 @@ data class AccountSettingsDto(
 data class LibraryFilterDto(
     val formats: List<ItemKind> = emptyList(),
     val genres: List<String> = emptyList(),
-    val statuses: List<FilterStatus> = emptyList(),
+    /** `unread want reading finished abandoned`; "Not started" is the first two. */
+    val statuses: List<String> = emptyList(),
     val libraries: List<Long> = emptyList(),
     val languages: List<String> = emptyList(),
     @SerialName("show_hidden") val showHidden: Boolean = false,
@@ -177,7 +178,7 @@ data class LibraryFilterDto(
         LibraryFilter(
             formats = formats.filter { it != ItemKind.Unknown }.toSet(),
             genres = genres.toSet(),
-            statuses = statuses.toSet(),
+            statuses = FilterStatus.entries.filter { status -> status.serverValues.any { it in statuses } }.toSet(),
             libraries = libraries.toSet(),
             languages = languages.toSet(),
             showHidden = showHidden,
@@ -189,18 +190,38 @@ fun LibraryFilter.toDto() =
     LibraryFilterDto(
         formats = formats.sorted(),
         genres = genres.sorted(),
-        statuses = statuses.sorted(),
+        statuses = statuses.sorted().flatMap { it.serverValues },
         libraries = libraries.sorted(),
         languages = languages.sorted(),
         showHidden = showHidden,
         needsReview = needsReview,
     )
 
-/** A genre in use and how many of the books one may see have it (`GET /genres`). */
+/** A genre in use and how many of the books one may see have it. */
 @Serializable
 data class GenreCountDto(
     val slug: String,
     val count: Long,
+)
+
+@Serializable
+data class LanguageCountDto(
+    val code: String,
+    val count: Long,
+)
+
+@Serializable
+data class FormatCountDto(
+    val kind: ItemKind,
+    val count: Long,
+)
+
+/** `GET /facets`: what there is to filter by. An older server has no such route. */
+@Serializable
+data class FacetsDto(
+    val genres: List<GenreCountDto>,
+    val formats: List<FormatCountDto>,
+    val languages: List<LanguageCountDto>,
 )
 
 /** A library the user may use. */

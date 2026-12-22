@@ -36,10 +36,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.api.GenreBooksDto
 import app.moreader.data.api.JournalSummaryDto
 import app.moreader.data.api.MonthCountDto
 import app.moreader.data.api.StatsInfoDto
 import app.moreader.ui.common.formatNumber
+import app.moreader.ui.common.genreName
 import java.text.DecimalFormat
 import java.time.Month
 import java.time.format.TextStyle
@@ -92,6 +94,7 @@ internal fun StatsStrip(
                     Text(stringResource(R.string.stats_offline), style = MaterialTheme.typography.bodySmall)
                 } else {
                     Chart(perMonth(stats.months))
+                    Genres(stats.selected.genres)
                     Text(
                         stringResource(
                             R.string.stats_all_time,
@@ -156,6 +159,30 @@ private fun Chart(counts: List<Int>) {
                         .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)),
                 )
                 Text(month.getDisplayName(TextStyle.NARROW_STANDALONE, locale), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+private const val GENRES_SHOWN = 8
+
+/** The year's books per genre, as bars on one scale. */
+@Composable
+private fun Genres(genres: List<GenreBooksDto>) {
+    if (genres.isEmpty()) return
+    val top = genres.maxOf { it.books }.coerceAtLeast(1)
+    Text(stringResource(R.string.stats_by_genre), style = MaterialTheme.typography.labelLarge)
+    Column(Modifier.testTag(JournalTags.GENRES), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        genres.take(GENRES_SHOWN).forEach { genre ->
+            Column {
+                Row {
+                    Text(genreName(genre.slug), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Text(genre.books.toString(), style = MaterialTheme.typography.bodySmall)
+                }
+                LinearProgressIndicator(
+                    progress = { genre.books.toFloat() / top },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

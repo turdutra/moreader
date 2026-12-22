@@ -5,7 +5,7 @@ import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
-import app.moreader.data.api.GenreCountDto
+import app.moreader.data.api.FacetsDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.MoreaderDatabase
@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.builtins.ListSerializer
 import java.io.IOException
 
 /** A genre to choose, and how many books have it. */
@@ -58,17 +57,13 @@ class AccountLibraryFilters(
     private val admin: Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : LibraryFilters {
-    private val serializer = ListSerializer(GenreCountDto.serializer())
-
     override val saved: Flow<LibraryFilter> =
         settings.settings.map { it?.libraryFilter?.toFilter() ?: LibraryFilter.NONE }.distinctUntilChanged()
 
-    /** What the server last said the genres are; null until a server with `GET /genres` answered. */
-    private val answered: Flow<List<GenreCount>?> =
+    /** What the server last said there is to choose; null until a server with `GET /facets` answered. */
+    private val answered: Flow<FacetsDto?> =
         db.journal().observeCache(serverId, KEY).map { row ->
-            row
-                ?.let { runCatching { ApiJson.decodeFromString(serializer, it.json) }.getOrNull() }
-                ?.map { GenreCount(it.slug, it.count) }
+            row?.let { runCatching { ApiJson.decodeFromString(FacetsDto.serializer(), it.json) }.getOrNull() }
         }
 
     override val options: Flow<FilterOptions> =
@@ -81,8 +76,8 @@ class AccountLibraryFilters(
         ) { server, cached, languages, libraries, mayIdentify ->
             FilterOptions(
                 // Without the server's list: what the cached books have.
-                genres = server ?: countGenres(cached),
-                languages = languages,
+                genres = server?.genres?.map { GenreCount(it.slug, it.count) } ?: countGenres(cached),
+                languages = server?.languages?.map { it.code } ?: languages,
                 libraries = libraries,
                 mayIdentify = admin || mayIdentify,
                 canSaveDefault = server != null,
@@ -93,8 +88,8 @@ class AccountLibraryFilters(
 
     override suspend fun refresh() {
         quietly {
-            val genres = api.genres()
-            db.journal().upsertCache(JournalCacheEntity(serverId, KEY, ApiJson.encodeToString(serializer, genres), clock()))
+            val facets = api.facets()
+            db.journal().upsertCache(JournalCacheEntity(serverId, KEY, ApiJson.encodeToString(FacetsDto.serializer(), facets), clock()))
         }
         quietly { visibility.refresh() }
     }
@@ -122,6 +117,6 @@ class AccountLibraryFilters(
             .sortedWith(compareByDescending<GenreCount> { it.count }.thenBy { it.slug })
 
     private companion object {
-        const val KEY = "genres"
+        const val KEY = "facets"
     }
 }
