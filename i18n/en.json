@@ -1,5 +1,15 @@
 {
 	"common": {
+		"selectAllCount": "Select all ({count})",
+		"clearSelection": "Clear selection",
+		"moreActions": "More actions",
+		"hideManyTitle": "{count, plural, one {Hide # book from your library?} other {Hide # books from your library?}}",
+		"hideManyBody": "Only your library changes. You can find them again with “Show hidden” in the filter.",
+		"hiddenMany": "{count, plural, one {# book hidden} other {# books hidden}}",
+		"shownMany": "{count, plural, one {# book is back in your library} other {# books are back in your library}}",
+		"seriesSelected": "{count, plural, one {# series} other {# series}}",
+		"phoneBooksSkipped": "{count, plural, one {# book is only on this phone and was left out} other {# books are only on this phone and were left out}}",
+		"undo": "Undo",
 		"similarBooks": "Similar books",
 		"forYou": "For you",
 		"becauseYouLiked": "Because you liked {title}",
