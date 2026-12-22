@@ -7,6 +7,9 @@
   summaries, `library_filter` in the account settings, books with clippings and no read in the
   Journal (`include_clipped`), previews and matched clipping, a book's clippings in book order,
   books finished per genre. The API is described at the end of ADR 0023 and ADR 0026.
+  Sorting: `author` and `published` work sorts, series `sort`, `library_sort` in the account
+  settings, titles ordered without regard to accents (the `folded` SQLite collation).
+  Not there: authors have no sort name, so `author` sorts by the displayed name.
   Next: web and Android use it.
 - 2026-12-20: Wrote the scope and plan (`PLAN.md`) and the agent rules (`AGENTS.md`). No code yet.
 - 2026-12-20: ADRs 0001–0007 accepted (SvelteKit, Kotlin, GitHub, content-first scanner,
