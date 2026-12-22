@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -131,7 +132,10 @@ import app.moreader.ui.clippings.ClippingPictures
 import app.moreader.ui.clippings.ClippingSavedHost
 import app.moreader.ui.clippings.CropOverlay
 import app.moreader.ui.clippings.PageImages
+import app.moreader.ui.clippings.PendingClip
 import app.moreader.ui.clippings.PictureCache
+import app.moreader.ui.clippings.refusalText
+import app.moreader.ui.clippings.rememberSaveSheet
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LocalOffline
@@ -231,6 +235,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
 @Composable
@@ -1123,6 +1128,7 @@ fun SignedInRoot(
                             deps,
                             account,
                             viewModel,
+                            seriesRepository,
                             workId = args.getLong("work", 0L).takeIf { it != 0L },
                             clippingId = args.getString("clip").orEmpty().ifEmpty { null },
                             onBack = { navController.popBackStack() },
@@ -1536,6 +1542,7 @@ private fun BookClippingsRoute(
     deps: SignedInDeps,
     account: AccountServices,
     viewModel: JournalViewModel,
+    series: SeriesRepository,
     workId: Long?,
     clippingId: String?,
     onBack: () -> Unit,
@@ -1544,6 +1551,11 @@ private fun BookClippingsRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val pictures = rememberClippingPictures(deps, account)
     LaunchedEffect(viewModel) { viewModel.refresh() }
+    val book = workId ?: state.data
+        ?.clippings
+        ?.firstOrNull { it.id == clippingId }
+        ?.workId
+    val volumes = rememberVolumeOrder(series, book?.let { state.data?.book(it)?.seriesId })
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding)) {
             OfflineLine()
@@ -1552,6 +1564,7 @@ private fun BookClippingsRoute(
                 actions = journalActions(viewModel, state, onOpenClipping),
                 workId = workId,
                 clippingId = clippingId,
+                volumes = volumes,
                 loadImage = pictures::load,
                 onBack = onBack,
             )
@@ -1559,39 +1572,25 @@ private fun BookClippingsRoute(
     }
 }
 
-/** The words for a refused save. */
+/** The series' volumes in reading order: as stored from earlier, then as the server says now; empty when not known. */
 @Composable
-private fun refusalText(reason: ClipRefusal): String =
-    stringResource(
-        when (reason) {
-            ClipRefusal.TextTooLong -> R.string.clipping_failed_too_long
-            ClipRefusal.TooMany -> R.string.clipping_failed_too_many
-            ClipRefusal.UnknownBook -> R.string.clipping_failed
-        },
-    )
-
-/** Runs a save and says why when it was refused (a save that worked says so through the snackbar). */
-@Composable
-private fun rememberClipper(): (suspend () -> ClipResult) -> Unit {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val tooLong = refusalText(ClipRefusal.TextTooLong)
-    val tooMany = refusalText(ClipRefusal.TooMany)
-    val failed = refusalText(ClipRefusal.UnknownBook)
-    return { save ->
-        scope.launch {
-            val result = save()
-            if (result is ClipResult.Refused) {
-                val text =
-                    when (result.reason) {
-                        ClipRefusal.TextTooLong -> tooLong
-                        ClipRefusal.TooMany -> tooMany
-                        ClipRefusal.UnknownBook -> failed
-                    }
-                Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+private fun rememberVolumeOrder(
+    series: SeriesRepository,
+    seriesId: Long?,
+): List<Long> {
+    val volumes by
+        produceState(emptyList<Long>(), series, seriesId) {
+            val id = seriesId ?: return@produceState
+            series.cachedDetail(id)?.let { detail -> value = detail.volumes.map { it.workId } }
+            try {
+                value = series.detail(id).volumes.map { it.workId }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // offline: what was stored, or the books' own series index
             }
         }
-    }
+    return volumes
 }
 
 /** The clippings of a comic: what its reader offers, the crop frame, and the region it was opened at. */
@@ -1615,12 +1614,12 @@ private fun ComicClipping(
     val context = LocalContext.current.applicationContext
     val images =
         remember(account) { PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local) }
-    val clip = rememberClipper()
+    val ask = rememberSaveSheet(account.clippings)
     val spot = mine.firstOrNull { it.id == openedAt }
     reader(
         ComicClips(
             count = mine.size,
-            onSavePage = { page -> clip { account.clippings.savePage(itemId, page) } },
+            onSavePage = { page -> ask(PendingClip.Page(itemId, page)) },
             onSaveRegion = { cropping = it },
             onShowList = { onShowList(mine.firstOrNull()?.workId) },
             returnPage = returnPage,
@@ -1702,7 +1701,7 @@ private fun BookReaderRoute(
             .collectAsStateWithLifecycle(emptyList())
     var cropping by rememberSaveable { mutableStateOf<Int?>(null) }
     var shownRegion by rememberSaveable { mutableStateOf(false) }
-    val clip = rememberClipper()
+    val ask = account?.let { rememberSaveSheet(it.clippings) }
     val context = LocalContext.current.applicationContext
     val refusals =
         mapOf(
@@ -1717,11 +1716,22 @@ private fun BookReaderRoute(
                 ReaderClips(
                     count = a.clippings.observeItem(itemId).map { it.size },
                     quote = { locator, highlightId ->
-                        (a.clippings.saveQuote(itemId, locator, highlightId) as? ClipResult.Refused)?.let { refusals[it.reason] }
+                        val refusal = a.clippings.quoteRefusal(locator)
+                        when {
+                            // Saved before: it says so again, with nothing to ask.
+                            highlightId != null && a.clippings.hasClippingOf(itemId, highlightId) -> {
+                                a.clippings.saveQuote(itemId, locator, highlightId)
+                            }
+
+                            refusal == null -> {
+                                ask?.invoke(PendingClip.Quote(itemId, locator, highlightId))
+                            }
+                        }
+                        refusal?.let { refusals[it] }
                     },
                     showList = { onShowClippings(latestMine.firstOrNull()?.workId) },
                     savePage =
-                        if (kind == ItemKind.Pdf) ({ page -> clip { a.clippings.savePage(itemId, page) } }) else null,
+                        if (kind == ItemKind.Pdf) ({ page -> ask?.invoke(PendingClip.Page(itemId, page)) }) else null,
                     saveRegion = if (kind == ItemKind.Pdf) ({ page -> cropping = page }) else null,
                 )
             }
@@ -1816,7 +1826,7 @@ private fun PlayerRoute(
         remember(account, itemId) {
             if (account != null && itemId != null) account.clippings.observeItem(itemId) else flowOf(emptyList())
         }.collectAsStateWithLifecycle(emptyList())
-    val clip = rememberClipper()
+    val ask = account?.let { rememberSaveSheet(it.clippings) }
     val moments =
         if (account == null || itemId == null) {
             null
@@ -1825,7 +1835,7 @@ private fun PlayerRoute(
                 // What was just heard: the seconds that end now.
                 onSave = { span ->
                     val now = deps.playback.state.value.positionS
-                    clip { account.clippings.saveMoment(itemId, (now - span).coerceAtLeast(0.0), minOf(span.toDouble(), now)) }
+                    ask?.invoke(PendingClip.Moment(itemId, (now - span).coerceAtLeast(0.0), minOf(span.toDouble(), now)))
                 },
                 count = mine.size,
                 onShowList = { onShowClippings(player.workId) },

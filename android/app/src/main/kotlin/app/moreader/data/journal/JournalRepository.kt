@@ -100,6 +100,11 @@ class JournalRepository(
                             cover(it.coverPath),
                             // The library cache may still remember a book the server has no files for.
                             map[it.id]?.gone == true,
+                            seriesId = it.seriesId,
+                            seriesIndex = it.seriesIndex,
+                            volume = it.volumeNumber,
+                            chapter = it.chapterNumber,
+                            comic = ",comic," in it.kinds,
                         )
                 }
                 map

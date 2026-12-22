@@ -1,6 +1,11 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0023 amendment (v0.2.0) Android, on `t3/clipping-notes-android` (after PR #31): a sheet with an
+  optional note before a quote, page or moment is saved; This book · Whole series and a search field on a book's
+  clippings page. Journal search fixed: a book being read now says which clipping matched, and the matched words are
+  shown even far into a long quote or note. Offline, a series is what the library cache and the last series page
+  know: a gone volume that is in neither is left out. Not run on a device.
 - 2026-12-22: ADR 0027 Android, on `t3/similar-books-android`: "Similar books" at the bottom of the book page and
   "For you" in the Journal; external books open a sheet. Last answers kept offline in `journal_cache` (50 book pages,
   no schema change). Needs the server's routes. Android lint not run locally; not run on a device.

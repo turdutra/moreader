@@ -236,6 +236,46 @@ class JournalUiTest {
         rule.onNodeWithText(string(R.string.journal_clippings_empty)).assertIsDisplayed()
     }
 
+    private fun showSeries(
+        comic: Boolean,
+        clippingId: String? = null,
+    ) = rule.setContent {
+        val shelf =
+            mapOf(
+                1L to JournalBook(1, "Volume one", seriesId = 9, seriesIndex = 1.0, comic = comic),
+                2L to JournalBook(2, "Volume two", seriesId = 9, seriesIndex = 2.0, comic = comic),
+            )
+        val marks = listOf(quote.copy(id = "v1", workId = 1), quote.copy(id = "v2", workId = 2))
+        val data = JournalData(buildJournal(emptyList(), emptyMap(), { shelf.getValue(it) }), marks, shelf)
+        MoreaderTheme { BookClippingsScreen(state().copy(data = data), actions, 2, clippingId = clippingId) }
+    }
+
+    @Test fun `a book opens on itself and can show the whole series`() {
+        showSeries(comic = false)
+        rule.onNodeWithTag(JournalTags.clipping("v1")).assertDoesNotExist()
+        rule.onNodeWithTag(JournalTags.wholeSeries(true)).performClick()
+        rule.onNodeWithTag(JournalTags.clipping("v1")).assertIsDisplayed()
+        rule.onNodeWithText("Volume one").assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.BOOK_CLIPPINGS_ORDER).assertDoesNotExist()
+    }
+
+    @Test fun `a comic opens on the whole series, at the linked clipping`() {
+        showSeries(comic = true, clippingId = "v2")
+        rule.waitForIdle()
+        rule.onNodeWithTag(JournalTags.clipping("v2")).assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.wholeSeries(false)).performClick()
+        rule.onNodeWithTag(JournalTags.clipping("v1")).assertDoesNotExist()
+        rule.onNodeWithTag(JournalTags.clipping("v2")).assertIsDisplayed()
+    }
+
+    @Test fun `a book in no series has no switch, and its page is searched`() {
+        showBook(listOf(quote, quote.copy(id = "c2", quote = "Nothing alike", note = null)))
+        rule.onNodeWithTag(JournalTags.wholeSeries(true)).assertDoesNotExist()
+        rule.onNodeWithTag(JournalTags.BOOK_CLIPPINGS_SEARCH).performTextInput("gold")
+        rule.onNodeWithTag(JournalTags.clipping("c1")).assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.clipping("c2")).assertDoesNotExist()
+    }
+
     @Test fun `cancelling typed words asks first`() {
         var cancelled = 0
         val editing = state(editing = Editing("work-99", 99, needsDate = true))

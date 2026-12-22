@@ -22,6 +22,12 @@ data class JournalBook(
     val coverUrl: String? = null,
     /** Its files are gone from the server: there is no book page to open. */
     val gone: Boolean = false,
+    /** As the library cache has them; null when the book is not in it or in no series. */
+    val seriesId: Long? = null,
+    val seriesIndex: Double? = null,
+    val volume: Double? = null,
+    val chapter: Double? = null,
+    val comic: Boolean = false,
 )
 
 enum class DatePrecision { Day, Month, Unknown }
@@ -198,13 +204,36 @@ fun buildJournal(
     )
 }
 
-/** What [filter] leaves of the journal. "Reading now" is not filtered. */
+/**
+ * [text] from a little before the first of [words] in it, so that a search shows what it found even far into a long
+ * quote or note.
+ */
+fun excerpt(
+    text: String,
+    words: List<String>,
+    before: Int = 40,
+): String {
+    val folded = fold(text)
+    val at = words.map { folded.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: return text
+    if (at <= before) return text
+    // Folding drops accents only: the positions differ by little, if at all.
+    val from = (at - before).coerceIn(0, text.length)
+    return "…" + text.substring(from).trimStart()
+}
+
+/** The words a search looks for. */
+fun searchWords(query: String): List<String> = fold(query).split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+/** What [filter] leaves of the journal. "Reading now" is not filtered, but says which of its clippings matched. */
 fun Journal.filtered(filter: JournalFilter): Journal {
-    val words = fold(filter.query).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val words = searchWords(filter.query)
 
     /** Null when [entry] is left out. */
-    fun match(entry: JournalEntry): JournalEntry? {
-        if (filter.withReview && entry.review?.body.isNullOrBlank()) return null
+    fun match(
+        entry: JournalEntry,
+        strict: Boolean = true,
+    ): JournalEntry? {
+        if (strict && filter.withReview && entry.review?.body.isNullOrBlank()) return null
         if (words.isEmpty()) return entry
         val here = fold(entry.book.title + "\n" + entry.book.authors) + "\n" + entry.said
         val missing = words.filter { it !in here }
@@ -216,13 +245,14 @@ fun Journal.filtered(filter: JournalFilter): Journal {
     }
     val dated = filter.year != null || filter.status != null
     return copy(
+        readingNow = readingNow.map { match(it, strict = false) ?: it },
         timeline =
             timeline
                 .filter {
                     (filter.year == null || it.date?.year == filter.year) &&
                         (filter.status == null || it.read?.status == filter.status)
-                }.mapNotNull(::match),
-        withoutRead = if (dated) emptyList() else withoutRead.mapNotNull(::match),
+                }.mapNotNull { match(it) },
+        withoutRead = if (dated) emptyList() else withoutRead.mapNotNull { match(it) },
     )
 }
 

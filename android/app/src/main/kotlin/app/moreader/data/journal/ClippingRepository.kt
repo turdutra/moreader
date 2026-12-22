@@ -100,10 +100,25 @@ class ClippingRepository(
                 return ClipResult.Saved(it.id)
             }
         }
-        val words = ((locator["text"] as? JsonObject)?.get("highlight") as? JsonPrimitive)?.contentOrNull
-        if (words.isNullOrBlank() || words.toByteArray().size > MAX_QUOTE_BYTES) return ClipResult.Refused(ClipRefusal.TextTooLong)
+        quoteRefusal(locator)?.let { return ClipResult.Refused(it) }
+        val words = wordsOf(locator)
         return add(itemId, ClippingKind.Quote, locator = locator, quote = words, highlightId = highlightId, note = note)
     }
+
+    /** Why these words cannot be a quote, before a note is asked for; null when they can. */
+    fun quoteRefusal(locator: JsonObject): ClipRefusal? {
+        val words = wordsOf(locator)
+        return ClipRefusal.TextTooLong.takeIf { words.isNullOrBlank() || words.toByteArray().size > MAX_QUOTE_BYTES }
+    }
+
+    /** Whether this highlight was copied into a clipping already. */
+    suspend fun hasClippingOf(
+        itemId: Long,
+        highlightId: String,
+    ): Boolean = journal.clippingOfHighlight(ownerOf(itemId), itemId, highlightId) != null
+
+    private fun wordsOf(locator: JsonObject): String? =
+        ((locator["text"] as? JsonObject)?.get("highlight") as? JsonPrimitive)?.contentOrNull
 
     /** A whole page of a comic or PDF; [pageIndex] is 0 for the first. */
     suspend fun savePage(
@@ -125,12 +140,14 @@ class ClippingRepository(
         itemId: Long,
         startS: Double,
         spanS: Double,
+        note: String? = null,
     ): ClipResult =
         add(
             itemId,
             ClippingKind.Moment,
             positionS = startS.coerceAtLeast(0.0),
             spanS = spanS.coerceIn(1.0, MAX_SPAN_S),
+            note = note,
         )
 
     /** Sets the note (blank or null removes it). */

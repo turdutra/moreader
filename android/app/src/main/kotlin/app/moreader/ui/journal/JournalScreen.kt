@@ -353,6 +353,7 @@ private fun Timeline(
                         actions = actions,
                         readingNow = row.readingNow,
                         editor = if (ui.editing?.key == entry.key) editorFor(entry.workId) else null,
+                        query = ui.filter.query,
                     )
                 }
 

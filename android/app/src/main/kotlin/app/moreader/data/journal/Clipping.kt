@@ -93,3 +93,74 @@ fun List<Clipping>.ofBook(
         ClippingOrder.Book -> mine.sortedWith(compareBy({ it.itemId ?: Long.MAX_VALUE }, ::placeOf, { it.createdAt }))
     }
 }
+
+/** A heading or a clipping of the page that lists clippings. */
+sealed interface ClippingRow {
+    val key: String
+
+    data class Volume(
+        val workId: Long,
+        val title: String,
+    ) : ClippingRow {
+        override val key get() = "volume-$workId"
+    }
+
+    data class Item(
+        val clipping: Clipping,
+    ) : ClippingRow {
+        override val key get() = clipping.id
+    }
+}
+
+/**
+ * The books of [workId]'s series that have clippings, in reading order: as [volumes] (the server's order, when it is
+ * stored) has them, else by series index, then title. Only [workId] when it is in no series.
+ */
+fun JournalData.clippedVolumes(
+    workId: Long,
+    volumes: List<Long> = emptyList(),
+): List<Long> {
+    val series = book(workId).seriesId
+    val order = volumes.withIndex().associate { (index, id) -> id to index }
+    val clipped = clippings.mapTo(HashSet()) { it.workId }
+    return clipped
+        .filter { it == workId || it in order || (series != null && book(it).seriesId == series) }
+        .sortedWith(
+            compareBy<Long> { order[it] ?: Int.MAX_VALUE }
+                .thenBy(nullsLast()) { book(it).run { seriesIndex ?: volume } }
+                .thenBy(nullsLast()) { book(it).chapter }
+                .thenBy { fold(book(it).title) },
+        )
+}
+
+/** Comics and manga open on the whole series. */
+fun JournalData.isComic(workId: Long): Boolean =
+    book(workId).comic || clippings.any { it.workId == workId && it.itemKind == ItemKind.Comic }
+
+/** Whether the quote or the note has every one of [words]. */
+private fun Clipping.says(words: List<String>): Boolean {
+    if (words.isEmpty()) return true
+    val text = fold(listOfNotNull(quote, note).joinToString("\n"))
+    return words.all { it in text }
+}
+
+/**
+ * What the page lists for [books]: with [headings] each volume under its title and in its own order, else one book in
+ * [order].
+ */
+fun JournalData.clippingRows(
+    books: List<Long>,
+    headings: Boolean,
+    kind: ClippingGroup? = null,
+    order: ClippingOrder = ClippingOrder.Newest,
+    query: String = "",
+): List<ClippingRow> {
+    val words = searchWords(query)
+    val wanted = books.toSet()
+    val found = clippings.filter { it.workId in wanted && it.says(words) }.groupBy { it.workId }
+    return books.flatMap { workId ->
+        val mine = found[workId].orEmpty().ofBook(workId, kind, if (headings) ClippingOrder.Book else order)
+        val rows = mine.map { ClippingRow.Item(it) }
+        if (headings && rows.isNotEmpty()) listOf(ClippingRow.Volume(workId, book(workId).title)) + rows else rows
+    }
+}

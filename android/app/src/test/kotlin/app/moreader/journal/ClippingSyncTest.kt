@@ -146,6 +146,22 @@ class ClippingSyncTest {
             )
         }
 
+    @Test fun `a moment is saved with its note`() =
+        runBlocking {
+            a.db.library().upsertItems(listOf(ItemEntity(1, 6, 3, 1, "audio", 1, false, 1, null, 100)))
+
+            a.clippings.saveMoment(6, 10.0, 30.0, "  the storm  ")
+
+            assertEquals(
+                "the storm",
+                a.clippings
+                    .observeItem(6)
+                    .first()
+                    .single()
+                    .note,
+            )
+        }
+
     @Test fun `saving the same highlight twice keeps one quote`() =
         runBlocking {
             val locator = ApiJson.parseToJsonElement("""{"href":"ch1","text":{"highlight":"a fine line"}}""") as JsonObject
