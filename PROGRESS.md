@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-22: v0.2.0 app, on `t3/bulk-select-android` (ADR 0028): selecting many books and series (long press, ⋮ menu,
+  Select all, Hide with Undo, Unhide, Add to folder; offline, sent in batches of 500). Includes
+  `t3/android-menu-tab`; needs the server routes of `t3/bulk-select-web`. Not run on a device; version not bumped.
 - 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
   The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
   storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version

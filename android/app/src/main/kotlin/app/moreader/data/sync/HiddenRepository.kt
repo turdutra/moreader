@@ -15,8 +15,8 @@ typealias Transaction = suspend (suspend () -> Unit) -> Unit
 class HiddenRepository(
     private val personal: PersonalDao,
     private val writer: SyncWriter,
-    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val transaction: Transaction = { it() },
+    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     private val serverId get() = writer.serverId
 
