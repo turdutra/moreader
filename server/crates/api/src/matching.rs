@@ -59,12 +59,13 @@ impl From<store::MatchState> for MatchState {
 /// A possible identity for a book, from one provider.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CandidateInfo {
-    /// The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`).
+    /// The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`, `anilist` for comics).
     pub provider: String,
     /// The id at that provider.
     pub external_id: String,
     /// How well it fits the work, 0 to 1.
     pub score: f64,
+    /// For a comic in a series, the title of the series.
     pub title: String,
     pub subtitle: Option<String>,
     pub authors: Vec<String>,

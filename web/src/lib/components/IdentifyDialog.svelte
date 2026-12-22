@@ -37,6 +37,9 @@
 	let note = $state<string | null>(null);
 
 	const author = $derived(joinNames(groupCredits(work.authors).authors));
+	// A comic is identified as its series: the answer goes to every volume (ADR 0029).
+	const comic = $derived(work.items.some((i) => i.kind === 'comic'));
+	const seriesName = $derived(comic ? work.series?.name : undefined);
 
 	async function load() {
 		try {
@@ -96,7 +99,10 @@
 	}
 </script>
 
-<Modal title={t('web.identify.title', { title: work.title })} wide {onclose}>
+<Modal title={t('web.identify.title', { title: seriesName ?? work.title })} wide {onclose}>
+	{#if seriesName !== undefined}
+		<p>{t('common.identifySeriesNote')}</p>
+	{/if}
 	{#if info}
 		<p class="muted">{t(MATCH_STATE_LABELS[info.state ?? 'unmatched'])}</p>
 		<ul class="where muted">
@@ -152,8 +158,9 @@
 	{#if info && searching}
 		<MetadataSearch
 			workId={work.id}
-			title={work.title}
+			title={seriesName ?? work.title}
 			{author}
+			{comic}
 			autoSearch
 			onapplied={() => done(t('web.identify.applied'))}
 		/>

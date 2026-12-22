@@ -34,14 +34,24 @@ pub enum SimilarStatus {
 #[serde(rename_all = "lowercase")]
 pub enum SimilarSource {
     Hardcover,
+    Anilist,
     Library,
+}
+
+/// Who suggested a book that is not in the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ExternalProvider {
+    Hardcover,
+    Anilist,
 }
 
 /// A book that is not in the library (as this user sees it).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ExternalBook {
-    /// Hardcover's book id.
+    /// The provider's id: unique only together with `provider`.
     pub id: i64,
+    pub provider: ExternalProvider,
     pub title: String,
     pub authors: Vec<String>,
     pub published_year: Option<i64>,
@@ -49,7 +59,7 @@ pub struct ExternalBook {
     pub description: Option<String>,
     /// A path on this server, or null.
     pub cover_url: Option<String>,
-    /// The book's page on hardcover.app.
+    /// The book's page on hardcover.app or anilist.co, as `provider` says.
     pub url: String,
 }
 
@@ -225,6 +235,7 @@ fn external(work_id: i64, book: &Book) -> ExternalBook {
     let id = book.hardcover_id;
     ExternalBook {
         id,
+        provider: ExternalProvider::Hardcover,
         title: book.title.clone(),
         authors: book.authors.clone(),
         published_year: book.published_year,

@@ -10752,7 +10752,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`)."
+            "description": "The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`, `anilist` for comics)."
           },
           "published_year": {
             "type": [
@@ -10786,7 +10786,8 @@
             ]
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "For a comic in a series, the title of the series."
           }
         }
       },
@@ -12595,6 +12596,7 @@
         "description": "A book that is not in the library (as this user sees it).",
         "required": [
           "id",
+          "provider",
           "title",
           "authors",
           "url"
@@ -12623,7 +12625,10 @@
           "id": {
             "type": "integer",
             "format": "int64",
-            "description": "Hardcover's book id."
+            "description": "The provider's id: unique only together with `provider`."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ExternalProvider"
           },
           "published_year": {
             "type": [
@@ -12637,9 +12642,17 @@
           },
           "url": {
             "type": "string",
-            "description": "The book's page on hardcover.app."
+            "description": "The book's page on hardcover.app or anilist.co, as `provider` says."
           }
         }
+      },
+      "ExternalProvider": {
+        "type": "string",
+        "description": "Who suggested a book that is not in the library.",
+        "enum": [
+          "hardcover",
+          "anilist"
+        ]
       },
       "Facets": {
         "type": "object",
@@ -15029,6 +15042,13 @@
             ],
             "format": "int64"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the series is about, plain text, or null (comics, ADR 0029)."
+          },
           "finished_count": {
             "type": "integer",
             "format": "int64"
@@ -15047,11 +15067,30 @@
           "name": {
             "type": "string"
           },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The year it started, or null."
+          },
           "reading_direction": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReadingDirection",
                 "description": "The first reading direction a work sets (`ltr`, `rtl`, `webtoon`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceInfo",
+                "description": "Where `description` comes from, or null."
               },
               {
                 "type": "null"
@@ -15524,6 +15563,7 @@
         "description": "Where the similar books come from.",
         "enum": [
           "hardcover",
+          "anilist",
           "library"
         ]
       },
@@ -15534,6 +15574,29 @@
           "ready",
           "pending"
         ]
+      },
+      "SourceInfo": {
+        "type": "object",
+        "description": "Where the metadata of a work or series comes from, to be credited (ADR 0029).",
+        "required": [
+          "provider",
+          "name",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name to show: `AniList`."
+          },
+          "provider": {
+            "type": "string",
+            "description": "`anilist`."
+          },
+          "url": {
+            "type": "string",
+            "description": "The https page of the entry there."
+          }
+        }
       },
       "SplitResponse": {
         "type": "object",
@@ -16447,6 +16510,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceInfo",
+                "description": "Where the description comes from, or null: show \"From {name}\" linking to `url`."
               },
               {
                 "type": "null"
