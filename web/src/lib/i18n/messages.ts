@@ -318,6 +318,18 @@ export const en = {
 	'common.appearance': 'Appearance',
 	'common.dictionaries': 'Dictionaries',
 	'common.clear': 'Clear',
+	'common.finishedOn': 'Finished {date}',
+	'common.finishedStarted': 'Finished {date} · started {started}',
+	'common.finishedIn': 'Finished in {month}',
+	'common.finishedInStarted': 'Finished in {month} · started {started}',
+	'common.abandonedOn': 'Abandoned {date}',
+	'common.abandonedStarted': 'Abandoned {date} · started {started}',
+	'common.addFinishDate': 'Add the date you finished',
+	'common.finishedOnLabel': 'Finished on',
+	'common.startedOnLabel': 'Started on (optional)',
+	'common.exactDate': 'Exact date',
+	'common.monthAndYear': 'Month and year only',
+	'common.dontRemember': 'I don\'t remember',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -1042,7 +1054,6 @@ export const en = {
 	'web.journal.month': 'Month',
 	'web.journal.dontRemember': 'I don\'t remember',
 	'web.journal.writeReview': 'Write a review',
-	'web.journal.addDate': 'When did you read it?',
 	'web.journal.searchLabel': 'Search your journal',
 	'web.journal.searchPlaceholder': 'Search title, author, review or clipping…',
 	'web.journal.anyStatus': 'Finished and abandoned',
@@ -1052,7 +1063,6 @@ export const en = {
 	'web.journal.readingNow': 'Reading now',
 	'web.journal.loadNewer': 'Show newer entries',
 	'web.journal.earlier': 'Earlier',
-	'web.journal.dateUnknown': 'Date unknown',
 	'web.journal.gone': 'No longer in the library',
 	'web.journal.changedElsewhere': 'This review changed somewhere else since you started writing. Saving replaces it with yours.',
 	'web.journal.useSaved': 'Use the saved version',
@@ -1062,6 +1072,7 @@ export const en = {
 	'web.journal.unsavedDraft': 'You have an unsaved draft.',
 	'web.journal.continueWriting': 'Continue writing',
 	'web.journal.clippedOn': 'Clipped {date}',
+	'web.journal.dateUnknown': 'Date unknown',
 	'web.clippings.title': 'Clippings',
 	'web.clippings.saved': 'Saved to your Journal',
 	'web.clippings.view': 'View',
@@ -1544,6 +1555,18 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.appearance': 'Aparência',
 	'common.dictionaries': 'Dicionários',
 	'common.clear': 'Limpar',
+	'common.finishedOn': 'Terminou em {date}',
+	'common.finishedStarted': 'Terminou em {date} · começou em {started}',
+	'common.finishedIn': 'Terminou em {month}',
+	'common.finishedInStarted': 'Terminou em {month} · começou em {started}',
+	'common.abandonedOn': 'Abandonou em {date}',
+	'common.abandonedStarted': 'Abandonou em {date} · começou em {started}',
+	'common.addFinishDate': 'Informe quando terminou',
+	'common.finishedOnLabel': 'Terminou em',
+	'common.startedOnLabel': 'Começou em (opcional)',
+	'common.exactDate': 'Data exata',
+	'common.monthAndYear': 'Só mês e ano',
+	'common.dontRemember': 'Não lembro',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -2268,7 +2291,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.journal.month': 'Mês',
 	'web.journal.dontRemember': 'Não lembro',
 	'web.journal.writeReview': 'Escrever uma resenha',
-	'web.journal.addDate': 'Quando você leu?',
 	'web.journal.searchLabel': 'Buscar no seu diário',
 	'web.journal.searchPlaceholder': 'Buscar título, autor, resenha ou recorte…',
 	'web.journal.anyStatus': 'Terminados e abandonados',
@@ -2278,7 +2300,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.journal.readingNow': 'Lendo agora',
 	'web.journal.loadNewer': 'Mostrar entradas mais recentes',
 	'web.journal.earlier': 'Antes',
-	'web.journal.dateUnknown': 'Data desconhecida',
 	'web.journal.gone': 'Não está mais na biblioteca',
 	'web.journal.changedElsewhere': 'Esta resenha foi alterada em outro lugar desde que você começou a escrever. Salvar a substitui pela sua.',
 	'web.journal.useSaved': 'Usar a versão salva',
@@ -2288,6 +2309,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.journal.unsavedDraft': 'Você tem um rascunho não salvo.',
 	'web.journal.continueWriting': 'Continuar escrevendo',
 	'web.journal.clippedOn': 'Recorte em {date}',
+	'web.journal.dateUnknown': 'Data desconhecida',
 	'web.clippings.title': 'Recortes',
 	'web.clippings.saved': 'Salvo no seu diário',
 	'web.clippings.view': 'Ver',
@@ -2490,6 +2512,12 @@ export interface MessageArgs {
 	'common.pageN': 'page';
 	'common.identifiedBy': 'name' | 'date';
 	'common.clippingsInBook': 'count';
+	'common.finishedOn': 'date';
+	'common.finishedStarted': 'date' | 'started';
+	'common.finishedIn': 'month';
+	'common.finishedInStarted': 'month' | 'started';
+	'common.abandonedOn': 'date';
+	'common.abandonedStarted': 'date' | 'started';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

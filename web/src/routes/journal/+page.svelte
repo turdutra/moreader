@@ -22,10 +22,12 @@
 		getMyReview,
 		listMyReadsOfWork,
 		putMyReview,
+		updateRead,
 		type ReviewInfo
 	} from '../../lib/api/reviews';
 	import { getWork } from '../../lib/api/works';
 	import { reviewWrite } from '../../lib/bookPage';
+	import { abandonedLine, finishPatch, pastRead, type FinishForm } from '../../lib/journal/finish';
 	import { reviewState, sameReview, type ReviewState } from '../../lib/journal/drafts';
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
@@ -455,15 +457,53 @@
 		});
 	}
 
-	/** Is a review without a read being asked when it was read? */
+	/**
+	 * The dates of a read, or of the read a review never had ("I read this before"). The Journal is
+	 * then read again at that read, so that its card is in view in its month.
+	 */
+	async function saveFinish(workId: number, readId: number | null, form: FinishForm) {
+		let id = readId;
+		if (id !== null) {
+			await updateRead(id, finishPatch(form));
+		} else {
+			// The review as it is now goes with the new read: it must not be replaced.
+			const review = await getMyReview(workId);
+			const { when, then } = pastRead(form);
+			const made = await createPastReadReview(workId, {
+				rating_half_stars: review?.rating_half_stars,
+				body: review?.body ?? '',
+				...when
+			});
+			id = made.read.id;
+			if (then) await updateRead(id, then);
+		}
+		version += 1;
+		fresh = null;
+		linked = null;
+		// Filters that would hide the card are dropped.
+		const year = form.mode === 'unknown' ? null : Number(pastRead(form).when.year);
+		const keepYear = params.year === null || params.year === year;
+		const next = { ...params, book: null, edit: false, read: id };
+		if (keepYear && params.status !== 'abandoned' && params.q === '') {
+			replace(next);
+			await load(id);
+		} else {
+			replace({ ...next, year: null, status: null, review: false, q: '' });
+		}
+	}
+
+	/** Is a clipped book's first review being written, with when it was read? */
 	const asking = (u: UnreadReview) => editing === `past:${u.work.id}`;
 
 	function meta(entry: JournalEntry, reading: boolean): string[] {
 		const out: string[] = [];
-		if (entry.read.status === 'abandoned') out.push(t(STATUS_LABELS.abandoned));
-		const dates = readDates(entry.read);
-		if (dates) out.push(dates);
-		else if (!reading) out.push(t('web.journal.dateUnknown'));
+		// A finished read has its own line (with the dates); these are the others.
+		if (entry.read.status === 'abandoned') {
+			out.push(abandonedLine(entry.read) ?? t(STATUS_LABELS.abandoned));
+		} else if (reading) {
+			const dates = readDates(entry.read);
+			if (dates) out.push(dates);
+		}
 		const format = entry.read.format_hint;
 		if (format === 'audiobook') out.push(t('common.audiobook'));
 		else if (format === 'ebook') out.push(t('common.ebook'));
@@ -544,6 +584,8 @@
 			hasReview={review !== null}
 			{clippings}
 			{previews}
+			finish={review ? null : undefined}
+			onfinish={(form) => saveFinish(work.id, null, form)}
 			target
 			editing={editing === `book:${work.id}`}
 			askWhen
@@ -587,6 +629,10 @@
 			id="read-{entry.read.id}"
 			work={entry.work}
 			meta={meta(entry, reading)}
+			finish={entry.read.status === 'finished' || (reading && entry.review)
+				? entry.read
+				: undefined}
+			onfinish={(form) => saveFinish(entry.work.id, entry.read.id, form)}
 			review={entry.review ?? null}
 			hasReview={entry.has_review}
 			clippings={entry.clippings}
@@ -629,7 +675,8 @@
 			ondraft={(d) => setDraft(u.work.id, d)}
 			ondiscard={() => setDraft(u.work.id, null)}
 			onedit={() => void editLoose(u, false)}
-			onaddread={u.work.gone ? undefined : () => void editLoose(u, true)}
+			finish={u.work.gone ? undefined : null}
+			onfinish={(form) => saveFinish(u.work.id, null, form)}
 			onsave={(written) => {
 				if (asking(u)) void savePastRead(u.work.id, written);
 				else void saveReview(u.work.id, 0, written);
@@ -661,7 +708,8 @@
 			ondraft={(d) => setDraft(c.work.id, d)}
 			ondiscard={() => setDraft(c.work.id, null)}
 			onedit={() => void editLoose(c, c.review == null && !c.work.gone)}
-			onaddread={c.review && !c.work.gone ? () => void editLoose(c, true) : undefined}
+			finish={c.review && !c.work.gone ? null : undefined}
+			onfinish={(form) => saveFinish(c.work.id, null, form)}
 			onsave={(written) => {
 				if (editing === `past:${c.work.id}`) void savePastRead(c.work.id, written);
 				else void saveReview(c.work.id, 0, written);
