@@ -148,6 +148,7 @@ class SimilarUiTest {
             fake.stop()
         }
     }
+
     @Test fun `opened again, the row is there in the first frame`() {
         val fake = FakeServer().start()
         val account = AccountFixture(fake, files.root)
@@ -158,10 +159,11 @@ class SimilarUiTest {
             val frames = mutableListOf<Int>()
             rule.setContent { if (open) frames += rememberSimilar(services, 1).size }
             rule.waitUntil(5_000) { frames.last() == 1 }
-            open = false
-            rule.waitForIdle()
-            frames.clear()
-            open = true
+            rule.runOnIdle { open = false }
+            rule.runOnIdle {
+                frames.clear()
+                open = true
+            }
             rule.waitUntil(5_000) { frames.isNotEmpty() }
             assertEquals(1, frames.first())
         } finally {
