@@ -1029,3 +1029,100 @@ async fn the_other_providers_follow_no_redirect() {
         );
     }
 }
+
+/// Answer the two questions of a similar-books fetch.
+async fn similar_server(ids: Value, books: Value) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"variables": {"id": 1}})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"data": {"books": [{"id": 1, "cached_similar_book_ids": ids}]}}),
+            ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {"books": books}})))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn hardcover_similar_books_keep_the_order_of_the_list() {
+    let long = format!("<p>{}</p>", "word ".repeat(900));
+    let server = similar_server(
+        json!([3, 1, 2, 3, 4]),
+        json!([
+            {"id": 2, "slug": "two", "title": "Two"},
+            {"id": 4, "slug": "no/link", "title": "Four"},
+            {"id": 3, "slug": "three", "title": "Three", "release_year": 1999, "description": long,
+             "image": {"url": "https://example.org/3.jpg"},
+             "contributions": [{"contribution": null, "author": {"name": "Ann"}},
+                               {"contribution": "Translator", "author": {"name": "Tom"}}],
+             "featured_book_series": {"position": 2.0, "series": {"name": "Saga"}},
+             "default_physical_edition": {"isbn_10": "0141439475", "isbn_13": null, "asin": null},
+             "default_audio_edition": {"asin": "B00FIXTURE"}},
+        ]),
+    )
+    .await;
+    let list = hc(&server).similar_books(1).await.unwrap().unwrap();
+    // The book itself and repeats are left out; a book without a usable page is not described.
+    assert_eq!(list.ids, [3, 2, 4]);
+    let got: Vec<i64> = list.books.iter().map(|b| b.id).collect();
+    assert_eq!(got, [3, 2]);
+    let three = &list.books[0];
+    assert_eq!(three.authors, ["Ann"]);
+    assert_eq!(three.published_year, Some(1999));
+    assert_eq!(three.isbns, ["9780141439471"]);
+    assert_eq!(three.asins, ["B00FIXTURE"]);
+    assert_eq!(
+        (three.series.as_deref(), three.series_index),
+        (Some("Saga"), Some(2.0))
+    );
+    let description = three.description.as_deref().unwrap();
+    assert!(
+        description.len() <= 4000 && description.ends_with("word"),
+        "{description:?}"
+    );
+
+    // Only ids are sent.
+    let sent: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["variables"].clone())
+        .collect();
+    assert_eq!(sent, [json!({"id": 1}), json!({"ids": [3, 2, 4]})]);
+}
+
+#[tokio::test]
+async fn hardcover_similar_books_missing_unknown_and_errors() {
+    for none in [json!(null), json!([])] {
+        let server = similar_server(none, json!([])).await;
+        let list = hc(&server).similar_books(1).await.unwrap().unwrap();
+        assert!(list.ids.is_empty() && list.books.is_empty());
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {"books": []}})))
+        .mount(&server)
+        .await;
+    assert!(hc(&server).similar_books(9).await.unwrap().is_none());
+
+    for response in [
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(200).set_body_json(json!({"errors": [{"message": "no"}]})),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        assert!(hc(&server).similar_books(1).await.is_err());
+    }
+}

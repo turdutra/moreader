@@ -25,6 +25,7 @@ pub mod cover;
 pub mod fill;
 pub mod job;
 pub mod plan;
+pub mod similar;
 pub mod ssrf;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -266,6 +267,8 @@ pub struct Matcher {
     /// Providers the genre fill leaves alone (key refused, out of reach): until when, and how
     /// often in a row.
     blocks: Mutex<HashMap<&'static str, (i64, u32)>>,
+    /// Pulled when a list of similar books is wanted.
+    similar_wake: tokio::sync::Notify,
     http: reqwest::Client,
     guard: CoverGuard,
     config: MatcherConfig,
@@ -301,6 +304,7 @@ impl Matcher {
             providers,
             cooldowns: Cooldowns::default(),
             blocks: Mutex::default(),
+            similar_wake: tokio::sync::Notify::new(),
             http: cover::client(guard)?,
             guard,
             config,

@@ -1,6 +1,12 @@
 # Progress
 
 ## Done
+- 2026-12-22: v0.1.9 server, on `t3/similar-books-server`: similar books and recommendations (ADR 0027):
+  the two routes and the cover route, lists from Hardcover (`matcher::similar`: queue in the database, one
+  fetch at a time, gives way to matching, 1000 requests a day), migration 0021, the library fallback and the
+  ranking in `domain::similar`. With 10,000 books (debug build): similar 0.35 to 0.47 s, recommendations
+  0.43 to 0.46 s (`cargo test -p api --test similar -- --ignored --nocapture`). Not tried against the real
+  Hardcover API (no token here). Next: web and Android use it.
 - 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
   page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
   stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading
