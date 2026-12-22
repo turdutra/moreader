@@ -1,5 +1,6 @@
 {
 	"common": {
+		"openBook": "Abrir livro",
 		"selectAllCount": "Selecionar tudo ({count})",
 		"clearSelection": "Limpar seleção",
 		"moreActions": "Mais ações",

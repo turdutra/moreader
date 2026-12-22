@@ -35,8 +35,8 @@ are never suggested.
 - `source`: `hardcover` or `library`.
 - An item is `SimilarBook` `{work, external, because}`. Exactly one of `work` and `external` is set, the other is null.
   - `work`: a `WorkSummary`.
-  - `external`: `{id, title, authors: [string], published_year, cover_url, url}`; `id` is Hardcover's book id
-    (integer), `url` its page on hardcover.app, `cover_url` a path on this server or null.
+  - `external`: `{id, title, authors: [string], published_year, description, cover_url, url}`; `id` is Hardcover's
+    book id (integer), `description` plain text (at most 4,000 characters) or null, `url` its page on hardcover.app, `cover_url` a path on this server or null.
   - `because`: `[{work_id, title}]`, the liked books behind a recommendation, at most 2, strongest first; empty in
     `/similar`.
 - `GET /api/v1/works/{id}/similar/{book_id}/cover`: the cover of an external book, fetched and cached by the server
@@ -45,9 +45,11 @@ are never suggested.
 - Items come in the order to show them.
 
 ## Clients
-- Book page, below everything else: one row "Similar books" of small covers. A book of the library opens its page. An
-  external one has the label "Not in your library" and opens a small sheet (dialog) with cover, title, authors, year,
-  and "See on Hardcover".
+- Book page, at the very bottom, after everything else: one row "Similar books" of small covers.
+- Tapping any suggestion, here and in the Journal, opens a popup (sheet in the app, dialog on the web) with cover,
+  title, authors, year and the **description**. A book of the library has the button "Open book" (its description
+  comes from `GET /works/{id}`); an external one says "Not in your library" and has "See on Hardcover". (Arthur,
+  2026-12-22; before, a library book opened its page at once.)
 - Journal, under "Reading now": one row "For you", each with "Because you liked {title}".
 - A row without items is not shown at all: no empty state, spinner or error. The rows load after the page and never
   delay or move what is above them. In the app the last answer is kept for offline; phone-only books have no row.
