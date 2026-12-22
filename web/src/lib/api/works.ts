@@ -18,7 +18,7 @@ export interface WorkQuery {
 	libraryId?: number;
 	/** A filter as JSON text (`filter.ts`, ADR 0014). */
 	filter?: string;
-	/** `title`, `added`, `series`, `rating` or `last_read`, `-` in front reverses. */
+	/** `title`, `author`, `added`, `published`, `series`, `rating` or `last_read`, `-` reverses. */
 	sort?: string;
 	/** Also list the works I hid. */
 	includeHidden?: boolean;

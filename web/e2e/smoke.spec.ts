@@ -1170,6 +1170,71 @@ test('a default filter: applied after a reload and in a new session, cleared, ba
 	await expect(line).toHaveCount(0);
 });
 
+test('the sort: reversed, made the default, changed in the settings', async ({ browser }) => {
+	const titles = (on: Page) => on.getByTestId('work-card').locator('.title').allTextContents();
+	const sortBy = async (on: Page, entry: RegExp) => {
+		await on.getByRole('button', { name: /^Sort: / }).click();
+		await on.getByRole('menu').getByRole('menuitemradio', { name: entry }).click();
+	};
+	await page.goto('/?view=books');
+	const cards = page.getByTestId('work-card');
+	await expect(cards.first()).toBeVisible();
+	const byTitle = await titles(page);
+	// Choosing the one already on reverses it.
+	await sortBy(page, /^Title/);
+	await expect(page).toHaveURL(/sort=-title/);
+	await expect.poll(() => titles(page)).toEqual([...byTitle].reverse());
+	await expect(page.getByRole('button', { name: 'Sort: Title, Z to A' })).toBeVisible();
+
+	await page.getByRole('button', { name: /^Sort: / }).click();
+	await page.getByRole('menuitem', { name: 'Use as default' }).click();
+	await expect
+		.poll(
+			async () =>
+				(await (await page.request.get('/api/v1/me/settings')).json()).library_sort as string
+		)
+		.toBe('-title');
+	await page.goto('/');
+	await expect.poll(() => titles(page)).toEqual([...byTitle].reverse());
+
+	const other = await browser.newContext({ baseURL });
+	const second = await other.newPage();
+	const seen = watchErrors(second);
+	await logIn(second);
+	await expect.poll(() => titles(second)).toEqual([...byTitle].reverse());
+	// The address wins over the default.
+	await second.goto('/?sort=title');
+	await expect.poll(() => titles(second)).toEqual(byTitle);
+	expect(seen, seen.join('\n')).toEqual([]);
+	await other.close();
+
+	// The settings show both defaults, and change them.
+	await page.goto('/settings');
+	const sorting = page.getByLabel('Default sorting');
+	await expect(sorting).toHaveValue('-title');
+	await sorting.selectOption('title');
+	const filter = page.getByTestId('default-filter');
+	await expect(filter).toContainText('None');
+	await page.getByRole('button', { name: 'Change…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Filters' });
+	await dialog.getByRole('checkbox', { name: 'PDF', exact: true }).check();
+	await dialog.getByRole('button', { name: 'Make default' }).click();
+	await expect(filter).toContainText('PDF');
+	await page
+		.getByRole('region', { name: 'Library' })
+		.getByRole('button', { name: 'Remove', exact: true })
+		.click();
+	await expect(filter).toContainText('None');
+	await expect
+		.poll(async () => {
+			const saved = await (await page.request.get('/api/v1/me/settings')).json();
+			return [saved.library_sort, saved.library_filter ?? null];
+		})
+		.toEqual(['title', null]);
+	await page.goto('/');
+	await expect.poll(() => titles(page)).toEqual(byTitle);
+});
+
 test('a clipping brings a book without a read into the Journal', async () => {
 	const books = await listTitles(page.request);
 	let unread: WorkTitle | undefined;

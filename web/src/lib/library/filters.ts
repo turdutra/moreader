@@ -301,3 +301,26 @@ export function withoutFilters(path: string): string {
 	for (const name of names) url.searchParams.delete(name);
 	return url.pathname + url.search;
 }
+
+const sortKey = (userId: number) => `moreader.library.sort.${userId}`;
+
+export function storeDefaultSort(
+	storage: Storage | null,
+	userId: number,
+	sort: string | null | undefined
+): void {
+	try {
+		if (sort) storage?.setItem(sortKey(userId), sort);
+		else storage?.removeItem(sortKey(userId));
+	} catch {
+		// not kept
+	}
+}
+
+export function loadDefaultSort(storage: Storage | null, userId: number): string | null {
+	try {
+		return storage?.getItem(sortKey(userId)) ?? null;
+	} catch {
+		return null;
+	}
+}

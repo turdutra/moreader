@@ -6,7 +6,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
 	import { ageRatings, hideWorks, type OrganisedWork } from '../lib/api/organise';
-	import { getFacets, listWorks } from '../lib/api/works';
+	import { listWorks } from '../lib/api/works';
 	import AddToFolderDialog from '../lib/components/AddToFolderDialog.svelte';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
@@ -17,7 +17,7 @@
 	import Menu from '../lib/components/Menu.svelte';
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
-	import { t, type MessageKey } from '../lib/i18n/index.svelte';
+	import { t } from '../lib/i18n/index.svelte';
 	import { loadFolders, organisationOn } from '../lib/organise/folders.svelte';
 	import { afterHiddenChange } from '../lib/organise/hidden';
 	import { session } from '../lib/session.svelte';
@@ -25,6 +25,7 @@
 		applied,
 		currentFilters,
 		defaultFilters,
+		defaultSort,
 		makeDefault
 	} from '../lib/library/applied.svelte';
 	import {
@@ -48,20 +49,13 @@
 		type LibraryView,
 		type ViewState
 	} from '../lib/library/view';
-	import { withNeedsReview } from '../lib/organise/filter';
+	import { chooseLibrarySort } from '../lib/account.svelte';
+	import SortMenu from '../lib/components/library/SortMenu.svelte';
+	import { facetChoices, reviewCount } from '../lib/library/facets';
+	import { effectiveSort, SERIES_SORTS, sortText, WORK_SORTS } from '../lib/library/sort';
 
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
-
-	const SORTS = [
-		{ value: '', label: 'web.library.sorts.titleAz' },
-		{ value: '-title', label: 'web.library.sorts.titleZa' },
-		{ value: 'added', label: 'web.library.sorts.newest' },
-		{ value: '-added', label: 'web.library.sorts.oldest' },
-		{ value: 'series', label: 'web.library.sorts.series' },
-		{ value: 'rating', label: 'web.library.sorts.rating' },
-		{ value: 'last_read', label: 'web.library.sorts.lastRead' }
-	] as const satisfies readonly { value: string; label: MessageKey }[];
 
 	// The view, the search and the filters live in the URL (?view=&q=&format=&genre=&...) so that
 	// they survive reloads and can be shared. Each view remembers its own search while the app
@@ -144,9 +138,20 @@
 	);
 	const count = $derived(organise ? filterCount(usable) : 0);
 	const filtered = $derived(here.q !== '' || count > 0);
+	// The sort of the view: the address, else the one chosen before, else (books) the default.
+	const sortFields = $derived(view === 'series' ? SERIES_SORTS : WORK_SORTS);
+	const sort = $derived(
+		effectiveSort(
+			sortFields,
+			here.sort,
+			viewMemory.recall(view).sort,
+			view === 'books' ? defaultSort() : null
+		)
+	);
+	const sortValue = $derived(sortText(sort));
 	/** What the list depends on: another value means another list. */
 	const listKey = $derived(
-		JSON.stringify([here.q, here.sort, filtersText(usable), usable.showHidden])
+		JSON.stringify([here.q, sortValue, filtersText(usable), usable.showHidden])
 	);
 
 	// The library filter only makes sense with several libraries. A failure just hides it.
@@ -180,21 +185,10 @@
 
 	async function countFacets(chosen: LibraryFilters) {
 		const mine = ++asked;
-		const count = (without: LibraryFilters) =>
-			getFacets({
-				q: here.q,
-				// The builder's conditions as applied: ones still being written may not be a filter yet.
-				filter: filtersText({ ...without, custom: usable.custom }),
-				includeHidden: chosen.showHidden
-			});
 		try {
-			const [g, l] = await Promise.all([
-				count({ ...chosen, genres: [] }),
-				count({ ...chosen, languages: [] })
-			]);
+			const found = await facetChoices(chosen, here.q, usable.custom);
 			if (mine !== asked) return;
-			genres = g.genres;
-			languages = l.languages.map((row) => row.code);
+			({ genres, languages } = found);
 		} catch {
 			// The dialog still has what is chosen.
 		}
@@ -203,8 +197,8 @@
 	function openDialog() {
 		dialogOpen = true;
 		if (!mayIdentify) return;
-		listWorks({ filter: withNeedsReview(null, true), limit: 1 }).then(
-			(found) => (toReview = found.total > 0 || usable.needsReview ? found.total : null),
+		reviewCount(usable).then(
+			(found) => (toReview = found),
 			() => {}
 		);
 	}
@@ -241,7 +235,7 @@
 		total = 0;
 		loading = true;
 		loadingMore = false;
-		void load(usable, here.q, here.sort, 0);
+		void load(usable, here.q, sortValue, 0);
 	}
 
 	// A new filter starts a new list.
@@ -267,7 +261,7 @@
 	function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
 		loadingMore = true;
-		void load(usable, here.q, here.sort, works.length);
+		void load(usable, here.q, sortValue, works.length);
 	}
 
 	function navigate(patch: Partial<ViewState>) {
@@ -299,11 +293,6 @@
 	function saveSmart(chosen: LibraryFilters) {
 		dialogOpen = false;
 		smartFilter = filtersJson(chosen) ?? undefined;
-	}
-
-	function onSortChange(event: Event) {
-		const value = (event.currentTarget as HTMLSelectElement).value;
-		navigate({ sort: value === '' ? null : value });
 	}
 
 	const optionSections = $derived([
@@ -408,13 +397,16 @@
 				>
 					{count > 0 ? t('web.library.filterCount', { count }) : t('web.library.filter')}
 				</button>
+				{#if view !== 'folders'}
+					<SortMenu
+						fields={sortFields}
+						{sort}
+						onchoose={(value) => navigate({ sort: value })}
+						ondefault={view === 'books' ? (value) => void chooseLibrarySort(value) : undefined}
+						isDefault={sortText(sort) === (defaultSort() ?? 'title')}
+					/>
+				{/if}
 				{#if view === 'books'}
-					<label class="visually-hidden" for="sort">{t('common.sort')}</label>
-					<select id="sort" value={here.sort ?? ''} onchange={onSortChange}>
-						{#each SORTS as s (s.value)}
-							<option value={s.value}>{t(s.label)}</option>
-						{/each}
-					</select>
 					<Menu
 						label={t('web.library.viewOptions')}
 						sections={optionSections}
@@ -454,6 +446,7 @@
 	<SeriesView
 		filter={here}
 		filters={usable}
+		sort={sortValue}
 		onclearsearch={clearSearch}
 		onclearfilters={() => apply(emptyFilters())}
 	/>
@@ -626,11 +619,6 @@
 		flex-wrap: wrap;
 		gap: 0.4rem;
 		align-items: center;
-	}
-
-	.bar select {
-		max-width: 100%;
-		padding-block: 0.3rem;
 	}
 
 	.applied {

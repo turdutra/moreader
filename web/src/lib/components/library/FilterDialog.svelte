@@ -29,9 +29,11 @@
 		toReview: number | null;
 		/** The choices changed: the counts can follow. */
 		onchange?: (filters: LibraryFilters) => void;
-		onapply: (filters: LibraryFilters) => void;
+		/** Only the default is being chosen (the settings page): no Apply, no conditions. */
+		defaultOnly?: boolean;
+		onapply?: (filters: LibraryFilters) => void;
 		ondefault: (filters: LibraryFilters) => void;
-		onsmart: (filters: LibraryFilters) => void;
+		onsmart?: (filters: LibraryFilters) => void;
 		onclose: () => void;
 	}
 
@@ -43,6 +45,7 @@
 		ageRatings,
 		toReview,
 		onchange,
+		defaultOnly = false,
 		onapply,
 		ondefault,
 		onsmart,
@@ -195,35 +198,39 @@
 		</fieldset>
 	</div>
 
-	<details
-		open={unfolded}
-		ontoggle={(e) => {
-			unfolded = e.currentTarget.open;
-			builderUsed ||= unfolded;
-		}}
-	>
-		<summary>{t('web.library.moreConditions')}</summary>
-		{#if builderUsed}
-			{#key builderKey}
-				<FilterBuilder
-					initial={draft.custom ? (JSON.parse(draft.custom) as unknown) : null}
-					{libraries}
-					{ageRatings}
-					onstate={(s) => (builder = s)}
-				/>
-			{/key}
-		{/if}
-	</details>
+	{#if !defaultOnly}
+		<details
+			open={unfolded}
+			ontoggle={(e) => {
+				unfolded = e.currentTarget.open;
+				builderUsed ||= unfolded;
+			}}
+		>
+			<summary>{t('web.library.moreConditions')}</summary>
+			{#if builderUsed}
+				{#key builderKey}
+					<FilterBuilder
+						initial={draft.custom ? (JSON.parse(draft.custom) as unknown) : null}
+						{libraries}
+						{ageRatings}
+						onstate={(s) => (builder = s)}
+					/>
+				{/key}
+			{/if}
+		</details>
+	{/if}
 
 	<div class="help muted">
-		<p>{t('web.library.helpClear')}</p>
+		{#if !defaultOnly}<p>{t('web.library.helpClear')}</p>{/if}
 		<p>{t('web.library.helpDefault')}</p>
 	</div>
 
 	<div class="actions">
-		<button class="btn" type="button" disabled={!valid} onclick={() => onapply(chosen)}>
-			{t('common.apply')}
-		</button>
+		{#if !defaultOnly}
+			<button class="btn" type="button" disabled={!valid} onclick={() => onapply?.(chosen)}>
+				{t('common.apply')}
+			</button>
+		{/if}
 		<button
 			class="btn secondary"
 			type="button"
@@ -237,14 +244,16 @@
 			<span class="help muted" id="not-in-default">{t('web.library.notInDefault')}</span>
 		{/if}
 		<button class="btn secondary" type="button" onclick={clear}>{t('common.clear')}</button>
-		<button
-			class="btn secondary"
-			type="button"
-			disabled={!hasSmart}
-			onclick={() => onsmart(chosen)}
-		>
-			{t('common.saveSmartFolder')}
-		</button>
+		{#if !defaultOnly}
+			<button
+				class="btn secondary"
+				type="button"
+				disabled={!hasSmart}
+				onclick={() => onsmart?.(chosen)}
+			>
+				{t('common.saveSmartFolder')}
+			</button>
+		{/if}
 	</div>
 </Modal>
 

@@ -22,12 +22,13 @@
 	interface Props {
 		filter: ViewState;
 		filters: LibraryFilters;
+		sort: string;
 		/** Drop the search (and, when nothing else narrows, keep the filters off). */
 		onclearsearch: () => void;
 		onclearfilters: () => void;
 	}
 
-	let { filter, filters, onclearsearch, onclearfilters }: Props = $props();
+	let { filter, filters, sort, onclearsearch, onclearfilters }: Props = $props();
 
 	let list = $state<SeriesSummary[]>([]);
 	let total = $state(0);
@@ -40,7 +41,7 @@
 
 	const narrowed = $derived(!isEmpty(filters));
 	/** What the list depends on: another value means another list. */
-	const key = $derived(JSON.stringify([filter.q, filtersText(filters), filters.showHidden]));
+	const key = $derived(JSON.stringify([filter.q, filtersText(filters), filters.showHidden, sort]));
 	const hasMore = $derived(list.length < total);
 	const searched = $derived(filter.q !== '' || narrowed);
 
@@ -49,6 +50,7 @@
 			q: filter.q,
 			filter: filtersText(filters),
 			includeHidden: filters.showHidden,
+			sort,
 			limit: PAGE_SIZE,
 			offset,
 			signal

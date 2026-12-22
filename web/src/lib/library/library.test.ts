@@ -7,11 +7,14 @@ const state = (query: string) => parseViewState(new URLSearchParams(query));
 
 describe('library views', () => {
 	it('reads view, search and sort from the URL', () => {
-		expect(state('view=series&q=%20dune%20&sort=-title')).toEqual({
+		expect(state('view=series&q=%20dune%20&sort=-added')).toEqual({
 			view: 'series',
 			q: 'dune',
-			sort: '-title'
+			sort: '-added'
 		});
+		// Each view has its own sorts.
+		expect(state('view=series&sort=author').sort).toBeNull();
+		expect(state('sort=-published').sort).toBe('-published');
 		expect(state('view=nope&sort=price')).toEqual({ view: 'books', q: '', sort: null });
 	});
 
@@ -33,6 +36,13 @@ describe('library views', () => {
 		expect(memory.href('books')).toBe('/?q=raven');
 		const comic = parseFilters(new URLSearchParams('format=comic'));
 		expect(memory.href('folders', comic)).toBe('/?view=folders&format=comic');
+	});
+
+	it('keeps the sort chosen when an address has none', () => {
+		const memory = new ViewMemory();
+		memory.remember(state('sort=author'));
+		memory.remember(state('q=a'));
+		expect(memory.href('books')).toBe('/?q=a&sort=author');
 	});
 
 	it('keeps only the last view across restarts', () => {

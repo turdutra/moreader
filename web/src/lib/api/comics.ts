@@ -51,6 +51,8 @@ export interface SeriesQuery {
 	libraryId?: number;
 	/** As the works list: only series with a matching book are listed and counted (JSON text). */
 	filter?: string;
+	/** `name`, `added` or `last_read`, `-` in front reverses. */
+	sort?: string;
 	/** Also count the works I hid. */
 	includeHidden?: boolean;
 	limit?: number;
@@ -68,7 +70,8 @@ export function listSeries(query: SeriesQuery = {}, client: Api = api): Promise<
 					q: query.q || undefined,
 					library_id: query.libraryId,
 					filter: query.filter,
-					include_hidden: query.includeHidden ? true : undefined
+					include_hidden: query.includeHidden ? true : undefined,
+					sort: query.sort
 				}
 			},
 			signal: query.signal

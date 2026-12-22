@@ -42,6 +42,8 @@
 		{ value: '', label: 'web.folder.defaultOrder' },
 		{ value: 'title', label: 'web.library.sorts.titleAz' },
 		{ value: '-title', label: 'web.library.sorts.titleZa' },
+		{ value: 'author', label: 'common.author' },
+		{ value: 'published', label: 'web.sort.published' },
 		{ value: 'added', label: 'web.library.sorts.newest' },
 		{ value: '-added', label: 'web.library.sorts.oldest' },
 		{ value: 'series', label: 'web.library.sorts.series' },

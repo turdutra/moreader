@@ -371,9 +371,9 @@
 				"titleZa": "Title Z to A",
 				"newest": "Newest first",
 				"oldest": "Oldest first",
-				"series": "Series order",
 				"rating": "My rating",
-				"lastRead": "Last read"
+				"lastRead": "Last read",
+				"series": "Series order"
 			},
 			"searchFolders": "Search folders",
 			"searchFoldersPlaceholder": "Search folders…",
@@ -1249,6 +1249,30 @@
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
 			"noDictionaries": "The server has no dictionaries yet.",
 			"notInstalled": "{language} (not on the server)"
+		},
+		"sort": {
+			"added": "Recently added",
+			"lastRead": "Recently read",
+			"published": "Year published",
+			"az": "A to Z",
+			"za": "Z to A",
+			"newest": "newest first",
+			"oldest": "oldest first",
+			"latest": "latest first",
+			"earliest": "earliest first",
+			"inOrder": "in series order",
+			"reversed": "reverse series order",
+			"best": "best first",
+			"lowest": "lowest first",
+			"useDefault": "Use as default",
+			"buttonLabel": "Sort: {field}, {direction}",
+			"option": "{field}, {direction}"
+		},
+		"librarySettings": {
+			"defaultSort": "Default sorting",
+			"defaultFilter": "Default filter",
+			"none": "None",
+			"change": "Change…"
 		}
 	},
 	"reader": {

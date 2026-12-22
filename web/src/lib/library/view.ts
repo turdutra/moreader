@@ -4,6 +4,7 @@
 // in).
 import { buildQuery, SORT_PATTERN } from '../url';
 import { filterQuery, type LibraryFilters } from './filters';
+import { parseSort, SERIES_SORTS } from './sort';
 
 export type LibraryView = 'books' | 'series' | 'folders';
 export const VIEWS: readonly LibraryView[] = ['books', 'series', 'folders'];
@@ -11,7 +12,7 @@ export const VIEWS: readonly LibraryView[] = ['books', 'series', 'folders'];
 export interface ViewState {
 	view: LibraryView;
 	q: string;
-	/** `title`, `added`, `series`, `rating` or `last_read`, `-` in front to reverse (Books). */
+	/** A sort of the view's own, `-` in front to reverse (Books and Series). */
 	sort: string | null;
 }
 
@@ -20,12 +21,13 @@ export function parseView(value: string | null): LibraryView {
 }
 
 export function parseViewState(search: { get(name: string): string | null }): ViewState {
-	const sort = search.get('sort');
-	return {
-		view: parseView(search.get('view')),
-		q: (search.get('q') ?? '').trim(),
-		sort: sort !== null && SORT_PATTERN.test(sort) ? sort : null
-	};
+	const view = parseView(search.get('view'));
+	const sort = search.get('sort') ?? '';
+	const known =
+		view === 'books'
+			? SORT_PATTERN.test(sort)
+			: view === 'series' && parseSort(sort, SERIES_SORTS) !== null;
+	return { view, q: (search.get('q') ?? '').trim(), sort: known ? sort : null };
 }
 
 /**
@@ -55,7 +57,9 @@ export class ViewMemory {
 	last: LibraryView | null = null;
 
 	remember(state: ViewState): void {
-		this.states.set(state.view, { view: state.view, q: state.q, sort: state.sort });
+		// An address without a sort keeps the one chosen since the app was opened.
+		const sort = state.sort ?? this.states.get(state.view)?.sort ?? null;
+		this.states.set(state.view, { view: state.view, q: state.q, sort });
 		this.last = state.view;
 	}
 

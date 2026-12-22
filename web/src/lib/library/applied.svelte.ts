@@ -6,6 +6,7 @@ import {
 	effectiveFilters,
 	fromStored,
 	loadDefault,
+	loadDefaultSort,
 	nothingToKeep,
 	parseFilters,
 	toStored,
@@ -35,4 +36,13 @@ export function makeDefault(filters: LibraryFilters): Promise<unknown> {
 	// Never drop the default because nothing of this choice can be kept.
 	if (nothingToKeep(filters)) return Promise.resolve();
 	return chooseLibraryFilter(toStored(filters));
+}
+
+/** The account's default sort of the books (or this browser's copy), null for none. */
+export function defaultSort(): string | null {
+	const user = session.user?.id;
+	if (user === undefined) return null;
+	return account.settings
+		? (account.settings.library_sort ?? null)
+		: loadDefaultSort(safeStorage(), user);
 }

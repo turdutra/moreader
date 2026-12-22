@@ -371,9 +371,9 @@
 				"titleZa": "Título de Z a A",
 				"newest": "Mais novos primeiro",
 				"oldest": "Mais antigos primeiro",
-				"series": "Ordem na série",
 				"rating": "Minha avaliação",
-				"lastRead": "Lidos recentemente"
+				"lastRead": "Lidos recentemente",
+				"series": "Ordem na série"
 			},
 			"searchFolders": "Buscar pastas",
 			"searchFoldersPlaceholder": "Buscar pastas…",
@@ -1249,6 +1249,30 @@
 			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",
 			"noDictionaries": "O servidor ainda não tem dicionários.",
 			"notInstalled": "{language} (não está no servidor)"
+		},
+		"sort": {
+			"added": "Adicionados recentemente",
+			"lastRead": "Lidos recentemente",
+			"published": "Ano de publicação",
+			"az": "A a Z",
+			"za": "Z a A",
+			"newest": "mais novos primeiro",
+			"oldest": "mais antigos primeiro",
+			"latest": "mais recentes primeiro",
+			"earliest": "há mais tempo primeiro",
+			"inOrder": "na ordem da série",
+			"reversed": "ordem inversa da série",
+			"best": "melhores primeiro",
+			"lowest": "piores primeiro",
+			"useDefault": "Usar como padrão",
+			"buttonLabel": "Ordenar: {field}, {direction}",
+			"option": "{field}, {direction}"
+		},
+		"librarySettings": {
+			"defaultSort": "Ordenação padrão",
+			"defaultFilter": "Filtro padrão",
+			"none": "Nenhum",
+			"change": "Alterar…"
 		}
 	},
 	"reader": {

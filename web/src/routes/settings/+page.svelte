@@ -3,6 +3,7 @@
 	import AppPasswords from '../../lib/components/AppPasswords.svelte';
 	import EreadersSettings from '../../lib/components/EreadersSettings.svelte';
 	import HiddenBooks from '../../lib/components/HiddenBooks.svelte';
+	import LibraryDefaults from '../../lib/components/library/LibraryDefaults.svelte';
 	import LibrariesSettings from '../../lib/components/LibrariesSettings.svelte';
 	import { sendToEreaderEnabled } from '../../lib/api/organise';
 	import { organisationOn } from '../../lib/organise/folders.svelte';
@@ -127,6 +128,8 @@
 </section>
 
 {#if reader2Supported(session.info)}<ReadingSettings />{/if}
+
+{#if organise}<LibraryDefaults />{/if}
 
 <section class="card">
 	<h2>{t('web.settings.changePassword')}</h2>

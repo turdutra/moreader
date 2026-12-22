@@ -11,7 +11,7 @@ import {
 	type SettingsPatch
 } from './api/settings';
 import { safeStorage, saveTargetLanguage } from './dictionary/language';
-import { storeDefault, type StoredFilter } from './library/filters';
+import { storeDefault, storeDefaultSort, type StoredFilter } from './library/filters';
 import { isLocale } from './i18n/format';
 import { languageChoice, setLanguage, type Locale } from './i18n/index.svelte';
 import { setThemePreference, theme } from './theme.svelte';
@@ -61,9 +61,11 @@ function savePending(id: number, patch: SettingsPatch | null): void {
 	}
 }
 
-/** This browser's copy of the default Library filter, for when the server cannot be asked. */
-function keepLibraryFilter(s: AccountSettings): void {
-	if (userId !== null) storeDefault(safeStorage(), userId, s.library_filter);
+/** This browser's copy of the Library's defaults, for when the server cannot be asked. */
+function keepLibraryDefaults(s: AccountSettings): void {
+	if (userId === null) return;
+	storeDefault(safeStorage(), userId, s.library_filter);
+	storeDefaultSort(safeStorage(), userId, s.library_sort);
 }
 
 /** Put what the account chose on this browser. A value never chosen leaves the browser's own. */
@@ -83,7 +85,7 @@ export async function loadAccountSettings(id: number): Promise<void> {
 		// What could still not be sent is newer than what the server has.
 		account.settings = { ...settings, ...loadPending(id) } as AccountSettings;
 		applyAccountSettings(account.settings);
-		keepLibraryFilter(account.settings);
+		keepLibraryDefaults(account.settings);
 	} catch {
 		account.settings = null;
 	}
@@ -151,6 +153,13 @@ export function chooseLibraryFilter(filter: StoredFilter | null): Promise<unknow
 	const id = userId;
 	if (id !== null) storeDefault(safeStorage(), id, filter);
 	return remember({ library_filter: filter });
+}
+
+/** The default Library sort; null for by title. */
+export function chooseLibrarySort(sort: string | null): Promise<unknown> {
+	const id = userId;
+	if (id !== null) storeDefaultSort(safeStorage(), id, sort);
+	return remember({ library_sort: sort });
 }
 
 /**
