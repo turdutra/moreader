@@ -65,6 +65,8 @@ object JournalTags {
     const val BOOK_CLIPPINGS_ORDER = "book-clippings-order"
     const val BOOK_CLIPPINGS_SEARCH = "book-clippings-search"
 
+    fun volume(workId: Long) = "book-clippings-volume-$workId"
+
     fun wholeSeries(whole: Boolean) = "book-clippings-series-$whole"
 
     const val NOTE = "journal-note"

@@ -389,6 +389,14 @@ data class JournalWorkEntity(
     val coverPath: String?,
     /** The book's files are gone from the server: it has no book page. */
     @ColumnInfo(defaultValue = "0") val gone: Boolean = false,
+    /** Its series (database version 13), for the clippings of a whole series, offline too. */
+    val seriesId: Long? = null,
+    val seriesName: String? = null,
+    val seriesIndex: Double? = null,
+    val volumeNumber: Double? = null,
+    val chapterNumber: Double? = null,
+    /** Whether it is a comic; null while the series and this are not known. */
+    val comic: Boolean? = null,
 )
 
 /** An answer of the server the Journal shows again offline: the stats strip and the charts of a year. */

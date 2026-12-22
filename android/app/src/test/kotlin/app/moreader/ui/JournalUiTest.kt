@@ -268,6 +268,43 @@ class JournalUiTest {
         rule.onNodeWithTag(JournalTags.clipping("v2")).assertIsDisplayed()
     }
 
+    @Test fun `the whole series is headed by its name, and a volume's heading opens it or says it is gone`() {
+        val books = mutableListOf<Long>()
+        rule.setContent {
+            val shelf =
+                mapOf(
+                    1L to JournalBook(1, "Volume one", seriesId = 9, seriesName = "The saga", seriesIndex = 1.0, gone = true),
+                    2L to JournalBook(2, "Volume two", seriesId = 9, seriesName = "The saga", seriesIndex = 2.0),
+                )
+            val marks = listOf(quote.copy(id = "v1", workId = 1), quote.copy(id = "v2", workId = 2))
+            val data = JournalData(buildJournal(emptyList(), emptyMap(), { shelf.getValue(it) }), marks, shelf)
+            MoreaderTheme { BookClippingsScreen(state().copy(data = data), actions.copy(onOpenBook = { books += it }), 2) }
+        }
+        rule.onNodeWithTag(JournalTags.wholeSeries(true)).performClick()
+        rule.onNodeWithText("The saga").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.book_gone)).assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.volume(1)).performClick()
+        rule.onNodeWithTag(JournalTags.LIST).performScrollToNode(hasTestTag(JournalTags.volume(2)))
+        rule.onNodeWithTag(JournalTags.volume(2)).performClick()
+        assertEquals(listOf(2L), books)
+    }
+
+    @Test fun `a link far down the whole series is scrolled to`() {
+        rule.setContent {
+            val shelf =
+                mapOf(
+                    1L to JournalBook(1, "Volume one", seriesId = 9, seriesIndex = 1.0, comic = true),
+                    2L to JournalBook(2, "Volume two", seriesId = 9, seriesIndex = 2.0, comic = true),
+                )
+            val marks = (1..60).map { quote.copy(id = "a$it", workId = 1, createdAt = it.toLong()) } +
+                quote.copy(id = "far", workId = 2)
+            val data = JournalData(buildJournal(emptyList(), emptyMap(), { shelf.getValue(it) }), marks, shelf)
+            MoreaderTheme { BookClippingsScreen(state().copy(data = data), actions, 2, clippingId = "far") }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(JournalTags.clipping("far")).assertIsDisplayed()
+    }
+
     @Test fun `a book in no series has no switch, and its page is searched`() {
         showBook(listOf(quote, quote.copy(id = "c2", quote = "Nothing alike", note = null)))
         rule.onNodeWithTag(JournalTags.wholeSeries(true)).assertDoesNotExist()
