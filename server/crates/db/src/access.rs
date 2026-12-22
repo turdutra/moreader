@@ -154,6 +154,12 @@ impl Access {
         self.admin || self.can_identify
     }
 
+    /// Is an age limit in force? Such a user is offered no book from outside the library (ADR
+    /// 0027): nobody says for what age it is.
+    pub fn has_age_limit(&self) -> bool {
+        !self.admin && self.max_age_rank.is_some()
+    }
+
     /// Does the user see everything (no condition is needed)?
     pub fn is_unrestricted(&self) -> bool {
         self.admin || (self.libraries.is_none() && self.max_age_rank.is_none())

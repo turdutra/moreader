@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::http::{Http, Redirects, per_minute, str_of, year_of};
 use crate::isbn::{both_forms, normalize_isbn};
 use crate::lang::normalize_language;
-use crate::model::{Candidate, Query};
+use crate::model::{Candidate, Query, SimilarBook, SimilarList};
 use crate::provider::MetadataProvider;
 use crate::text::strip_html;
 
@@ -52,6 +52,35 @@ query EditionLookup($where: editions_bool_exp!) {
       book_series { position series { name } }
       cached_tags
     }
+  }
+}"#;
+
+/// The most ids of a list that are kept and described.
+const SIMILAR_LIMIT: usize = 100;
+const DESCRIPTION_CHARS: usize = 4000;
+
+const SIMILAR_IDS_QUERY: &str = r#"
+query SimilarIds($id: Int!) {
+  books(where: { id: { _eq: $id } }, limit: 1) {
+    id
+    cached_similar_book_ids
+  }
+}"#;
+
+const SIMILAR_BOOKS_QUERY: &str = r#"
+query SimilarBooks($ids: [Int!]!) {
+  books(where: { id: { _in: $ids } }) {
+    id
+    slug
+    title
+    release_year
+    description
+    image { url }
+    contributions { contribution author { name } }
+    featured_book_series { position series { name } }
+    default_physical_edition { isbn_10 isbn_13 asin }
+    default_ebook_edition { isbn_10 isbn_13 asin }
+    default_audio_edition { isbn_10 isbn_13 asin }
   }
 }"#;
 
@@ -301,8 +330,129 @@ fn candidate_from_hit(doc: Value) -> Option<Candidate> {
     )
 }
 
+/// `text` cut to `max` characters, at a word.
+fn cut_at_word(text: &str, max: usize) -> String {
+    let Some((end, next)) = text.char_indices().nth(max) else {
+        return text.to_owned();
+    };
+    let head = &text[..end];
+    let cut = if next.is_whitespace() {
+        head
+    } else {
+        head.rsplit_once(char::is_whitespace)
+            .map_or(head, |(before, _)| before)
+    };
+    cut.trim_end().to_owned()
+}
+
+fn similar_book(book: &Value) -> Option<SimilarBook> {
+    let id = book["id"].as_i64()?;
+    let title = str_of(&book["title"])?;
+    // It becomes part of a link.
+    let slug = str_of(&book["slug"]).filter(|s| {
+        s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    })?;
+    let editions = [
+        "default_physical_edition",
+        "default_ebook_edition",
+        "default_audio_edition",
+    ]
+    .map(|k| &book[k]);
+    let mut isbns = Vec::new();
+    let mut asins = Vec::new();
+    for e in editions {
+        if let Some((_, isbn13)) = e["isbn_13"]
+            .as_str()
+            .into_iter()
+            .chain(e["isbn_10"].as_str())
+            .find_map(both_forms)
+            && !isbns.contains(&isbn13)
+        {
+            isbns.push(isbn13);
+        }
+        if let Some(asin) = str_of(&e["asin"])
+            && !asins.contains(&asin)
+        {
+            asins.push(asin);
+        }
+    }
+    let series = &book["featured_book_series"];
+    Some(SimilarBook {
+        id,
+        title,
+        authors: contributors(book).0,
+        published_year: book["release_year"]
+            .as_i64()
+            .and_then(|y| i32::try_from(y).ok()),
+        description: book["description"]
+            .as_str()
+            .map(strip_html)
+            .map(|d| cut_at_word(d.trim(), DESCRIPTION_CHARS))
+            .filter(|d| !d.is_empty()),
+        slug,
+        image_url: str_of(&book["image"]["url"]),
+        isbns,
+        asins,
+        series: str_of(&series["series"]["name"]),
+        series_index: series["position"].as_f64(),
+    })
+}
+
 #[async_trait::async_trait]
 impl MetadataProvider for Hardcover {
+    fn offers_similar(&self) -> bool {
+        true
+    }
+
+    /// Two requests: the ids of the list, then the books in one go.
+    async fn similar_books(&self, book_id: i64) -> Result<Option<SimilarList>> {
+        let data = self
+            .graphql(SIMILAR_IDS_QUERY, json!({ "id": book_id }), "similar books")
+            .await?;
+        let books = data["books"].as_array().ok_or_else(|| Error::Parse {
+            provider: NAME,
+            message: "the answer has no books".into(),
+        })?;
+        let Some(book) = books.first() else {
+            return Ok(None);
+        };
+        let mut ids: Vec<i64> = Vec::new();
+        for v in book["cached_similar_book_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let id = v.as_i64().or_else(|| v.as_str()?.parse().ok());
+            if let Some(id) = id
+                && id != book_id
+                && i32::try_from(id).is_ok()
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        ids.truncate(SIMILAR_LIMIT);
+        if ids.is_empty() {
+            return Ok(Some(SimilarList::default()));
+        }
+        let data = self
+            .graphql(SIMILAR_BOOKS_QUERY, json!({ "ids": ids }), "similar books")
+            .await?;
+        let mut described: std::collections::HashMap<i64, SimilarBook> = data["books"]
+            .as_array()
+            .ok_or_else(|| Error::Parse {
+                provider: NAME,
+                message: "the answer has no books".into(),
+            })?
+            .iter()
+            .filter_map(similar_book)
+            .map(|b| (b.id, b))
+            .collect();
+        let books = ids.iter().filter_map(|id| described.remove(id)).collect();
+        Ok(Some(SimilarList { ids, books }))
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }
