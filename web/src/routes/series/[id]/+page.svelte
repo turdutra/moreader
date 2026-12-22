@@ -74,11 +74,12 @@
 	$effect(() => {
 		const id = Number(page.params.id);
 		const key = narrowedKey;
+		const includeHidden = filters.showHidden;
 		let current = true;
 		matching = null;
 		if (key === '' || !Number.isInteger(id) || id < 1) return;
 		const inside = untrack(() => filtersJson(filters, [{ series: id }]));
-		matchingWorks({ filter: inside }).then(
+		matchingWorks({ filter: inside, includeHidden }).then(
 			(works) => {
 				if (current) matching = new Set(works.map((w) => w.id));
 			},

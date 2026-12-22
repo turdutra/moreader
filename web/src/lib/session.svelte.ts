@@ -24,7 +24,9 @@ export const session = $state({
 	user: null as UserInfo | null,
 	error: null as string | null,
 	/** The user logged out on purpose: /login then does not remember the page (`?next=`). */
-	loggedOut: false
+	loggedOut: false,
+	/** A session ended under us (401): the page to come back to then keeps no filters. */
+	expired: false
 });
 
 /** Ask the server who we are: `/info` (setup needed?) and `/auth/me` (signed in?). */
@@ -47,6 +49,7 @@ export async function loadSession(): Promise<void> {
 /** Start the app: an expired session (401 anywhere) signs the user out, and the layout redirects. */
 export function startSession(): void {
 	setUnauthorizedHandler(() => {
+		if (session.user) session.expired = true;
 		session.user = null;
 		resetAccountSettings();
 	});
@@ -56,6 +59,7 @@ export function startSession(): void {
 /** The account's settings first, so that the first page drawn is already right. */
 async function signedIn(user: UserInfo): Promise<void> {
 	await loadAccountSettings(user.id);
+	session.expired = false;
 	session.user = user;
 }
 

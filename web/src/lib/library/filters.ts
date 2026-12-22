@@ -88,6 +88,7 @@ export function sameFilters(a: LibraryFilters, b: LibraryFilters): boolean {
 
 interface Search {
 	get(name: string): string | null;
+	getAll(name: string): string[];
 }
 
 const MAX_FILTER_PARAM = 8000;
@@ -127,7 +128,10 @@ export function parseFilters(search: Search): LibraryFilters | null {
 	const f: LibraryFilters = {
 		formats: [...formats],
 		genres: list(search.get('genre'), (v) => /^[a-z0-9-]{1,64}$/.test(v)),
-		tags: list(search.get('tag'), (v) => v.length <= 200),
+		// One parameter each: a tag may hold a comma.
+		tags: [...new Set(search.getAll('tag'))]
+			.filter((v) => v !== '' && v.length <= 200)
+			.slice(0, MAX_LIST),
 		statuses: list(search.get('status'), (v) =>
 			(STATUSES as readonly string[]).includes(v)
 		) as StatusChoice[],
@@ -144,13 +148,12 @@ export function parseFilters(search: Search): LibraryFilters | null {
 export function filterQuery(
 	f: LibraryFilters,
 	markEmpty = false
-): Record<string, string | undefined> {
+): Record<string, string | string[] | undefined> {
 	const join = (values: (string | number)[]) => (values.length > 0 ? values.join(',') : undefined);
 	return {
 		format: join(f.formats),
 		genre: join(f.genres),
-		// A tag may hold a comma: each is encoded on its own when read back.
-		tag: join(f.tags.map((v) => v.replaceAll(',', ' '))),
+		tag: f.tags.length > 0 ? f.tags : undefined,
 		status: join(f.statuses),
 		library: join(f.libraries),
 		lang: join(f.languages),
@@ -222,6 +225,12 @@ export function filtersText(f: LibraryFilters, first: unknown[] = []): string | 
 /** The account's `library_filter` (ADR 0026). */
 export type StoredFilter = components['schemas']['LibraryFilter'];
 
+/** Does the choice hold something a default cannot keep (tags, builder conditions)? */
+export const beyondDefault = (f: LibraryFilters): boolean => f.tags.length > 0 || f.custom !== null;
+
+/** Would making it the default keep nothing at all of a choice that is not empty? */
+export const nothingToKeep = (f: LibraryFilters): boolean => !isEmpty(f) && toStored(f) === null;
+
 /** Null (no default) for nothing chosen. Tags and builder conditions are not kept. */
 export function toStored(f: LibraryFilters): StoredFilter | null {
 	const stored: StoredFilter = {
@@ -279,4 +288,16 @@ export function loadDefault(storage: Storage | null, userId: number): unknown {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * A library address without its filters: where to come back to after a session ended, as the next
+ * person to sign in may be someone else.
+ */
+export function withoutFilters(path: string): string {
+	const url = new URL(path, 'http://x');
+	if (!/^\/($|series\/|folders\/)/.test(url.pathname)) return path;
+	const names = [...Object.keys(filterQuery(emptyFilters())), 'kind'];
+	for (const name of names) url.searchParams.delete(name);
+	return url.pathname + url.search;
 }

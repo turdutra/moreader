@@ -120,7 +120,10 @@
 				});
 				// A reading list keeps its own order: the filters only take books out of it.
 				if (folder && narrowed) {
-					const found = await matchingWorks({ filter: folderFilter(folder, filters) });
+					const found = await matchingWorks({
+						filter: folderFilter(folder, filters),
+						includeHidden: showHidden
+					});
 					const ids = new Set(found.map((w) => w.id));
 					const items = result.items.filter((w) => ids.has(w.id));
 					result = { ...result, items, total: items.length };

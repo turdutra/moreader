@@ -157,8 +157,6 @@
 			() => {}
 		);
 	});
-	/** The libraries I did not untick in Settings. */
-	const shownLibraries = $derived(libraries.filter((l) => !l.hidden));
 	const libraryName = (id: number) => libraries.find((l) => l.id === id)?.name ?? `#${id}`;
 
 	const labels = $derived(filterLabels(usable, libraryName));
@@ -566,7 +564,7 @@
 {#if dialogOpen}
 	<FilterDialog
 		initial={usable}
-		libraries={shownLibraries}
+		{libraries}
 		{genres}
 		{languages}
 		onchange={(chosen) => void countFacets(chosen)}

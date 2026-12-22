@@ -428,9 +428,10 @@ test('the mini player plays the MP3 audiobook', async () => {
 		.toBeGreaterThan(0);
 });
 
-/** Open one of the menus of the book page's button row. */
+/** Open one of the menus of the book page's button row, or its gear in the corner. */
 async function openMenu(on: Page, name: string) {
-	await on.getByTestId('book-actions').getByRole('button', { name, exact: true }).click();
+	const where = name === 'Book menu' ? 'book-gear' : 'book-actions';
+	await on.getByTestId(where).getByRole('button', { name, exact: true }).click();
 	return on.getByRole('menu', { name });
 }
 
@@ -1193,16 +1194,74 @@ test('a clipping brings a book without a read into the Journal', async () => {
 		}
 	});
 
+	// A link to a book no loaded row has (here: another year) still shows its card.
+	await page.goto(`/journal?book=${unread!.id}&year=2020`);
+	await expect(page.locator(`#book-${unread!.id}`)).toContainText('1 clipping');
+
 	await page.goto('/journal');
 	const card = page.getByTestId('journal-entry').filter({ hasText: unread!.title });
 	await expect(card).toContainText('1 clipping');
 	await card.getByRole('link', { name: /1 clipping/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/journal/works/${unread!.id}/clippings`));
+	// A note being written survives another kind filter and a look at the book.
+	const clipping = page.getByTestId('clipping');
+	await clipping.getByRole('button', { name: 'Clipping actions' }).click();
+	await page.getByRole('menuitem', { name: 'Edit note' }).click();
+	await clipping.getByRole('textbox').fill('half a note');
+	await page.getByLabel('Kind').selectOption('moment');
+	await expect(clipping).toHaveCount(0);
+	await page.getByLabel('Kind').selectOption('');
+	await expect(clipping.getByRole('textbox')).toHaveValue('half a note');
+	await clipping.getByRole('button', { name: 'Open in book' }).click();
+	await expect(page.getByTestId('visit-banner')).toBeVisible();
+	await page.goBack();
+	await expect(clipping.getByRole('textbox')).toHaveValue('half a note');
+	await clipping.getByRole('button', { name: 'Cancel' }).click();
 	await page.getByRole('button', { name: /Kept from a book never read/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/read/${item}\\?clipping=${clip}`));
 	await expect(page.getByTestId('visit-banner')).toBeVisible();
 	const removed = await page.request.delete(`/api/v1/clippings/${clip}`, { headers: CSRF });
 	expect(removed.status()).toBe(204);
+});
+
+test('the next person to sign in on the same browser gets none of my filters', async ({
+	browser
+}) => {
+	const admin = await browser.newContext({ baseURL });
+	const manage = await admin.newPage();
+	await logIn(manage);
+	const name = 'e2e-next';
+	const secret = 'e2e-next-password-1';
+	const made = await manage.request.post('/api/v1/users', {
+		headers: CSRF,
+		data: { username: name, password: secret }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+	const id = (await made.json()).id as number;
+
+	const shared = await browser.newContext({ baseURL });
+	const on = await shared.newPage();
+	// The requests of the ended session fail with 401, which Chromium logs.
+	const seen = watchErrors(on, (text) => /status of 401/.test(text));
+	await logIn(on);
+	await filterBy(on, { PDF: true });
+	await expect(on).toHaveURL(/format=pdf/);
+	// The session ends under the page: the way back keeps no filter.
+	await shared.clearCookies();
+	await on.getByRole('link', { name: 'Series', exact: true }).click();
+	await expect(on).toHaveURL(/\/login/);
+	expect(decodeURIComponent(on.url())).not.toContain('format=');
+	await on.getByLabel('Username').fill(name);
+	await on.getByLabel('Password').fill(secret);
+	await on.getByRole('button', { name: 'Log in' }).click();
+	await skipSetup(on);
+	await on.getByRole('link', { name: 'Books', exact: true }).click();
+	await expect(on.getByTestId('active-filters')).toHaveCount(0);
+	await expect(on).not.toHaveURL(/format=/);
+	expect(seen, seen.join('\n')).toEqual([]);
+	await shared.close();
+	expect((await manage.request.delete(`/api/v1/users/${id}`, { headers: CSRF })).ok()).toBe(true);
+	await admin.close();
 });
 
 test('a comic: bookmark a page, see it in the list, keep it after a reload, remove it', async () => {
@@ -1617,6 +1676,23 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await downloads.getByRole('menuitem').first().click();
 	expect((await saved).suggestedFilename()).toMatch(/\.epub$/);
 	await expect(page).toHaveURL(new RegExp(`/works/${ids.aliceWork}$`));
+
+	// The gear is in the top right corner of the page's content, on a phone above everything else.
+	const wheel = page.getByTestId('book-gear').getByRole('button', { name: 'Book menu' });
+	const size = page.viewportSize()!;
+	for (const viewport of [size, { width: 390, height: 844 }]) {
+		await page.setViewportSize(viewport);
+		const at = (await wheel.boundingBox())!;
+		const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
+		const content = (await page.locator('article').boundingBox())!;
+		expect(Math.abs(at.x + at.width - (content.x + content.width))).toBeLessThan(2);
+		expect(at.y).toBeLessThan(title.y + title.height);
+		if (viewport.width < 500) {
+			const cover = (await page.locator('article > .cover').boundingBox())!;
+			expect(at.y + at.height).toBeLessThanOrEqual(cover.y);
+		}
+	}
+	await page.setViewportSize(size);
 
 	// --- the gear of an admin ---
 	const menu = await openMenu(page, 'Book menu');

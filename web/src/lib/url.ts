@@ -1,13 +1,17 @@
 // Pure helpers for URLs and query strings.
 
-type QueryValue = string | number | boolean | null | undefined;
+type QueryValue = string | number | boolean | string[] | null | undefined;
 
-/** `{a: 'x y', b: undefined, c: ''}` -> `?a=x+y`. Empty, null and undefined values are left out. */
+/**
+ * `{a: 'x y', b: undefined, c: ''}` -> `?a=x+y`. Empty, null and undefined values are left out; a
+ * list repeats its name.
+ */
 export function buildQuery(params: Record<string, QueryValue>): string {
 	const search = new URLSearchParams();
 	for (const [key, value] of Object.entries(params)) {
 		if (value === undefined || value === null || value === '') continue;
-		search.set(key, String(value));
+		if (Array.isArray(value)) value.forEach((v) => search.append(key, v));
+		else search.set(key, String(value));
 	}
 	const text = search.toString();
 	return text === '' ? '' : `?${text}`;

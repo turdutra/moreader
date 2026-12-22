@@ -390,7 +390,10 @@
 			"makeDefault": "Tornar padrão",
 			"noFilters": "Sem filtros",
 			"backToDefault": "Voltar ao padrão",
-			"searchUnfiltered": "Buscar sem filtros"
+			"searchUnfiltered": "Buscar sem filtros",
+			"helpClear": "Limpar esvazia as escolhas aqui; nada muda até você aplicar.",
+			"helpDefault": "Tornar padrão: a Biblioteca abre assim em todos os seus aparelhos.",
+			"notInDefault": "Etiquetas e condições extras não ficam no padrão."
 		},
 		"badge": {
 			"both": "ambos",

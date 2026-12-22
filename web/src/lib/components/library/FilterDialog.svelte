@@ -4,7 +4,14 @@
 	import { untrack } from 'svelte';
 	import type { LibrarySummary } from '../../api/libraries';
 	import { t } from '../../i18n/index.svelte';
-	import { emptyFilters, FORMATS, STATUSES, type LibraryFilters } from '../../library/filters';
+	import {
+		beyondDefault,
+		emptyFilters,
+		FORMATS,
+		nothingToKeep,
+		STATUSES,
+		type LibraryFilters
+	} from '../../library/filters';
 	import { genreName } from '../../library/genres';
 	import { languageName, statusName } from '../../library/labels';
 	import { kindName } from '../../organise/filter';
@@ -71,6 +78,13 @@
 			f.custom === null
 		);
 	}
+
+	/** Libraries unticked in Settings are not offered, unless one is (or was) chosen here. */
+	const libraryRows = $derived(
+		libraries.filter(
+			(l) => !l.hidden || draft.libraries.includes(l.id) || initial.libraries.includes(l.id)
+		)
+	);
 
 	/** Chosen ones stay listed even when no book has them any more. */
 	const genreRows = $derived([
@@ -146,10 +160,10 @@
 				})}
 			{/each}
 		</fieldset>
-		{#if libraries.length > 1 || draft.libraries.length > 0}
+		{#if libraryRows.length > 1 || draft.libraries.length > 0}
 			<fieldset>
 				<legend>{t('common.library')}</legend>
-				{#each libraries as library (library.id)}
+				{#each libraryRows as library (library.id)}
 					{@render choice(
 						draft.libraries.includes(library.id),
 						`${library.name} (${library.work_count})`,
@@ -201,13 +215,27 @@
 		{/if}
 	</details>
 
+	<div class="help muted">
+		<p>{t('web.library.helpClear')}</p>
+		<p>{t('web.library.helpDefault')}</p>
+	</div>
+
 	<div class="actions">
 		<button class="btn" type="button" disabled={!valid} onclick={() => onapply(chosen)}>
 			{t('common.apply')}
 		</button>
-		<button class="btn secondary" type="button" disabled={!valid} onclick={() => ondefault(chosen)}>
+		<button
+			class="btn secondary"
+			type="button"
+			disabled={!valid || nothingToKeep(chosen)}
+			aria-describedby={beyondDefault(chosen) ? 'not-in-default' : undefined}
+			onclick={() => ondefault(chosen)}
+		>
 			{t('web.library.makeDefault')}
 		</button>
+		{#if beyondDefault(chosen)}
+			<span class="help muted" id="not-in-default">{t('web.library.notInDefault')}</span>
+		{/if}
 		<button class="btn secondary" type="button" onclick={clear}>{t('common.clear')}</button>
 		<button
 			class="btn secondary"
@@ -254,6 +282,14 @@
 		cursor: pointer;
 		font-size: var(--text-sm);
 		margin-bottom: 0.5rem;
+	}
+
+	.help {
+		font-size: var(--text-xs);
+	}
+
+	.help p {
+		margin: 0;
 	}
 
 	.actions {

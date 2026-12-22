@@ -6,6 +6,7 @@ import {
 	effectiveFilters,
 	fromStored,
 	loadDefault,
+	nothingToKeep,
 	parseFilters,
 	toStored,
 	type LibraryFilters
@@ -23,10 +24,15 @@ export function defaultFilters(): LibraryFilters | null {
 }
 
 /** The filters in force at this address. */
-export function currentFilters(search: { get(name: string): string | null }): LibraryFilters {
+export function currentFilters(search: {
+	get(name: string): string | null;
+	getAll(name: string): string[];
+}): LibraryFilters {
 	return effectiveFilters(parseFilters(search), applied.filters, defaultFilters());
 }
 
 export function makeDefault(filters: LibraryFilters): Promise<unknown> {
+	// Never drop the default because nothing of this choice can be kept.
+	if (nothingToKeep(filters)) return Promise.resolve();
 	return chooseLibraryFilter(toStored(filters));
 }

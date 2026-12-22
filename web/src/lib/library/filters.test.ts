@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { buildQuery } from '../url';
 import {
+	beyondDefault,
+	nothingToKeep,
+	withoutFilters,
 	effectiveFilters,
 	emptyFilters,
 	filterCount,
@@ -47,11 +51,22 @@ describe('filters in the URL', () => {
 
 	it('writes what it reads', () => {
 		const f = some({ formats: ['pdf'], genres: ['fantasy', 'horror'], tags: ['Trojan War'] });
-		const query = new URLSearchParams();
-		for (const [k, v] of Object.entries(filterQuery(f))) if (v !== undefined) query.set(k, v);
-		expect(parseFilters(query)).toEqual(f);
+		expect(parseFilters(new URLSearchParams(buildQuery(filterQuery(f))))).toEqual(f);
+		// A comma is part of a tag.
+		const comma = some({ tags: ['Fiction, historical', 'Greece'] });
+		expect(parseFilters(new URLSearchParams(buildQuery(filterQuery(comma))))).toEqual(comma);
 		expect(filterQuery(emptyFilters()).filters).toBeUndefined();
 		expect(filterQuery(emptyFilters(), true).filters).toBe('none');
+	});
+});
+
+describe('the page to come back to after a session ended', () => {
+	it('keeps no filters of the library', () => {
+		expect(withoutFilters('/?view=series&q=a&format=pdf&tag=x&tag=y&hidden=1')).toBe(
+			'/?view=series&q=a'
+		);
+		expect(withoutFilters('/folders/3?library=2&filters=none')).toBe('/folders/3');
+		expect(withoutFilters('/journal?review=1')).toBe('/journal?review=1');
 	});
 });
 
@@ -116,6 +131,16 @@ describe('the default', () => {
 		const stored = toStored(some({ statuses: ['unread'] }));
 		expect(stored?.statuses).toEqual(['unread', 'want']);
 		expect(fromStored(stored)?.statuses).toEqual(['unread']);
+	});
+
+	it('is not dropped by a choice it cannot keep', () => {
+		expect(beyondDefault(some({ formats: ['pdf'] }))).toBe(false);
+		expect(beyondDefault(some({ formats: ['pdf'], tags: ['x'] }))).toBe(true);
+		expect(nothingToKeep(some({ tags: ['x'] }))).toBe(true);
+		expect(nothingToKeep(some({ custom: '{"all":[{"tag":"x"}]}' }))).toBe(true);
+		expect(nothingToKeep(some({ formats: ['pdf'], tags: ['x'] }))).toBe(false);
+		// Nothing chosen removes the default on purpose.
+		expect(nothingToKeep(emptyFilters())).toBe(false);
 	});
 
 	it('has a copy in the browser for offline', () => {

@@ -390,7 +390,10 @@
 			"makeDefault": "Make default",
 			"noFilters": "No filters",
 			"backToDefault": "Back to default",
-			"searchUnfiltered": "Search without filters"
+			"searchUnfiltered": "Search without filters",
+			"helpClear": "Clear empties the choices here; nothing changes until you apply.",
+			"helpDefault": "Make default: the Library opens like this on all your devices.",
+			"notInDefault": "Tags and extra conditions aren’t kept in the default."
 		},
 		"badge": {
 			"both": "both",

@@ -243,6 +243,8 @@
 
 <style>
 	.work {
+		/* The gear sits in its top right corner (BookActions). */
+		position: relative;
 		display: grid;
 		grid-template-columns: minmax(9rem, 16rem) 1fr;
 		gap: 1.5rem 2rem;
@@ -253,6 +255,8 @@
 	@media (max-width: 36rem) {
 		.work {
 			grid-template-columns: 1fr;
+			/* A first line of its own for the gear. */
+			padding-top: 3rem;
 		}
 
 		.cover {
@@ -279,6 +283,12 @@
 
 	.info {
 		min-width: 0;
+	}
+
+	@media (min-width: 36.01rem) {
+		.info h1 {
+			padding-right: 3.5rem;
+		}
 	}
 
 	h1 {

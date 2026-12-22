@@ -11,7 +11,13 @@ const CAP = 20_000;
 
 /** Every book a filter matches. */
 export async function matchingWorks(
-	query: { filter: unknown; libraryId?: number | null; signal?: AbortSignal },
+	query: {
+		filter: unknown;
+		libraryId?: number | null;
+		/** Also the works I hid. */
+		includeHidden?: boolean;
+		signal?: AbortSignal;
+	},
 	client: Api = api
 ): Promise<WorkSummary[]> {
 	const found: WorkSummary[] = [];
@@ -21,6 +27,7 @@ export async function matchingWorks(
 			{
 				filter: query.filter === null ? undefined : JSON.stringify(query.filter),
 				libraryId: query.libraryId ?? undefined,
+				includeHidden: query.includeHidden,
 				limit: PAGE,
 				offset,
 				signal: query.signal
