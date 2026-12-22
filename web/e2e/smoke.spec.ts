@@ -1025,7 +1025,7 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	const panel = await openFilter(page);
 	await panel.getByText('More conditions').click();
 	await panel.locator('#fb-add').selectOption('kind');
-	await panel.getByRole('checkbox', { name: 'EPUB' }).check();
+	await panel.getByTestId('condition').getByRole('checkbox', { name: 'EPUB' }).check();
 	await panel.locator('#fb-add').selectOption('text');
 	await panel.locator('#fb-text-1').fill('raven');
 	// The server counts what matches while the filter is being built.
@@ -1087,7 +1087,8 @@ test('the Series and Folders views narrow with the filter', async () => {
 	// The server counts and lists them: the books themselves are not read for it.
 	let asked = 0;
 	const count = (request: { url(): string }) => {
-		if (request.url().includes('/api/v1/works?')) asked += 1;
+		// (the dialog counts the books to review: one row at most)
+		if (request.url().includes('/api/v1/works?') && !request.url().includes('limit=1')) asked += 1;
 	};
 	page.on('request', count);
 	await filterBy(page, { Audiobook: true });

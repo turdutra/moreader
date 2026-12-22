@@ -185,7 +185,8 @@
 		const count = (without: LibraryFilters) =>
 			getFacets({
 				q: here.q,
-				filter: filtersText(without),
+				// The builder's conditions as applied: ones still being written may not be a filter yet.
+				filter: filtersText({ ...without, custom: usable.custom }),
 				includeHidden: chosen.showHidden
 			});
 		try {

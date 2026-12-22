@@ -46,6 +46,8 @@
 	let builder = $state<BuilderState>({ json: null, valid: true, matches: null });
 	/** The builder only says what it holds once it is mounted (the section was opened). */
 	let builderUsed = $state(untrack(() => initial.custom !== null));
+	/** "More conditions" is unfolded. */
+	let unfolded = $state(untrack(() => initial.custom !== null));
 	/** Grows to mount an empty builder after "Clear". */
 	let builderKey = $state(0);
 
@@ -179,7 +181,13 @@
 		</fieldset>
 	</div>
 
-	<details open={draft.custom !== null} ontoggle={(e) => (builderUsed ||= e.currentTarget.open)}>
+	<details
+		open={unfolded}
+		ontoggle={(e) => {
+			unfolded = e.currentTarget.open;
+			builderUsed ||= unfolded;
+		}}
+	>
 		<summary>{t('web.library.moreConditions')}</summary>
 		{#if builderUsed}
 			{#key builderKey}
