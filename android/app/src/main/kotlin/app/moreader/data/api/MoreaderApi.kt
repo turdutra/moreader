@@ -568,6 +568,13 @@ class MoreaderApi(
 
     suspend fun unhideWork(workId: Long) = sendNoContent(Endpoints.unhideWork, pathArgs = mapOf("work_id" to workId.toString()))
 
+    // ---- similar books (ADR 0027) ----
+
+    suspend fun similarBooks(workId: Long): SimilarBooksDto =
+        get(Endpoints.similarWorks, SimilarBooksDto.serializer(), pathArgs = idArg(workId))
+
+    suspend fun recommendations(): RecommendationsDto = get(Endpoints.myRecommendations, RecommendationsDto.serializer())
+
     // ---- the libraries the user chose not to see ----
 
     suspend fun librarySummaries(): List<LibrarySummaryDto> =

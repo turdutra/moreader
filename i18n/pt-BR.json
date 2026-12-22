@@ -1367,6 +1367,11 @@
 	},
 	"android": {
 		"app": {
+			"similar_books": "@common.similarBooks",
+			"for_you": "@common.forYou",
+			"because_you_liked": "@common.becauseYouLiked",
+			"not_in_library": "@common.notInLibrary",
+			"see_on_hardcover": "@common.seeOnHardcover",
 			"app_name": "moreader",
 			"back": "@common.back",
 			"retry": "@common.retry",

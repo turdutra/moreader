@@ -222,6 +222,7 @@ import app.moreader.ui.setup.FirstLoginGate
 import app.moreader.ui.setup.SetupActions
 import app.moreader.ui.setup.SetupScreen
 import app.moreader.ui.setup.SetupViewModel
+import app.moreader.ui.similar.rememberSimilar
 import app.moreader.ui.theme.AppearanceStore
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -725,6 +726,9 @@ fun SignedInRoot(
 
     fun openWork(id: Long) = ifHere(id) { showWork(id) }
 
+    /** A book of a "Similar books" or "For you" row, on its own page over the one it was tapped on. */
+    fun openSimilar(id: Long) = ifHere(id) { navController.navigate("book/$id") }
+
     fun listen(itemId: Long) {
         askNotifications()
         deps.playback.open(itemId, play = true)
@@ -896,6 +900,7 @@ fun SignedInRoot(
                                         onJournal = ::openJournal,
                                         onClippings = { openClippings(workId = it) },
                                         onGenre = ::filterByGenre,
+                                        onOpenSimilar = ::openWork,
                                     )
                                 }
                             },
@@ -960,6 +965,7 @@ fun SignedInRoot(
                                 onJournal = ::openJournal,
                                 onClippings = { openClippings(workId = it) },
                                 onGenre = ::filterByGenre,
+                                onOpenSimilar = ::openSimilar,
                             )
                         }
                     }
@@ -981,6 +987,7 @@ fun SignedInRoot(
                             onJournal = ::openJournal,
                             onClippings = { openClippings(workId = it) },
                             onGenre = ::filterByGenre,
+                            onOpenSimilar = ::openSimilar,
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -1041,6 +1048,7 @@ fun SignedInRoot(
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
                             onOpenClippings = ::openClippings,
+                            onOpenSimilar = ::openSimilar,
                         )
                     }
                     composable(
@@ -1078,6 +1086,7 @@ fun SignedInRoot(
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
                             onOpenClippings = ::openClippings,
+                            onOpenSimilar = ::openSimilar,
                         )
                     }
                     composable(
@@ -1425,6 +1434,7 @@ private fun JournalRoute(
     onOpenClipping: (Clipping, title: String) -> Unit,
     onOpenBook: (Long) -> Unit,
     onOpenClippings: (workId: Long, clipping: String?) -> Unit,
+    onOpenSimilar: (Long) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val exporting by viewModel.export.collectAsStateWithLifecycle()
@@ -1443,6 +1453,8 @@ private fun JournalRoute(
                 loadImage = pictures::load,
                 onBack = onBack,
                 unlistedBook = unlisted,
+                forYou = rememberSimilar(account),
+                onOpenForYou = onOpenSimilar,
             )
         }
     }
@@ -1949,6 +1961,7 @@ private fun WorkDetailRoute(
     onJournal: (workId: Long, edit: Boolean) -> Unit,
     onClippings: (workId: Long) -> Unit,
     onGenre: (slug: String) -> Unit,
+    onOpenSimilar: (Long) -> Unit,
 ) {
     // A book from the phone (ADR 0024) has a page of its own.
     if (PhoneIds.isPhone(workId) && account != null) {
@@ -1992,6 +2005,8 @@ private fun WorkDetailRoute(
         onJournal = if (account == null) null else ({ edit -> onJournal(workId, edit) }),
         onClippings = { onClippings(workId) },
         onGenre = onGenre,
+        similar = rememberSimilar(account, workId),
+        onOpenSimilar = onOpenSimilar,
         onRetry = viewModel::retry,
         onBack = onBack,
         onListen = onListen,
