@@ -23,6 +23,7 @@
 		listMyReadsOfWork,
 		putMyReview,
 		updateRead,
+		type ReadInfo,
 		type ReviewInfo
 	} from '../../lib/api/reviews';
 	import { getWork } from '../../lib/api/works';
@@ -42,7 +43,6 @@
 		EARLIER,
 		groupByMonth,
 		monthTitle,
-		readDates,
 		reviewReadId,
 		withReview,
 		withUnreadReview
@@ -461,10 +461,11 @@
 	 * The dates of a read, or of the read a review never had ("I read this before"). The Journal is
 	 * then read again at that read, so that its card is in view in its month.
 	 */
-	async function saveFinish(workId: number, readId: number | null, form: FinishForm) {
-		let id = readId;
+	async function saveFinish(workId: number, read: ReadInfo | null, form: FinishForm) {
+		const status = read?.status === 'abandoned' ? 'abandoned' : 'finished';
+		let id = read?.id ?? null;
 		if (id !== null) {
-			await updateRead(id, finishPatch(form));
+			await updateRead(id, finishPatch(form, status));
 		} else {
 			// The review as it is now goes with the new read: it must not be replaced.
 			const review = await getMyReview(workId);
@@ -484,7 +485,7 @@
 		const year = form.mode === 'unknown' ? null : Number(pastRead(form).when.year);
 		const keepYear = params.year === null || params.year === year;
 		const next = { ...params, book: null, edit: false, read: id };
-		if (keepYear && params.status !== 'abandoned' && params.q === '') {
+		if (keepYear && (params.status ?? status) === status && params.q === '') {
 			replace(next);
 			await load(id);
 		} else {
@@ -497,12 +498,12 @@
 
 	function meta(entry: JournalEntry, reading: boolean): string[] {
 		const out: string[] = [];
-		// A finished read has its own line (with the dates); these are the others.
-		if (entry.read.status === 'abandoned') {
-			out.push(abandonedLine(entry.read) ?? t(STATUS_LABELS.abandoned));
-		} else if (reading) {
-			const dates = readDates(entry.read);
-			if (dates) out.push(dates);
+		// A finished or abandoned read has its own line with the dates.
+		if (reading) {
+			const started = formatDate(entry.read.started_on);
+			if (started) out.push(t('common.startedOn', { date: started }));
+		} else if (entry.read.status === 'abandoned' && abandonedLine(entry.read) === null) {
+			out.push(t(STATUS_LABELS.abandoned));
 		}
 		const format = entry.read.format_hint;
 		if (format === 'audiobook') out.push(t('common.audiobook'));
@@ -629,10 +630,8 @@
 			id="read-{entry.read.id}"
 			work={entry.work}
 			meta={meta(entry, reading)}
-			finish={entry.read.status === 'finished' || (reading && entry.review)
-				? entry.read
-				: undefined}
-			onfinish={(form) => saveFinish(entry.work.id, entry.read.id, form)}
+			finish={reading ? undefined : entry.read}
+			onfinish={(form) => saveFinish(entry.work.id, entry.read, form)}
 			review={entry.review ?? null}
 			hasReview={entry.has_review}
 			clippings={entry.clippings}

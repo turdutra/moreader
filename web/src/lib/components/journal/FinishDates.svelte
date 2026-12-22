@@ -5,7 +5,13 @@
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
 	import { monthsOf, yearsBack } from '../../journal/timeline';
-	import { finishError, finishForm, finishLine, type FinishForm } from '../../journal/finish';
+	import {
+		abandonedLine,
+		finishError,
+		finishForm,
+		finishLine,
+		type FinishForm
+	} from '../../journal/finish';
 
 	interface Props {
 		/** The read, or null for a review without one. */
@@ -19,7 +25,9 @@
 	let form = $state<FinishForm | null>(null);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
-	const line = $derived(finishLine(read));
+	const abandoned = $derived(read?.status === 'abandoned');
+	const line = $derived(read && abandoned ? abandonedLine(read) : finishLine(read));
+	const label = $derived(abandoned ? t('common.abandonedOnLabel') : t('common.finishedOnLabel'));
 
 	/** A year's months end with today's: a later one is brought back. */
 	function setMonth(year: number, month: number) {
@@ -55,24 +63,20 @@
 				form = finishForm(read, today);
 			}}
 		>
-			{line ?? t('common.addFinishDate')} <span aria-hidden="true">✎</span>
+			{line ?? (abandoned ? t('common.addAbandonDate') : t('common.addFinishDate'))}
+			<span aria-hidden="true">✎</span>
 		</button>
 	</p>
 {:else}
-	<form class="editor" onsubmit={save} aria-label={t('common.finishedOnLabel')} novalidate>
+	<form class="editor" onsubmit={save} aria-label={label} novalidate>
 		<fieldset>
-			<legend>{t('common.finishedOnLabel')}</legend>
+			<legend>{label}</legend>
 			<label class="check">
 				<input type="radio" bind:group={form.mode} value="day" />
 				{t('common.exactDate')}
 			</label>
 			{#if form.mode === 'day'}
-				<input
-					type="date"
-					max={today}
-					bind:value={form.date}
-					aria-label={t('common.finishedOnLabel')}
-				/>
+				<input type="date" max={today} bind:value={form.date} aria-label={label} />
 			{/if}
 			<label class="check">
 				<input type="radio" bind:group={form.mode} value="month" />
@@ -102,10 +106,12 @@
 					</select>
 				</span>
 			{/if}
-			<label class="check">
-				<input type="radio" bind:group={form.mode} value="unknown" />
-				{t('common.dontRemember')}
-			</label>
+			{#if !abandoned}
+				<label class="check">
+					<input type="radio" bind:group={form.mode} value="unknown" />
+					{t('common.dontRemember')}
+				</label>
+			{/if}
 		</fieldset>
 		{#if form.mode !== 'unknown'}
 			<label class="field">

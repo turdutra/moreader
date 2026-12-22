@@ -330,6 +330,11 @@ export const en = {
 	'common.exactDate': 'Exact date',
 	'common.monthAndYear': 'Month and year only',
 	'common.dontRemember': 'I don\'t remember',
+	'common.startedOn': 'Started {date}',
+	'common.abandonedIn': 'Abandoned in {month}',
+	'common.abandonedInStarted': 'Abandoned in {month} · started {started}',
+	'common.abandonedOnLabel': 'Abandoned on',
+	'common.addAbandonDate': 'Add the date you stopped',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -1567,6 +1572,11 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.exactDate': 'Data exata',
 	'common.monthAndYear': 'Só mês e ano',
 	'common.dontRemember': 'Não lembro',
+	'common.startedOn': 'Começou em {date}',
+	'common.abandonedIn': 'Abandonou em {month}',
+	'common.abandonedInStarted': 'Abandonou em {month} · começou em {started}',
+	'common.abandonedOnLabel': 'Abandonou em',
+	'common.addAbandonDate': 'Informe quando parou',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -2518,6 +2528,9 @@ export interface MessageArgs {
 	'common.finishedInStarted': 'month' | 'started';
 	'common.abandonedOn': 'date';
 	'common.abandonedStarted': 'date' | 'started';
+	'common.startedOn': 'date';
+	'common.abandonedIn': 'month';
+	'common.abandonedInStarted': 'month' | 'started';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

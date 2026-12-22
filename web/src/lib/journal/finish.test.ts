@@ -54,6 +54,11 @@ describe('the finish line of a card', () => {
 		expect(abandonedLine(read({ status: 'abandoned', finished_on: '2026-11-20' }))).toBe(
 			'Abandoned 20 Nov 2026'
 		);
+		expect(
+			abandonedLine(
+				read({ status: 'abandoned', finished_on: '2026-03-01', date_precision: 'month' })
+			)
+		).toBe('Abandoned in March 2026');
 		expect(abandonedLine(read({ status: 'abandoned' }))).toBeNull();
 	});
 });
@@ -93,6 +98,12 @@ describe('the editor of the dates', () => {
 			status: 'finished',
 			date_precision: 'unknown'
 		});
+	});
+
+	it('keeps an abandoned read abandoned', () => {
+		const given = read({ status: 'abandoned', finished_on: '2026-03-09' });
+		expect(finishForm(given, '2026-12-22').date).toBe('2026-03-09');
+		expect(finishPatch(form({}), 'abandoned')).toMatchObject({ status: 'abandoned' });
 	});
 
 	it('creates the read of a review by month, then sets the day', () => {

@@ -339,7 +339,12 @@
 		"startedOnLabel": "Começou em (opcional)",
 		"exactDate": "Data exata",
 		"monthAndYear": "Só mês e ano",
-		"dontRemember": "Não lembro"
+		"dontRemember": "Não lembro",
+		"startedOn": "Começou em {date}",
+		"abandonedIn": "Abandonou em {month}",
+		"abandonedInStarted": "Abandonou em {month} · começou em {started}",
+		"abandonedOnLabel": "Abandonou em",
+		"addAbandonDate": "Informe quando parou"
 	},
 	"web": {
 		"language": {

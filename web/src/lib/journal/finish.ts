@@ -48,18 +48,26 @@ export function finishLine(read: ReadInfo | null): string | null {
 		: t('common.finishedOn', { date });
 }
 
-/** The same for a read that was given up: null without any date. */
+/** The same for a read that was given up: null without its end date. */
 export function abandonedLine(read: ReadInfo): string | null {
-	const end = read.finished_on && isValidDate(read.finished_on) ? read.finished_on : null;
+	const end = read.finished_on;
+	if (read.date_precision === 'unknown' || !end || !isValidDate(end)) return null;
 	const start = read.started_on && isValidDate(read.started_on) ? read.started_on : null;
-	if (end) {
-		const date = formatDate(end);
-		return start
-			? t('common.abandonedStarted', { date, started: startText(start, end) })
-			: t('common.abandonedOn', { date });
+	const started = start ? startText(start, end) : null;
+	if (read.date_precision === 'month') {
+		const month = monthAndYear(end);
+		return started
+			? t('common.abandonedInStarted', { month, started })
+			: t('common.abandonedIn', { month });
 	}
-	return start ? t('web.dates.since', { date: formatDate(start) }) : null;
+	const date = formatDate(end);
+	return started
+		? t('common.abandonedStarted', { date, started })
+		: t('common.abandonedOn', { date });
 }
+
+/** The statuses whose dates a card edits. */
+export type ClosedStatus = 'finished' | 'abandoned';
 
 export type FinishMode = 'day' | 'month' | 'unknown';
 
@@ -73,8 +81,9 @@ export interface FinishForm {
 }
 
 export function finishForm(read: ReadInfo | null, today: string): FinishForm {
-	const end = read?.status === 'finished' ? (read.finished_on ?? '') : '';
-	const precision = read?.status === 'finished' ? (read.date_precision ?? 'day') : 'day';
+	const closed = read?.status === 'finished' || read?.status === 'abandoned';
+	const end = closed ? (read.finished_on ?? '') : '';
+	const precision = closed ? (read.date_precision ?? 'day') : 'day';
 	return {
 		mode: precision,
 		date: end || today,
@@ -95,11 +104,15 @@ export function finishError(form: FinishForm, today: string): string | null {
 	return late ? t('web.history.finishBeforeStart') : null;
 }
 
-/** The change of an existing read. */
-export function finishPatch(form: FinishForm): UpdateReadRequest {
+/** The change of an existing read, which keeps its status. */
+export function finishPatch(
+	form: FinishForm,
+	status: ClosedStatus = 'finished'
+): UpdateReadRequest {
+	// Only a finished read can be of unknown date.
 	if (form.mode === 'unknown') return { status: 'finished', date_precision: 'unknown' };
 	return {
-		status: 'finished',
+		status,
 		finished_on: form.mode === 'day' ? form.date : `${form.month}-01`,
 		started_on: form.started || null,
 		date_precision: form.mode
