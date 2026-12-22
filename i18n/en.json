@@ -326,7 +326,8 @@
 		},
 		"appLanguage": "App language",
 		"appearance": "Appearance",
-		"dictionaries": "Dictionaries"
+		"dictionaries": "Dictionaries",
+		"clear": "Clear"
 	},
 	"web": {
 		"language": {
@@ -351,11 +352,8 @@
 			"searchLabel": "Search title, author or series",
 			"searchPlaceholder": "Search title or author…",
 			"needsReviewCount": "Needs review ({count})",
-			"filtersCount": "Filters ({count})",
 			"select": "Select",
 			"doneSelecting": "Done selecting",
-			"matchingAll": "Showing books matching all of:",
-			"matchingAny": "Showing books matching any of:",
 			"customFilter": "a custom filter",
 			"noMatches": "No matches",
 			"noMatchesBody": "No book fits this search.",
@@ -373,9 +371,9 @@
 				"titleZa": "Title Z to A",
 				"newest": "Newest first",
 				"oldest": "Oldest first",
-				"series": "Series order",
 				"rating": "My rating",
-				"lastRead": "Last read"
+				"lastRead": "Last read",
+				"series": "Series order"
 			},
 			"searchFolders": "Search folders",
 			"searchFoldersPlaceholder": "Search folders…",
@@ -384,7 +382,18 @@
 			"seriesAudio": "{count} of {total} as audiobook",
 			"seriesComic": "{count} of {total} as comic",
 			"seriesEbook": "{count} of {total} as ebook",
-			"seriesMatch": "{count} of {total} match"
+			"seriesMatch": "{count} of {total} match",
+			"filter": "Filter",
+			"filterCount": "Filter ({count})",
+			"notStarted": "Not started",
+			"moreConditions": "More conditions",
+			"makeDefault": "Make default",
+			"noFilters": "No filters",
+			"backToDefault": "Back to default",
+			"searchUnfiltered": "Search without filters",
+			"helpClear": "Clear empties the choices here; nothing changes until you apply.",
+			"helpDefault": "Make default: the Library opens like this on all your devices.",
+			"notInDefault": "Tags and extra conditions aren’t kept in the default."
 		},
 		"badge": {
 			"both": "both",
@@ -891,7 +900,8 @@
 			"ratingsChart": "Ratings given, {scope}, by number of stars",
 			"topAuthors": "Most read authors, {scope}",
 			"formatUnknown": "Format not known",
-			"ratingsSeries": "Ratings"
+			"ratingsSeries": "Ratings",
+			"topGenres": "Books per genre · {scope}"
 		},
 		"history": {
 			"allYears": "All years",
@@ -933,7 +943,9 @@
 			"coverLabel": "Cover image (JPEG, PNG, WebP or GIF, up to 8 MB)",
 			"coverNote": "An uploaded cover is locked: matching will not replace it.",
 			"upload": "Upload cover",
-			"unlock": "Unlock the cover"
+			"unlock": "Unlock the cover",
+			"genres": "Genres (up to {max})",
+			"tagsLines": "Tags, one per line"
 		},
 		"identify": {
 			"applied": "Metadata applied. Fields you locked were left alone.",
@@ -1160,13 +1172,10 @@
 			"monthYear": "Month and year",
 			"month": "Month",
 			"dontRemember": "I don't remember",
-			"clippings": "Clippings ({count})",
 			"writeReview": "Write a review",
 			"addDate": "When did you read it?",
-			"viewLabel": "Journal view",
-			"timeline": "Timeline",
 			"searchLabel": "Search your journal",
-			"searchPlaceholder": "Search title, author or review…",
+			"searchPlaceholder": "Search title, author, review or clipping…",
 			"anyStatus": "Finished and abandoned",
 			"withReview": "With review only",
 			"noMatches": "Nothing in your journal matches",
@@ -1182,7 +1191,8 @@
 			"discard": "Discard",
 			"keepWriting": "Keep writing",
 			"unsavedDraft": "You have an unsaved draft.",
-			"continueWriting": "Continue writing"
+			"continueWriting": "Continue writing",
+			"clippedOn": "Clipped {date}"
 		},
 		"clippings": {
 			"title": "Clippings",
@@ -1201,12 +1211,8 @@
 			"actions": "Clipping actions",
 			"editNote": "Edit note",
 			"confirmDelete": "Delete this clipping?",
-			"searchLabel": "Search clippings",
-			"searchPlaceholder": "Search quotes and notes…",
 			"kindLabel": "Kind",
 			"allKinds": "All kinds",
-			"bookLabel": "Book",
-			"allBooks": "All books",
 			"count": "{count, plural, one {# clipping} other {# clippings}}",
 			"noMatches": "No clippings match",
 			"emptyTitle": "No clippings yet",
@@ -1233,12 +1239,40 @@
 			"continueHere": "Continue from here",
 			"backToPlace": "Back to where I was",
 			"discardNote": "Discard your note?",
-			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it."
+			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it.",
+			"backJournal": "← Journal",
+			"newest": "Newest first",
+			"bookOrder": "Book order",
+			"openInBook": "Open in book"
 		},
 		"welcome": {
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
 			"noDictionaries": "The server has no dictionaries yet.",
 			"notInstalled": "{language} (not on the server)"
+		},
+		"sort": {
+			"added": "Recently added",
+			"lastRead": "Recently read",
+			"published": "Year published",
+			"az": "A to Z",
+			"za": "Z to A",
+			"newest": "newest first",
+			"oldest": "oldest first",
+			"latest": "latest first",
+			"earliest": "earliest first",
+			"inOrder": "in series order",
+			"reversed": "reverse series order",
+			"best": "best first",
+			"lowest": "lowest first",
+			"useDefault": "Use as default",
+			"buttonLabel": "Sort: {field}, {direction}",
+			"option": "{field}, {direction}"
+		},
+		"librarySettings": {
+			"defaultSort": "Default sorting",
+			"defaultFilter": "Default filter",
+			"none": "None",
+			"change": "Change…"
 		}
 	},
 	"reader": {

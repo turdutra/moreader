@@ -1,8 +1,8 @@
 // The addresses of the Journal (ADR 0023): `/journal?year=&status=&review=1&q=&stats=1`, the deep
 // link to an entry `?read=<id>` (`&edit=1` opens the editor), `?book=<work id>` for a book that has
-// no read yet, and the Clippings view `/journal/clippings[/<id>]?kind=&work=&q=`. Pure.
+// no read yet, and the clippings of one book. Pure.
 import { buildQuery } from '../url';
-import type { ClippingKind } from '../api/journal';
+import type { ClippingKind, ClippingOrder } from '../api/journal';
 
 export interface JournalParams {
 	year: number | null;
@@ -63,24 +63,27 @@ export function redirectOld(page: 'history' | 'stats', search: Search): string {
 
 export const CLIPPING_KINDS: readonly ClippingKind[] = ['quote', 'region', 'page', 'moment'];
 
+/** One book's clippings: `/journal/works/<id>/clippings?kind=&order=book&clipping=<id>`. */
 export interface ClippingParams {
 	kind: ClippingKind | null;
-	work: number | null;
-	q: string;
+	order: ClippingOrder;
+	/** The clipping a link points at. */
+	clipping: string | null;
 }
 
 export function parseClippingUrl(search: Search): ClippingParams {
 	const kind = search.get('kind');
 	return {
 		kind: CLIPPING_KINDS.find((k) => k === kind) ?? null,
-		work: id(search.get('work')),
-		q: (search.get('q') ?? '').trim()
+		order: search.get('order') === 'book' ? 'book' : 'newest',
+		clipping: search.get('clipping') || null
 	};
 }
 
-export function clippingsHref(params: Partial<ClippingParams> = {}, clipping?: string): string {
-	const path = clipping
-		? `/journal/clippings/${encodeURIComponent(clipping)}`
-		: '/journal/clippings';
-	return `${path}${buildQuery({ kind: params.kind, work: params.work, q: params.q?.trim() })}`;
+export function clippingsHref(workId: number, params: Partial<ClippingParams> = {}): string {
+	return `/journal/works/${workId}/clippings${buildQuery({
+		kind: params.kind,
+		order: params.order === 'book' ? 'book' : undefined,
+		clipping: params.clipping
+	})}`;
 }

@@ -1,18 +1,34 @@
 <script lang="ts">
-	// The Series view of the Library: every series, or with chips the ones with at least one
+	// The Series view of the Library: every series, or with filters the ones with at least one
 	// matching volume ("3 of 7 as audiobook"). The server lists and counts them, a page at a time.
 	import { resolve } from '$app/paths';
 	import { onDestroy, untrack } from 'svelte';
 	import { listSeries, seriesCoverWorkId, type SeriesSummary } from '../../api/comics';
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
-	import { chipFilter, chipsActive, type ViewState } from '../../library/view';
+	import {
+		filterCount,
+		filterQuery,
+		filtersText,
+		isEmpty,
+		type LibraryFilters
+	} from '../../library/filters';
+	import type { ViewState } from '../../library/view';
 	import { buildQuery } from '../../url';
 	import Cover from '../Cover.svelte';
 
 	const PAGE_SIZE = 48;
 
-	let { filter, onclear }: { filter: ViewState; onclear: () => void } = $props();
+	interface Props {
+		filter: ViewState;
+		filters: LibraryFilters;
+		sort: string;
+		/** Drop the search (and, when nothing else narrows, keep the filters off). */
+		onclearsearch: () => void;
+		onclearfilters: () => void;
+	}
+
+	let { filter, filters, sort, onclearsearch, onclearfilters }: Props = $props();
 
 	let list = $state<SeriesSummary[]>([]);
 	let total = $state(0);
@@ -20,33 +36,35 @@
 	let loadingMore = $state(false);
 	let error = $state<string | null>(null);
 	let generation = 0;
-	/** The page being read, to stop it when the chips or the search change. */
+	/** The page being read, to stop it when the filters or the search change. */
 	let abort: AbortController | null = null;
 
-	const chips = $derived(chipsActive(filter));
+	const narrowed = $derived(!isEmpty(filters));
+	/** What the list depends on: another value means another list. */
+	const key = $derived(JSON.stringify([filter.q, filtersText(filters), filters.showHidden, sort]));
 	const hasMore = $derived(list.length < total);
-	const searched = $derived(filter.q !== '' || filter.library !== null || chips);
+	const searched = $derived(filter.q !== '' || narrowed);
 
-	function query(f: ViewState, offset: number, signal: AbortSignal) {
-		const narrowed = chipFilter(f);
+	function query(offset: number, signal: AbortSignal) {
 		return listSeries({
-			q: f.q,
-			libraryId: f.library ?? undefined,
-			filter: narrowed === null ? undefined : JSON.stringify(narrowed),
+			q: filter.q,
+			filter: filtersText(filters),
+			includeHidden: filters.showHidden,
+			sort,
 			limit: PAGE_SIZE,
 			offset,
 			signal
 		});
 	}
 
-	async function load(f: ViewState) {
+	async function load() {
 		const mine = ++generation;
 		abort?.abort();
 		const stop = (abort = new AbortController());
 		loading = true;
 		error = null;
 		try {
-			const page = await query(f, 0, stop.signal);
+			const page = await query(0, stop.signal);
 			if (mine !== generation) return;
 			list = page.items;
 			total = page.total;
@@ -61,9 +79,8 @@
 	onDestroy(() => abort?.abort());
 
 	$effect(() => {
-		const { q, library, kind, filter: custom } = filter;
-		void [q, library, kind, custom];
-		untrack(() => void load(filter));
+		void key;
+		untrack(() => void load());
 	});
 
 	async function loadMore() {
@@ -71,7 +88,7 @@
 		const mine = generation;
 		loadingMore = true;
 		try {
-			const page = await query(filter, list.length, abort.signal);
+			const page = await query(list.length, abort.signal);
 			if (mine === generation) {
 				list = [...list, ...page.items];
 				total = page.total;
@@ -96,14 +113,19 @@
 		return () => observer.disconnect();
 	});
 
-	const carry = $derived(buildQuery({ kind: filter.kind, filter: filter.filter }));
+	const carry = $derived(buildQuery(filterQuery(filters)));
 
 	function countText(s: SeriesSummary): string {
-		if (chips) {
+		if (narrowed) {
 			const args = { count: s.matching_count ?? s.work_count, total: s.work_count };
-			if (filter.kind === 'audio') return t('web.library.seriesAudio', args);
-			if (filter.kind === 'comic') return t('web.library.seriesComic', args);
-			if (filter.kind && !filter.filter) return t('web.library.seriesEbook', args);
+			// Words for one format filter alone.
+			const formats = filterCount(filters) === filters.formats.length ? filters.formats : [];
+			if (formats.length > 0) {
+				if (formats.every((f) => f === 'audio')) return t('web.library.seriesAudio', args);
+				if (formats.every((f) => f === 'comic')) return t('web.library.seriesComic', args);
+				if (formats.every((f) => f !== 'audio' && f !== 'comic'))
+					return t('web.library.seriesEbook', args);
+			}
 			return t('web.library.seriesMatch', args);
 		}
 		const base = t('common.books', { count: s.work_count });
@@ -122,7 +144,7 @@
 {#if error}
 	<p class="alert" role="alert">{error}</p>
 	<p>
-		<button class="btn secondary" onclick={() => void load(filter)}>{t('common.retry')}</button>
+		<button class="btn secondary" onclick={() => void load()}>{t('common.retry')}</button>
 	</p>
 {:else if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
@@ -131,7 +153,15 @@
 		{#if searched}
 			<h2>{t('web.series.noMatches')}</h2>
 			<p class="muted">{t('web.series.noMatchesBody')}</p>
-			<button class="btn secondary" onclick={onclear}>{t('common.clearSearch')}</button>
+			{#if narrowed && filter.q !== ''}
+				<button class="btn secondary" onclick={onclearfilters}>
+					{t('web.library.searchUnfiltered')}
+				</button>
+			{:else if narrowed}
+				<button class="btn secondary" onclick={onclearfilters}>{t('common.clearFilter')}</button>
+			{:else}
+				<button class="btn secondary" onclick={onclearsearch}>{t('common.clearSearch')}</button>
+			{/if}
 		{:else}
 			<h2>{t('common.noSeries')}</h2>
 			<p class="muted">{t('web.series.emptyBody')}</p>

@@ -5,11 +5,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import {
 		createPastReadReview,
 		getJournal,
 		journalExportUrl,
+		listWorkClippings,
+		type ClippingPreview,
+		type ClippedBook,
 		type JournalEntry,
 		type JournalWork,
 		type UnreadReview
@@ -26,10 +29,11 @@
 	import { reviewState, sameReview, type ReviewState } from '../../lib/journal/drafts';
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
-	import JournalTabs from '../../lib/components/journal/JournalTabs.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
 	import { errorMessage } from '../../lib/format';
+	import { releasePdfPages } from '../../lib/journal/pdfPage';
+	import { dateOfTimestamp, formatDate } from '../../lib/dates';
 	import { STATUS_LABELS, yearChoices } from '../../lib/history';
 	import { t } from '../../lib/i18n/index.svelte';
 	import {
@@ -42,6 +46,9 @@
 		withUnreadReview
 	} from '../../lib/journal/timeline';
 	import { journalHref, parseJournalUrl, type JournalParams } from '../../lib/journal/url';
+
+	// The pictures of the previews are only for this view.
+	onDestroy(releasePdfPages);
 
 	const PAGE_SIZE = 50;
 	const SEARCH_DELAY_MS = 300;
@@ -58,6 +65,8 @@
 	);
 
 	let items = $state<JournalEntry[]>([]);
+	/** Books with clippings and no read: in the timeline, without a status. */
+	let clipped = $state<ClippedBook[]>([]);
 	let firstOffset = $state(0);
 	let total = $state(0);
 	let readingNow = $state<JournalEntry[]>([]);
@@ -79,27 +88,48 @@
 	let busy = $state(false);
 	let saveError = $state<string | null>(null);
 	/** A book a link asks to review that has no read: its own card at the top. */
-	let fresh = $state<{ work: JournalWork; review: ReviewInfo | null } | null>(null);
+	let fresh = $state<{
+		work: JournalWork;
+		review: ReviewInfo | null;
+		clippings: number;
+		previews: ClippingPreview[];
+	} | null>(null);
+	/** A linked book with no read that no loaded row shows. */
+	let linked = $state<ClippedBook | null>(null);
 
 	let searchText = $state(untrack(() => params.q));
 	let searchInput: HTMLInputElement | undefined = $state();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
 
-	const groups = $derived(groupByMonth(items));
+	/** Reads and clipped books in one list, in the server's order. */
+	const rows = $derived<(JournalEntry | ClippedBook)[]>(
+		[...items, ...clipped].sort((a, b) => a.position - b.position)
+	);
+	const groups = $derived(groupByMonth(rows));
 	const hasEarlier = $derived(groups.some((g) => g.key === EARLIER));
-	const atEnd = $derived(firstOffset + items.length >= total);
+	const atEnd = $derived(firstOffset + rows.length >= total);
 	/** A linked review with no read: at the top, however long the Journal is. */
 	const pinned = $derived(fresh ? null : (unread.find((u) => u.work.id === params.book) ?? null));
+	/** Its card at the top, until a row of the list has the book. */
+	const extra = $derived(
+		linked &&
+			!loading &&
+			!rows.some((r) => r.work.id === linked?.work.id) &&
+			!unread.some((u) => u.work.id === linked?.work.id)
+			? linked
+			: null
+	);
 	/** Reviews with no read, without the one that has its own card at the top. */
 	const loose = $derived(
 		unread.filter((u) => u.work.id !== fresh?.work.id && u.work.id !== pinned?.work.id)
 	);
 	const stripYear = $derived(params.year ?? new Date().getFullYear());
 	const empty = $derived(
-		items.length === 0 &&
+		rows.length === 0 &&
 			readingNow.length === 0 &&
 			loose.length === 0 &&
 			pinned === null &&
+			extra === null &&
 			fresh === null
 	);
 
@@ -127,6 +157,7 @@
 			});
 			if (mine !== generation) return;
 			items = result.items;
+			clipped = result.clipped;
 			firstOffset = result.offset;
 			total = result.total;
 			readingNow = result.reading_now;
@@ -146,9 +177,10 @@
 		const mine = generation;
 		loadingMore = true;
 		try {
-			const result = await query(firstOffset + items.length, PAGE_SIZE, null);
+			const result = await query(firstOffset + rows.length, PAGE_SIZE, null);
 			if (mine === generation) {
 				items = [...items, ...result.items];
+				clipped = [...clipped, ...result.clipped];
 				total = result.total;
 			}
 		} catch (e) {
@@ -167,6 +199,7 @@
 			const result = await query(offset, firstOffset - offset, null);
 			if (mine === generation) {
 				items = [...result.items, ...items];
+				clipped = [...result.clipped, ...clipped];
 				firstOffset = offset;
 				total = result.total;
 			}
@@ -209,14 +242,30 @@
 	}
 
 	/** Open the editor of a review with no read (`past`: also asking when it was read). */
-	async function editLoose(u: UnreadReview, past: boolean) {
+	async function editLoose(u: { work: JournalWork }, past: boolean) {
 		try {
 			const review = await getMyReview(u.work.id);
-			if (review) unread = withUnreadReview(unread, u.work.id, review);
+			if (review) {
+				unread = withUnreadReview(unread, u.work.id, review);
+				clipped = withClippedReview(u.work.id, review);
+			}
 			show(`${past ? 'past' : 'book'}:${u.work.id}`, u.work.id, reviewState(review));
 		} catch (e) {
 			error = errorMessage(e);
 		}
+	}
+
+	/** The review of a book with no read, on its card outside the list. */
+	function updateLinked(workId: number, review: ReviewInfo | null) {
+		if (linked?.work.id === workId) linked = { ...linked, review, has_review: review !== null };
+	}
+
+	/** The review of a clipped book after it changed. */
+	function withClippedReview(workId: number, review: ReviewInfo | null): ClippedBook[] {
+		updateLinked(workId, review);
+		return clipped.map((c) =>
+			c.work.id === workId ? { ...c, review, has_review: review !== null } : c
+		);
 	}
 
 	/** Open the editor the link asks for and scroll to its entry. */
@@ -259,7 +308,10 @@
 		const book = linkedBook;
 		const edit = linkedEdit;
 		let current = true;
-		untrack(() => (fresh = null));
+		untrack(() => {
+			fresh = null;
+			if (linked?.work.id !== book) linked = null;
+		});
 		if (book === null) return;
 		(async () => {
 			try {
@@ -270,18 +322,37 @@
 					replace({ ...params, book: null, read });
 					return;
 				}
-				if (!edit) return;
-				const [work, review] = await Promise.all([getWork(book), getMyReview(book)]);
+				const [work, review, clips] = await Promise.all([
+					getWork(book),
+					getMyReview(book),
+					listWorkClippings(book, { limit: 3 })
+				]);
 				if (!current) return;
-				fresh = {
-					work: {
-						id: work.id,
-						title: work.title,
-						authors: work.authors,
-						cover_url: work.cover_url
-					},
-					review
+				const summary = {
+					id: work.id,
+					title: work.title,
+					authors: work.authors,
+					cover_url: work.cover_url
 				};
+				const previews = clips.items.map((c) => ({ ...c, text: c.quote }));
+				if (!edit) {
+					if (!review && clips.total === 0) return;
+					linked = {
+						work: summary,
+						review,
+						has_review: review !== null,
+						clippings: clips.total,
+						clipping_previews: previews,
+						clipped_at: previews[0]?.created_at ?? 0,
+						date: previews[0] ? dateOfTimestamp(previews[0].created_at) : '',
+						position: -1
+					};
+					await tick();
+					document.getElementById(`book-${book}`)?.scrollIntoView({ block: 'center' });
+					return;
+				}
+				linked = null;
+				fresh = { work: summary, review, clippings: clips.total, previews };
 				show(`book:${book}`, book, reviewState(review));
 				await tick();
 				document.getElementById(`book-${book}`)?.scrollIntoView({ block: 'center' });
@@ -360,6 +431,7 @@
 			items = withReview(items, workId, carrier, review);
 			readingNow = withReview(readingNow, workId, carrier, review);
 			unread = withUnreadReview(unread, workId, review);
+			clipped = withClippedReview(workId, review);
 			closeEditor(workId);
 		});
 	}
@@ -404,8 +476,6 @@
 </svelte:head>
 
 <h1>{t('web.nav.journal')}</h1>
-
-<JournalTabs active="timeline" />
 
 <StatsStrip
 	year={stripYear}
@@ -464,7 +534,7 @@
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
-{#snippet freshCard(work: JournalWork, review: ReviewInfo | null)}
+{#snippet freshCard({ work, review, clippings, previews }: NonNullable<typeof fresh>)}
 	<div class="fresh">
 		<EntryCard
 			id="book-{work.id}"
@@ -472,7 +542,8 @@
 			meta={[]}
 			{review}
 			hasReview={review !== null}
-			clippings={0}
+			{clippings}
+			{previews}
 			target
 			editing={editing === `book:${work.id}`}
 			askWhen
@@ -489,7 +560,7 @@
 	</div>
 {/snippet}
 
-{#if fresh}{@render freshCard(fresh.work, fresh.review)}{/if}
+{#if fresh}{@render freshCard(fresh)}{/if}
 
 {#if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
@@ -519,6 +590,8 @@
 			review={entry.review ?? null}
 			hasReview={entry.has_review}
 			clippings={entry.clippings}
+			previews={entry.clipping_previews}
+			matched={entry.matched_clipping}
 			percent={reading ? (entry.progress?.percent ?? null) : null}
 			target={params.read === entry.read.id}
 			editing={editing === `read:${entry.read.id}`}
@@ -544,6 +617,8 @@
 			review={u.review}
 			hasReview
 			clippings={u.clippings}
+			previews={u.clipping_previews}
+			matched={u.matched_clipping}
 			target={params.book === u.work.id}
 			editing={editing === `book:${u.work.id}` || asking(u)}
 			askWhen={asking(u)}
@@ -566,7 +641,40 @@
 		/>
 	{/snippet}
 
+	{#snippet clippedCard(c: ClippedBook)}
+		<EntryCard
+			id="book-{c.work.id}"
+			work={c.work}
+			meta={c.date ? [t('web.journal.clippedOn', { date: formatDate(c.date) })] : []}
+			review={c.review ?? null}
+			hasReview={c.has_review}
+			clippings={c.clippings}
+			previews={c.clipping_previews}
+			matched={c.matched_clipping}
+			target={params.book === c.work.id}
+			editing={editing === `book:${c.work.id}` || editing === `past:${c.work.id}`}
+			askWhen={editing === `past:${c.work.id}`}
+			{busy}
+			error={saveError}
+			draft={draftOf(c.work.id)}
+			{elsewhere}
+			ondraft={(d) => setDraft(c.work.id, d)}
+			ondiscard={() => setDraft(c.work.id, null)}
+			onedit={() => void editLoose(c, c.review == null && !c.work.gone)}
+			onaddread={c.review && !c.work.gone ? () => void editLoose(c, true) : undefined}
+			onsave={(written) => {
+				if (editing === `past:${c.work.id}`) void savePastRead(c.work.id, written);
+				else void saveReview(c.work.id, 0, written);
+			}}
+			oncancel={() => closeEditor(c.work.id)}
+			ondelete={editing === `past:${c.work.id}`
+				? undefined
+				: () => void saveReview(c.work.id, 0, { rating: null, body: '', when: null })}
+		/>
+	{/snippet}
+
 	{#if pinned}<div class="list">{@render looseCard(pinned)}</div>{/if}
+	{#if extra}<div class="list">{@render clippedCard(extra)}</div>{/if}
 
 	{#if readingNow.length > 0}
 		<section aria-labelledby="reading-now">
@@ -593,8 +701,12 @@
 				{group.key === EARLIER ? t('web.journal.earlier') : monthTitle(group)}
 			</h2>
 			<div class="list">
-				{#each group.entries as entry (entry.read.id)}
-					{@render card(entry, false)}
+				{#each group.entries as row ('read' in row ? `r${row.read.id}` : `c${row.work.id}`)}
+					{#if 'read' in row}
+						{@render card(row, false)}
+					{:else if row.work.id !== fresh?.work.id}
+						{@render clippedCard(row)}
+					{/if}
 				{/each}
 				{#if group.key === EARLIER && atEnd}
 					{#each loose as u (u.work.id)}

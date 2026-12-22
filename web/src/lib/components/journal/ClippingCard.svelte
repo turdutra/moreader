@@ -7,6 +7,8 @@
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
 	import { clippingPlace } from '../../journal/clippings';
+	import { noteDraft, setNoteDraft } from '../../journal/noteDrafts';
+	import { session } from '../../session.svelte';
 	import Cover from '../Cover.svelte';
 	import Menu from '../Menu.svelte';
 	import ClippingCrop from './ClippingCrop.svelte';
@@ -25,11 +27,13 @@
 
 	let { entry, target = false, onopen, onfresh, onnote, ondelete }: Props = $props();
 
-	let editing = $state(false);
+	/** What was being written when this card was last on screen. */
+	const kept = untrack(() => noteDraft(session.user?.id, entry.id));
+	let editing = $state(kept !== null);
 	let confirming = $state(false);
-	let draft = $state(untrack(() => entry.note ?? ''));
+	let draft = $state(untrack(() => kept?.text ?? entry.note ?? ''));
 	/** The saved note writing started from. */
-	let base = '';
+	let base = kept?.base ?? '';
 	/** The note changed somewhere else: what it says now. */
 	let elsewhere = $state<string | null>(null);
 	let failed = $state<string | null>(null);
@@ -38,6 +42,16 @@
 	const place = $derived(clippingPlace(entry));
 	const kindName = $derived(t(`web.clippings.kind.${entry.kind}`));
 	const label = $derived(`${kindName} · ${entry.work.title} · ${place}`);
+
+	$effect(() => {
+		const text = draft;
+		if (editing) setNoteDraft(session.user?.id, entry.id, { text, base });
+	});
+
+	function close() {
+		editing = false;
+		setNoteDraft(session.user?.id, entry.id, null);
+	}
 
 	async function startEditing() {
 		failed = null;
@@ -66,7 +80,7 @@
 				return;
 			}
 			failed = await onnote(draft);
-			if (failed === null) editing = false;
+			if (failed === null) close();
 		} catch (e) {
 			failed = errorMessage(e);
 		} finally {
@@ -128,7 +142,7 @@
 			{#if failed}<p class="alert" role="alert">{failed}</p>{/if}
 			<div class="row">
 				<button class="btn small" type="submit" disabled={saving}>{t('common.save')}</button>
-				<button class="btn small secondary" type="button" onclick={() => (editing = false)}>
+				<button class="btn small secondary" type="button" onclick={close}>
 					{t('common.cancel')}
 				</button>
 			</div>
@@ -148,6 +162,11 @@
 			<span class="muted">{kindName}{entry.kind === 'moment' ? '' : ` · ${place}`}</span>
 			{#if gone && !entry.work.gone}<span class="muted">{t('web.clippings.fileGone')}</span>{/if}
 		</span>
+		{#if !gone}
+			<button class="btn small secondary open-book" type="button" onclick={onopen}>
+				{t('web.clippings.openInBook')}
+			</button>
+		{/if}
 		<Menu
 			label={t('web.clippings.actions')}
 			sections={[
@@ -265,6 +284,11 @@
 		justify-content: space-between;
 		gap: 0.75rem;
 		align-items: center;
+	}
+
+	.open-book {
+		margin-left: auto;
+		white-space: nowrap;
 	}
 
 	.source {

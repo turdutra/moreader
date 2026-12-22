@@ -1,42 +1,48 @@
 import { describe, expect, it } from 'vitest';
 import { folderFilter } from './counts';
-import {
-	ViewMemory,
-	chipFilter,
-	loadLastView,
-	parseViewState,
-	saveLastView,
-	scrolled,
-	viewHref
-} from './view';
+import { emptyFilters, parseFilters } from './filters';
+import { ViewMemory, loadLastView, parseViewState, saveLastView, viewHref } from './view';
 
 const state = (query: string) => parseViewState(new URLSearchParams(query));
 
 describe('library views', () => {
-	it('reads view, kind and search from the URL', () => {
-		expect(state('view=series&kind=audio&q=dune')).toMatchObject({
+	it('reads view, search and sort from the URL', () => {
+		expect(state('view=series&q=%20dune%20&sort=-added')).toEqual({
 			view: 'series',
-			kind: 'audio',
-			q: 'dune'
+			q: 'dune',
+			sort: '-added'
 		});
-		expect(state('view=nope&kind=ebook')).toMatchObject({ view: 'books', kind: 'ebook' });
+		// Each view has its own sorts.
+		expect(state('view=series&sort=author').sort).toBeNull();
+		expect(state('sort=-published').sort).toBe('-published');
+		expect(state('view=nope&sort=price')).toEqual({ view: 'books', q: '', sort: null });
 	});
 
-	it('writes the address back; books is not written', () => {
+	it('writes the address back with the filters; books is not written', () => {
 		expect(viewHref(state(''))).toBe('/');
-		expect(viewHref(state('kind=audio'))).toBe('/?kind=audio');
 		expect(viewHref(state('view=folders'))).toBe('/?view=folders');
-		expect(viewHref(state('view=series&kind=audio&q=a'))).toBe('/?view=series&q=a&kind=audio');
+		const audio = { ...emptyFilters(), formats: ['audio' as const] };
+		expect(viewHref(state('view=series&q=a'), audio)).toBe('/?view=series&q=a&format=audio');
+		expect(viewHref(state(''), emptyFilters())).toBe('/');
+		expect(viewHref(state(''), emptyFilters(), true)).toBe('/?filters=none');
 	});
 
-	it('remembers each view on its own', () => {
+	it('remembers the search of each view; the filters are shared', () => {
 		const memory = new ViewMemory();
 		expect(memory.href()).toBe('/');
 		memory.remember(state('q=raven'));
-		memory.remember(state('view=series&kind=comic'));
-		expect(memory.href()).toBe('/?view=series&kind=comic');
+		memory.remember(state('view=series'));
+		expect(memory.href()).toBe('/?view=series');
 		expect(memory.href('books')).toBe('/?q=raven');
-		expect(memory.href('folders')).toBe('/?view=folders');
+		const comic = parseFilters(new URLSearchParams('format=comic'));
+		expect(memory.href('folders', comic)).toBe('/?view=folders&format=comic');
+	});
+
+	it('keeps the sort chosen when an address has none', () => {
+		const memory = new ViewMemory();
+		memory.remember(state('sort=author'));
+		memory.remember(state('q=a'));
+		expect(memory.href('books')).toBe('/?q=a&sort=author');
 	});
 
 	it('keeps only the last view across restarts', () => {
@@ -52,36 +58,15 @@ describe('library views', () => {
 	});
 });
 
-describe('chips', () => {
-	it('makes a filter of the format chip and the custom filter', () => {
-		expect(chipFilter({ kind: null })).toBeNull();
-		expect(chipFilter({ kind: 'audio' })).toEqual({ kind: 'audio' });
-		expect(chipFilter({ kind: 'ebook', filter: '{"any":[{"tag":"x"}]}' })).toEqual({
-			all: [{ kind: ['epub', 'mobi', 'fb2', 'pdf'] }, { any: [{ tag: 'x' }] }]
-		});
-		expect(chipFilter({ kind: null }, [{ series: 3 }])).toEqual({ all: [{ series: 3 }] });
-	});
-
+describe('folders', () => {
 	it('stays inside a folder: its own rules first', () => {
-		expect(folderFilter({ id: 4, kind: 'folder' }, { kind: 'audio' })).toEqual({
+		const audio = { ...emptyFilters(), formats: ['audio' as const] };
+		expect(folderFilter({ id: 4, kind: 'folder' }, audio)).toEqual({
 			all: [{ in_collection: 4 }, { kind: 'audio' }]
 		});
 		const smart = { all: [{ author: 'A' }] } as unknown as Record<string, never>;
-		expect(folderFilter({ id: 5, kind: 'smart', filter: smart }, { kind: null })).toEqual({
+		expect(folderFilter({ id: 5, kind: 'smart', filter: smart }, emptyFilters())).toEqual({
 			all: [smart]
 		});
-	});
-
-	it('hides the row going down and shows it going up', () => {
-		let s = { y: 0, hidden: false };
-		s = scrolled(s, 50);
-		expect(s.hidden).toBe(false);
-		s = scrolled(s, 400);
-		expect(s.hidden).toBe(true);
-		s = scrolled(s, 398); // too little to count
-		expect(s.hidden).toBe(true);
-		s = scrolled(s, 300);
-		expect(s.hidden).toBe(false);
-		expect(scrolled({ y: 200, hidden: true }, 10).hidden).toBe(false);
 	});
 });

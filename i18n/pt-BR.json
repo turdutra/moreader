@@ -326,7 +326,8 @@
 		},
 		"appLanguage": "Idioma do app",
 		"appearance": "Aparência",
-		"dictionaries": "Dicionários"
+		"dictionaries": "Dicionários",
+		"clear": "Limpar"
 	},
 	"web": {
 		"language": {
@@ -351,11 +352,8 @@
 			"searchLabel": "Buscar por título, autor ou série",
 			"searchPlaceholder": "Buscar título ou autor…",
 			"needsReviewCount": "Precisam de revisão ({count})",
-			"filtersCount": "Filtros ({count})",
 			"select": "Selecionar",
 			"doneSelecting": "Concluir seleção",
-			"matchingAll": "Mostrando livros que atendem a todas:",
-			"matchingAny": "Mostrando livros que atendem a qualquer uma:",
 			"customFilter": "um filtro personalizado",
 			"noMatches": "Nada encontrado",
 			"noMatchesBody": "Nenhum livro corresponde a esta busca.",
@@ -373,9 +371,9 @@
 				"titleZa": "Título de Z a A",
 				"newest": "Mais novos primeiro",
 				"oldest": "Mais antigos primeiro",
-				"series": "Ordem na série",
 				"rating": "Minha avaliação",
-				"lastRead": "Lidos recentemente"
+				"lastRead": "Lidos recentemente",
+				"series": "Ordem na série"
 			},
 			"searchFolders": "Buscar pastas",
 			"searchFoldersPlaceholder": "Buscar pastas…",
@@ -384,7 +382,18 @@
 			"seriesAudio": "{count} de {total} em audiolivro",
 			"seriesComic": "{count} de {total} em quadrinhos",
 			"seriesEbook": "{count} de {total} em e-book",
-			"seriesMatch": "{count} de {total} correspondem"
+			"seriesMatch": "{count} de {total} correspondem",
+			"filter": "Filtrar",
+			"filterCount": "Filtrar ({count})",
+			"notStarted": "Não iniciado",
+			"moreConditions": "Mais condições",
+			"makeDefault": "Tornar padrão",
+			"noFilters": "Sem filtros",
+			"backToDefault": "Voltar ao padrão",
+			"searchUnfiltered": "Buscar sem filtros",
+			"helpClear": "Limpar esvazia as escolhas aqui; nada muda até você aplicar.",
+			"helpDefault": "Tornar padrão: a Biblioteca abre assim em todos os seus aparelhos.",
+			"notInDefault": "Etiquetas e condições extras não ficam no padrão."
 		},
 		"badge": {
 			"both": "ambos",
@@ -891,7 +900,8 @@
 			"ratingsChart": "Avaliações dadas, {scope}, por número de estrelas",
 			"topAuthors": "Autores mais lidos, {scope}",
 			"formatUnknown": "Formato desconhecido",
-			"ratingsSeries": "Avaliações"
+			"ratingsSeries": "Avaliações",
+			"topGenres": "Livros por gênero · {scope}"
 		},
 		"history": {
 			"allYears": "Todos os anos",
@@ -933,7 +943,9 @@
 			"coverLabel": "Imagem de capa (JPEG, PNG, WebP ou GIF, até 8 MB)",
 			"coverNote": "Uma capa enviada fica travada: a identificação não a substitui.",
 			"upload": "Enviar capa",
-			"unlock": "Destravar a capa"
+			"unlock": "Destravar a capa",
+			"genres": "Gêneros (até {max})",
+			"tagsLines": "Etiquetas, uma por linha"
 		},
 		"identify": {
 			"applied": "Metadados aplicados. Os campos que você travou não foram alterados.",
@@ -1160,13 +1172,10 @@
 			"monthYear": "Mês e ano",
 			"month": "Mês",
 			"dontRemember": "Não lembro",
-			"clippings": "Recortes ({count})",
 			"writeReview": "Escrever uma resenha",
 			"addDate": "Quando você leu?",
-			"viewLabel": "Visão do diário",
-			"timeline": "Linha do tempo",
 			"searchLabel": "Buscar no seu diário",
-			"searchPlaceholder": "Buscar título, autor ou resenha…",
+			"searchPlaceholder": "Buscar título, autor, resenha ou recorte…",
 			"anyStatus": "Terminados e abandonados",
 			"withReview": "Só com resenha",
 			"noMatches": "Nada no seu diário corresponde",
@@ -1182,7 +1191,8 @@
 			"discard": "Descartar",
 			"keepWriting": "Continuar escrevendo",
 			"unsavedDraft": "Você tem um rascunho não salvo.",
-			"continueWriting": "Continuar escrevendo"
+			"continueWriting": "Continuar escrevendo",
+			"clippedOn": "Recorte em {date}"
 		},
 		"clippings": {
 			"title": "Recortes",
@@ -1201,12 +1211,8 @@
 			"actions": "Ações do recorte",
 			"editNote": "Editar nota",
 			"confirmDelete": "Excluir este recorte?",
-			"searchLabel": "Buscar recortes",
-			"searchPlaceholder": "Buscar citações e notas…",
 			"kindLabel": "Tipo",
 			"allKinds": "Todos os tipos",
-			"bookLabel": "Livro",
-			"allBooks": "Todos os livros",
 			"count": "{count, plural, one {# recorte} other {# recortes}}",
 			"noMatches": "Nenhum recorte corresponde",
 			"emptyTitle": "Ainda não há recortes",
@@ -1233,12 +1239,40 @@
 			"continueHere": "Continuar daqui",
 			"backToPlace": "Voltar para onde eu estava",
 			"discardNote": "Descartar sua nota?",
-			"noteChanged": "A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui."
+			"noteChanged": "A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui.",
+			"backJournal": "← Diário",
+			"newest": "Mais recentes primeiro",
+			"bookOrder": "Ordem do livro",
+			"openInBook": "Abrir no livro"
 		},
 		"welcome": {
 			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",
 			"noDictionaries": "O servidor ainda não tem dicionários.",
 			"notInstalled": "{language} (não está no servidor)"
+		},
+		"sort": {
+			"added": "Adicionados recentemente",
+			"lastRead": "Lidos recentemente",
+			"published": "Ano de publicação",
+			"az": "A a Z",
+			"za": "Z a A",
+			"newest": "mais novos primeiro",
+			"oldest": "mais antigos primeiro",
+			"latest": "mais recentes primeiro",
+			"earliest": "há mais tempo primeiro",
+			"inOrder": "na ordem da série",
+			"reversed": "ordem inversa da série",
+			"best": "melhores primeiro",
+			"lowest": "piores primeiro",
+			"useDefault": "Usar como padrão",
+			"buttonLabel": "Ordenar: {field}, {direction}",
+			"option": "{field}, {direction}"
+		},
+		"librarySettings": {
+			"defaultSort": "Ordenação padrão",
+			"defaultFilter": "Filtro padrão",
+			"none": "Nenhum",
+			"change": "Alterar…"
 		}
 	},
 	"reader": {

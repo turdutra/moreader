@@ -25,7 +25,8 @@
 	import { errorMessage, groupCredits, joinNames } from '../../../lib/format';
 	import { t, type MessageKey } from '../../../lib/i18n/index.svelte';
 	import { folderFilter, matchingWorks } from '../../../lib/library/counts';
-	import { chipsActive, parseViewState } from '../../../lib/library/view';
+	import { applied, currentFilters } from '../../../lib/library/applied.svelte';
+	import { emptyFilters, filtersText, isEmpty } from '../../../lib/library/filters';
 	import { listWorks } from '../../../lib/api/works';
 	import { describeCondition, parseFilter } from '../../../lib/organise/filter';
 	import { loadFolders, refreshFolders } from '../../../lib/organise/folders.svelte';
@@ -41,6 +42,8 @@
 		{ value: '', label: 'web.folder.defaultOrder' },
 		{ value: 'title', label: 'web.library.sorts.titleAz' },
 		{ value: '-title', label: 'web.library.sorts.titleZa' },
+		{ value: 'author', label: 'common.author' },
+		{ value: 'published', label: 'web.sort.published' },
 		{ value: 'added', label: 'web.library.sorts.newest' },
 		{ value: '-added', label: 'web.library.sorts.oldest' },
 		{ value: 'series', label: 'web.library.sorts.series' },
@@ -66,9 +69,9 @@
 	let announce = $state('');
 	let generation = 0;
 
-	// The Library's chips carry over: only the matching books are listed (ADR 0023).
-	const chips = $derived(parseViewState(page.url.searchParams));
-	const narrowed = $derived(chipsActive(chips));
+	// The Library's filters carry over: only the matching books are listed (ADR 0023).
+	const filters = $derived(currentFilters(page.url.searchParams));
+	const narrowed = $derived(!isEmpty(filters) && filtersText(filters) !== undefined);
 
 	const mine = $derived(folder?.mine === true);
 	const smart = $derived(folder?.kind === 'smart');
@@ -104,7 +107,7 @@
 			let result;
 			if (folder && narrowed && !(folder.ordered && sort === '')) {
 				result = await listWorks({
-					filter: JSON.stringify(folderFilter(folder, chips)),
+					filter: JSON.stringify(folderFilter(folder, filters)),
 					sort: sort || undefined,
 					includeHidden: showHidden,
 					limit: size,
@@ -117,9 +120,12 @@
 					sort: sort || undefined,
 					includeHidden: showHidden
 				});
-				// A reading list keeps its own order: the chips only take books out of it.
+				// A reading list keeps its own order: the filters only take books out of it.
 				if (folder && narrowed) {
-					const found = await matchingWorks({ filter: folderFilter(folder, chips) });
+					const found = await matchingWorks({
+						filter: folderFilter(folder, filters),
+						includeHidden: showHidden
+					});
 					const ids = new Set(found.map((w) => w.id));
 					const items = result.items.filter((w) => ids.has(w.id));
 					result = { ...result, items, total: items.length };
@@ -167,7 +173,7 @@
 	let lastChips = '';
 	$effect(() => {
 		const id = Number(page.params.id);
-		const key = JSON.stringify([chips.kind, chips.filter ?? null]);
+		const key = filtersText(filters) ?? '';
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -177,7 +183,7 @@
 			lastId = id;
 			lastChips = key;
 			sort = '';
-			showHidden = false;
+			showHidden = untrack(() => filters.showHidden);
 			untrack(() => void open(id));
 		} else if (key !== lastChips) {
 			lastChips = key;
@@ -357,9 +363,9 @@
 	{/if}
 
 	<AppliedChips
-		kind={chips.kind}
-		filter={chips.filter ?? null}
-		clearHref={resolve('/folders/[id]', { id: String(folder.id) })}
+		{filters}
+		clearHref="{resolve('/folders/[id]', { id: String(folder.id) })}?filters=none"
+		onclear={() => (applied.filters = emptyFilters())}
 	/>
 
 	<div class="toolbar">

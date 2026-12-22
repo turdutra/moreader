@@ -1,14 +1,19 @@
 // The Library's three views (Books · Series · Folders, ADR 0023): the URL state
-// (`?view=series&kind=audio&q=`), what each view remembers while the app runs, the last view kept
-// across restarts, the filter the chips mean, and when the chips row hides. Pure (storage is
-// passed in).
-import { libraryHref, parseLibraryFilter, type LibraryFilter } from '../url';
+// (`?view=series&q=&format=audio`), what each view remembers while the app runs and the last view
+// kept across restarts. The filters are shared by the views (`filters.ts`). Pure (storage is passed
+// in).
+import { buildQuery, SORT_PATTERN } from '../url';
+import { filterQuery, type LibraryFilters } from './filters';
+import { parseSort, SERIES_SORTS } from './sort';
 
 export type LibraryView = 'books' | 'series' | 'folders';
 export const VIEWS: readonly LibraryView[] = ['books', 'series', 'folders'];
 
-export interface ViewState extends LibraryFilter {
+export interface ViewState {
 	view: LibraryView;
+	q: string;
+	/** A sort of the view's own, `-` in front to reverse (Books and Series). */
+	sort: string | null;
 }
 
 export function parseView(value: string | null): LibraryView {
@@ -16,18 +21,34 @@ export function parseView(value: string | null): LibraryView {
 }
 
 export function parseViewState(search: { get(name: string): string | null }): ViewState {
-	return { view: parseView(search.get('view')), ...parseLibraryFilter(search) };
+	const view = parseView(search.get('view'));
+	const sort = search.get('sort') ?? '';
+	const known =
+		view === 'books'
+			? SORT_PATTERN.test(sort)
+			: view === 'series' && parseSort(sort, SERIES_SORTS) !== null;
+	return { view, q: (search.get('q') ?? '').trim(), sort: known ? sort : null };
 }
 
-/** The address of a view with its state. Books is the default and is not written. */
-export function viewHref(state: ViewState): string {
-	const query = libraryHref(state).slice(1);
-	if (state.view === 'books') return `/${query}`;
-	return `/?view=${state.view}${query ? `&${query.slice(1)}` : ''}`;
+/**
+ * The address of a view with its state and filters. Books is the default and is not written.
+ * `markEmpty`: say "no filter" in the address, so that a default does not come back on a reload.
+ */
+export function viewHref(
+	state: ViewState,
+	filters: LibraryFilters | null = null,
+	markEmpty = false
+): string {
+	return `/${buildQuery({
+		view: state.view === 'books' ? undefined : state.view,
+		q: state.q.trim(),
+		sort: state.sort ?? undefined,
+		...(filters ? filterQuery(filters, markEmpty) : {})
+	})}`;
 }
 
 export function emptyState(view: LibraryView): ViewState {
-	return { view, q: '', kind: null, library: null };
+	return { view, q: '', sort: null };
 }
 
 /** What each view had last, while the app runs. */
@@ -36,7 +57,9 @@ export class ViewMemory {
 	last: LibraryView | null = null;
 
 	remember(state: ViewState): void {
-		this.states.set(state.view, { ...state });
+		// An address without a sort keeps the one chosen since the app was opened.
+		const sort = state.sort ?? this.states.get(state.view)?.sort ?? null;
+		this.states.set(state.view, { view: state.view, q: state.q, sort });
 		this.last = state.view;
 	}
 
@@ -44,8 +67,8 @@ export class ViewMemory {
 		return this.states.get(view) ?? emptyState(view);
 	}
 
-	href(view: LibraryView = this.last ?? 'books'): string {
-		return viewHref(this.recall(view));
+	href(view: LibraryView = this.last ?? 'books', filters: LibraryFilters | null = null): string {
+		return viewHref(this.recall(view), filters);
 	}
 
 	clear(): void {
@@ -72,56 +95,4 @@ export function loadLastView(storage: Storage | null): LibraryView {
 	} catch {
 		return 'books';
 	}
-}
-
-// --- the chips ---
-
-/** The kinds the "Ebooks" chip means. */
-export const EBOOK_KINDS = ['epub', 'mobi', 'fb2', 'pdf'] as const;
-
-export function kindCondition(kind: string): Record<string, unknown> {
-	return { kind: kind === 'ebook' ? [...EBOOK_KINDS] : kind };
-}
-
-/**
- * The filter JSON of the chips: the format chip and the custom filter, after `first` (a series or
- * folder to stay inside). Null when nothing narrows.
- */
-export function chipFilter(
-	chips: { kind: string | null; filter?: string | null },
-	first: unknown[] = []
-): unknown | null {
-	const parts: unknown[] = [...first];
-	if (chips.kind) parts.push(kindCondition(chips.kind));
-	if (chips.filter) {
-		try {
-			parts.push(JSON.parse(chips.filter));
-		} catch {
-			// not JSON: parseLibraryFilter does not let one through
-		}
-	}
-	if (parts.length === 0) return null;
-	return parts.length === 1 && first.length === 0 ? parts[0] : { all: parts };
-}
-
-export function chipsActive(chips: { kind: string | null; filter?: string | null }): boolean {
-	return chips.kind !== null || !!chips.filter;
-}
-
-// --- hiding the chips row while scrolling ---
-
-const TOP_ZONE = 80;
-const SLACK = 6;
-
-export interface ScrollState {
-	y: number;
-	hidden: boolean;
-}
-
-/** Hidden while scrolling down, back when scrolling up, always there near the top. */
-export function scrolled(state: ScrollState, y: number): ScrollState {
-	if (y <= TOP_ZONE) return { y, hidden: false };
-	if (y > state.y + SLACK) return { y, hidden: true };
-	if (y < state.y - SLACK) return { y, hidden: false };
-	return state;
 }

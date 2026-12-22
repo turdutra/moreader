@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { ApiError } from '../../../lib/api/client';
@@ -15,8 +16,11 @@
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
 	import { errorMessage } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
+	import { genreName } from '../../../lib/library/genres';
 	import { matchingWorks } from '../../../lib/library/counts';
-	import { chipFilter, chipsActive, parseViewState, viewMemory } from '../../../lib/library/view';
+	import { applied, currentFilters } from '../../../lib/library/applied.svelte';
+	import { emptyFilters, filtersJson, filtersText, isEmpty } from '../../../lib/library/filters';
+	import { viewMemory } from '../../../lib/library/view';
 	import {
 		continueLabel,
 		finishedCount,
@@ -63,16 +67,19 @@
 		};
 	});
 
-	// The Library's chips carry over: only the matching volumes are listed (ADR 0023).
-	const chips = $derived(parseViewState(page.url.searchParams));
+	// The Library's filters carry over: only the matching volumes are listed (ADR 0023).
+	const filters = $derived(currentFilters(page.url.searchParams));
+	const narrowedKey = $derived(filtersText(filters) ?? '');
 	let matching = $state<Set<number> | null>(null);
 	$effect(() => {
 		const id = Number(page.params.id);
-		const { kind, filter } = chips;
+		const key = narrowedKey;
+		const includeHidden = filters.showHidden;
 		let current = true;
 		matching = null;
-		if (!chipsActive({ kind, filter }) || !Number.isInteger(id) || id < 1) return;
-		matchingWorks({ filter: chipFilter({ kind, filter }, [{ series: id }]) }).then(
+		if (key === '' || !Number.isInteger(id) || id < 1) return;
+		const inside = untrack(() => filtersJson(filters, [{ series: id }]));
+		matchingWorks({ filter: inside, includeHidden }).then(
 			(works) => {
 				if (current) matching = new Set(works.map((w) => w.id));
 			},
@@ -131,7 +138,7 @@
 </svelte:head>
 
 <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
-<p><a href={viewMemory.href('series')}>{t('web.series.back')}</a></p>
+<p><a href={viewMemory.href('series', applied.filters)}>{t('web.series.back')}</a></p>
 
 {#if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
@@ -166,8 +173,17 @@
 				label={t('web.series.ageRating')}
 				tone="accent"
 			/>
-			<Chips items={series.genres ?? []} label={t('web.series.genres')} />
-			<Chips items={series.tags ?? []} label={t('web.series.tags')} />
+			<Chips
+				items={series.genres ?? []}
+				label={t('web.series.genres')}
+				text={genreName}
+				href={(g) => `/?genre=${encodeURIComponent(g)}`}
+			/>
+			<Chips
+				items={series.tags ?? []}
+				label={t('web.series.tags')}
+				href={(tag) => `/?tag=${encodeURIComponent(tag)}`}
+			/>
 			{#if goHref}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
 				<a class="btn" href={goHref} data-testid="series-continue">
@@ -180,9 +196,9 @@
 	{#if note}<p class="alert" role="alert">{note}</p>{/if}
 
 	<AppliedChips
-		kind={chips.kind}
-		filter={chips.filter ?? null}
-		clearHref={resolve('/series/[id]', { id: String(series.id) })}
+		filters={isEmpty(filters) ? emptyFilters() : filters}
+		clearHref="{resolve('/series/[id]', { id: String(series.id) })}?filters=none"
+		onclear={() => (applied.filters = emptyFilters())}
 	/>
 
 	{#each groups as group (group.key)}

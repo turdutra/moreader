@@ -9,7 +9,8 @@
 	import { ageRatings, listCollectionCounts, type CollectionInfo } from '../../api/organise';
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
-	import { chipFilter, type ViewState } from '../../library/view';
+	import { filterQuery, filtersText, type LibraryFilters } from '../../library/filters';
+	import type { ViewState } from '../../library/view';
 	import { describeCondition, parseFilter } from '../../organise/filter';
 	import { folders, loadFolders } from '../../organise/folders.svelte';
 	import { buildTree, type TreeNode } from '../../organise/tree';
@@ -17,10 +18,14 @@
 	import { buildQuery } from '../../url';
 	import FolderDialog from '../FolderDialog.svelte';
 
-	let { filter, libraries }: { filter: ViewState; libraries: LibrarySummary[] } = $props();
+	let {
+		filter,
+		filters,
+		libraries
+	}: { filter: ViewState; filters: LibraryFilters; libraries: LibrarySummary[] } = $props();
 
 	let creating = $state(false);
-	/** The folders as the server counts them for the chips. */
+	/** The folders as the server counts them for the filters. */
 	let list = $state<CollectionInfo[]>([]);
 	let loading = $state(true);
 	let failure = $state<string | null>(null);
@@ -49,12 +54,13 @@
 					.map((r) => ({ ...r, depth: 1 }));
 	});
 
-	const carry = $derived(buildQuery({ kind: filter.kind, filter: filter.filter }));
+	const carry = $derived(buildQuery(filterQuery(filters)));
+	const narrowed = $derived(filtersText(filters));
 
 	let generation = 0;
 	let abort: AbortController | null = null;
 
-	async function load(narrowed: string | undefined, library: number | null) {
+	async function load(narrowed: string | undefined) {
 		const mine = ++generation;
 		abort?.abort();
 		const stop = (abort = new AbortController());
@@ -62,7 +68,6 @@
 		try {
 			const found = await listCollectionCounts({
 				filter: narrowed,
-				libraryId: library ?? undefined,
 				signal: stop.signal
 			});
 			if (mine === generation) list = found;
@@ -76,11 +81,8 @@
 	onDestroy(() => abort?.abort());
 
 	$effect(() => {
-		const { kind, filter: custom, library } = filter;
-		untrack(() => {
-			const narrowed = chipFilter({ kind, filter: custom });
-			void load(narrowed === null ? undefined : JSON.stringify(narrowed), library);
-		});
+		const text = narrowed;
+		untrack(() => void load(text));
 	});
 
 	const countOf = (f: CollectionInfo): number | null => f.matching_count ?? f.work_count ?? null;

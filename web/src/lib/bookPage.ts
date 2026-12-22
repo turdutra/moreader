@@ -24,6 +24,8 @@ export interface MenuItem {
 	label: string;
 	/** Said after the label, quieter: a progress, a size. */
 	detail?: string;
+	/** What `detail` means, for who cannot see it (an arrow). */
+	spoken?: string;
 	/** A link instead of a button. */
 	href?: string;
 	/** The link is a file of the API to save. */

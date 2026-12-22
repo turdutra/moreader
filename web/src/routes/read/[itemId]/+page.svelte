@@ -13,6 +13,7 @@
 	import { listAnnotations, reader2Supported } from '../../../lib/api/reader2';
 	import { getClipping } from '../../../lib/api/journal';
 	import { spotOf, type Spot } from '../../../lib/journal/clippings';
+	import { clippingsHref } from '../../../lib/journal/url';
 	import { session } from '../../../lib/session.svelte';
 	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
 	import ComicReader from '../../../lib/components/ComicReader.svelte';
@@ -125,8 +126,8 @@
 	const seriesHref = $derived(series ? resolve('/series/[id]', { id: String(series.id) }) : null);
 
 	const backHref = $derived(
-		spot
-			? resolve('/journal/clippings/[id]', { id: spot.id })
+		spot && item
+			? clippingsHref(item.work_id, { clipping: spot.id })
 			: item
 				? resolve('/works/[id]', { id: String(item.work_id) })
 				: resolve('/')
@@ -153,6 +154,7 @@
 	<div class="card">
 		<h1>{item.work_title}</h1>
 		<p class="muted">{t('web.reader.fileGone')}</p>
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, or an in-app path -->
 		<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 	</div>
 {:else if item && file}
@@ -203,6 +205,7 @@
 		<div class="card">
 			<h1>{item.work_title}</h1>
 			<p class="muted">{t('web.reader.unsupported')}</p>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, or an in-app path -->
 			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	{:else}
@@ -212,6 +215,7 @@
 			<button class="btn" onclick={() => item && openAudio(item.id, { autoplay: true })}>
 				{t('common.listen')}
 			</button>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, or an in-app path -->
 			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	{/if}

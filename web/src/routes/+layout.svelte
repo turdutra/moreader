@@ -9,6 +9,8 @@
 	import UserMenu from '../lib/components/UserMenu.svelte';
 	import { t } from '../lib/i18n/index.svelte';
 	import { needsSetup } from '../lib/account.svelte';
+	import { applied } from '../lib/library/applied.svelte';
+	import { withoutFilters } from '../lib/library/filters';
 	import { viewMemory } from '../lib/library/view';
 	import { closePlayer, player } from '../lib/player/player.svelte';
 	import { guardRedirect } from '../lib/url';
@@ -30,7 +32,7 @@
 	// The Library link goes back to the view (and search) you left (ADR 0023).
 	const libraryLink = $derived.by(() => {
 		void page.url;
-		return viewMemory.href();
+		return viewMemory.href(undefined, applied.filters);
 	});
 	let headerHeight = $state(0);
 
@@ -45,7 +47,11 @@
 						isAdmin,
 						needsSetup: needsSetup()
 					},
-					session.loggedOut ? '/' : page.url.pathname + page.url.search,
+					session.loggedOut
+						? '/'
+						: session.expired
+							? withoutFilters(page.url.pathname + page.url.search)
+							: page.url.pathname + page.url.search,
 					page.url.searchParams.get('next')
 				)
 			: null
@@ -92,6 +98,7 @@
 		if (session.phase === 'ready' && session.user === null) {
 			resetFolders();
 			viewMemory.clear();
+			applied.filters = null;
 		}
 	});
 </script>

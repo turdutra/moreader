@@ -9,6 +9,8 @@
 		onclose: () => void;
 		children: Snippet;
 		wide?: boolean;
+		/** Fill the whole screen on a phone. */
+		sheet?: boolean;
 		/**
 		 * May it close now (Escape, the backdrop, "Close")? Return false to keep it open and ask
 		 * first, so that something typed is not lost.
@@ -16,7 +18,7 @@
 		guard?: () => boolean;
 	}
 
-	let { title, onclose, children, wide = false, guard }: Props = $props();
+	let { title, onclose, children, wide = false, sheet = false, guard }: Props = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	const titleId = `modal-${Math.random().toString(36).slice(2, 9)}`;
@@ -62,7 +64,7 @@
 
 <dialog
 	bind:this={dialog}
-	class={{ wide }}
+	class={{ wide, sheet }}
 	aria-labelledby={titleId}
 	onclose={onnativeclose}
 	oncancel={onnativecancel}
@@ -94,6 +96,19 @@
 
 	dialog.wide {
 		width: min(48rem, calc(100vw - 2rem));
+	}
+
+	@media (max-width: 36rem) {
+		dialog.sheet {
+			width: 100vw;
+			max-width: 100vw;
+			height: 100vh;
+			height: 100dvh;
+			max-height: none;
+			margin: 0;
+			border: 0;
+			border-radius: 0;
+		}
 	}
 
 	dialog::backdrop {

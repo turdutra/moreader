@@ -1,9 +1,9 @@
-// The books the chips match inside one series or folder (their pages). The counts of the Series and
+// The books the filters match inside one series or folder (their pages). The counts of the Series and
 // Folders views come from the server.
 import type { CollectionInfo } from '../api/organise';
 import { listWorks, type WorkSummary } from '../api/works';
 import { api, type Api } from '../api/client';
-import { chipFilter } from './view';
+import { filtersJson, type LibraryFilters } from './filters';
 
 const PAGE = 200;
 /** The most books read to count (a home library is far below this). */
@@ -11,7 +11,13 @@ const CAP = 20_000;
 
 /** Every book a filter matches. */
 export async function matchingWorks(
-	query: { filter: unknown; libraryId?: number | null; signal?: AbortSignal },
+	query: {
+		filter: unknown;
+		libraryId?: number | null;
+		/** Also the works I hid. */
+		includeHidden?: boolean;
+		signal?: AbortSignal;
+	},
 	client: Api = api
 ): Promise<WorkSummary[]> {
 	const found: WorkSummary[] = [];
@@ -21,6 +27,7 @@ export async function matchingWorks(
 			{
 				filter: query.filter === null ? undefined : JSON.stringify(query.filter),
 				libraryId: query.libraryId ?? undefined,
+				includeHidden: query.includeHidden,
 				limit: PAGE,
 				offset,
 				signal: query.signal
@@ -34,14 +41,14 @@ export async function matchingWorks(
 }
 
 /**
- * The filter of the books inside a folder that the chips match: a smart folder is its own rules,
+ * The filter of the books inside a folder that the filters match: a smart folder is its own rules,
  * any other folder is `in_collection`.
  */
 export function folderFilter(
 	folder: Pick<CollectionInfo, 'id' | 'kind' | 'filter'>,
-	chips: { kind: string | null; filter?: string | null }
+	filters: LibraryFilters
 ): unknown {
 	const own =
 		folder.kind === 'smart' ? (folder.filter ?? { all: [] }) : { in_collection: folder.id };
-	return chipFilter(chips, [own]);
+	return filtersJson(filters, [own]);
 }
