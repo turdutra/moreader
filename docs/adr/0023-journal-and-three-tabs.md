@@ -223,6 +223,18 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - Search works within the filter; an empty result offers "Search without filters".
 - The same filter applies to Series and Folders (counts, and the books inside), as the chips did.
 
+**Also decided on 2026-12-22**
+- **Sorting.** A Sort button next to Filter, on web and app: Title, Author, Recently added, Recently read, Year
+  published, Series, My rating; choosing the active one again reverses it. Books without the value come last in both
+  directions. Series sorts by name, recently added or recently read; folders keep their own order. The choice holds
+  until the app or page is closed.
+- **Default sorting** is an account setting of its own (`library_sort`), independent of the default filter. It is set
+  from the Sort menu ("Use as default") or in the settings, where a **Library** section shows the default sorting
+  (changeable there) and the default filter (named, with Change and Remove). In the app this section is reached from
+  the account menu.
+- **The gear** of a book page is at the top right, on web and app.
+- **The reading goal** is visible and settable on the Journal's collapsed statistics card; it counts distinct books.
+
 ### API (amendment of 2026-12-22)
 - `GET /api/v1/me/journal?include_clipped=true` (always send it; without it the answer is as
   before, for older clients): books with clippings and no read come in `clipped`, a list beside
