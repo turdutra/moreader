@@ -22,8 +22,8 @@ object Endpoints {
     val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "filter", "include_hidden", "sort"))
     val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
-    val similarWorks = Endpoint("similar_works", "GET", "/api/v1/works/{id}/similar")
-    val myRecommendations = Endpoint("my_recommendations", "GET", "/api/v1/me/recommendations")
+    val similarWorks = Endpoint("get_similar_books", "GET", "/api/v1/works/{id}/similar")
+    val myRecommendations = Endpoint("get_recommendations", "GET", "/api/v1/me/recommendations")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
 
@@ -189,6 +189,9 @@ object ApiSchemas {
             "Facets" to FacetsDto.serializer().descriptor,
             "SimilarBooks" to SimilarBooksDto.serializer().descriptor,
             "SimilarBook" to SimilarBookDto.serializer().descriptor,
+            "Recommendations" to RecommendationsDto.serializer().descriptor,
+            "ExternalBook" to ExternalBookDto.serializer().descriptor,
+            "Because" to BecauseDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,

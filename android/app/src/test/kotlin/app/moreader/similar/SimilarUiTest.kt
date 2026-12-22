@@ -58,7 +58,7 @@ class SimilarUiTest {
             externalId = 50,
             title = "Elsewhere",
             authors = listOf("A. Writer"),
-            year = 1999,
+            year = 1888,
             description = "A long tale.",
             url = "https://hardcover.app/books/x",
         )
@@ -91,7 +91,7 @@ class SimilarUiTest {
         rule.onNodeWithText(string(R.string.not_in_library)).assertIsDisplayed()
         rule.onNodeWithTag(SimilarTags.book(other)).performScrollTo().performClick()
         rule.onNodeWithText("A. Writer").assertIsDisplayed()
-        rule.onNodeWithText("1999").assertIsDisplayed()
+        rule.onNodeWithText("1888").assertIsDisplayed()
         rule.onNodeWithText("A long tale.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(SimilarTags.SEE).performScrollTo().performClick()
         assertEquals(listOf("https://hardcover.app/books/x"), links)

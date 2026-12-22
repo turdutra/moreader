@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0027 Android, on `t3/similar-books-android`: "Similar books" at the bottom of the book page and
+  "For you" in the Journal; external books open a sheet. Last answers kept offline in `journal_cache` (50 book pages,
+  no schema change). Needs the server's routes. Android lint not run locally; not run on a device.
 - 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
   page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
   stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading

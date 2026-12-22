@@ -54,7 +54,11 @@ class SimilarRepository(
             for (attempt in 1..2) {
                 val answer =
                     try {
-                        if (workId == null) api.recommendations() else api.similarBooks(workId)
+                        if (workId == null) {
+                            api.recommendations().let { SimilarBooksDto(it.status, it.items) }
+                        } else {
+                            api.similarBooks(workId)
+                        }
                     } catch (e: ApiException) {
                         // 404: an older server, or a book this user may no longer see.
                         if (e.status == 404) {

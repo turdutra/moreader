@@ -5,13 +5,20 @@ import kotlinx.serialization.Serializable
 
 // Similar books and recommendations (ADR 0027).
 
-/** `GET /works/{id}/similar` and `GET /me/recommendations`; the second has no [source]. */
+/** `GET /works/{id}/similar`; also how either answer is kept. */
 @Serializable
 data class SimilarBooksDto(
     /** `ready`, or `pending` while the server is still fetching a list. */
     val status: String,
     val items: List<SimilarBookDto>,
     val source: String? = null,
+)
+
+/** `GET /me/recommendations`. */
+@Serializable
+data class RecommendationsDto(
+    val status: String,
+    val items: List<SimilarBookDto>,
 )
 
 /** Exactly one of [work] and [external] is set. */
