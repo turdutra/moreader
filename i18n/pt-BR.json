@@ -339,6 +339,10 @@
 		"clippingsInBook": "{count, plural, one {# recorte neste livro} other {# recortes neste livro}}",
 		"backToMyPlace": "Voltar para onde eu estava",
 		"setup": {
+			"translateTitle": "Traduzir frases",
+			"translateHint": "Passa o texto selecionado para o seu idioma.",
+			"lookUpTitle": "Consultar palavras",
+			"lookUpHint": "Um dicionário: explica o que a palavra significa. As definições são em inglês.",
 			"title": "Boas-vindas ao moreader",
 			"intro": "Algumas escolhas para a sua conta. Você pode mudá-las depois nas configurações."
 		},
@@ -1310,6 +1314,7 @@
 		}
 	},
 	"reader": {
+		"translate": "Traduzir",
 		"highlightIn": "Destacar em {color}",
 		"highlightColor": "Destacar em {color}",
 		"colour": "Cor",

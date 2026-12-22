@@ -204,3 +204,21 @@ a loaded dev machine): 534 MB downloaded, 229 s in all, peak resident memory 151
 no SQLite temporary files (the container's `/tmp` is a small tmpfs), at most 985 MB on disk,
 `/healthz` never slower than 18 ms; the result is 210 MB with 961,146 entries. Not measured inside
 the 1 GB container on the NAS.
+
+## Amendment (2026-12-22, v0.2.0): "Look up" and "Translate" are two things
+Arthur: the difference between dictionary and translation was not clear, and the selection popup opened the look-up by
+itself. On web and app:
+
+- **Two buttons** in the popup of a selection: **Look up** (the dictionary: what a word means) and **Translate** (the
+  selected text in the user's language). Selecting text shows only the buttons. **Nothing opens, loads or is sent
+  before a button is pressed**, and the next selection starts closed again: the open state is not remembered.
+- Pressing a button opens its result under the buttons; pressing it again closes it. One of the two is open at a time.
+- A button is there when the feature can work. If only a download is missing (the dictionary or the translation model
+  on the phone), its panel says so with a **Download** button right there, and shows the result when the download is
+  done. Where it can never work (a book already in the user's language, no translation service on the web) "Translate"
+  is left out. Reasons that the user can change (selection too long) are said in the panel.
+- **First login** explains both in one line each and offers both: "Translate" with the language (the app downloads its
+  model) and "Look up words" with the dictionaries to tick. The Languages screen and the web settings use the same
+  names and lines.
+- **Adding a dictionary** (Admin) asks only for the language of the books. For English, word equivalents in Portuguese
+  are included without asking; other languages are behind "More languages", explained as "also show each word in".

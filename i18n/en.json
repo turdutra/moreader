@@ -339,6 +339,10 @@
 		"clippingsInBook": "{count, plural, one {# clipping in this book} other {# clippings in this book}}",
 		"backToMyPlace": "Back to where I was",
 		"setup": {
+			"translateTitle": "Translate sentences",
+			"translateHint": "Turns the text you select into your language.",
+			"lookUpTitle": "Look up words",
+			"lookUpHint": "A dictionary: explains what a word means. The definitions are in English.",
 			"title": "Welcome to moreader",
 			"intro": "A few choices for your account. You can change them later in Settings."
 		},
@@ -1310,6 +1314,7 @@
 		}
 	},
 	"reader": {
+		"translate": "Translate",
 		"highlightIn": "Highlight in {color}",
 		"highlightColor": "Highlight {color}",
 		"colour": "Colour",
