@@ -683,16 +683,9 @@ fn is_code(term: &str) -> bool {
 
 fn tag_text(text: &str) -> Option<String> {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let n = t.chars().count();
-    if !(2..=MAX_TAG_CHARS).contains(&n) {
-        return None;
-    }
-    if t.chars().any(char::is_uppercase) {
-        return Some(t);
-    }
-    let mut chars = t.chars();
-    let first = chars.next()?;
-    Some(first.to_uppercase().chain(chars).collect())
+    (2..=MAX_TAG_CHARS)
+        .contains(&t.chars().count())
+        .then_some(t)
 }
 
 fn push_genres(out: &mut Vec<&'static str>, genres: &[&'static str]) {
@@ -835,6 +828,12 @@ mod tests {
 
     #[test]
     fn every_table_genre_is_on_the_list() {
+        // A slug read back as a term (a merge, a filter) is itself.
+        for slug in GENRES {
+            assert!(slugs_of(slug) == [slug], "{slug}");
+            let spaced = slug.replace('-', " ");
+            assert_eq!(classify(&[slug]).genres, [slug], "{spaced}");
+        }
         for (_, g) in EXACT {
             assert!(g.iter().all(|g| is_genre(g)), "{g:?}");
         }
@@ -924,7 +923,7 @@ mod tests {
         assert_eq!(tags("Ancient Greece"), ["Ancient Greece"]);
         assert_eq!(tags("Trojan War -- Fiction"), ["Trojan War"]);
         assert_eq!(tags("Rome, Italy"), ["Rome, Italy"]);
-        assert_eq!(tags("wizards"), ["Wizards"]);
+        assert_eq!(tags("wizards"), ["wizards"]);
         for shelf in [
             "nyt:combined-print-and-e-book-fiction=2011-02-13",
             "Accessible book",

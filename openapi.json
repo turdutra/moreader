@@ -13688,6 +13688,13 @@
             ],
             "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
           },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Genre slugs (ADR 0026), and the language code."
+          },
           "gone": {
             "type": "boolean",
             "description": "The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is\n404). What you wrote about it stays. Absent from older servers (means false)."
@@ -13695,6 +13702,12 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "title": {
             "type": "string"
@@ -14399,6 +14412,13 @@
               "null"
             ]
           },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Genre slugs (ADR 0026)."
+          },
           "hidden": {
             "type": "boolean",
             "description": "You hid it (only listed with `include_hidden=true`)."
@@ -14421,6 +14441,13 @@
             "items": {
               "$ref": "#/components/schemas/ItemKind"
             }
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language code."
           },
           "missing": {
             "type": "boolean",
@@ -15766,6 +15793,13 @@
             ],
             "description": "`/api/v1/works/{id}/cover` when the work has a cover, else null."
           },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Genre slugs (ADR 0026), as `genre` filters them."
+          },
           "hidden": {
             "type": "boolean",
             "description": "You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`."
@@ -15780,6 +15814,13 @@
               "$ref": "#/components/schemas/ItemKind"
             },
             "description": "The formats this work is available in, without repeats."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language code, e.g. `en` or `pt-br`."
           },
           "library_ids": {
             "type": "array",

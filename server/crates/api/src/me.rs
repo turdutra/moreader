@@ -31,6 +31,10 @@ pub struct ReadWork {
     /// 404). What you wrote about it stays. Absent from older servers (means false).
     #[schema(required = false)]
     pub gone: bool,
+    /// Genre slugs (ADR 0026), and the language code.
+    #[schema(required = false)]
+    pub genres: Vec<String>,
+    pub language: Option<String>,
     /// Everyone credited (authors, narrators, translators), in credit order.
     pub authors: Vec<ContributorInfo>,
 }
@@ -52,6 +56,8 @@ impl From<ReadWithWork> for ReadEntry {
                     .has_cover
                     .then(|| format!("/api/v1/works/{}/cover", r.read.work_id)),
                 gone: r.gone,
+                genres: r.genres,
+                language: r.language,
                 authors: r.authors.into_iter().map(Into::into).collect(),
             },
             read: r.read.into(),

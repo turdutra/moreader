@@ -38,6 +38,8 @@ impl From<JournalWork> for ReadWork {
             id: w.id,
             title: w.title,
             gone: w.gone,
+            genres: w.genres,
+            language: w.language,
             authors: w.authors.into_iter().map(Into::into).collect(),
         }
     }

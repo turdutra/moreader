@@ -84,7 +84,7 @@ async fn lib() -> Lib {
         Some(("Dune", 1.0)),
         Some("en"),
         &["Science Fiction"],
-        &["desert", "classic"],
+        &["desert", "canon"],
         None,
         lib1,
         ItemKind::Epub,
@@ -98,7 +98,7 @@ async fn lib() -> Lib {
         None,
         Some("en-GB"),
         &["Romance"],
-        &["classic"],
+        &["canon"],
         Some("Everyone"),
         lib1,
         ItemKind::Pdf,
@@ -243,7 +243,7 @@ async fn catalogue_conditions() {
         t(&["Akira", "Dune"])
     );
     assert_eq!(
-        sorted(l.q(json!({"tag": "CLASSIC"})).await),
+        sorted(l.q(json!({"tag": "CANON"})).await),
         t(&["Dune", "Emma"])
     );
     assert_eq!(
@@ -390,7 +390,7 @@ async fn groups_combine_and_nest() {
     assert_eq!(
         sorted(
             l.q(json!({"all": [
-                {"any": [{"tag": "classic"}, {"tag": "poem"}]},
+                {"any": [{"tag": "canon"}, {"tag": "poem"}]},
                 {"any": [{"language": "en"}, {"language": "ja"}]},
                 {"all": [{"age_rating": {"max": "Teen"}}]}
             ]}))
