@@ -32,6 +32,15 @@ class HiddenRepository(
     /** The series with a hidden book, as far as the books stored here say. */
     fun observeSeriesWithHidden(): Flow<Set<Long>> = personal.observeSeriesWithHidden(serverId).map { it.toSet() }
 
+    /** The series with a book stored here that is not hidden. */
+    fun observeSeriesWithVisible(): Flow<Set<Long>> = personal.observeSeriesWithVisible(serverId).map { it.toSet() }
+
+    /** Whether a hide or unhide has not reached the server yet. */
+    suspend fun pending(): Boolean =
+        writer.waitingKind(
+            setOf(OutboxKinds.HIDDEN_ADD, OutboxKinds.HIDDEN_REMOVE, OutboxKinds.HIDDEN_ADD_BATCH, OutboxKinds.HIDDEN_REMOVE_BATCH),
+        )
+
     suspend fun hiddenIds(): Set<Long> = personal.hiddenIds(serverId).toSet()
 
     suspend fun hide(workId: Long) {

@@ -372,4 +372,20 @@ class OutboxOpsTest {
                     .singleOrNull(),
             )
         }
+
+    @Test fun `a busy server answering the folder probe keeps the add for later`() =
+        runBlocking {
+            a.folders.create("One", null)
+            fake.json("POST", "/api/v1/collections", collectionJson(50, "One"), 201)
+            a.drain()
+            a.folders.addWorks(50, listOf(1, 2))
+            fake.json("POST", "/api/v1/collections/50/works", """{"error":"not_found","message":"no"}""", 404)
+            fake.json("GET", "/api/v1/collections/50/works", """{"error":"server_busy","message":"later"}""", 503)
+
+            val result = a.drain()
+
+            assertEquals(0, result.dropped)
+            assertEquals(1, result.waiting)
+            assertEquals(listOf(1L, 2L), a.db.personal().collectionWorks(1, 50).map { it.workId })
+        }
 }

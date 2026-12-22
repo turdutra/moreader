@@ -50,6 +50,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.repo.toLoadError
+import app.moreader.data.sync.FolderException
+import app.moreader.ui.common.message
+import app.moreader.ui.folders.treeOf
 
 object SelectionTags {
     const val MENU = "selection-menu"
@@ -247,21 +251,23 @@ fun SelectionDialogs(
                 onDismissRequest = onDismiss,
                 title = { Text(stringResource(R.string.sel_add_to_folder)) },
                 text = {
-                    if (dialog.folders.isEmpty()) {
-                        Text(stringResource(R.string.personal_no_folders))
-                    } else {
-                        val byId = remember(dialog) { dialog.folders.associateBy { it.id } }
-                        LazyColumn {
-                            items(dialog.folders, key = { it.id }) { folder ->
-                                val depth = generateSequence(folder.parentId) { byId[it]?.parentId }.take(8).count()
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .testTag(SelectionTags.folder(folder.id))
-                                        .clickable { onFolder(folder) }
-                                        .padding(start = (16 * depth).dp, top = 12.dp, bottom = 12.dp),
-                                ) {
-                                    Text(folder.name)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val count = dialog.workIds.size
+                        Text(pluralStringResource(R.plurals.sel_books, count, count))
+                        if (dialog.folders.isEmpty()) {
+                            Text(stringResource(R.string.personal_no_folders))
+                        } else {
+                            val rows = remember(dialog) { treeOf(dialog.folders) }
+                            LazyColumn {
+                                items(rows, key = { it.folder.id }) { row ->
+                                    Text(
+                                        row.folder.name,
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .testTag(SelectionTags.folder(row.folder.id))
+                                            .clickable { onFolder(row.folder) }
+                                            .padding(start = (16 * row.depth).dp, top = 12.dp, bottom = 12.dp),
+                                    )
                                 }
                             }
                         }
@@ -284,10 +290,15 @@ fun SelectionSnackbar(
     val host = remember { SnackbarHostState() }
     val resources = LocalContext.current.resources
     val undo = stringResource(R.string.sel_undo)
+    val failure =
+        message?.failure?.let { e ->
+            if (e is FolderException) stringResource(e.textRes, *e.args.toTypedArray()) else e.toLoadError().message()
+        }
     LaunchedEffect(message) {
         val shown = message ?: return@LaunchedEffect
         val lines =
             listOfNotNull(
+                failure,
                 resources.getQuantityString(R.plurals.sel_hidden, shown.hidden, shown.hidden).takeIf { shown.hidden > 0 },
                 resources.getQuantityString(R.plurals.sel_shown, shown.shown, shown.shown).takeIf { shown.shown > 0 },
                 shown.addedTo?.let { resources.getString(R.string.sel_added, it) },

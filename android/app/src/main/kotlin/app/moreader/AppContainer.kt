@@ -226,6 +226,7 @@ class AppContainer(
             unauthorizedHandler(session),
             onLibrariesSent = { libraries.onSent() },
             onHiddenSent = hidden::onSent,
+            onFolderCreated = folders::onCreated,
             journal = db.journal(),
         ).all()
 

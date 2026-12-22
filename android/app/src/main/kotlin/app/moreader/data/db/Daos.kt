@@ -485,6 +485,12 @@ abstract class PersonalDao {
     )
     abstract fun observeSeriesWithHidden(serverId: Long): Flow<List<Long>>
 
+    @Query(
+        "SELECT DISTINCT seriesId FROM works WHERE serverId = :serverId AND seriesId IS NOT NULL AND id NOT IN " +
+            "(SELECT workId FROM hidden_works WHERE serverId = :serverId AND deleted = 0)",
+    )
+    abstract fun observeSeriesWithVisible(serverId: Long): Flow<List<Long>>
+
     @Transaction
     open suspend fun mergeHidden(row: HiddenWorkEntity): Boolean {
         val current = hidden(row.serverId, row.workId)

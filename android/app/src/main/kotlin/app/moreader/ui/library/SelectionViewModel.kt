@@ -12,10 +12,12 @@ import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -57,6 +59,8 @@ data class SelectionMessage(
     /** What Undo unhides: exactly what the action hid. */
     val undo: List<Long> = emptyList(),
     val undoSeries: Set<Long> = emptySet(),
+    /** Why nothing was done. */
+    val failure: Throwable? = null,
 )
 
 /** Selecting many books or series and what is done with them (ADR 0028). */
@@ -65,6 +69,8 @@ class SelectionViewModel(
     private val hidden: HiddenRepository,
     private val folders: FolderRepository,
     private val saved: SavedStateHandle = SavedStateHandle(),
+    /** The server's series list arrived. */
+    serverSeriesLoads: Flow<Unit> = emptyFlow(),
     /** After something was changed here: the lists are loaded again. */
     private val onChanged: () -> Unit = {},
 ) : ViewModel() {
@@ -93,14 +99,19 @@ class SelectionViewModel(
     /** An action is being prepared. */
     val busy: StateFlow<Boolean> = _busy
 
-    private val _hiddenSeries = MutableStateFlow<Set<Long>>(emptySet())
+    private val hiddenHere = MutableStateFlow<Set<Long>>(emptySet())
 
-    /** Series hidden here since the app started: left out of the list before the server says so. */
-    val hiddenSeries: StateFlow<Set<Long>> = _hiddenSeries
+    /**
+     * Series hidden here and not yet by the server's list: left out of it. One with a book that is shown again (from its
+     * page, or on the web) is not among them.
+     */
+    val hiddenSeries: StateFlow<Set<Long>> =
+        combine(hiddenHere, hidden.observeSeriesWithVisible()) { here, visible -> here - visible }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     /** Whether something selected is hidden, so "Unhide" is offered. */
     val canUnhide: StateFlow<Boolean> =
-        combine(_selection, hidden.observeHiddenIds(), hidden.observeSeriesWithHidden(), _hiddenSeries) { now, books, series, here ->
+        combine(_selection, hidden.observeHiddenIds(), hidden.observeSeriesWithHidden(), hiddenSeries) { now, books, series, here ->
             if (now.view == LibraryView.Series) {
                 now.ids.any { it in series || it in here }
             } else {
@@ -110,6 +121,16 @@ class SelectionViewModel(
 
     /** Counts changes of the selection made by ending it: a late answer for an ended one is dropped. */
     private var generation = 0
+
+    /** Counts every change of the selection: an action about an older one is dropped. */
+    private var changes = 0
+
+    init {
+        viewModelScope.launch {
+            // With nothing left to send, the server's list says which series are hidden.
+            serverSeriesLoads.collect { if (!hidden.pending()) hiddenHere.value = emptySet() }
+        }
+    }
 
     fun onSearch(next: SelectionSearch) {
         if (next == search) return
@@ -138,7 +159,8 @@ class SelectionViewModel(
         asking?.cancel()
         asking =
             viewModelScope.launch {
-                val ids = ask(asked) ?: return@launch
+                // Only the count: a failure is said when "Select all" is tapped.
+                val ids = attempt(report = { false }) { ask(asked) } ?: return@launch
                 if (asked != search) return@launch
                 matching = asked to ids
                 _matchCount.value = ids.size
@@ -148,90 +170,96 @@ class SelectionViewModel(
     fun selectAll() {
         val asked = search
         val started = generation
+
+        // The search changed, or the selection was ended, before the answer came.
+        fun stale() = asked != search || started != generation
         viewModelScope.launch {
-            val ids = matching?.takeIf { it.first == asked }?.second ?: ask(asked) ?: return@launch
-            // The search changed, or the selection was ended, before the answer came.
-            if (asked != search || started != generation) return@launch
+            val ids =
+                matching?.takeIf { it.first == asked }?.second
+                    ?: attempt(report = { !stale() }) { ask(asked) }
+                    ?: return@launch
+            if (stale()) return@launch
             set(_selection.value.add(asked.view, ids))
         }
     }
 
-    private suspend fun ask(asked: SelectionSearch): List<Long>? =
-        attempt {
-            val query = asked.query.trim().ifEmpty { null }
-            when (asked.view) {
-                LibraryView.Books -> repository.bookIds(query, asked.filter, asked.sort)
-                LibraryView.Series -> repository.seriesIds(query, asked.filter, asked.seriesSort)
-                LibraryView.Folders -> emptyList()
-            }
+    private suspend fun ask(asked: SelectionSearch): List<Long> {
+        val query = asked.query.trim().ifEmpty { null }
+        return when (asked.view) {
+            LibraryView.Books -> repository.bookIds(query, asked.filter, asked.sort)
+            LibraryView.Series -> repository.seriesIds(query, asked.filter, asked.seriesSort)
+            LibraryView.Folders -> emptyList()
         }
+    }
 
     fun hide() =
-        act {
-            val (works, skipped) = targets(includeHidden = false) ?: return@act
-            val series = seriesSelected()
+        act { now, stamp ->
+            val (works, skipped) = targets(now, stamp, includeHidden = false) ?: return@act
+            val series = seriesOf(now)
             if (works.size > 1) {
                 _dialog.value = SelectionDialog.ConfirmHide(works, series, skipped)
             } else {
-                hideNow(works, series, skipped)
+                hideNow(works, series, skipped, stamp)
             }
         }
 
     fun confirmHide() {
         val asked = _dialog.value as? SelectionDialog.ConfirmHide ?: return
         _dialog.value = null
-        act { hideNow(asked.workIds, asked.seriesIds, asked.skipped) }
+        act { _, stamp -> hideNow(asked.workIds, asked.seriesIds, asked.skipped, stamp) }
     }
 
     private suspend fun hideNow(
         works: List<Long>,
         series: Set<Long>,
         skipped: Int,
+        stamp: Int,
     ) {
         if (works.isEmpty() && series.isEmpty()) {
             _message.value = SelectionMessage(skipped = skipped)
             return
         }
         val newly = hidden.hideAll(works)
-        _hiddenSeries.update { it + series }
-        done(SelectionMessage(hidden = newly.size, skipped = skipped, undo = newly, undoSeries = series))
+        hiddenHere.update { it + series }
+        done(SelectionMessage(hidden = newly.size, skipped = skipped, undo = newly, undoSeries = series), stamp)
     }
 
     fun unhide() =
-        act {
-            val (works, skipped) = targets(includeHidden = true) ?: return@act
-            val series = seriesSelected()
+        act { now, stamp ->
+            val (works, skipped) = targets(now, stamp, includeHidden = true) ?: return@act
             val shown = hidden.unhideAll(works)
-            _hiddenSeries.update { it - series }
-            done(SelectionMessage(shown = shown.size, skipped = skipped))
+            hiddenHere.update { it - seriesOf(now) }
+            done(SelectionMessage(shown = shown.size, skipped = skipped), stamp)
         }
 
     fun undo(of: SelectionMessage) {
         viewModelScope.launch {
-            val shown = hidden.unhideAll(of.undo)
-            _hiddenSeries.update { it - of.undoSeries }
-            onChanged()
-            _message.value = SelectionMessage(shown = shown.size)
+            attempt(report = { true }) {
+                val shown = hidden.unhideAll(of.undo)
+                hiddenHere.update { it - of.undoSeries }
+                onChanged()
+                _message.value = SelectionMessage(shown = shown.size)
+            }
         }
     }
 
     fun chooseFolder() =
-        act {
-            val (works, skipped) = targets(includeHidden = search.filter.showHidden) ?: return@act
+        act { now, stamp ->
+            val (works, skipped) = targets(now, stamp, includeHidden = search.filter.showHidden) ?: return@act
             if (works.isEmpty()) {
                 _message.value = SelectionMessage(skipped = skipped)
             } else {
                 val choices = folders.observeFolders().first().filterNot { it.smart }
-                _dialog.value = SelectionDialog.ChooseFolder(works, choices, skipped)
+                if (stamp == changes) _dialog.value = SelectionDialog.ChooseFolder(works, choices, skipped)
             }
         }
 
     fun addToFolder(folder: Folder) {
         val asked = _dialog.value as? SelectionDialog.ChooseFolder ?: return
         _dialog.value = null
-        act {
+        act { _, stamp ->
             folders.addWorks(folder.id, asked.workIds)
-            done(SelectionMessage(addedTo = folder.name, skipped = asked.skipped))
+            done(SelectionMessage(addedTo = folder.name, skipped = asked.skipped), stamp)
         }
     }
 
@@ -243,58 +271,74 @@ class SelectionViewModel(
         _message.compareAndSet(shown, null)
     }
 
-    private fun seriesSelected(): Set<Long> = _selection.value
-        .takeIf { it.view == LibraryView.Series }
-        ?.ids
-        .orEmpty()
+    private fun seriesOf(of: Selection): Set<Long> = of.ids.takeIf { of.view == LibraryView.Series }.orEmpty()
 
-    /** The books an action is about, and how many phone books it leaves out; null when that cannot be known now. */
-    private suspend fun targets(includeHidden: Boolean): Pair<List<Long>, Int>? {
-        val now = _selection.value
+    /**
+     * The books an action on [now] is about, and how many phone books it leaves out; null when that cannot be known, or
+     * the selection was ended or changed while finding out.
+     */
+    private suspend fun targets(
+        now: Selection,
+        stamp: Int,
+        includeHidden: Boolean,
+    ): Pair<List<Long>, Int>? {
         if (now.ids.isEmpty()) return null
         if (now.view == LibraryView.Series) {
             val volumes = repository.volumes(now.ids.toList(), includeHidden)
+            if (stamp != changes) return null
             if (volumes == null) {
                 _message.value = SelectionMessage(unknownSeries = true)
                 return null
             }
-            return volumes to 0
+            return volumes.take(MAX_SELECTION) to 0
         }
         val works = repository.serverBooks(now.ids)
         return works to now.ids.size - works.size
     }
 
-    private fun done(message: SelectionMessage) {
-        clear()
+    private fun done(
+        message: SelectionMessage,
+        stamp: Int,
+    ) {
+        // What was selected since stays.
+        if (stamp == changes) clear()
         matching = null
         _matchCount.value = null
         onChanged()
         _message.value = message
     }
 
-    private fun act(block: suspend () -> Unit) {
+    /** Runs an action on the selection as it is now. */
+    private fun act(block: suspend (Selection, Int) -> Unit) {
         if (_busy.value) return
         _busy.value = true
+        val now = _selection.value
+        val stamp = changes
         viewModelScope.launch {
             try {
-                attempt { block() }
+                attempt(report = { stamp == changes }) { block(now, stamp) }
             } finally {
                 _busy.value = false
             }
         }
     }
 
-    /** A refusal (a folder that is gone, a login that ended) leaves the selection as it is. */
-    private suspend fun <T> attempt(block: suspend () -> T): T? =
+    /** A failure (a folder that is gone, a login that ended, a busy server) is said, and the selection stays. */
+    private suspend fun <T> attempt(
+        report: () -> Boolean,
+        block: suspend () -> T,
+    ): T? =
         try {
             block()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (report()) _message.value = SelectionMessage(failure = e)
             null
         }
 
     private fun set(next: Selection) {
+        if (next != _selection.value) changes++
         _selection.value = next
         saved[ACTIVE] = next.active
         saved[VIEW] = next.view.name

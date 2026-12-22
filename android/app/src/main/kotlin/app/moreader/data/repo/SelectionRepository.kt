@@ -28,6 +28,7 @@ class SelectionRepository(
     private val hidden: HiddenRepository,
     private val visibility: LibraryVisibilityRepository? = null,
     private val local: LocalBooks? = null,
+    private val onUnauthorized: () -> Unit = {},
 ) {
     /** The books of the Books view under this search and filter, in its order, phone books at the end. */
     suspend fun bookIds(
@@ -149,6 +150,13 @@ class SelectionRepository(
                     ?.associate { it.id to it.workCount }
                     .orEmpty()
             val wanted = seriesIds.toHashSet()
+            // The stored count leaves hidden volumes out unless asked for them: count the same of the stored books.
+            val counted =
+                if (includeHidden) {
+                    null
+                } else {
+                    library.cachedWorks(null, LibraryFilter(showHidden = false)).mapTo(HashSet()) { it.id }
+                }
             val cached =
                 library
                     .cachedWorks(null, LibraryFilter(showHidden = true))
@@ -167,7 +175,7 @@ class SelectionRepository(
                     if (includeHidden) all += here.map { it.id }.filterNot { it in listed }
                 } else {
                     val expected = counts[id] ?: return@withContext null
-                    if (here.size < expected) return@withContext null
+                    if (here.count { counted == null || it.id in counted } < expected) return@withContext null
                     all += here.map { it.id }
                 }
             }
@@ -182,11 +190,17 @@ class SelectionRepository(
         try {
             block()
         } catch (e: ApiException) {
-            if (e.status != 404 && e.status < 500) throw e
+            if (e.isUnauthorized) onUnauthorized()
+            // An older server takes "ids" for a book's id (400) or has no such method (405).
+            if (e.status !in NO_ROUTE && e.status < 500) throw e
             null
         } catch (_: IOException) {
             null
         } catch (_: BadResponseException) {
             null
         }
+
+    private companion object {
+        val NO_ROUTE = setOf(400, 404, 405)
+    }
 }

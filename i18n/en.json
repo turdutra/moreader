@@ -1362,6 +1362,7 @@
 	},
 	"android": {
 		"app": {
+			"sel_books": "@common.books",
 			"sel_select": "@web.library.select",
 			"sel_all_count": "@common.selectAllCount",
 			"sel_clear": "@common.clearSelection",

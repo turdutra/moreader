@@ -689,10 +689,12 @@ fun SignedInRoot(
                                     account.hidden,
                                     account.libraries,
                                     account.localBooks,
+                                    deps.onUnauthorized,
                                 ),
                                 account.hidden,
                                 account.folders,
                                 createSavedStateHandle(),
+                                serverSeriesLoads = seriesListViewModel.serverLoads,
                                 onChanged = {
                                     libraryViewModel.listChanged()
                                     seriesListViewModel.reload()

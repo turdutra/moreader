@@ -50,6 +50,8 @@ class OutboxHandlers(
     private val journal: JournalDao? = null,
     /** The server took a batch of hidden or unhidden works: its lists are other ones now. */
     private val onHiddenSent: () -> Unit = {},
+    /** A folder made offline got its id from the server. */
+    private val onFolderCreated: (temporary: Long, real: Long) -> Unit = { _, _ -> },
 ) {
     private val rule = journal?.let { PositionRule(api, it, serverId) }
 
@@ -252,8 +254,8 @@ class OutboxHandlers(
             try {
                 api.showWorks(part)
             } catch (e: ApiException) {
-                if (e.status != 404) throw e
-                // A server without the route (or one that refuses an id): one at a time, a gone one counts as done.
+                // A server without the route answers 405 (or 404): one at a time, a gone one counts as done.
+                if (e.status != 404 && e.status != 405) throw e
                 for (id in part) {
                     try {
                         api.unhideWork(id)
@@ -274,7 +276,13 @@ class OutboxHandlers(
             try {
                 api.addCollectionWorks(collectionId, part)
             } catch (e: ApiException) {
-                if (e.status != 404 || part.size == 1 || !exists { api.collectionWorks(collectionId, 1, 0) }) throw e
+                if (e.status != 404 || part.size == 1) throw e
+                try {
+                    api.collectionWorks(collectionId, 1, 0)
+                } catch (probe: ApiException) {
+                    // Only "gone" refuses the add; a busy or failing server is asked again later.
+                    throw if (probe.status == 404) e else probe
+                }
                 splitting(part, { revertCollectionWorks(collectionId, listOf(it)) }) { api.addCollectionWorks(collectionId, it) }
             }
         }
@@ -310,6 +318,7 @@ class OutboxHandlers(
             )
         personal.remapCollection(serverId, op.collectionId, made.toEntity(serverId))
         outbox.remap(serverId, userId, OutboxKinds.COLLECTION_ID_FIELDS, op.collectionId, made.id)
+        onFolderCreated(op.collectionId, made.id)
     }
 
     private suspend fun createBookmark(op: BookmarkCreateOp) {

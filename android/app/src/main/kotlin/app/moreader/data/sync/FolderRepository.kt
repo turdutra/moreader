@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** A folder as the Folders screen shows it. */
 data class Folder(
@@ -67,6 +68,16 @@ class FolderRepository(
 ) {
     private val serverId get() = writer.serverId
     private val idLock = Mutex()
+
+    /** Temporary ids the server replaced while the app runs: something on screen may still name one. */
+    private val created = ConcurrentHashMap<Long, Long>()
+
+    fun onCreated(
+        temporary: Long,
+        real: Long,
+    ) {
+        created[temporary] = real
+    }
 
     fun observeFolders(): Flow<List<Folder>> = personal.observeCollections(serverId).map { rows -> rows.map { it.toFolder() } }
 
@@ -241,11 +252,12 @@ class FolderRepository(
     }
 
     suspend fun addWorks(
-        id: Long,
+        folderId: Long,
         workIds: List<Long>,
     ) {
         var queued = false
         transaction {
+            val id = created[folderId] ?: folderId
             val row = live(id)
             if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.", R.string.folder_refused_smart_works)
             val now = clock()

@@ -1,6 +1,12 @@
 package app.moreader.selection
 
 import androidx.lifecycle.SavedStateHandle
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import app.moreader.data.repo.SeriesCache
+import app.moreader.data.api.SeriesPageDto
+import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.HideRequestDto
 import app.moreader.data.db.HiddenWorkEntity
@@ -51,14 +57,17 @@ class SelectionViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private val seriesLoads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
     private fun model(saved: SavedStateHandle = SavedStateHandle()): SelectionViewModel {
         val library = LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {})
-        val series = SeriesRepository(a.api, onUnauthorized = {})
+        val series = SeriesRepository(a.api, SeriesCache(a.db.journal(), 1), onUnauthorized = {})
         return SelectionViewModel(
             SelectionRepository(a.api, library, series, a.hidden),
             a.hidden,
             a.folders,
             saved,
+            serverSeriesLoads = seriesLoads,
         )
     }
 
@@ -81,6 +90,36 @@ class SelectionViewModelTest {
                 )
             a.db.library().upsertWorks(works.map { a.mappers.toEntity(it, 1) })
         }
+
+    private fun cacheWork(
+        id: Long,
+        series: Long,
+    ) {
+        cache(id)
+        runBlocking {
+            val row = a.db.library().work(1, id)!!
+            a.db.library().upsertWorks(listOf(row.copy(seriesId = series, seriesName = "Series $series")))
+        }
+    }
+
+    /** A series whose stored list says [listed] visible volumes, of which [works] are stored as books. */
+    private fun cacheSeries(
+        id: Long,
+        works: Int,
+        listed: Int,
+    ) {
+        repeat(works) { cacheWork(id * 10 + it + 1, series = id) }
+        runBlocking {
+            SeriesCache(a.db.journal(), 1).write(
+                "series:list:false",
+                SeriesPageDto.serializer(),
+                ApiJson.decodeFromString(
+                    SeriesPageDto.serializer(),
+                    """{"total":1,"limit":50,"offset":0,"items":[{"id":$id,"name":"S","work_count":$listed,"finished_count":0}]}""",
+                ),
+            )
+        }
+    }
 
     private fun hiddenIds() = runBlocking { a.hidden.hiddenIds() }
 
@@ -107,11 +146,84 @@ class SelectionViewModelTest {
     @Test fun `without the server, or with one that has no such route, all is what is stored`() {
         cache(1, 2, 3)
         runBlocking { a.hidden.hide(2) }
+        // Nothing routed: 404.
         val model = model()
 
         model.selectAll()
-
         assertEquals(setOf(1L, 3L), model.selected(2).ids)
+
+        // A 0.1.8 server takes "ids" for the id of a book.
+        fake.json("GET", "/api/v1/works/ids", """{"error":"invalid_request","message":"Invalid id"}""", 400)
+        model.clear()
+        model.selectAll()
+        assertEquals(setOf(1L, 3L), model.selected(2).ids)
+    }
+
+    @Test fun `a refusal is said, and the selection stays`() {
+        fake.json("GET", "/api/v1/works/ids", """{"error":"rate_limited","message":"slow down"}""", 429)
+        val model = model()
+        model.toggle(5)
+
+        model.selectAll()
+
+        assertTrue(await { model.message.first { it != null } }!!.failure is ApiException)
+        assertEquals(setOf(5L), model.selection.value.ids)
+    }
+
+    @Test fun `ending the selection while the volumes are asked for stops the action`() {
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        fake.on("POST", "/api/v1/series/works") {
+            asked.countDown()
+            answer.await(10, TimeUnit.SECONDS)
+            FakeServer.jsonResponse("""{"ids":[41]}""")
+        }
+        val model = model()
+        model.onSearch(SelectionSearch(view = LibraryView.Series))
+        model.toggle(4)
+        model.hide()
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+
+        model.clear()
+        answer.countDown()
+        await { model.busy.first { !it } }
+
+        assertEquals(emptySet<Long>(), hiddenIds())
+        assertEquals(null, model.dialog.value)
+        assertEquals(null, model.message.value)
+    }
+
+    @Test fun `a folder that got its real id while the picker was open still takes the books`() {
+        runBlocking { a.folders.create("To read", null) }
+        val model = model()
+        model.toggle(5)
+        model.chooseFolder()
+        val asked = await { model.dialog.first { it != null } } as SelectionDialog.ChooseFolder
+        fake.json(
+            "POST",
+            "/api/v1/collections",
+            """{"id":100,"name":"To read","kind":"folder","ordered":false,"visibility":"private","owner_id":7,""" +
+                """"owner_name":"arthur","position":0,"work_count":0,"created_at":1,"updated_at":1,"editable":true}""",
+            201,
+        )
+        runBlocking { a.drain() }
+
+        model.addToFolder(asked.folders.single())
+
+        await { model.message.first { it?.addedTo == "To read" } }
+        assertEquals(listOf(5L), runBlocking { a.db.personal().collectionWorks(1, 100).map { it.workId } })
+    }
+
+    @Test fun `offline, a series with a hidden volume and a missing one is not passed as complete`() {
+        cacheSeries(9, works = 2, listed = 2)
+        runBlocking { a.hidden.hide(91) }
+        val model = model()
+        model.onSearch(SelectionSearch(view = LibraryView.Series))
+        model.toggle(9)
+
+        model.hide()
+
+        assertTrue(await { model.message.first { it != null } }!!.unknownSeries)
     }
 
     @Test fun `switching to Series ends the selection, and it comes back after the process died`() {
@@ -185,6 +297,8 @@ class SelectionViewModelTest {
         }
         fake.json("POST", "/api/v1/me/hidden", """{"hidden":2}""")
         fake.json("DELETE", "/api/v1/me/hidden/1", "", 204)
+        // A 0.1.8 server has DELETE /me/hidden/{work_id} on that path, so a POST to "remove" is 405.
+        fake.json("POST", "/api/v1/me/hidden/remove", "", 405)
 
         val result = runBlocking { a.drain() }
 
@@ -243,6 +357,28 @@ class SelectionViewModelTest {
         model.confirmHide()
         await { model.message.first { it?.hidden == 2 } }
         assertEquals(setOf(41L, 42L), hiddenIds())
+        await { model.hiddenSeries.first { it == setOf(4L) } }
+
+        // A volume shown again from its page brings the series back.
+        cacheWork(41, series = 4)
+        runBlocking { a.hidden.unhide(41) }
+        await { model.hiddenSeries.first { it.isEmpty() } }
+    }
+
+    @Test fun `a series hidden here is left to the server's list once nothing waits to be sent`() {
+        fake.json("POST", "/api/v1/series/works", """{"ids":[41]}""")
+        fake.json("POST", "/api/v1/me/hidden", """{"hidden":1,"work_ids":[41]}""")
+        val model = model()
+        model.onSearch(SelectionSearch(view = LibraryView.Series))
+        model.toggle(4)
+        model.hide()
+        await { model.hiddenSeries.first { it == setOf(4L) } }
+
+        seriesLoads.tryEmit(Unit)
         assertEquals(setOf(4L), model.hiddenSeries.value)
+
+        runBlocking { a.drain() }
+        seriesLoads.tryEmit(Unit)
+        await { model.hiddenSeries.first { it.isEmpty() } }
     }
 }

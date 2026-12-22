@@ -208,6 +208,7 @@ class AccountFixture(
             { unauthorized++ },
             { seconds },
             onLibrariesSent = libraries::onSent,
+            onFolderCreated = folders::onCreated,
             journal = db.journal(),
         ).all()
 

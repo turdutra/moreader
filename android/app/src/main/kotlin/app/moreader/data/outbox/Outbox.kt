@@ -90,6 +90,12 @@ class Outbox(
         dedupeKey: String,
     ): Boolean = dao.all(serverId, userId).any { it.dedupeKey == dedupeKey }
 
+    suspend fun waitingKind(
+        serverId: Long,
+        userId: Long,
+        kinds: Set<String>,
+    ): Boolean = dao.all(serverId, userId).any { it.kind in kinds }
+
     suspend fun drop(
         serverId: Long,
         userId: Long,
