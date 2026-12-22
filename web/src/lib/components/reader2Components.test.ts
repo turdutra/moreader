@@ -1,13 +1,16 @@
 // The reader-2 components, rendered on the server side (no DOM).
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApi } from '../api/client';
 import type { ServerInfo } from '../api/info';
 import type { Annotation } from '../api/reader2';
 import { EMPTY_LOOKUP } from '../dictionary/lookup';
+import { saveClipping } from '../journal/saved.svelte';
 import { ReaderTools } from '../reader/tools.svelte';
 import AnnotationsPanel from './AnnotationsPanel.svelte';
 import SelectionPopup from './SelectionPopup.svelte';
+
+vi.mock('../journal/saved.svelte', () => ({ saveClipping: vi.fn() }));
 
 const nothing = () => undefined;
 
@@ -111,6 +114,52 @@ describe('selection popup', () => {
 		]);
 		expect(made.selection).toBeNull();
 		expect(made.editing).toMatchObject({ id: 'n', focusNote: true });
+	});
+});
+
+describe('save as clipping', () => {
+	it('keeps the selected words for the dialog, then sends them with the note', async () => {
+		const { made } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		// The dialog takes the focus and the selection goes.
+		made.select(null);
+		expect(made.clip).toEqual({
+			body: { kind: 'quote', locator: selected.locator },
+			text: 'sana'
+		});
+		vi.mocked(saveClipping).mockImplementationOnce(async (_item, _body, onerror) => {
+			onerror?.('no');
+			return null;
+		});
+		await made.saveClip('  a word  ');
+		expect(saveClipping).toHaveBeenLastCalledWith(
+			1,
+			{ kind: 'quote', locator: selected.locator, note: 'a word' },
+			expect.any(Function)
+		);
+		// Refused: the dialog stays, with the reason, and nothing is lost.
+		expect(made.clip).not.toBeNull();
+		expect(made.clipError).toBe('no');
+	});
+
+	it('adds the note to the clipping a highlight already had', async () => {
+		const { made, calls } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		vi.mocked(saveClipping).mockResolvedValueOnce({ id: 'first', note: 'old' } as never);
+		await made.saveClip('new');
+		expect(calls).toContain('PATCH');
+		expect(made.clip).toBeNull();
+	});
+
+	it('shows the dialog with the words and a note field', () => {
+		const { made } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		const html = render(SelectionPopup, { props: { tools: made, width: 800, height: 600 } }).body;
+		expect(html).toContain('<blockquote');
+		expect(html).toContain('Note (optional)');
 	});
 });
 

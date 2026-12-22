@@ -96,6 +96,35 @@ impl Candidate {
     }
 }
 
+/// A book a provider calls similar to another (ADR 0027).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SimilarBook {
+    /// The provider's book id.
+    pub id: i64,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub published_year: Option<i32>,
+    /// Plain text, at most 4,000 characters.
+    pub description: Option<String>,
+    /// The book's page: `https://hardcover.app/books/<slug>`.
+    pub slug: String,
+    pub image_url: Option<String>,
+    /// ISBN-13s of the main editions.
+    pub isbns: Vec<String>,
+    pub asins: Vec<String>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
+}
+
+/// The similar books of one book, closest first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SimilarList {
+    /// Every id of the list.
+    pub ids: Vec<i64>,
+    /// The books it could describe, in the same order.
+    pub books: Vec<SimilarBook>,
+}
+
 /// A chapter of an audiobook (Audnexus).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chapter {

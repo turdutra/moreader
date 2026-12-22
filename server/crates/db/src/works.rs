@@ -595,8 +595,10 @@ fn like_contains(text: &str) -> String {
 }
 
 /// Extra conditions and an order for [`search_ext`] (the OPDS catalogue uses them).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Extra {
+    /// Only these works (a JSON array of ids).
+    pub ids: Option<String>,
     /// Only works credited to this person (any role).
     pub author_id: Option<i64>,
     /// Only works in this series.
@@ -636,6 +638,11 @@ fn push_filters(
         qb.push(" AND NOT ").push(access.not_hidden_cond("w"));
     } else if !filter.include_hidden {
         qb.push(" AND ").push(access.shown_cond("w"));
+    }
+    if let Some(ids) = &extra.ids {
+        qb.push(" AND w.id IN (SELECT value FROM json_each(")
+            .push_bind(ids.clone())
+            .push("))");
     }
     if let Some(author_id) = extra.author_id {
         qb.push(
@@ -986,6 +993,21 @@ pub(crate) async fn search_ext(
         })
         .collect();
     Ok(WorkPage { total, works })
+}
+
+/// The summaries of these works, those the viewer may see and has not hidden, in no
+/// particular order.
+pub async fn summaries_of(db: &Db, access: &Access, ids: &[i64]) -> Result<Vec<WorkSummary>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let extra = Extra {
+        ids: Some(serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned())),
+        ..Extra::default()
+    };
+    let limit = i64::try_from(ids.len()).unwrap_or(i64::MAX);
+    let page = search_ext(db, access, &WorkFilter::default(), &extra, limit, 0).await?;
+    Ok(page.works)
 }
 
 /// The name of a series.

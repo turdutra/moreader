@@ -19,6 +19,7 @@
 	import { session } from '../session.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import CropDialog from './CropDialog.svelte';
+	import NoteDialog from './NoteDialog.svelte';
 	import Menu from './Menu.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
 	import SearchPanel from './SearchPanel.svelte';
@@ -124,11 +125,14 @@
 			itemId,
 			pageClipping(n - 1, rect, note),
 			// With the dialog open the message goes inside it.
-			cropping ? (message) => (cropError = message) : undefined
+			cropping || noting !== null ? (message) => (cropError = message) : undefined
 		);
 		saving = false;
-		if (made) cropping = null;
+		if (made) cropping = noting = null;
 	}
+
+	/** The page whose note is being asked for ("Save page"). */
+	let noting = $state<number | null>(null);
 
 	/** Go back to a saved page without it counting as reading. */
 	function returnTo(n: number) {
@@ -599,7 +603,12 @@
 						]
 					}
 				]}
-				onselect={(id) => (id === 'page' ? void savePage(page, WHOLE_PAGE) : startCrop())}
+				onselect={(id) => {
+					if (id !== 'page') return startCrop();
+					tools.close();
+					cropError = null;
+					noting = page;
+				}}
 				disabled={phase !== 'ready' || saving}
 				buttonClass="btn small secondary"
 				end
@@ -816,6 +825,18 @@
 		<span class="pct">{percent}%</span>
 	</footer>
 </div>
+
+{#if noting !== null}
+	<NoteDialog
+		title={t('web.clippings.savePage')}
+		busy={saving}
+		error={cropError}
+		onsave={(note) => noting !== null && void savePage(noting, WHOLE_PAGE, note)}
+		onclose={() => (noting = null)}
+	>
+		<p>{t('common.pageN', { page: noting })}</p>
+	</NoteDialog>
+{/if}
 
 {#if cropping}
 	<CropDialog

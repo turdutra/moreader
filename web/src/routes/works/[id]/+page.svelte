@@ -9,8 +9,10 @@
 	import { organisationOf, sendToEreaderEnabled, type FolderRef } from '../../../lib/api/organise';
 	import { reader2Supported } from '../../../lib/api/reader2';
 	import type { ComicWorkDetail } from '../../../lib/api/comics';
+	import { getSimilarBooks, type SimilarBook } from '../../../lib/api/similar';
 	import type { LoadedItem } from '../../../lib/bookPage';
 	import BookActions from '../../../lib/components/BookActions.svelte';
+	import BookRow from '../../../lib/components/BookRow.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import { errorMessage, groupCredits, identifiedText, joinNames } from '../../../lib/format';
@@ -19,6 +21,7 @@
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
 	import { session } from '../../../lib/session.svelte';
+	import { loadBookRow } from '../../../lib/similar';
 
 	let work = $state<WorkDetail | null>(null);
 	let items = $state<LoadedItem[]>([]);
@@ -91,6 +94,19 @@
 			else error = errorMessage(e);
 		}
 	}
+
+	// Asked for once the book is on screen, and again only for another book.
+	const shownId = $derived(work?.id ?? null);
+	let similar = $state.raw<{ id: number; items: SimilarBook[] } | null>(null);
+	$effect(() => {
+		const id = shownId;
+		similar = null;
+		if (id === null) return;
+		return loadBookRow(
+			() => getSimilarBooks(id),
+			(found) => (similar = { id, items: found })
+		);
+	});
 
 	const isAdmin = $derived(session.user?.role === 'admin');
 	const organise = $derived(organisationOn());
@@ -239,6 +255,12 @@
 			{/if}
 		</div>
 	</article>
+
+	{#if similar?.id === work.id}
+		{#key work.id}
+			<BookRow id="similar-books" heading={t('common.similarBooks')} items={similar.items} />
+		{/key}
+	{/if}
 {/if}
 
 <style>

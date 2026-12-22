@@ -20,6 +20,8 @@ import {
 	textOf
 } from '../annotations/list';
 import { AnnotationStore } from '../annotations/store.svelte';
+import { updateClipping, type CreateClipping } from '../api/journal';
+import { errorMessage } from '../format';
 import { saveClipping } from '../journal/saved.svelte';
 import { baseLanguage, loadTargetLanguage, safeStorage } from '../dictionary/language';
 import { EMPTY_LOOKUP, createLookup, type LookupState } from '../dictionary/lookup';
@@ -57,6 +59,10 @@ export class ReaderTools {
 	dictionaryOpen = $state(true);
 	/** A short message for the reader: "Copied.", or why something did not work. */
 	message = $state<string | null>(null);
+	/** The quote whose note is being asked for (ADR 0023): captured at the press of the button. */
+	clip = $state.raw<{ body: CreateClipping; text: string } | null>(null);
+	clipError = $state<string | null>(null);
+	clipBusy = $state(false);
 	private busy = false;
 	private messageTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly lookups: ReturnType<typeof createLookup>;
@@ -170,13 +176,13 @@ export class ReaderTools {
 	}
 
 	/**
-	 * "Save as clipping" (ADR 0023): the selection, or a copy of the highlight being edited. The
-	 * highlight stays what it is.
+	 * "Save as clipping" (ADR 0023): the selection, or a copy of the highlight being edited. It is
+	 * taken now, before the dialog for the note takes the focus and the selection goes.
 	 */
-	async saveAsClipping(): Promise<void> {
+	saveAsClipping(): void {
 		const selected = this.selection;
 		const edited = this.edited;
-		if (this.busy || (!selected && !edited)) return;
+		if (!selected && !edited) return;
 		if (
 			selected &&
 			byteLength(selected.locator.text?.highlight ?? selected.text) > MAX_HIGHLIGHT_BYTES
@@ -184,15 +190,45 @@ export class ReaderTools {
 			this.message = t('web.reader.tooMuchText');
 			return;
 		}
-		this.busy = true;
+		this.clipError = null;
+		this.clip = selected
+			? {
+					body: { kind: 'quote', locator: selected.locator as unknown as Record<string, never> },
+					text: selected.text
+				}
+			: {
+					body: { kind: 'quote', source_highlight_id: edited!.id },
+					text: textOf(edited!).highlight ?? ''
+				};
+	}
+
+	/** Save the captured quote; the dialog stays, with the reason, when it is refused. */
+	async saveClip(note: string): Promise<void> {
+		const clip = this.clip;
+		if (this.clipBusy || !clip) return;
+		this.clipBusy = true;
+		this.clipError = null;
+		const typed = note.trim();
 		const made = await saveClipping(
 			this.options.itemId,
-			edited && !selected
-				? { kind: 'quote', source_highlight_id: edited.id }
-				: { kind: 'quote', locator: selected!.locator as unknown as Record<string, never> }
+			{ ...clip.body, ...(typed ? { note: typed } : {}) },
+			(message) => (this.clipError = message)
 		);
-		this.busy = false;
-		if (made) this.close();
+		// A highlight saved before gives its first clipping back: add the note to that one.
+		if (made && typed && made.note !== typed) {
+			try {
+				const both = [made.note, typed].filter(Boolean).join('\n');
+				await updateClipping(made.id, { note: both }, this.options.client);
+			} catch (e) {
+				this.clipError = errorMessage(e);
+				this.clipBusy = false;
+				return;
+			}
+		}
+		this.clipBusy = false;
+		if (!made) return;
+		this.clip = null;
+		this.close();
 	}
 
 	async recolor(color: HighlightColor): Promise<void> {

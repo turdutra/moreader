@@ -23,7 +23,7 @@ pub mod text;
 pub use error::{Error, Result};
 pub use governor::Quota;
 pub use http::USER_AGENT;
-pub use model::{Candidate, Chapter, Kind, Query};
+pub use model::{Candidate, Chapter, Kind, Query, SimilarBook, SimilarList};
 pub use provider::MetadataProvider;
 pub use registry::{
     Disabled, disabled_from, disabled_from_env, providers_from, providers_from_env,

@@ -6447,6 +6447,44 @@
         ]
       }
     },
+    "/api/v1/me/recommendations": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Suggestions from the books you rated 4 stars or more. At most 20, of which at most 10 from\nthe library.",
+        "operationId": "get_recommendations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recommendations"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/settings": {
       "get": {
         "tags": [
@@ -7134,6 +7172,123 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SeriesDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such series",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}/clippings": {
+      "get": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "Your clippings of every volume of a series: the volumes in reading order, in a volume in the\norder of the book.",
+        "operationId": "list_series_clippings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ClippingKind"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search the quotes and notes (case and accents do not matter).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "clipping",
+            "in": "query",
+            "description": "A clipping id (from a link): answer with the page that has it (`offset` says where it\nstarts). `offset` is then used only if the filters leave the clipping out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -9615,6 +9770,147 @@
         ]
       }
     },
+    "/api/v1/works/{id}/similar": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "Books like this one: those of your library first, then others. At most 20, of which at most\n10 from the library.",
+        "operationId": "get_similar_books",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarBooks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/similar/{book_id}/cover": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The cover of a suggested book that is not in the library, fetched and cached by the server.",
+        "operationId": "get_similar_cover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "book_id",
+            "in": "path",
+            "description": "Hardcover book id from the work's similar books",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work, or the book is not in its stored list, has no cover or it cannot be fetched (`no_cover`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many covers fetched (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [],
@@ -9943,6 +10239,23 @@
           },
           "provider": {
             "type": "string"
+          }
+        }
+      },
+      "Because": {
+        "type": "object",
+        "description": "A liked book behind a recommendation.",
+        "required": [
+          "work_id",
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -11911,6 +12224,57 @@
           }
         }
       },
+      "ExternalBook": {
+        "type": "object",
+        "description": "A book that is not in the library (as this user sees it).",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "url"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A path on this server, or null."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text, at most 4,000 characters, or null."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hardcover's book id."
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The book's page on hardcover.app."
+          }
+        }
+      },
       "Facets": {
         "type": "object",
         "description": "What can be chosen in the Library's filter, with counts.",
@@ -13774,6 +14138,25 @@
           }
         }
       },
+      "Recommendations": {
+        "type": "object",
+        "required": [
+          "status",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SimilarBook"
+            },
+            "description": "In the order to show them."
+          },
+          "status": {
+            "$ref": "#/components/schemas/SimilarStatus"
+          }
+        }
+      },
       "RedeemInviteRequest": {
         "type": "object",
         "description": "What `POST /api/v1/invite/redeem` takes.",
@@ -14607,6 +14990,81 @@
             "minimum": 0
           }
         }
+      },
+      "SimilarBook": {
+        "type": "object",
+        "description": "One suggestion: exactly one of `work` and `external` is set.",
+        "required": [
+          "because"
+        ],
+        "properties": {
+          "because": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Because"
+            },
+            "description": "At most 2, strongest first; empty in `/similar`."
+          },
+          "external": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExternalBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SimilarBooks": {
+        "type": "object",
+        "required": [
+          "status",
+          "source",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SimilarBook"
+            },
+            "description": "In the order to show them."
+          },
+          "source": {
+            "$ref": "#/components/schemas/SimilarSource"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SimilarStatus"
+          }
+        }
+      },
+      "SimilarSource": {
+        "type": "string",
+        "description": "Where the similar books come from.",
+        "enum": [
+          "hardcover",
+          "library"
+        ]
+      },
+      "SimilarStatus": {
+        "type": "string",
+        "description": "Whether a list is still being fetched.",
+        "enum": [
+          "ready",
+          "pending"
+        ]
       },
       "SplitResponse": {
         "type": "object",

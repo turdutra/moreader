@@ -49,6 +49,7 @@ mod serve;
 mod session;
 mod settings;
 mod setup;
+mod similar;
 mod state;
 mod token;
 mod translate;
@@ -138,6 +139,9 @@ pub use settings::{
     AccountSettings, Appearance, FilterStatus, LibraryFilter, UiLanguage, UpdateSettingsRequest,
 };
 pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
+pub use similar::{
+    Because, ExternalBook, Recommendations, SimilarBook, SimilarBooks, SimilarSource, SimilarStatus,
+};
 pub use state::{AppState, AuthConfig};
 pub use translate::{TranslateRequest, TranslateResponse, Translator};
 pub use users::{
@@ -276,6 +280,9 @@ impl Modify for SecurityAddon {
         works::validate_filter,
         genres::list,
         genres::facets,
+        similar::similar,
+        similar::recommendations,
+        similar::cover,
         hidden::list,
         hidden::hide,
         hidden::unhide,
@@ -303,6 +310,7 @@ impl Modify for SecurityAddon {
         export::export,
         clippings::create,
         clippings::of_work,
+        clippings::of_series,
         clippings::mine,
         clippings::get,
         clippings::update,
@@ -540,6 +548,12 @@ pub fn routes() -> Router<AppState> {
                 .patch(clippings::update)
                 .delete(clippings::delete),
         )
+        .route("/api/v1/works/{id}/similar", get(similar::similar))
+        .route(
+            "/api/v1/works/{id}/similar/{book_id}/cover",
+            get(similar::cover),
+        )
+        .route("/api/v1/me/recommendations", get(similar::recommendations))
         .route("/api/v1/me/journal", get(journal::timeline))
         .route("/api/v1/me/journal/summary", get(journal::summary))
         .route("/api/v1/me/journal/export.md", get(journal::export))
@@ -634,6 +648,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
         .route("/api/v1/series", get(series::list))
         .route("/api/v1/series/{id}", get(series::get))
+        .route("/api/v1/series/{id}/clippings", get(clippings::of_series))
         .route("/api/v1/progress", get(progress::list))
         .route("/api/v1/continue", get(progress::continue_list))
         .merge(protocol_routes())

@@ -34,6 +34,7 @@
 	import { SLEEP_MINUTES, sleepLabel } from '../player/sleepTimer';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import Cover from './Cover.svelte';
+	import NoteDialog from './NoteDialog.svelte';
 
 	let expanded = $state(false);
 	let bar: HTMLElement | undefined = $state();
@@ -49,18 +50,27 @@
 	const bookmarks = $derived(store?.list.filter((a) => a.kind === 'bookmark') ?? []);
 
 	// "Save moment" (ADR 0023): what was just heard, up to the press of the button.
-	let moment = $state.raw<{ at: number } | null>(null);
+	let moment = $state.raw<{ at: number; itemId: number } | null>(null);
+	let momentError = $state<string | null>(null);
 	let span = $state<number>(DEFAULT_SPAN_S);
-	let momentNote = $state('');
 
-	async function saveMoment(event: SubmitEvent) {
-		event.preventDefault();
-		const itemId = player.itemId;
-		if (!moment || itemId === null || saving) return;
+	async function saveMoment(note: string) {
+		if (!moment || saving) return;
 		saving = true;
-		const made = await saveClipping(itemId, momentClipping(moment.at, span, momentNote));
+		momentError = null;
+		const made = await saveClipping(
+			moment.itemId,
+			momentClipping(moment.at, span, note),
+			(message) => (momentError = message)
+		);
 		saving = false;
 		if (made) moment = null;
+	}
+
+	/** "1:02:03 – 1:02:33": what the moment covers. */
+	function momentRange(at: number): string {
+		const { position_s } = momentClipping(at, span);
+		return `${formatClock(position_s ?? 0)} – ${formatClock(at)}`;
 	}
 
 	function playClipping(c: ClippingEntry) {
@@ -233,28 +243,26 @@
 	<VisitBanner itemId={player.itemId} oncontinue={continueFromHere} />
 
 	{#if moment}
-		<form class="draft" onsubmit={saveMoment} aria-label={t('web.clippings.newMoment')}>
-			<span>{t('web.clippings.momentAt', { time: formatClock(moment.at) })}</span>
-			<label>
-				<span class="visually-hidden">{t('web.clippings.span')}</span>
+		<NoteDialog
+			title={t('web.clippings.saveMoment')}
+			busy={saving}
+			error={momentError}
+			onsave={(note) => void saveMoment(note)}
+			onclose={() => (moment = null)}
+		>
+			<p>
+				{t('web.clippings.momentAt', { time: formatClock(moment.at) })}
+				<span class="muted">{momentRange(moment.at)}</span>
+			</p>
+			<label class="field">
+				<span>{t('web.clippings.span')}</span>
 				<select bind:value={span}>
 					{#each SPAN_CHOICES as s (s)}
 						<option value={s}>{t('web.clippings.lastSeconds', { seconds: s })}</option>
 					{/each}
 				</select>
 			</label>
-			<input
-				aria-label={t('web.player.noteLabel')}
-				placeholder={t('web.player.notePlaceholder')}
-				maxlength="2000"
-				bind:value={momentNote}
-				onkeydown={(e) => e.key === 'Escape' && (moment = null)}
-			/>
-			<button class="btn small" type="submit" disabled={saving}>{t('common.save')}</button>
-			<button class="btn small secondary" type="button" onclick={() => (moment = null)}>
-				{t('common.cancel')}
-			</button>
-		</form>
+		</NoteDialog>
 	{/if}
 
 	<div class="bar">
@@ -343,8 +351,9 @@
 				title={t('web.clippings.saveMoment')}
 				disabled={player.status !== 'ready'}
 				onclick={() => {
-					moment = { at: player.position };
-					momentNote = '';
+					if (player.itemId === null) return;
+					momentError = null;
+					moment = { at: player.position, itemId: player.itemId };
 					draft = null;
 				}}
 			>

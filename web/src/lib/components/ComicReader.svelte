@@ -60,6 +60,7 @@
 	import ComicThumbs from './ComicThumbs.svelte';
 	import ComicWebtoon from './ComicWebtoon.svelte';
 	import CropDialog from './CropDialog.svelte';
+	import NoteDialog from './NoteDialog.svelte';
 	import Menu from './Menu.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
 	import VisitBanner from './VisitBanner.svelte';
@@ -189,11 +190,14 @@
 			itemId,
 			pageClipping(index, rect, note),
 			// With the dialog open the message goes inside it.
-			cropping !== null ? (message) => (cropError = message) : undefined
+			cropping !== null || noting !== null ? (message) => (cropError = message) : undefined
 		);
 		saving = false;
-		if (made) cropping = null;
+		if (made) cropping = noting = null;
 	}
+
+	/** The page whose note is being asked for ("Save page"). */
+	let noting = $state<number | null>(null);
 
 	/** One "Save page" and "Save region" per page on screen. */
 	const saveItems = $derived(
@@ -217,8 +221,10 @@
 
 	function chooseSave(id: string) {
 		const [what, at] = id.split(':');
-		if (what === 'page') void savePage(Number(at), WHOLE_PAGE);
-		else openCrop(Number(at));
+		if (what === 'page') {
+			cropError = null;
+			noting = Number(at);
+		} else openCrop(Number(at));
 	}
 
 	function openCrop(index: number) {
@@ -992,6 +998,18 @@
 
 	<span class="visually-hidden" role="status" aria-live="polite">{where}</span>
 </div>
+
+{#if noting !== null}
+	<NoteDialog
+		title={t('web.clippings.savePage')}
+		busy={saving}
+		error={cropError}
+		onsave={(note) => noting !== null && void savePage(noting, WHOLE_PAGE, note)}
+		onclose={() => (noting = null)}
+	>
+		<p>{t('common.pageN', { page: noting + 1 })}</p>
+	</NoteDialog>
+{/if}
 
 {#if cropping !== null}
 	<CropDialog

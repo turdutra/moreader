@@ -803,6 +803,28 @@ const PROBES: &[Probe] = &[
         Some("{\"ereader_id\": {ereader}}"),
         &[200],
     ),
+    direct(
+        "GET",
+        "/api/v1/works/{id}/similar",
+        "/api/v1/works/{work}/similar",
+        None,
+        &[200],
+    ),
+    // Without a matcher no cover is fetched: see `similar.rs` for a cover that is served.
+    direct(
+        "GET",
+        "/api/v1/works/{id}/similar/{book_id}/cover",
+        "/api/v1/works/{work}/similar/1/cover",
+        None,
+        &[404],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/recommendations",
+        "/api/v1/me/recommendations",
+        &[],
+        &[TITLE, ID_TITLE, WORK_ID],
+    ),
     listing(
         "GET",
         "/api/v1/genres",
@@ -1236,6 +1258,13 @@ const PROBES: &[Probe] = &[
         "/api/v1/me/clippings?work_id={work}&q=note",
         &["{clipping}"],
         &["{clipping}", TITLE],
+    ),
+    direct(
+        "GET",
+        "/api/v1/series/{id}/clippings",
+        "/api/v1/series/{series}/clippings",
+        None,
+        &[200],
     ),
     direct(
         "GET",

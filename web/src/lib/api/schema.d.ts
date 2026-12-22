@@ -1206,6 +1206,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/recommendations': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Suggestions from the books you rated 4 stars or more. At most 20, of which at most 10 from
+		 *     the library.
+		 */
+		get: operations['get_recommendations'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/settings': {
 		parameters: {
 			query?: never;
@@ -1339,6 +1359,26 @@ export interface paths {
 		};
 		/** A series and its works. */
 		get: operations['get_series'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/series/{id}/clippings': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Your clippings of every volume of a series: the volumes in reading order, in a volume in the
+		 *     order of the book.
+		 */
+		get: operations['list_series_clippings'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -1765,6 +1805,43 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/{id}/similar': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Books like this one: those of your library first, then others. At most 20, of which at most
+		 *     10 from the library.
+		 */
+		get: operations['get_similar_books'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/similar/{book_id}/cover': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The cover of a suggested book that is not in the library, fetched and cached by the server. */
+		get: operations['get_similar_cover'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/healthz': {
 		parameters: {
 			query?: never;
@@ -1913,6 +1990,12 @@ export interface components {
 		ApplyRequest: {
 			external_id: string;
 			provider: string;
+		};
+		/** @description A liked book behind a recommendation. */
+		Because: {
+			title: string;
+			/** Format: int64 */
+			work_id: number;
 		};
 		/**
 		 * Format: binary
@@ -2710,6 +2793,24 @@ export interface components {
 			error: string;
 			/** @description Human-readable explanation. */
 			message: string;
+		};
+		/** @description A book that is not in the library (as this user sees it). */
+		ExternalBook: {
+			authors: string[];
+			/** @description A path on this server, or null. */
+			cover_url?: string | null;
+			/** @description Plain text, at most 4,000 characters, or null. */
+			description?: string | null;
+			/**
+			 * Format: int64
+			 * @description Hardcover's book id.
+			 */
+			id: number;
+			/** Format: int64 */
+			published_year?: number | null;
+			title: string;
+			/** @description The book's page on hardcover.app. */
+			url: string;
 		};
 		/** @description What can be chosen in the Library's filter, with counts. */
 		Facets: {
@@ -3552,6 +3653,11 @@ export interface components {
 			 */
 			books?: number | null;
 		};
+		Recommendations: {
+			/** @description In the order to show them. */
+			items: components['schemas']['SimilarBook'][];
+			status: components['schemas']['SimilarStatus'];
+		};
 		/** @description What `POST /api/v1/invite/redeem` takes. */
 		RedeemInviteRequest: {
 			code: string;
@@ -3941,6 +4047,29 @@ export interface components {
 			 */
 			sessions: number;
 		};
+		/** @description One suggestion: exactly one of `work` and `external` is set. */
+		SimilarBook: {
+			/** @description At most 2, strongest first; empty in `/similar`. */
+			because: components['schemas']['Because'][];
+			external?: components['schemas']['ExternalBook'] | null;
+			work?: components['schemas']['WorkSummary'] | null;
+		};
+		SimilarBooks: {
+			/** @description In the order to show them. */
+			items: components['schemas']['SimilarBook'][];
+			source: components['schemas']['SimilarSource'];
+			status: components['schemas']['SimilarStatus'];
+		};
+		/**
+		 * @description Where the similar books come from.
+		 * @enum {string}
+		 */
+		SimilarSource: 'hardcover' | 'library';
+		/**
+		 * @description Whether a list is still being fetched.
+		 * @enum {string}
+		 */
+		SimilarStatus: 'ready' | 'pending';
 		/** @description The answer of `POST /api/v1/items/{id}/split`. */
 		SplitResponse: {
 			/**
@@ -8930,6 +9059,34 @@ export interface operations {
 			};
 		};
 	};
+	get_recommendations: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Recommendations'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_my_settings: {
 		parameters: {
 			query?: never;
@@ -9393,6 +9550,69 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['SeriesDetail'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such series */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_series_clippings: {
+		parameters: {
+			query?: {
+				/** @description Only this kind. */
+				kind?: components['schemas']['ClippingKind'];
+				/** @description Search the quotes and notes (case and accents do not matter). */
+				q?: string;
+				/** @description Page size, 1 to 500 (default 100). */
+				limit?: number;
+				/** @description How many to skip (default 0). */
+				offset?: number;
+				/**
+				 * @description A clipping id (from a link): answer with the page that has it (`offset` says where it
+				 *     starts). `offset` is then used only if the filters leave the clipping out.
+				 */
+				clipping?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Series id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
 			/** @description Not signed in */
@@ -11133,6 +11353,98 @@ export interface operations {
 			};
 			/** @description You have no review of it */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_similar_books: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SimilarBooks'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_similar_cover: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+				/** @description Hardcover book id from the work's similar books */
+				book_id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The image */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'image/*': components['schemas']['Binary'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work, or the book is not in its stored list, has no cover or it cannot be fetched (`no_cover`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too many covers fetched (`rate_limited`); see `Retry-After` */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
