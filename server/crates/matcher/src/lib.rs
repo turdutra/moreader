@@ -20,6 +20,7 @@
 //! Nothing here reads the environment; the server passes the providers (`metadata::providers_from_env`)
 //! and the settings in.
 
+pub mod comics;
 pub mod cooldown;
 pub mod cover;
 pub mod fill;
@@ -36,6 +37,7 @@ use std::time::Duration;
 use db::Db;
 use db::matching::{MatchState, NewCandidate};
 use db::works::WorkWithAuthors;
+use metadata::providers::anilist::AniList;
 pub use metadata::{Candidate, MetadataProvider};
 use metadata::{Kind, Query};
 
@@ -269,6 +271,10 @@ pub struct Matcher {
     blocks: Mutex<HashMap<&'static str, (i64, u32)>>,
     /// Pulled when a list of similar books is wanted.
     similar_wake: tokio::sync::Notify,
+    /// AniList, for comics (ADR 0029).
+    anilist: Option<Arc<AniList>>,
+    /// Pulled when an old answer about a comic is wanted anew.
+    comic_wake: Arc<tokio::sync::Notify>,
     http: reqwest::Client,
     guard: CoverGuard,
     config: MatcherConfig,
@@ -305,6 +311,8 @@ impl Matcher {
             cooldowns: Cooldowns::default(),
             blocks: Mutex::default(),
             similar_wake: tokio::sync::Notify::new(),
+            anilist: None,
+            comic_wake: Arc::default(),
             http: cover::client(guard)?,
             guard,
             config,
@@ -827,13 +835,19 @@ impl Matcher {
         {
             return Ok(Some(hit));
         }
-        let Some(candidate) =
+        let mut candidate =
             match db::matching::candidate(&self.db, work_id, provider, external_id).await {
                 Ok(Some(s)) => serde_json::from_str::<Candidate>(&s.candidate_json).ok(),
                 _ => None,
             }
-            .or_else(|| self.seen_candidate(provider, external_id).ok())
-        else {
+            .or_else(|| self.seen_candidate(provider, external_id).ok());
+        if candidate.is_none()
+            && provider == metadata::providers::anilist::NAME
+            && let Ok(Some(target)) = self.comic_target(work_id).await
+        {
+            candidate = self.comic_candidate(target, external_id).await.ok();
+        }
+        let Some(candidate) = candidate else {
             return Ok(None);
         };
         if candidate.cover_urls.is_empty() {

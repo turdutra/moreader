@@ -100,6 +100,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_LIBRARIES` | unset | Library folders to create at startup, e.g. `Books=/books,Audiobooks=/audiobooks`. See [Libraries](#libraries). |
 | `MOREADER_MATCH_THRESHOLD` | `0.85` | Score (0 to 1) a metadata candidate needs to be applied without asking. Below it, or when two different books are close, the book needs review. See [Metadata matching](#metadata-matching). |
 | `MOREADER_AUTO_MATCH` | on | Set to `0`, `false` or `off` to stop the background job that asks the metadata providers about new books after each scan. Matching by hand still works. |
+| `MOREADER_ANILIST` | on | Set to `0`, `false` or `off` to turn AniList off. It gives manga, manhwa and manhua their description, genres, authors and similar series; only the title of a series is sent, without a key. |
 | `MOREADER_HARDCOVER_TOKEN` | unset | Hardcover API token. Hardcover is off without it. |
 | `MOREADER_GOOGLE_BOOKS_KEY` | unset | Google Books API key. Google Books is off without it (anonymous requests are nearly always rate limited). Open Library and Audnexus need no key. |
 | `MOREADER_RESCAN_MINUTES` | `360` | Every library is scanned at startup and then every this many minutes. `0` turns the periodic rescan off (a scan can still be requested by an admin). See [Scanning](#scanning). |
@@ -285,6 +286,9 @@ never delays a scan. If one of them fails or is rate limited, books are matched 
 say. Titles and authors of your books are sent to those services (no other data, a generic
 `User-Agent`); set `MOREADER_AUTO_MATCH=0` to keep that from happening on its own.
 
+- **Comics** are not asked of the book providers but of [AniList](https://anilist.co), once per
+  series (ADR 0029): a sure match fills every volume, anything else is left for "Identify". Only the
+  title is sent; `MOREADER_ANILIST=0` turns it off.
 - An **ISBN or ASIN** found in the file is looked up first. Otherwise a title and author search
   runs across the providers and every candidate gets a score (0 to 1).
 - A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`

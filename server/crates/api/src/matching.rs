@@ -17,7 +17,9 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use db::matching as store;
+use matcher::comics::LookedUp;
 use matcher::{Candidate, MatchOutcome};
+use metadata::providers::anilist;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -118,6 +120,11 @@ impl CandidateInfo {
             }),
         }
     }
+}
+
+/// Adult titles of AniList are not shown to a user with an age limit.
+fn may_offer(access: &db::access::Access, candidate: &Candidate) -> bool {
+    !(access.has_age_limit() && candidate.provider == anilist::NAME && anilist::is_adult(candidate))
 }
 
 /// Percent-encode a query value.
@@ -240,17 +247,50 @@ pub(crate) async fn work_match(
             files: files.into_iter().take(5).map(|f| shown(f.path)).collect(),
         });
     }
-    let candidates = store::candidates(db, id)
-        .await?
+    // A comic's match and candidates are those of its series.
+    let target = match state.matcher() {
+        Some(matcher) => matcher.comic_target(id).await?,
+        None => None,
+    };
+    let (match_state, best_score, stored) = match target {
+        Some(target) => {
+            let found = db::comics::get(db, target).await?;
+            let stored = db::comics::candidates(db, target)
+                .await?
+                .into_iter()
+                .map(|c| (c.score, c.candidate_json))
+                .collect::<Vec<_>>();
+            // Unsure is not "needs review" for a comic.
+            let kept = found.filter(|m| m.is_matched() || m.state == store::MatchState::NoMatch);
+            (
+                kept.as_ref().map(|m| m.state.into()),
+                kept.and_then(|m| m.score),
+                stored,
+            )
+        }
+        None => {
+            let stored = store::candidates(db, id)
+                .await?
+                .into_iter()
+                .map(|c| (c.score, c.candidate_json))
+                .collect();
+            (
+                found.as_ref().map(|m| m.state.into()),
+                found.and_then(|m| m.score),
+                stored,
+            )
+        }
+    };
+    let candidates = stored
         .into_iter()
-        .filter_map(|s| {
-            let c: Candidate = serde_json::from_str(&s.candidate_json).ok()?;
-            Some(CandidateInfo::new(id, s.score, &c))
+        .filter_map(|(score, json)| {
+            let c: Candidate = serde_json::from_str(&json).ok()?;
+            may_offer(&user.access, &c).then(|| CandidateInfo::new(id, score, &c))
         })
         .collect();
     Ok(Json(WorkMatchInfo {
-        state: found.as_ref().map(|m| m.state.into()),
-        best_score: found.and_then(|m| m.score),
+        state: match_state,
+        best_score,
         items,
         candidates,
         quarantined,
@@ -303,6 +343,26 @@ pub(crate) async fn match_work(
     ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<MatchResponse>, ApiError> {
     let matcher = state.matcher().ok_or_else(no_matcher)?;
+    if let Some(target) = matcher.comic_target(id).await? {
+        if !store::lookups_allowed(&state.db, id).await? {
+            return Err(matcher_error(matcher::Error::LookupsDisabled));
+        }
+        let (result, message) = match matcher
+            .look_up_comic(target, true, unix_now())
+            .await
+            .map_err(matcher_error)?
+        {
+            LookedUp::Matched(entry) => (MatchResult::Applied, Some(format!("anilist {entry}"))),
+            LookedUp::Unsure => (MatchResult::NeedsReview, None),
+            LookedUp::Failed { error, .. } => (MatchResult::Failed, Some(error)),
+            LookedUp::Skipped => (MatchResult::Failed, Some("not run".to_owned())),
+        };
+        return Ok(Json(MatchResponse {
+            result,
+            message,
+            work: load_detail(&state.db, &admin.access, id).await?,
+        }));
+    }
     let outcome = matcher
         .match_work(id, true, unix_now())
         .await
@@ -402,25 +462,37 @@ pub(crate) async fn candidates(
         .search_limiter
         .take(user.id)
         .map_err(|wait| rate_limited("You searched too often.", wait))?;
-    let found = matcher
-        .search_with_isbn(
-            id,
-            query.q.as_deref(),
-            query.author.as_deref(),
-            isbn.as_deref(),
-        )
-        .await
-        .map_err(matcher_error)?;
+    let found = match matcher.comic_target(id).await? {
+        Some(target) => {
+            matcher
+                .search_comic(id, target, query.q.as_deref(), query.author.as_deref())
+                .await
+        }
+        None => {
+            matcher
+                .search_with_isbn(
+                    id,
+                    query.q.as_deref(),
+                    query.author.as_deref(),
+                    isbn.as_deref(),
+                )
+                .await
+        }
+    }
+    .map_err(matcher_error)?;
     Ok(Json(CandidateList {
         candidates: found
             .candidates
             .iter()
+            .filter(|c| may_offer(&user.access, &c.candidate))
             .map(|c| CandidateInfo::new(id, f64::from(c.score), &c.candidate))
             .collect(),
         errors: if user.is_admin() {
             found.errors
         } else {
-            without_details(found.errors, &matcher.provider_names())
+            let mut names = matcher.provider_names();
+            names.push(anilist::NAME);
+            without_details(found.errors, &names)
         },
     }))
 }
@@ -496,6 +568,38 @@ pub(crate) async fn apply(
         user_id: user.id,
         username: user.username.clone(),
     };
+    if let Some(target) = matcher.comic_target(id).await? {
+        let gone = || {
+            matcher_error(matcher::Error::CandidateGone {
+                provider: req.provider.clone(),
+                external_id: req.external_id.clone(),
+            })
+        };
+        if req.provider != anilist::NAME {
+            return Err(gone());
+        }
+        // Not offered to them, so not theirs to apply.
+        if user.access.has_age_limit()
+            && matcher
+                .comic_is_adult(target, &req.external_id)
+                .await
+                .map_err(matcher_error)?
+        {
+            return Err(gone());
+        }
+        // In a task of its own: a dropped connection cannot stop it between the volumes.
+        let matcher = state.matcher_handle().ok_or_else(no_matcher)?;
+        let external_id = req.external_id.clone();
+        tokio::spawn(async move {
+            matcher
+                .apply_comic(id, target, &external_id, Some(by), unix_now())
+                .await
+        })
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(matcher_error)?;
+        return Ok(Json(load_detail(&state.db, &user.access, id).await?));
+    }
     // The record is written with the change, and a dropped connection stops neither.
     matcher
         .apply_for(id, &req.provider, &req.external_id, Some(by), unix_now())
@@ -527,6 +631,15 @@ pub(crate) async fn no_match(
     access::require_work(&state, &user.access, id).await?;
     tracing::info!(work_id = id, user_id = user.id, username = %user.username, "a book was marked as having no match");
     let now = unix_now();
+    if let Some(matcher) = state.matcher()
+        && let Some(target) = matcher.comic_target(id).await?
+    {
+        matcher
+            .no_match_comic(id, target, now)
+            .await
+            .map_err(matcher_error)?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     db::matching::clear_candidates(&state.db, id).await?;
     db::matching::set_match(&state.db, id, store::MatchState::NoMatch, None, now).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -562,19 +675,30 @@ pub(crate) async fn candidate_cover(
 ) -> Result<Response, ApiError> {
     access::require_work(&state, &user.access, query.work_id).await?;
     let matcher = state.matcher().ok_or_else(no_matcher)?;
+    let no_cover = || {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "no_cover",
+            "This candidate has no cover.",
+        )
+    };
+    if user.access.has_age_limit()
+        && query.provider == anilist::NAME
+        && let Some(target) = matcher.comic_target(query.work_id).await?
+        && matcher
+            .comic_is_adult(target, &query.external_id)
+            .await
+            .map_err(|_| no_cover())?
+    {
+        return Err(no_cover());
+    }
     let image = matcher
         .candidate_cover_admitted(query.work_id, &query.provider, &query.external_id, || {
             state.cover_limiter.take(user.id)
         })
         .await
         .map_err(|wait| rate_limited("Too many covers were fetched for you.", wait))?
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "no_cover",
-                "This candidate has no cover.",
-            )
-        })?;
+        .ok_or_else(no_cover)?;
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(image.mime));
     headers.insert(

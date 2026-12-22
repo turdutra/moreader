@@ -4,8 +4,11 @@
 
 use axum::Json;
 use axum::extract::State;
+use db::access::Access;
+use db::comics::{ComicMatch, Target};
 use db::series::{self, SeriesFilter, SeriesSort};
 use db::{reads, works::Work};
+use metadata::providers::anilist;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -13,7 +16,7 @@ use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::reviews::ReadStatus;
 use crate::session::AuthUser;
 use crate::state::AppState;
-use crate::works::{ContributorInfo, IdList, ItemKind};
+use crate::works::{ContributorInfo, IdList, ItemKind, SourceInfo};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -363,6 +366,39 @@ fn union(lists: impl Iterator<Item = Vec<String>>) -> Vec<String> {
     out
 }
 
+/// What AniList says about a series of comics (ADR 0029).
+#[derive(Default)]
+struct About {
+    description: Option<String>,
+    published_year: Option<i64>,
+    source: Option<SourceInfo>,
+}
+
+async fn about(state: &AppState, access: &Access, series_id: i64) -> Result<About, ApiError> {
+    let found = db::comics::get(&state.db, Target::Series(series_id))
+        .await?
+        .filter(ComicMatch::is_matched);
+    let candidate = found
+        .as_ref()
+        .and_then(|m| m.candidate_json.as_deref())
+        .and_then(|json| serde_json::from_str::<matcher::Candidate>(json).ok());
+    let Some((found, candidate)) = found.zip(candidate) else {
+        return Ok(About::default());
+    };
+    // With an age limit nothing is said of an adult title, whatever its files' rating is.
+    if access.has_age_limit() && anilist::is_adult(&candidate) {
+        return Ok(About::default());
+    }
+    Ok(About {
+        source: candidate
+            .description
+            .as_ref()
+            .and_then(|_| SourceInfo::of_comic(&found)),
+        description: candidate.description,
+        published_year: candidate.published_year.map(i64::from),
+    })
+}
+
 /// A series and its works.
 #[utoipa::path(
     get, path = "/api/v1/series/{id}", operation_id = "get_series", tag = "works",
@@ -394,6 +430,15 @@ pub(crate) async fn get(
     let tags = union(rows.iter().map(|w| w.work.tag_list()));
     let age_rating = rows.iter().find_map(|w| w.work.age_rating.clone());
     let reading_direction = rows.iter().find_map(|w| w.work.direction()).map(Into::into);
+
+    let comic = rows
+        .iter()
+        .all(|w| w.kinds.iter().all(|k| *k == db::ItemKind::Comic));
+    let about = if comic {
+        about(&state, &user.access, id).await?
+    } else {
+        About::default()
+    };
 
     let summary = SeriesSummary::from(row);
     let works = rows
@@ -436,9 +481,9 @@ pub(crate) async fn get(
         cover_work_id: summary.cover_work_id,
         cover_url: summary.cover_url,
         finished_count: summary.finished_count,
-        description: None,
-        published_year: None,
-        source: None,
+        description: about.description,
+        published_year: about.published_year,
+        source: about.source,
         authors: authors.into_iter().map(Into::into).collect(),
         genres,
         tags,
