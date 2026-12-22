@@ -417,7 +417,8 @@
   "On this phone" only as a filter chip, and temporary copies listed there; green and yellow download arrows on covers. Offline, a series
   with nothing on the phone is dimmed like a book. "Similar books" on the series page (new route, also on the web).
 
-- 2026-12-22: v0.2.1 prepared from PR #46 (all CI green): no migration; the server is needed for similar books of a series.
+- 2026-12-22 14:41 UTC: v0.2.1 released from 4b85244 (PR #46; image, signed APKs, notes; all CI green). No migration; the server is
+  needed for similar books of a series. Not tried: a real phone, the real Hardcover API.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
