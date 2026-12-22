@@ -131,7 +131,8 @@ class FirstLoginTest {
             store = store,
             writer = account.writer,
             device = device,
-            waiting = { queued().isNotEmpty() },
+            // The gate may still ask in the background while tearDown closes the database: then nothing waits.
+            waiting = { runCatching { queued() }.getOrDefault(emptyList()).isNotEmpty() },
         )
 
     private fun queued() =
