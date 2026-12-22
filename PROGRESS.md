@@ -262,8 +262,9 @@
   and app, three tabs, local-first offline, first-login setup, books from the phone, new Downloads tab. The
   0.1.6 to 0.1.7 server update was tried on real binaries with test data. First release offered by the
   in-app updater: not confirmed on a phone yet.
-- Proposed for v0.1.8, waiting for Arthur: tabs Library, Journal, Menu; genres and tags from the providers
-  (Hardcover, Open Library, Google Books, Audnexus) mapped to a short clean list, with a filter and stats.
+- v0.1.8 (Arthur, 2026-12-22): clippings inside the book's Journal card, no Clippings view; one Filter button in
+  Library with Apply and Make default (ADR 0023 amendment); genres and tags from the providers (ADR 0026).
+  Still an idea: tabs Library, Journal, Menu, after offline mode has been tried on a real phone.
 - 2026-12-21 22:05 UTC, v0.1.7: in main: #13/#18 Journal server, #16/#21 web Journal and Library, #17 phone
   books and the new Downloads tab, #20 test helper. Still open and stacked, landing together through #22
   (local-first offline, release candidate): #19 app Journal incl. #15 first-login setup, #23 "On this

@@ -194,3 +194,31 @@ to make a month read exact on the very day it is stored as. A month read takes a
 any day up to the end of its month.
 Reads of unknown date sort as the oldest, belong to no year and are **not counted in statistics**
 (also not in "all time"); month reads count in their month.
+
+## Amendment (2026-12-22): clippings belong to a book; one filter button
+Arthur after the first look at v0.1.7. This replaces the separate Clippings view and the chips row above.
+
+**Clippings live in the book's Journal card.**
+- No Clippings view, tab or switch any more, on web and app. The Journal is one list of books.
+- Saving a clipping makes the book appear in the Journal, also without a read or a review: a card dated by its
+  newest clipping, without a reading status. When the book gets a read, its clippings are on the newest read's card.
+- Every card of a book with clippings shows a row "12 clippings" with up to three small previews. Tapping it opens
+  **that book's clippings** (web `/journal/works/<work_id>/clippings`), newest first or in book order, with the notes,
+  edit, delete, "Open in book" and a kind filter. The book page's line and the reader's "N clippings in this book"
+  open the same page.
+- A link to one clipping opens that page at the clipping. `/journal/clippings` redirects to `/journal`,
+  `/journal/clippings/<id>` to the clipping on its book's page.
+- Searching the Journal also searches quotes and notes, and says which clipping matched.
+- Phone-only books (ADR 0024) get the same card and page.
+
+**One Filter button in Library** instead of the chips row, next to Books · Series · Folders.
+- It opens a sheet (dialog on the web) with: Format (several), Genre (several, with counts), Reading status (not
+  started, reading, finished, abandoned), Library, Language, "On this phone" (app only), Show hidden, and Needs review
+  for those who may identify. Within a group any choice matches, between groups all must.
+- Buttons: **Apply**, **Make default**, **Clear**. Apply uses the choice until the app or page is closed. Make default
+  applies it and saves it to the account, so that opening Library starts with it on every device. "On this phone" is
+  the exception: its default stays on that device.
+- The button shows how many filters are on. While any is on, one thin line names them ("EPUB, Fantasy · Clear"); when
+  they differ from the default it also offers "Back to default". So books never go missing without a visible reason.
+- Search works within the filter; an empty result offers "Search without filters".
+- The same filter applies to Series and Folders (counts, and the books inside), as the chips did.
