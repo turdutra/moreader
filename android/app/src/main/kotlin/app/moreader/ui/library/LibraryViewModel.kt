@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -364,9 +365,30 @@ class LibraryViewModel(
 
     init {
         refreshContinue()
+        askAgainAfterOneFailure()
         // Which sorts the server knows, for the menu.
         refreshOptions()
         viewModelScope.launch { reachability?.recoveries?.drop(1)?.collect { refreshContinue() } }
+    }
+
+    /**
+     * The list could not be asked while the server is not known to be away (only that request failed): no recovery will
+     * come to clear the offline line, so ask again after a growing pause.
+     */
+    private fun askAgainAfterOneFailure() {
+        val server = reachability ?: return
+        viewModelScope.launch {
+            combine(repository.offline, server.online) { failed, online -> failed && online }
+                .distinctUntilChanged()
+                .collectLatest { stuck ->
+                    var attempt = 0
+                    while (stuck) {
+                        val seen = server.recoveries.value
+                        server.awaitRetry(seen, attempt++)
+                        if (server.recoveries.value == seen) asked.value++
+                    }
+                }
+        }
     }
 
     fun onQueryChange(value: String) {

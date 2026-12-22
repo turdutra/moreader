@@ -13,6 +13,7 @@ import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.Mark
+import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -178,8 +179,12 @@ class WorkDetailViewModel(
         refresh()
     }
 
+    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
+
     fun refresh() {
+        later.cancel()
         refresh.update { true to null }
+        val seen = later.seen
         viewModelScope.launch {
             repository.restoreFromDownload(workId)
             val error =
@@ -196,6 +201,7 @@ class WorkDetailViewModel(
                     e.toLoadError()
                 }
             refresh.value = false to error
+            if (error == LoadError.Offline) later.later(seen, ::refresh) else later.succeeded()
         }
     }
 

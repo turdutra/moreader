@@ -9,6 +9,7 @@ import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.toLoadError
+import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadPrompt
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
@@ -105,7 +106,10 @@ class SeriesListViewModel(
     /** The user's choice of libraries changed: the server's list is another one now. */
     fun reload() = load(reset = true)
 
+    private val retry = RetryAfterFailure(repository.reachability, viewModelScope)
+
     private fun load(reset: Boolean) {
+        retry.cancel()
         job?.cancel()
         _state.update {
             it.copy(
@@ -119,6 +123,7 @@ class SeriesListViewModel(
         val query = _state.value.query
             .trim()
             .ifEmpty { null }
+        val seen = retry.seen
         job =
             viewModelScope.launch {
                 // What is stored shows at once; the server's page replaces it.
@@ -129,6 +134,7 @@ class SeriesListViewModel(
                     _state.update {
                         it.copy(items = it.items.take(offset) + page.items, total = page.total, loading = false)
                     }
+                    retry.succeeded()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -142,6 +148,7 @@ class SeriesListViewModel(
                             total = if (quiet) it.items.size.toLong() else it.total,
                         )
                     }
+                    if (error == LoadError.Offline) retry.later(seen) { load(reset = true) }
                 }
             }
     }
@@ -218,18 +225,24 @@ class SeriesDetailViewModel(
         refresh()
     }
 
+    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
+
     fun refresh() {
+        later.cancel()
         _state.update { it.copy(loading = true, error = null) }
+        val seen = later.seen
         viewModelScope.launch {
             repository.cachedDetail(seriesId)?.let { stored -> _state.update { it.copy(series = it.series ?: stored) } }
             try {
                 val detail = repository.detail(seriesId)
                 _state.value = SeriesDetailState(detail, loading = false)
+                later.succeeded()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val error = e.toLoadError()
                 _state.update { it.copy(loading = false, error = error.takeUnless { e -> e == LoadError.Offline && it.series != null }) }
+                if (error == LoadError.Offline) later.later(seen, ::refresh)
             }
         }
     }

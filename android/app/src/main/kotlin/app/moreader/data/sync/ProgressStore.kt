@@ -11,7 +11,6 @@ import app.moreader.data.net.Reachability
 import app.moreader.data.phone.PhoneIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -211,8 +210,9 @@ class ProgressStore(
         start: ProgressInfoDto?,
     ): ProgressInfoDto? {
         if (PhoneIds.isPhone(itemId)) return null
+        var attempt = 0
         while (true) {
-            val seen = reachability?.recoveries?.value
+            val seen = reachability?.recoveries?.value ?: 0
             try {
                 val theirs = api.progress(itemId)
                 val moved = rule.movedBy(theirs, start)
@@ -226,12 +226,11 @@ class ProgressStore(
                 if (e.isUnauthorized) onUnauthorized()
                 return null
             } catch (_: IOException) {
-                // unreachable: ask again when it is back
+                // unreachable: ask again
             } catch (_: BadResponseException) {
                 // likewise
             }
-            val back = reachability?.recoveries ?: return null
-            back.first { it != seen }
+            (reachability ?: return null).awaitRetry(seen, attempt++)
         }
     }
 

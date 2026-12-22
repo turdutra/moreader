@@ -289,7 +289,7 @@ stored data and a small offline line. Only our server can end a session or take 
 Android's "connected" and "validated" flags decide nothing (Tailscale and AdGuard make them unreliable); a network
 change only asks the server again.
 
-One failed or odd request does not flip the app offline: `/info` is asked, and only its failure does. A return must
+One failed or odd request does not flip the app offline: `/info` is asked, and only its failure does. Because no return is counted then, whatever waits after a failed request waits for a recovery or a growing pause (3, 10, 30, then every 60 s) and asks again. A return must
 hold for a second before the screens load again. A certificate that is not trusted, and a server name that stays
 unknown while other names resolve, have their own words in the offline line.
 

@@ -152,6 +152,7 @@ class LibraryRepository(
                     null
                 }
             if (answer != null) {
+                _offline.value = false
                 local.cancel()
                 pager(first = answer).collect { send(it) }
             }

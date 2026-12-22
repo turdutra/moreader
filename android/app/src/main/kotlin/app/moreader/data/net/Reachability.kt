@@ -7,6 +7,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,6 +41,8 @@ class Reachability(
     private val settleMs: Long = SETTLE_MS,
     /** Whether some other name still resolves: then an unknown server name is about the address, not the network. */
     private val otherNamesResolve: suspend () -> Boolean = { false },
+    /** How long [awaitRetry] pauses, attempt by attempt. */
+    private val retryPausesMs: List<Long> = RETRY_PAUSES_MS,
 ) {
     private val _online = MutableStateFlow(true)
 
@@ -65,6 +68,18 @@ class Reachability(
     private var failFastUntil = 0L
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var loop: Job? = null
+
+    /**
+     * After a request failed: returns when the server comes back (a [recoveries] count other than [seen], read before
+     * the request) or after a pause that grows with [attempt]. A return is only counted after the server was known to be
+     * away: when just that one request failed, or the server was back before `/info` was asked, nothing announces it.
+     */
+    suspend fun awaitRetry(
+        seen: Int,
+        attempt: Int,
+    ) {
+        withTimeoutOrNull(retryPausesMs[minOf(attempt, retryPausesMs.lastIndex)]) { recoveries.first { it != seen } }
+    }
 
     /** A request should not even try: the server was unreachable a moment ago. */
     fun failsFast(): Boolean = !_online.value && clock() < failFastUntil
@@ -174,6 +189,7 @@ class Reachability(
         const val FAIL_FAST_MS = 10_000L
         const val SETTLE_MS = 1_000L
         private const val CAUSE_DEPTH = 8
+        val RETRY_PAUSES_MS = listOf(3_000L, 10_000L, 30_000L, 60_000L)
         val PROBE_DELAYS_MS = listOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L, 60_000L)
     }
 }
