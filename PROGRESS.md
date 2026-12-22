@@ -284,6 +284,8 @@
 - Versions (Arthur, 2026-12-22): the release after v0.1.8 is v0.2.0. What was planned as v0.1.9 (tabs, similar books,
   selecting many) is v0.2.0; there is no v0.1.9.
   Ideas Arthur gives while v0.2.0 is being built go into v0.2.0 too.
+- 2026-12-22, also in v0.2.0 (Arthur): a note for every kind of clipping, and clippings of a whole series (last
+  amendment of ADR 0023), branches `t3/clipping-notes-web` (with the server part) and `t3/clipping-notes-android`.
 - 2026-12-22 03:05 UTC: v0.1.8 released from 7c3b065 (image, signed APKs, release notes): Filter button and
   sorting with defaults, genres and tags, clippings inside the book's Journal card, finish dates, gear at the
   top right. All CI green on main and on the tag. The 0.1.7 to 0.1.8 server update was rehearsed on real

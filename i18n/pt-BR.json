@@ -1,5 +1,8 @@
 {
 	"common": {
+		"thisBook": "Este livro",
+		"wholeSeries": "Série inteira",
+		"addNoteOptional": "Nota (opcional)",
 		"selectAllCount": "Selecionar tudo ({count})",
 		"clearSelection": "Limpar seleção",
 		"moreActions": "Mais ações",
