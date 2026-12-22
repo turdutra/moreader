@@ -4,6 +4,10 @@
 - 2026-12-22: v0.2.0 app, on `t3/bulk-select-android` (ADR 0028): selecting many books and series (long press, ⋮ menu,
   Select all, Hide with Undo, Unhide, Add to folder; offline, sent in batches of 500). Includes
   `t3/android-menu-tab`; needs the server routes of `t3/bulk-select-web`. Not run on a device; version not bumped.
+- 2026-12-22: v0.1.9 server and web, on `t3/bulk-select-web`: selecting many books and series (ADR 0028):
+  `works/ids`, `series/ids`, `series/works`, `me/hidden/remove`, the newly hidden ids from `me/hidden`;
+  the ⋮ menu of the search row, tick boxes, select all, hide with Undo, add to folder. `ids` of
+  10,000 books: 1.3 to 1.6 s in a debug test build. The e2e was adapted and extended, not run locally.
 - 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
   The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
   storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version

@@ -2,7 +2,7 @@
 // are kept so the pages that import them did not change when the server side was merged.
 import { api, call, type Api } from './client';
 import type { components } from './schema';
-import type { WorkDetail, ItemInfo, ItemKind, WorkSummary } from './works';
+import type { WorkDetail, IdList, ItemInfo, ItemKind, WorkSummary } from './works';
 import { createRead, listMyReadsOfWork, updateRead } from './reviews';
 import { todayLocal } from '../dates';
 
@@ -77,6 +77,34 @@ export function listSeries(query: SeriesQuery = {}, client: Api = api): Promise<
 			signal: query.signal
 		})
 	);
+}
+
+/** The ids of every series `listSeries` would list, in its order (at most 10,000). */
+export function listSeriesIds(
+	query: Pick<SeriesQuery, 'q' | 'filter' | 'sort' | 'includeHidden'>,
+	client: Api = api
+): Promise<IdList> {
+	const params = {
+		q: query.q || undefined,
+		filter: query.filter,
+		sort: query.sort,
+		include_hidden: query.includeHidden ? true : undefined
+	};
+	return call(client.GET('/api/v1/series/ids', { params: { query: params } }));
+}
+
+/** The works of these series (at most 500), series by series in reading order. */
+export async function listSeriesWorkIds(
+	seriesIds: number[],
+	includeHidden: boolean,
+	client: Api = api
+): Promise<number[]> {
+	const done = await call(
+		client.POST('/api/v1/series/works', {
+			body: { series_ids: seriesIds, include_hidden: includeHidden }
+		})
+	);
+	return done.ids;
 }
 
 export function getSeries(id: number, client: Api = api): Promise<SeriesDetail> {

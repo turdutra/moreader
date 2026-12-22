@@ -1,6 +1,6 @@
 <script lang="ts">
-	// One book in a grid: cover, title, credits. With ADR 0014 it can be selected (several at once
-	// go to a folder together), shows that I hid it, and has a menu (hide, add to a folder).
+	// One book in a grid: cover, title, credits. It shows that I hid it, has a menu (hide, add to
+	// a folder; ADR 0014) and a tick box to select it (ADR 0028).
 	import { resolve } from '$app/paths';
 	import type { OrganisedWork } from '../api/organise';
 	import type { ComicWorkSummary } from '../api/comics';
@@ -10,14 +10,16 @@
 	import { seriesCardLabel } from '../series';
 	import Cover from './Cover.svelte';
 	import KindBadge from './KindBadge.svelte';
+	import SelectTick from './library/SelectTick.svelte';
 	import Stars from './Stars.svelte';
 
 	interface Props {
 		work: OrganisedWork;
-		/** Show a checkbox (the grid is in "select" mode). */
-		selectable?: boolean;
+		/** Selecting is under way: the tick box shows without hovering. */
+		selecting?: boolean;
 		selected?: boolean;
-		onselect?: (work: OrganisedWork, selected: boolean) => void;
+		/** Gives the card a tick box. `range`: it was a shift-click. */
+		onpick?: (work: OrganisedWork, on: boolean, range: boolean) => void;
 		/** Show the "…" menu. Off when the server has no folders or hiding. */
 		menu?: boolean;
 		onhide?: (work: OrganisedWork) => void;
@@ -29,9 +31,9 @@
 
 	let {
 		work,
-		selectable = false,
+		selecting = false,
 		selected = false,
-		onselect,
+		onpick,
 		menu = false,
 		onhide,
 		onunhide,
@@ -87,7 +89,7 @@
 
 <svelte:window onclick={onWindowClick} />
 
-<div class={['card-item', { dim: hidden }]} bind:this={root} data-testid="work-card">
+<div class={['card-item', 'selectable', { dim: hidden }]} bind:this={root} data-testid="work-card">
 	<a class="book" href={resolve('/works/[id]', { id: String(work.id) })}>
 		<span class="coverwrap">
 			<Cover
@@ -124,15 +126,13 @@
 				{t('web.work.hiddenBadge')}
 			</span>{/if}
 
-		{#if selectable}
-			<label class="pick">
-				<input
-					type="checkbox"
-					checked={selected}
-					onchange={(e) => onselect?.(work, e.currentTarget.checked)}
-				/>
-				<span class="visually-hidden">{t('web.work.select', { title: work.title })}</span>
-			</label>
+		{#if onpick}
+			<SelectTick
+				label={t('web.work.select', { title: work.title })}
+				{selected}
+				always={selecting}
+				onpick={(on, range) => onpick(work, on, range)}
+			/>
 		{/if}
 
 		{#if menu}
@@ -290,26 +290,6 @@
 		font-weight: 700;
 		text-transform: uppercase;
 		pointer-events: none;
-	}
-
-	.pick {
-		position: absolute;
-		top: 0.3rem;
-		left: 0.3rem;
-		display: grid;
-		place-items: center;
-		width: 1.9rem;
-		height: 1.9rem;
-		border-radius: var(--radius-sm);
-		background: var(--surface-raised);
-		border: 1px solid var(--border-strong);
-		cursor: pointer;
-	}
-
-	.pick input {
-		width: 1.1rem;
-		height: 1.1rem;
-		margin: 0;
 	}
 
 	/* Sits over the cover (same 2:3 box) without blocking the link under it. */
