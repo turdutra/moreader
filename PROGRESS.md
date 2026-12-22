@@ -281,6 +281,7 @@
   `t3/similar-books-web`, `t3/similar-books-android`. So v0.1.9 needs a server update too.
 - 2026-12-22, also in v0.1.9 (Arthur): select many books or series, select all that match, hide or add to a folder
   (ADR 0028), branches `t3/bulk-select-web` (with the server part) and `t3/bulk-select-android` (after the Menu tab).
+- Versions (Arthur, 2026-12-22): after v0.1.9 comes v0.2.0, there is no v0.1.10. New ideas go to v0.2.0.
 - 2026-12-22 03:05 UTC: v0.1.8 released from 7c3b065 (image, signed APKs, release notes): Filter button and
   sorting with defaults, genres and tags, clippings inside the book's Journal card, finish dates, gear at the
   top right. All CI green on main and on the tag. The 0.1.7 to 0.1.8 server update was rehearsed on real
