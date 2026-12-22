@@ -14083,10 +14083,28 @@
             "type": "integer",
             "format": "int64"
           },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            },
+            "description": "The formats of the book, as in the book list (`comic` among them: comics and manga); for\na gone book those its files were, if recorded."
+          },
           "language": {
             "type": [
               "string",
               "null"
+            ]
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef",
+                "description": "The series the book is in, as in the book list. Also for a gone book."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "title": {

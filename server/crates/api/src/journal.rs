@@ -41,6 +41,8 @@ impl From<JournalWork> for ReadWork {
             genres: w.genres,
             language: w.language,
             authors: w.authors.into_iter().map(Into::into).collect(),
+            series: w.series.map(Into::into),
+            kinds: w.kinds.into_iter().map(Into::into).collect(),
         }
     }
 }
