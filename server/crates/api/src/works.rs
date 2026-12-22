@@ -117,6 +117,13 @@ pub struct WorkSummary {
     pub language: Option<String>,
     /// Comics: the volume this work is, if it is one.
     pub volume_number: Option<f64>,
+    /// When it was added to the library, unix seconds (the `added` sort).
+    #[schema(required = false)]
+    pub added_at: i64,
+    /// The year it was published (the `published` sort).
+    pub published_year: Option<i64>,
+    /// When you last read or listened to it, unix seconds (the `last_read` sort); null: never.
+    pub last_read_at: Option<i64>,
     /// Comics: the chapter this work is, if it is one.
     pub chapter_number: Option<f64>,
     /// The formats this work is available in, without repeats.
@@ -257,8 +264,10 @@ pub struct ListWorksQuery {
     /// See `POST /api/v1/filters/validate` for the fields; a bad filter is a 400
     /// (`invalid_filter`) that says where it is wrong.
     filter: Option<String>,
-    /// `title` (default), `added` (newest first), `series`, `rating` (yours, best first) or
-    /// `last_read` (yours, latest first); a `-` in front reverses it (`-title`).
+    /// `title` (default), `author` (first author), `added` (newest first), `published` (newest
+    /// year first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);
+    /// a `-` in front reverses it (`-title`). Works without the value come last either way, ties
+    /// are by title; case and accents do not matter.
     sort: Option<String>,
     /// Also list the works you hid (marked `hidden`). Default false.
     include_hidden: Option<bool>,
@@ -363,6 +372,9 @@ pub(crate) async fn summaries_for(
     Ok(list
         .into_iter()
         .map(|s| WorkSummary {
+            added_at: s.work.created_at,
+            published_year: s.work.published_year,
+            last_read_at: s.last_read_at,
             genres: s.work.genre_list(),
             language: s.work.language.clone(),
             my_rating_half_stars: marks.get(&s.work.id).and_then(|m| m.rating_half_stars),

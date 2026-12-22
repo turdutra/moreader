@@ -252,3 +252,19 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - A book's clippings: `GET /api/v1/works/{id}/clippings?sort=newest|book&kind=&q=&limit=&offset=`.
   For a link to one clipping add `clipping=<id>`: the answer is the page that has it, and
   `offset` says where that page starts.
+
+### API (sorting)
+- `GET /api/v1/works?sort=`: `title` (default, A to Z), `author` (name of the first author, A to
+  Z), `added` (newest first), `published` (newest year first), `series`, `rating` (yours, best
+  first), `last_read` (yours, latest first). `-` in front reverses any of them. Books without the
+  value come last in both directions; ties are by title (A to Z), then id. Titles and names are
+  compared without case and accents. The same applies to a folder's works.
+- There is no separate "sort name" of authors in the data yet, so `author` sorts by the name as
+  shown (first credit with the role `author`, `WorkSummary.authors`).
+- `GET /api/v1/series?sort=`: `name` (default), `added` (a book added last first), `last_read`
+  (yours, latest first), with `-`.
+- To sort offline, `WorkSummary` has `added_at`, `published_year`, `last_read_at`,
+  `my_rating_half_stars`, `authors` and `series.index`.
+- `AccountSettings.library_sort`: one of the works sorts, or null (by title). PATCH it with the
+  value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
+

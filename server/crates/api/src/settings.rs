@@ -184,6 +184,8 @@ pub struct AccountSettings {
     pub setup_done: bool,
     /// The default filter of the Library; null: none.
     pub library_filter: Option<LibraryFilter>,
+    /// The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title.
+    pub library_sort: Option<String>,
 }
 
 impl AccountSettings {
@@ -198,6 +200,9 @@ impl AccountSettings {
             None => Vec::new(),
         };
         Ok(Self {
+            library_sort: s
+                .library_sort
+                .filter(|sort| db::works::Sort::parse(sort).is_ok()),
             library_filter: s
                 .library_filter
                 .as_deref()
@@ -232,6 +237,10 @@ pub struct UpdateSettingsRequest {
     #[serde(default, deserialize_with = "crate::reviews::double_option")]
     #[schema(value_type = Option<LibraryFilter>)]
     pub library_filter: Option<Option<LibraryFilter>>,
+    /// A works sort (`title`, `author`, `-added`, ...); `null` removes the default.
+    #[serde(default, deserialize_with = "crate::reviews::double_option")]
+    #[schema(value_type = Option<String>)]
+    pub library_sort: Option<Option<String>>,
 }
 
 fn language_code(code: &str) -> Result<(), ApiError> {
@@ -304,12 +313,16 @@ pub(crate) async fn update(
             Some(unique)
         }
     };
+    if let Some(Some(sort)) = &req.library_sort {
+        db::works::Sort::parse(sort).map_err(|m| ApiError::bad_request("invalid_sort", m))?;
+    }
     let patch = Patch {
         ui_language: req.ui_language.map(|v| v.as_str().to_owned()),
         appearance: req.appearance.map(|v| v.as_str().to_owned()),
         translation_target: req.translation_target,
         dictionaries,
         setup_done: req.setup_done,
+        library_sort: req.library_sort,
         library_filter: match req.library_filter {
             None => None,
             Some(None) => Some(None),

@@ -4,7 +4,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use db::series::{self, SeriesFilter};
+use db::series::{self, SeriesFilter, SeriesSort};
 use db::{reads, works::Work};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -82,9 +82,12 @@ pub struct ListSeriesQuery {
     kind: Option<ItemKind>,
     /// As on `GET /api/v1/works` (JSON text): only series with a matching work are listed.
     filter: Option<String>,
+    /// `name` (default), `added` (a book added last first) or `last_read` (yours, latest first);
+    /// a `-` in front reverses it.
+    sort: Option<String>,
 }
 
-/// The series, by name.
+/// The series, by name or as `sort` says.
 #[utoipa::path(
     get, path = "/api/v1/series", operation_id = "list_series", tag = "works",
     security(("bearer" = []), ("cookie" = [])),
@@ -125,6 +128,14 @@ pub(crate) async fn list(
         include_hidden: query.include_hidden.unwrap_or(false),
         kind: query.kind.map(Into::into),
         expr: crate::works::parse_expr(&state, &user.access, query.filter.as_deref()).await?,
+        sort: query
+            .sort
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(SeriesSort::parse)
+            .transpose()
+            .map_err(|m| ApiError::bad_request("invalid_sort", m))?
+            .unwrap_or_default(),
     };
     let page = series::list(&state.db, &user.access, &filter, limit, offset).await?;
     Ok(Json(SeriesPage {

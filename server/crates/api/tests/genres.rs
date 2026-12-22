@@ -304,3 +304,182 @@ async fn books_with_clippings_and_no_read_are_in_the_timeline() {
     .await;
     assert_eq!(page["total"], 0);
 }
+
+#[tokio::test]
+async fn every_sort_reverses_keeps_blanks_last_and_pages_without_overlap() {
+    let lib = Library::new().await;
+    // Titles with accents and ties; two without a year and one without an author.
+    let mut ids = Vec::new();
+    for (title, author, year) in [
+        ("Zeta", Some("Álvaro"), Some(1990)),
+        ("Ágape", Some("zoe"), None),
+        ("agape", Some("Bruno"), Some(2000)),
+        ("Beta", None, Some(1990)),
+        ("Gamma", Some("Bruno"), None),
+    ] {
+        let id = db::works::insert(
+            lib.app.db(),
+            &db::works::NewWork {
+                title: title.into(),
+                authors: author
+                    .map(|a| db::works::NewContributor::new(a, db::ContributorRole::Author))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE works SET published_year = ?, created_at = 100 WHERE id = ?")
+            .bind(year)
+            .bind(id)
+            .execute(lib.app.db().pool())
+            .await
+            .unwrap();
+        let name = format!("{id}.epub");
+        lib.item(id, ItemKind::Epub, &name, &[(name.as_str(), 1)])
+            .await;
+        ids.push(id);
+    }
+    let titles = async |sort: &str| {
+        // One at a time: ties must not make pages overlap.
+        let mut out = Vec::new();
+        for offset in 0..5 {
+            let page = get(
+                &lib,
+                &format!("/api/v1/works?sort={sort}&limit=1&offset={offset}"),
+            )
+            .await;
+            out.push(page["items"][0]["title"].as_str().unwrap().to_owned());
+        }
+        out
+    };
+    assert_eq!(
+        titles("title").await,
+        ["Ágape", "agape", "Beta", "Gamma", "Zeta"]
+    );
+    assert_eq!(
+        titles("-title").await,
+        ["Zeta", "Gamma", "Beta", "agape", "Ágape"]
+    );
+    assert_eq!(
+        titles("author").await,
+        ["Zeta", "agape", "Gamma", "Ágape", "Beta"]
+    );
+    assert_eq!(
+        titles("-author").await,
+        ["Ágape", "agape", "Gamma", "Zeta", "Beta"]
+    );
+    assert_eq!(
+        titles("published").await,
+        ["agape", "Beta", "Zeta", "Ágape", "Gamma"]
+    );
+    assert_eq!(
+        titles("-published").await,
+        ["Beta", "Zeta", "agape", "Ágape", "Gamma"]
+    );
+    assert_eq!(
+        titles("added").await,
+        ["Ágape", "agape", "Beta", "Gamma", "Zeta"]
+    );
+
+    // What is yours: rating and last read, the same list for another user without any.
+    let (status, _) = send(
+        &lib,
+        Req::put(&format!("/api/v1/works/{}/review", ids[0]))
+            .json(json!({"rating_half_stars": 8, "body": ""})),
+        &lib.user,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let user: i64 = sqlx::query_scalar("SELECT user_id FROM reviews")
+        .fetch_one(lib.app.db().pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO progress (user_id, item_id, locator_json, percent, updated_at, changed_at)
+         SELECT ?, id, '{}', 10, 500, 500 FROM items WHERE work_id = ?",
+    )
+    .bind(user)
+    .bind(ids[4])
+    .execute(lib.app.db().pool())
+    .await
+    .unwrap();
+    assert_eq!(titles("rating").await[0], "Zeta");
+    assert_eq!(titles("-rating").await[0], "Zeta");
+    assert_eq!(titles("last_read").await[0], "Gamma");
+    assert_eq!(titles("-last_read").await[0], "Gamma");
+    let first = get(&lib, "/api/v1/works?sort=last_read").await;
+    assert_eq!(first["items"][0]["last_read_at"], 500);
+    assert_eq!(first["items"][0]["added_at"], 100);
+    let other = {
+        lib.app.create_user(&lib.admin, "other", "user").await;
+        lib.app.token("other", "phone").await
+    };
+    let (_, theirs) = send(&lib, Req::get("/api/v1/works?sort=last_read"), &other).await;
+    assert!(theirs["items"][0]["last_read_at"].is_null());
+    assert_eq!(theirs["items"][0]["title"], "Ágape");
+
+    let (status, _) = send(&lib, Req::get("/api/v1/works?sort=size"), &lib.user).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn series_sort_by_name_newest_book_and_last_read_and_the_default_sort_is_kept() {
+    let lib = Library::new().await;
+    for (series, created) in [("Ébano", 300), ("Dune", 100), ("Fundação", 200)] {
+        let sid = db::works::series_get_or_create(lib.app.db(), series)
+            .await
+            .unwrap();
+        let (id, _) = book(&lib, series, &[], "en").await;
+        sqlx::query("UPDATE works SET series_id = ?, created_at = ? WHERE id = ?")
+            .bind(sid)
+            .bind(created)
+            .bind(id)
+            .execute(lib.app.db().pool())
+            .await
+            .unwrap();
+    }
+    let names = async |query: &str| {
+        get(&lib, &format!("/api/v1/series{query}")).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("").await, ["Dune", "Ébano", "Fundação"]);
+    assert_eq!(names("?sort=-name").await, ["Fundação", "Ébano", "Dune"]);
+    assert_eq!(names("?sort=added").await, ["Ébano", "Fundação", "Dune"]);
+    assert_eq!(
+        names("?sort=last_read").await,
+        ["Dune", "Ébano", "Fundação"]
+    );
+
+    let uri = "/api/v1/me/settings";
+    let (status, saved) = send(
+        &lib,
+        Req::patch(uri).json(json!({"library_sort": "-added"})),
+        &lib.user,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved:?}");
+    assert_eq!(
+        get(&lib, "/api/v1/me/changes").await["settings"]["library_sort"],
+        "-added"
+    );
+    let (status, _) = send(
+        &lib,
+        Req::patch(uri).json(json!({"library_sort": "size"})),
+        &lib.user,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, cleared) = send(
+        &lib,
+        Req::patch(uri).json(json!({"library_sort": null})),
+        &lib.user,
+    )
+    .await;
+    assert!(cleared["library_sort"].is_null());
+}

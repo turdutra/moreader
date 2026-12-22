@@ -20,7 +20,8 @@ fn defaults() -> Value {
         "translation_target": null,
         "dictionaries": [],
         "setup_done": false,
-        "library_filter": null
+        "library_filter": null,
+        "library_sort": null
     })
 }
 
@@ -53,7 +54,8 @@ async fn a_new_account_has_chosen_nothing_and_keeps_what_it_then_chooses() {
         "translation_target": "pt",
         "dictionaries": ["en", "fr"],
         "setup_done": true,
-        "library_filter": null
+        "library_filter": null,
+        "library_sort": null
     });
     assert_eq!(r.json, chosen);
     assert_eq!(get(&lib, &lib.user, "/api/v1/me/settings").await, chosen);
