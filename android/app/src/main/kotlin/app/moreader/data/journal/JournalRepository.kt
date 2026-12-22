@@ -12,6 +12,7 @@ import app.moreader.data.db.JournalWorkEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.Mappers
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -86,12 +88,27 @@ class JournalRepository(
         val books =
             combine(journal.observeCachedJournalWorks(serverId), journal.observeJournalWorks(serverId)) { cached, named ->
                 val map = HashMap<Long, JournalBook>()
+                // Whose series the server told (or was copied from the cache): the others only have the cache's.
+                val known = HashMap<Long, JournalWorkEntity>()
                 named.forEach {
                     map[it.workId] =
                         JournalBook(it.workId, it.title, JournalNames.read(it.authorsJson), cover(it.coverPath), it.gone)
+                    if (it.comic != null) {
+                        known[it.workId] = it
+                        map[it.workId] =
+                            map.getValue(it.workId).copy(
+                                seriesId = it.seriesId,
+                                seriesName = it.seriesName,
+                                seriesIndex = it.seriesIndex,
+                                volume = it.volumeNumber,
+                                chapter = it.chapterNumber,
+                                comic = it.comic,
+                            )
+                    }
                 }
                 // The library cache is refreshed more often than the journal's own names.
                 cached.forEach {
+                    val told = known[it.id]
                     map[it.id] =
                         JournalBook(
                             it.id,
@@ -100,6 +117,12 @@ class JournalRepository(
                             cover(it.coverPath),
                             // The library cache may still remember a book the server has no files for.
                             map[it.id]?.gone == true,
+                            seriesId = if (told == null) it.seriesId else told.seriesId,
+                            seriesName = if (told == null) it.seriesName else told.seriesName,
+                            seriesIndex = if (told == null) it.seriesIndex else told.seriesIndex,
+                            volume = told?.volumeNumber ?: it.volumeNumber,
+                            chapter = told?.chapterNumber ?: it.chapterNumber,
+                            comic = told?.comic ?: (",comic," in it.kinds),
                         )
                 }
                 map
@@ -190,8 +213,11 @@ class JournalRepository(
                 page.items.forEach { works[it.work.id] = it.work }
                 clipped += page.items.size
             } while (page.items.isNotEmpty() && clipped < page.total)
+            // The server does not say the volume and chapter here: what the library said of them is kept.
+            val kept = journal.observeJournalWorks(serverId).first().associateBy { it.workId }
             journal.upsertJournalWorks(
                 works.values.map {
+                    val listed = db.library().work(serverId, it.id)
                     JournalWorkEntity(
                         serverId,
                         it.id,
@@ -199,6 +225,12 @@ class JournalRepository(
                         JournalNames.toJson(JournalNames.credited(it.authors)),
                         it.coverUrl,
                         it.gone,
+                        seriesId = it.series?.id,
+                        seriesName = it.series?.name,
+                        seriesIndex = it.series?.index,
+                        volumeNumber = listed?.volumeNumber ?: kept[it.id]?.volumeNumber,
+                        chapterNumber = listed?.chapterNumber ?: kept[it.id]?.chapterNumber,
+                        comic = it.kinds?.contains(ItemKind.Comic),
                     )
                 },
             )

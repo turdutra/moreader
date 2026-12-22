@@ -49,7 +49,10 @@ import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalEntry
 import app.moreader.data.journal.ReviewDraft
 import app.moreader.data.journal.WhenRead
+import app.moreader.data.journal.excerpt
 import app.moreader.data.journal.finishForm
+import app.moreader.data.journal.fold
+import app.moreader.data.journal.searchWords
 import app.moreader.data.model.ReadStatus
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -90,6 +93,8 @@ internal fun EntryCard(
     readingNow: Boolean = false,
     /** Set on the entry being edited, once its draft was read. */
     editor: EditorState? = null,
+    /** What the journal is searched for. */
+    query: String = "",
 ) {
     var editingDates by rememberSaveable(entry.key) { mutableStateOf(false) }
     if (editingDates) {
@@ -182,7 +187,7 @@ internal fun EntryCard(
                 Actions(entry, actions)
             }
             entry.matched?.let { id ->
-                clippings.firstOrNull { it.id == id }?.let { MatchedClipping(entry, it, actions) }
+                clippings.firstOrNull { it.id == id }?.let { MatchedClipping(entry, it, query, actions) }
             }
             if (entry.clippings > 0) ClippingsRow(entry, clippings, load, actions)
         }
@@ -206,9 +211,13 @@ private fun Actions(
 private fun MatchedClipping(
     entry: JournalEntry,
     clipping: Clipping,
+    query: String,
     actions: JournalActions,
 ) {
-    val words = listOfNotNull(clipping.quote, clipping.note).joinToString(" · ")
+    // The one of the two that has the words, cut around them.
+    val search = searchWords(query)
+    val best = listOfNotNull(clipping.quote, clipping.note).maxByOrNull { text -> search.count { it in fold(text) } }
+    val words = excerpt(best.orEmpty(), search)
     Text(
         stringResource(R.string.journal_matched_clipping, words),
         Modifier

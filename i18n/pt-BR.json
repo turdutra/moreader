@@ -1368,6 +1368,11 @@
 	},
 	"android": {
 		"app": {
+			"this_book": "@common.thisBook",
+			"whole_series": "@common.wholeSeries",
+			"add_note_optional": "@common.addNoteOptional",
+			"book_gone": "@web.journal.gone",
+			"search": "@common.search",
 			"similar_books": "@common.similarBooks",
 			"for_you": "@common.forYou",
 			"because_you_liked": "@common.becauseYouLiked",
