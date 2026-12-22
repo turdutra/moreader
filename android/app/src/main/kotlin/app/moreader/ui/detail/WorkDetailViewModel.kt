@@ -13,6 +13,7 @@ import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.Mark
+import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -115,8 +116,12 @@ class WorkDetailViewModel(
                 account.folders.observeFolders(),
                 account.folders.observeFoldersOf(workId),
                 requester.prompt,
-            ) { m, folders, inside, prompt ->
-                m.copy(folders = folders.filter { !it.smart }, inFolders = inside, downloadPrompt = prompt)
+                account.clippings
+                    .observeAll()
+                    .map { all -> all.count { it.workId == workId } }
+                    .distinctUntilChanged(),
+            ) { m, folders, inside, prompt, clippings ->
+                m.copy(folders = folders.filter { !it.smart }, inFolders = inside, downloadPrompt = prompt, clippings = clippings)
             }
         }
 
@@ -158,6 +163,8 @@ class WorkDetailViewModel(
             )
         }
 
+    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
+
     init {
         refresh()
         viewModelScope.launch {
@@ -175,7 +182,9 @@ class WorkDetailViewModel(
     }
 
     fun refresh() {
+        later.cancel()
         refresh.update { true to null }
+        val seen = later.seen
         viewModelScope.launch {
             repository.restoreFromDownload(workId)
             val error =
@@ -192,6 +201,7 @@ class WorkDetailViewModel(
                     e.toLoadError()
                 }
             refresh.value = false to error
+            if (error == LoadError.Offline) later.later(seen, ::refresh) else later.succeeded()
         }
     }
 

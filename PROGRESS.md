@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
+  page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
+  stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading
+  goal on the collapsed stats card (distinct books). Room 12. Not run on a device.
 - 2026-12-22: v0.1.8 server, on `t3/v018-server` (PR #24): genres and tags (ADR 0026: 44 slugs,
   mapping in `domain::genre`, migration 0019, fill of older books), `/api/v1/genres` and
   `/api/v1/facets`, several genres and languages per filter, `genres` and `language` on work
@@ -278,6 +282,9 @@
 - v0.1.8 (Arthur, 2026-12-22): clippings inside the book's Journal card, no Clippings view; one Filter button in
   Library with Apply and Make default (ADR 0023 amendment); genres and tags from the providers (ADR 0026).
   Still an idea: tabs Library, Journal, Menu, after offline mode has been tried on a real phone.
+- 2026-12-22, web (branch `t3/journal-finish-dates`): Journal cards say when a book was finished ("Finished
+  20 Nov 2026 · started 1 Nov", a month, or "Add the date you finished") and edit those dates in place; shared
+  wording under `common.*` for the app.
 - 2026-12-22, v0.1.8 web, same PR: review fixes (defaults never erased by tags or conditions, commas in tags,
   hidden books on series and reading lists, linked books beyond the first page, note drafts), the gear in the
   book page's top right corner, and sorting (Sort button, "Use as default", Library section in the settings).

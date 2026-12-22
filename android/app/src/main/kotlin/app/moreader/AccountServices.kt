@@ -9,6 +9,7 @@ import app.moreader.data.download.LocalDownloads
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
+import app.moreader.data.library.LibraryFilters
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneLinker
@@ -61,4 +62,6 @@ class AccountServices(
     val localBooks: LocalBooks? = null,
     /** Language, appearance, translation language and dictionaries, the same on every device (ADR 0025). */
     val settings: AccountSettingsRepository,
+    /** The Library's default filter and what it offers; null in tests that need none. */
+    val filters: LibraryFilters? = null,
 )

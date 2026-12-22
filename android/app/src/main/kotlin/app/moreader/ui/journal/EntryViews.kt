@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -40,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +49,7 @@ import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalEntry
 import app.moreader.data.journal.ReviewDraft
 import app.moreader.data.journal.WhenRead
+import app.moreader.data.journal.finishForm
 import app.moreader.data.model.ReadStatus
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -76,23 +76,7 @@ internal fun formatDay(
     }
 }
 
-@Composable
-private fun dates(entry: JournalEntry): String? {
-    val read = entry.read ?: return null
-    if (read.precision == DatePrecision.Unknown) return null
-    val locale = LocalConfiguration.current.locales[0]
-    val start = read.startedOn?.let { formatDay(it, read.precision, locale) }
-    val end = read.finishedOn?.let { formatDay(it, read.precision, locale) }
-    return when {
-        start != null && end != null && start != end -> stringResource(R.string.journal_dates_range, start, end)
-        end != null && read.status == ReadStatus.Abandoned -> stringResource(R.string.journal_dates_abandoned, end)
-        end != null -> stringResource(R.string.journal_dates_finished, end)
-        start != null -> stringResource(R.string.journal_dates_started, start)
-        else -> null
-    }
-}
-
-/** A read in the timeline: cover, dates, stars, the review and the clippings of the book. */
+/** A book in the timeline: cover, dates, stars, the review and the row that opens its clippings. */
 @Composable
 internal fun EntryCard(
     entry: JournalEntry,
@@ -107,6 +91,17 @@ internal fun EntryCard(
     /** Set on the entry being edited, once its draft was read. */
     editor: EditorState? = null,
 ) {
+    var editingDates by rememberSaveable(entry.key) { mutableStateOf(false) }
+    if (editingDates) {
+        FinishDatesSheet(
+            finishForm(entry.read, LocalDate.now()),
+            onSave = {
+                editingDates = false
+                actions.onDates(entry.workId, entry.read?.id, it)
+            },
+            onDismiss = { editingDates = false },
+        )
+    }
     Card(
         modifier
             .fillMaxWidth()
@@ -129,11 +124,17 @@ internal fun EntryCard(
                     if (entry.book.authors.isNotEmpty()) {
                         Text(entry.book.authors, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    dates(entry)?.let {
-                        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (entry.read?.status == ReadStatus.Abandoned) {
-                        Text(stringResource(R.string.status_abandoned), style = MaterialTheme.typography.labelMedium)
+                    dateLine(entry, readingNow)?.let { line ->
+                        Text(
+                            line.text,
+                            Modifier
+                                .testTag(JournalTags.dates(entry.key))
+                                .clickable(enabled = line.editable) { editingDates = true }
+                                .padding(vertical = if (line.editable) 4.dp else 0.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color =
+                                if (line.missing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                     entry.review?.ratingHalfStars?.let {
                         Text(ratingStars(it), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
@@ -178,60 +179,76 @@ internal fun EntryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Actions(entry, expanded, actions)
+                Actions(entry, actions)
             }
-            if (expanded && entry.clippings > 0) Strip(entry.key, clippings, load, actions)
+            entry.matched?.let { id ->
+                clippings.firstOrNull { it.id == id }?.let { MatchedClipping(entry, it, actions) }
+            }
+            if (entry.clippings > 0) ClippingsRow(entry, clippings, load, actions)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Actions(
     entry: JournalEntry,
-    expanded: Boolean,
     actions: JournalActions,
 ) {
-    val write = !entry.hasReview
-    if (!write && entry.clippings == 0) return
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (write) {
-            TextButton(
-                onClick = { actions.onEdit(Editing(entry.key, entry.workId, needsDate = entry.read == null)) },
-                modifier = Modifier.testTag(JournalTags.write(entry.key)),
-            ) { Text(stringResource(R.string.journal_write_review)) }
-        }
-        if (entry.clippings > 0) {
-            TextButton(onClick = { actions.onToggle(entry.key) }, modifier = Modifier.testTag(JournalTags.strip(entry.key))) {
-                Text(stringResource(R.string.journal_clippings_count, entry.clippings) + if (expanded) " ▴" else " ▾")
-            }
-        }
-    }
+    if (entry.hasReview) return
+    TextButton(
+        onClick = { actions.onEdit(Editing(entry.key, entry.workId, needsDate = entry.read == null)) },
+        modifier = Modifier.testTag(JournalTags.write(entry.key)),
+    ) { Text(stringResource(R.string.journal_write_review)) }
 }
 
-/** The clippings of a book, side by side under its entry. */
+/** The clipping a search found its words in; a tap shows it among the book's. */
 @Composable
-private fun Strip(
-    key: String,
+private fun MatchedClipping(
+    entry: JournalEntry,
+    clipping: Clipping,
+    actions: JournalActions,
+) {
+    val words = listOfNotNull(clipping.quote, clipping.note).joinToString(" · ")
+    Text(
+        stringResource(R.string.journal_matched_clipping, words),
+        Modifier
+            .fillMaxWidth()
+            .testTag(JournalTags.matched(entry.key))
+            .clickable { actions.onOpenClippings(entry.workId, clipping.id) },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** "12 clippings" with up to three small previews; a tap opens that book's clippings. */
+@Composable
+private fun ClippingsRow(
+    entry: JournalEntry,
     clippings: List<Clipping>,
     load: ClippingImageLoader,
     actions: JournalActions,
 ) {
-    LazyRow(Modifier.testTag("${JournalTags.CLIPPINGS}-$key"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(clippings, key = { it.id }) { clipping ->
-            Card(
-                Modifier
-                    .width(200.dp)
-                    .testTag(JournalTags.clipping(clipping.id))
-                    .clickable(enabled = clipping.itemId != null) { actions.onOpenClipping(clipping) },
-            ) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ClippingBody(clipping, load, maxLines = 4)
-                }
-            }
-        }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .testTag(JournalTags.clippingsRow(entry.key))
+            .clickable { actions.onOpenClippings(entry.workId, null) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            pluralStringResource(R.plurals.clippings_count, entry.clippings, entry.clippings),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        clippings.take(PREVIEWS).forEach { ClippingPreview(it, load) }
     }
 }
+
+private const val PREVIEWS = 3
 
 /** What the editor starts from, and what it reports as it is typed into. */
 internal class EditorState(
@@ -383,7 +400,7 @@ private fun Choice(
 }
 
 @Composable
-private fun Dropdown(
+internal fun Dropdown(
     label: String,
     value: String,
     options: List<Pair<Int, String>>,

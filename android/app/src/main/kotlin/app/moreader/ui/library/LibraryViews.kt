@@ -1,25 +1,23 @@
 package app.moreader.ui.library
 
 import android.content.Context
-import app.moreader.data.model.ItemKind
 
 /** The three views of the Library tab (ADR 0023). */
 enum class LibraryView { Books, Series, Folders }
 
-/** What one view is filtered by. The chips filter books; each view applies them to what it lists. */
-data class ViewFilter(
-    val query: String = "",
-    val kind: ItemKind? = null,
-    val showHidden: Boolean = false,
-    /** The books on this phone only (the Books view; ADR 0024). */
-    val onPhone: Boolean = false,
-)
-
-/** After a restart only the last view comes back; the filters live as long as the app. */
+/** After a restart only the last view comes back; a filter that was only applied lives as long as the app. */
 interface LibraryViewStore {
     fun lastView(): LibraryView
 
     fun remember(view: LibraryView)
+
+    /** Whether "On this phone" is part of the default filter of [account]. It is this device's and stays here. */
+    fun onPhoneByDefault(account: String): Boolean
+
+    fun setOnPhoneByDefault(
+        account: String,
+        value: Boolean,
+    )
 }
 
 class PreferencesViewStore(
@@ -34,8 +32,31 @@ class PreferencesViewStore(
         preferences.edit().putString(KEY, view.name).apply()
     }
 
+    override fun onPhoneByDefault(account: String): Boolean {
+        // What was kept before it was kept by account is the signed-in one's.
+        if (preferences.contains(ON_PHONE)) {
+            val old = preferences.getBoolean(ON_PHONE, false)
+            preferences
+                .edit()
+                .putBoolean(key(account), old)
+                .remove(ON_PHONE)
+                .apply()
+        }
+        return preferences.getBoolean(key(account), false)
+    }
+
+    override fun setOnPhoneByDefault(
+        account: String,
+        value: Boolean,
+    ) {
+        preferences.edit().putBoolean(key(account), value).apply()
+    }
+
+    private fun key(account: String) = "$ON_PHONE:$account"
+
     private companion object {
         const val KEY = "view"
+        const val ON_PHONE = "on_phone_by_default"
     }
 }
 
@@ -43,9 +64,20 @@ class PreferencesViewStore(
 class VolatileViewStore(
     private var view: LibraryView = LibraryView.Books,
 ) : LibraryViewStore {
+    private val onPhone = mutableSetOf<String>()
+
     override fun lastView(): LibraryView = view
 
     override fun remember(view: LibraryView) {
         this.view = view
+    }
+
+    override fun onPhoneByDefault(account: String): Boolean = account in onPhone
+
+    override fun setOnPhoneByDefault(
+        account: String,
+        value: Boolean,
+    ) {
+        if (value) onPhone += account else onPhone -= account
     }
 }

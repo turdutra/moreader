@@ -10,15 +10,18 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
@@ -46,6 +49,7 @@ import app.moreader.ui.theme.MoreaderTheme
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -129,7 +133,7 @@ class BookPageUiTest {
         step()
     }
 
-    private fun gear() = rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+    private fun gear() = rule.onNodeWithTag(DetailTags.GEAR).performClick()
 
     @Test fun `a user's gear has no admin section`() {
         show()
@@ -398,5 +402,24 @@ class BookPageUiTest {
         rule.setContent { MoreaderTheme { WorkDetailScreen(WorkDetailState(long, false), {}, onBack = {}) } }
         rule.onNodeWithText(string(R.string.show_all)).performScrollTo().performClick()
         rule.onNodeWithText(string(R.string.show_less)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun `on a small screen the gear is in the top bar, at the right, and stays there`() {
+        show(journal = true)
+        val root = rule.onRoot().getUnclippedBoundsInRoot()
+        val gear = rule.onNodeWithTag(DetailTags.GEAR).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val back = rule.onNodeWithContentDescription(string(R.string.back)).getUnclippedBoundsInRoot()
+        val read = rule.onNodeWithTag(DetailTags.read(10)).performScrollTo().getUnclippedBoundsInRoot()
+        assertTrue("same line as Back", gear.top < back.bottom && gear.bottom > back.top)
+        assertTrue("far right: $gear in $root", gear.right > root.right - 24.dp)
+        assertTrue(read.top >= gear.bottom)
+        // Scrolled to the button, the gear has not moved.
+        assertEquals(gear.top, rule.onNodeWithTag(DetailTags.GEAR).getUnclippedBoundsInRoot().top)
+        // The row of buttons is Read, Download and Status now, in at most two lines.
+        val status = rule.onNodeWithTag(PersonalTags.STATUS).performScrollTo().getUnclippedBoundsInRoot()
+        val first = rule.onNodeWithTag(DetailTags.read(10)).getUnclippedBoundsInRoot()
+        assertTrue("$first then $status", status.top - first.top < 70.dp)
     }
 }

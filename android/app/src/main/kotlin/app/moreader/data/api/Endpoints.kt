@@ -19,7 +19,8 @@ object Endpoints {
     val me = Endpoint("me", "GET", "/api/v1/auth/me")
     val checkInvite = Endpoint("check_invite", "POST", "/api/v1/invite/check")
     val redeemInvite = Endpoint("redeem_invite", "POST", "/api/v1/invite/redeem")
-    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind", "library_id", "include_hidden"))
+    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "filter", "include_hidden", "sort"))
+    val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
@@ -34,7 +35,7 @@ object Endpoints {
     val getItemPage = Endpoint("get_item_page", "GET", "/api/v1/items/{id}/pages/{index}", setOf("width"))
     val getProgress = Endpoint("get_progress", "GET", "/api/v1/items/{id}/progress")
     val putProgress = Endpoint("put_progress", "PUT", "/api/v1/items/{id}/progress")
-    val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q", "include_hidden"))
+    val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q", "include_hidden", "sort"))
     val getSeries = Endpoint("get_series", "GET", "/api/v1/series/{id}", setOf("include_hidden"))
     val listDevices = Endpoint("list_devices", "GET", "/api/v1/auth/devices")
 
@@ -105,6 +106,7 @@ object Endpoints {
             checkInvite,
             redeemInvite,
             listWorks,
+            getFacets,
             getWork,
             getCover,
             listContinue,
@@ -176,6 +178,11 @@ object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
+            "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
+            "GenreCount" to GenreCountDto.serializer().descriptor,
+            "LanguageCount" to LanguageCountDto.serializer().descriptor,
+            "FormatCount" to FormatCountDto.serializer().descriptor,
+            "Facets" to FacetsDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,
@@ -251,6 +258,7 @@ object ApiSchemas {
             "JournalSummary" to JournalSummaryDto.serializer().descriptor,
             "MonthCount" to MonthCountDto.serializer().descriptor,
             "ScopeInfo" to ScopeInfoDto.serializer().descriptor,
+            "GenreBooks" to GenreBooksDto.serializer().descriptor,
             "StatsInfo" to StatsInfoDto.serializer().descriptor,
             "PastReadRequest" to PastReadRequestDto.serializer().descriptor,
             "PastReadResponse" to PastReadResponseDto.serializer().descriptor,

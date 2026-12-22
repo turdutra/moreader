@@ -38,11 +38,14 @@ data class JournalRead(
     val createdAt: Long = 0,
 )
 
-/** What a clipping contributes to the timeline: the count of its book and the words the search finds. */
+/** What a clipping contributes to the timeline: the count of its book, its date and the words the search finds. */
 data class ClippedText(
     val workId: Long,
     val quote: String? = null,
     val note: String? = null,
+    val id: String = "",
+    /** Unix seconds. */
+    val createdAt: Long = 0,
 )
 
 /** Where the user is in a book: its most recently saved position. */
@@ -54,7 +57,7 @@ data class BookProgress(
 
 data class JournalEntry(
     val book: JournalBook,
-    /** Null for a review of a book without any read ("Earlier"). */
+    /** Null for a book without a read: it has clippings (dated by the newest), or only a review ("Earlier"). */
     val read: JournalRead?,
     /** The day it is filed under; null: unknown date ("Earlier"). */
     val date: LocalDate?,
@@ -62,10 +65,15 @@ data class JournalEntry(
     val review: MyReview?,
     /** The book has a review, here or on another entry. */
     val hasReview: Boolean,
+    /** The book's clippings, on the one entry that carries them: its newest read, or its only card. */
     val clippings: Int,
     val progress: BookProgress? = null,
-    /** The words of the book's review and clippings, folded, for the search. */
+    /** The words of the book's review, folded, for the search. */
     internal val said: String = "",
+    /** The clippings carried, with their words folded, newest first. */
+    internal val quoted: List<Pair<String, String>> = emptyList(),
+    /** Set by a search that found its words in a clipping: the newest clipping that has them. */
+    val matched: String? = null,
 ) {
     val workId: Long get() = book.workId
 
@@ -74,11 +82,11 @@ data class JournalEntry(
 }
 
 data class Journal(
-    /** Finished and abandoned reads, newest first, unknown dates last. */
+    /** Finished and abandoned reads and books with only clippings, newest first, unknown dates last. */
     val timeline: List<JournalEntry> = emptyList(),
     /** Open reads with status "reading", most recently read first. */
     val readingNow: List<JournalEntry> = emptyList(),
-    /** Reviews of books with no read at all. */
+    /** Reviews of books with no read and no clipping. */
     val withoutRead: List<JournalEntry> = emptyList(),
 ) {
     /** The years that have entries, newest first. */
@@ -132,54 +140,61 @@ fun buildJournal(
     clippings: List<ClippedText> = emptyList(),
     progress: Map<Long, BookProgress> = emptyMap(),
 ): Journal {
-    val clippingsByWork = clippings.groupBy { it.workId }
-    val said =
-        (reviews.keys + clippingsByWork.keys).associateWith { id ->
-            fold(
-                buildString {
-                    reviews[id]?.body?.let { appendLine(it) }
-                    clippingsByWork[id]?.forEach {
-                        it.quote?.let(::appendLine)
-                        it.note?.let(::appendLine)
-                    }
-                },
-            )
-        }
+    val clippingsByWork = clippings.groupBy { it.workId }.mapValues { (_, list) -> list.sortedByDescending { it.createdAt } }
 
     fun entry(
         read: JournalRead?,
         workId: Long,
         review: MyReview?,
-    ) = JournalEntry(
-        book = books(workId),
-        read = read,
-        date = read?.let(::dateOf),
-        review = review,
-        hasReview = workId in reviews,
-        clippings = clippingsByWork[workId]?.size ?: 0,
-        said = said[workId].orEmpty(),
-    )
+        carries: Boolean,
+        date: LocalDate? = read?.let(::dateOf),
+    ): JournalEntry {
+        val mine = if (carries) clippingsByWork[workId].orEmpty() else emptyList()
+        return JournalEntry(
+            book = books(workId),
+            read = read,
+            date = date,
+            review = review,
+            hasReview = workId in reviews,
+            clippings = mine.size,
+            said = reviews[workId]?.body?.let(::fold).orEmpty(),
+            quoted = mine.map { it.id to fold(listOfNotNull(it.quote, it.note).joinToString("\n")) },
+        )
+    }
 
     val ended = reads.filter { it.status == ReadStatus.Finished || it.status == ReadStatus.Abandoned }.sortedWith(NEWEST_FIRST)
     val open = reads.filter { it.status == ReadStatus.Reading }.sortedWith(NEWEST_FIRST)
-    // One review per book: the newest ended read carries it, else the open one.
+    // One review and one set of clippings per book: the newest ended read carries them, else the open one.
     val carriers = HashMap<Long, Long>()
     ended.forEach { carriers.putIfAbsent(it.workId, it.id) }
     open.forEach { carriers.putIfAbsent(it.workId, it.id) }
 
-    fun reviewOf(read: JournalRead) = reviews[read.workId]?.takeIf { carriers[read.workId] == read.id }
+    fun of(read: JournalRead): JournalEntry {
+        val carries = carriers[read.workId] == read.id
+        return entry(read, read.workId, reviews[read.workId]?.takeIf { carries }, carries)
+    }
+
+    val clippedOnly =
+        clippingsByWork
+            .filterKeys { it !in carriers }
+            .map { (workId, list) ->
+                val day = LocalDate.ofEpochDay(list.first().createdAt.floorDiv(86_400))
+                entry(null, workId, reviews[workId], carries = true, date = day) to list.first().createdAt
+            }.sortedByDescending { it.second }
+            .map { it.first }
 
     return Journal(
-        timeline = ended.map { entry(it, it.workId, reviewOf(it)) },
+        // Stable: among entries of one day the reads keep their order.
+        timeline = (clippedOnly + ended.map(::of)).sortedByDescending { it.date ?: LocalDate.MIN },
         readingNow =
             open
-                .map { entry(it, it.workId, reviewOf(it)).copy(progress = progress[it.workId]) }
+                .map { of(it).copy(progress = progress[it.workId]) }
                 .sortedByDescending { it.progress?.updatedAt ?: it.read?.createdAt ?: 0 },
         withoutRead =
             reviews.keys
-                .filter { it !in carriers }
+                .filter { it !in carriers && it !in clippingsByWork }
                 .sorted()
-                .map { entry(null, it, reviews[it]) },
+                .map { entry(null, it, reviews[it], carries = true) },
     )
 }
 
@@ -187,23 +202,42 @@ fun buildJournal(
 fun Journal.filtered(filter: JournalFilter): Journal {
     val words = fold(filter.query).split(Regex("\\s+")).filter { it.isNotEmpty() }
 
-    fun matches(entry: JournalEntry): Boolean {
-        if (filter.withReview && entry.review?.body.isNullOrBlank()) return false
-        if (words.isEmpty()) return true
-        val names = fold(entry.book.title + "\n" + entry.book.authors)
-        return words.all { it in names || it in entry.said }
+    /** Null when [entry] is left out. */
+    fun match(entry: JournalEntry): JournalEntry? {
+        if (filter.withReview && entry.review?.body.isNullOrBlank()) return null
+        if (words.isEmpty()) return entry
+        val here = fold(entry.book.title + "\n" + entry.book.authors) + "\n" + entry.said
+        val missing = words.filter { it !in here }
+        if (missing.isEmpty()) return entry
+        if (missing.any { word -> entry.quoted.none { word in it.second } }) return null
+        // The clipping with most of the words that only the clippings have.
+        val best = entry.quoted.maxByOrNull { (_, text) -> missing.count { it in text } }
+        return entry.copy(matched = best?.first)
     }
     val dated = filter.year != null || filter.status != null
     return copy(
         timeline =
-            timeline.filter {
-                (filter.year == null || it.date?.year == filter.year) &&
-                    (filter.status == null || it.read?.status == filter.status) &&
-                    matches(it)
-            },
-        withoutRead = if (dated) emptyList() else withoutRead.filter(::matches),
+            timeline
+                .filter {
+                    (filter.year == null || it.date?.year == filter.year) &&
+                        (filter.status == null || it.read?.status == filter.status)
+                }.mapNotNull(::match),
+        withoutRead = if (dated) emptyList() else withoutRead.mapNotNull(::match),
     )
 }
+
+/**
+ * The books finished in [year], each counted once however often it was read: what a reading goal is measured by, as the
+ * web measures it (`distinct_works`). From what the phone holds, so that it is right offline. Reads of unknown date
+ * belong to no year.
+ */
+fun Journal.finishedBooks(year: Int): Int =
+    timeline
+        .filter { entry ->
+            val read = entry.read
+            read != null && read.status == ReadStatus.Finished && entry.date?.year == year
+        }.distinctBy { it.workId }
+        .size
 
 /** A part of the timeline: a month, or "Earlier" ([month] null). */
 data class JournalMonth(
@@ -238,4 +272,4 @@ fun Journal.target(
 }
 
 /** Whether a review written now has a read to sit on; else the app asks when the book was read. */
-fun Journal.hasReadFor(workId: Long): Boolean = (timeline + readingNow).any { it.workId == workId }
+fun Journal.hasReadFor(workId: Long): Boolean = (timeline + readingNow).any { it.workId == workId && it.read != null }

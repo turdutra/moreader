@@ -12,8 +12,11 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.WorkEntity
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadState
+import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.LibrarySort
 import app.moreader.data.model.Candidate
 import app.moreader.data.model.CandidateSearch
 import app.moreader.data.model.ContinueItem
@@ -49,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap
 class LibraryRepository(
     private val session: ActiveSession,
     private val api: MoreaderApi,
-    db: MoreaderDatabase,
+    private val db: MoreaderDatabase,
     private val onUnauthorized: () -> Unit,
     /** Positions, read through Room when the server cannot be reached (phase 7). */
     private val progress: ProgressStore? = null,
@@ -62,6 +65,7 @@ class LibraryRepository(
     private val booksDir: File? = null,
 ) {
     private val dao = db.library()
+    private val personal = db.personal()
     private val mappers = Mappers(session.serverId, api, json)
     private val _offline = MutableStateFlow(false)
     private val loaded = ConcurrentHashMap<List<Any?>, Int>()
@@ -75,13 +79,16 @@ class LibraryRepository(
      */
     fun works(
         query: String?,
-        kind: ItemKind?,
-        includeHidden: Boolean = false,
+        filter: LibraryFilter = LibraryFilter.NONE,
         /** Unticked libraries: their books are filtered out here too (offline, or before the server knows). */
         hiddenLibraries: Set<Long> = emptySet(),
+        sort: LibrarySort = LibrarySort.DEFAULT,
     ): Flow<PagingData<WorkSummary>> {
+        // An older server is never asked for an order it does not have; by title is what it does unasked.
+        val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
         // How far each list was read: a new one loads at least as far, so what is on screen stays where it is.
-        val list = listOf(query, kind, includeHidden, hiddenLibraries)
+        val includeHidden = filter.showHidden
+        val list = listOf(query, filter, hiddenLibraries, sort)
 
         fun pager(
             cacheOnly: Boolean = false,
@@ -98,11 +105,13 @@ class LibraryRepository(
                     mappers,
                     session.serverId,
                     query,
-                    kind,
+                    filter,
+                    { cachedWorks(query, filter, sort) },
                     onOffline = { _offline.value = it },
                     onUnauthorized = onUnauthorized,
                     clock = clock,
                     includeHidden = includeHidden,
+                    sort = wire,
                     hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
                     cacheOnly = cacheOnly,
                     first = { seed.also { seed = null } },
@@ -113,16 +122,16 @@ class LibraryRepository(
 
         /** The server's list as far as the screen has read, as one page. */
         suspend fun answerUpTo(): WorkPageDto {
-            var all = api.listWorks(PAGE_SIZE, 0, query, kind, includeHidden)
+            var all = api.listWorks(PAGE_SIZE, 0, query, filter.serverFilter(), includeHidden, wire)
             while (all.items.size < (loaded[list] ?: 0) && all.items.size < all.total) {
-                val next = api.listWorks(MATCH_PAGE, all.items.size, query, kind, includeHidden)
+                val next = api.listWorks(MATCH_PAGE, all.items.size, query, filter.serverFilter(), includeHidden, wire)
                 if (next.items.isEmpty()) break
                 all = all.copy(total = next.total, items = all.items + next.items)
             }
             return all
         }
         return channelFlow {
-            val stored = dao.rawWorks(WorkQueries.page(session.serverId, query, kind, 1, 0, includeHidden))
+            val stored = cachedWorks(query, filter, sort)
             if (stored.isEmpty()) {
                 pager().collect { send(it) }
                 return@channelFlow
@@ -143,6 +152,7 @@ class LibraryRepository(
                     null
                 }
             if (answer != null) {
+                _offline.value = false
                 local.cancel()
                 pager(first = answer).collect { send(it) }
             }
@@ -183,32 +193,76 @@ class LibraryRepository(
         if (work != null) save(work)
     }
 
+    /** How many stored books say nothing of their genres (and language): kept before the app knew them. */
+    fun observeUnchecked(): Flow<Int> = dao.observeUnchecked(session.serverId)
+
+    /** Asks the server about every book again. True once it answered for all of them. */
+    suspend fun checkStoredBooks(): Boolean =
+        try {
+            var offset = 0
+            do {
+                val page = api.listWorks(MATCH_PAGE, offset, null, null, true)
+                dao.upsertWorks(page.items.map { mappers.toEntity(it, clock()) })
+                offset += page.items.size
+            } while (page.items.isNotEmpty() && offset < page.total)
+            // What it did not mention is no longer in the user's library.
+            dao.markChecked(session.serverId)
+            true
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            false
+        } catch (_: IOException) {
+            false
+        } catch (_: BadResponseException) {
+            false
+        }
+
+    /** The cached works the search and [filter] leave, in [sort]'s order: what shows without the server. */
+    suspend fun cachedWorks(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort = LibrarySort.DEFAULT,
+    ): List<WorkEntity> {
+        val ratings = ratingsOf(db.journal().observeReviewsWithRemoved(session.serverId).first())
+        val lastRead = lastReadOf(db.journal().observeWorkProgress(session.serverId).first())
+        var rows = dao.rawWorks(WorkQueries.all(session.serverId, query, filter.showHidden)).map { it.withLocal(ratings, lastRead) }
+        if (filter.asksServer) {
+            val statuses = statusesOf(personal.allReadsWithRemoved(session.serverId))
+            // "On this phone" is not a question for the cache: those books are listed from their downloads.
+            val here = filter.copy(onPhone = false, showHidden = true)
+            rows = rows.filter { here.matches(it.facts(statuses)) }
+        }
+        val order = sort.comparator
+        return rows
+            .map { it to mappers.toModel(it).sorting }
+            .sortedWith { a, b -> order.compare(a.second, b.second) }
+            .map { it.first }
+    }
+
     /**
-     * Every book of [kind], for the views that count and filter by it (series, folders): from the server, else from
+     * Every book [filter] leaves, for the views that count and filter by it (series, folders): from the server, else from
      * what is cached. Books only in unticked libraries are left out unless hidden ones are shown too.
      */
     fun matchingWorksLocalFirst(
-        kind: ItemKind,
-        includeHidden: Boolean = false,
+        filter: LibraryFilter,
         hiddenLibraries: Set<Long> = emptySet(),
     ): Flow<MatchingWorks> =
         flow {
-            val stored = cachedMatching(kind, includeHidden)
+            val stored = cachedMatching(filter)
             if (stored.ids.isNotEmpty()) emit(stored)
-            emit(matchingWorks(kind, includeHidden, hiddenLibraries))
+            emit(matchingWorks(filter, hiddenLibraries))
         }
 
     suspend fun matchingWorks(
-        kind: ItemKind,
-        includeHidden: Boolean = false,
+        filter: LibraryFilter,
         hiddenLibraries: Set<Long> = emptySet(),
     ): MatchingWorks {
-        val excluded = if (includeHidden) emptySet() else hiddenLibraries
+        val excluded = if (filter.showHidden) emptySet() else hiddenLibraries
         return try {
             val found = mutableListOf<Pair<Long, Long?>>()
             var offset = 0
             do {
-                val page = api.listWorks(MATCH_PAGE, offset, null, kind, includeHidden)
+                val page = api.listWorks(MATCH_PAGE, offset, null, filter.serverFilter(), filter.showHidden)
                 dao.upsertWorks(page.items.map { mappers.toEntity(it, clock()) })
                 page.items
                     .filterNot { it.libraryIds.isNotEmpty() && excluded.containsAll(it.libraryIds) }
@@ -218,20 +272,16 @@ class LibraryRepository(
             MatchingWorks.of(found)
         } catch (e: ApiException) {
             if (e.isUnauthorized) onUnauthorized()
-            cachedMatching(kind, includeHidden)
+            cachedMatching(filter)
         } catch (_: IOException) {
-            cachedMatching(kind, includeHidden)
+            cachedMatching(filter)
         } catch (_: BadResponseException) {
-            cachedMatching(kind, includeHidden)
+            cachedMatching(filter)
         }
     }
 
-    private suspend fun cachedMatching(
-        kind: ItemKind,
-        includeHidden: Boolean,
-    ) = MatchingWorks.of(
-        dao.rawWorks(WorkQueries.page(session.serverId, null, kind, Int.MAX_VALUE, 0, includeHidden)).map { it.id to it.seriesId },
-    )
+    private suspend fun cachedMatching(filter: LibraryFilter) =
+        MatchingWorks.of(cachedWorks(null, filter).map { it.id to it.seriesId })
 
     fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
 

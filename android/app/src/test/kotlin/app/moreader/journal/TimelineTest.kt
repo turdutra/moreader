@@ -8,6 +8,7 @@ import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.JournalRead
 import app.moreader.data.journal.buildJournal
 import app.moreader.data.journal.filtered
+import app.moreader.data.journal.finishedBooks
 import app.moreader.data.journal.hasReadFor
 import app.moreader.data.journal.months
 import app.moreader.data.journal.target
@@ -77,7 +78,8 @@ class TimelineTest {
         assertEquals(listOf(10L, 11L), dune.map { it.read!!.id })
         assertEquals("Spice and sand", dune[0].review!!.body)
         assertNull(dune[1].review)
-        assertTrue(dune.all { it.hasReview && it.clippings == 2 })
+        assertTrue(dune.all { it.hasReview })
+        assertEquals("the clippings sit on the newest read", listOf(2, 0), dune.map { it.clippings })
         assertEquals(
             33.0,
             journal.readingNow
@@ -100,7 +102,7 @@ class TimelineTest {
         assertEquals(listOf("work-5"), journal.filtered(JournalFilter(query = "years ago")).withoutRead.map { it.key })
         // Title and author ignore case and accents; clipped words count too.
         assertEquals(listOf("read-12"), journal.filtered(JournalFilter(query = "emma")).timeline.map { it.key })
-        assertEquals(listOf("read-10", "read-11"), journal.filtered(JournalFilter(query = "mind-killer")).timeline.map { it.key })
+        assertEquals(listOf("read-10"), journal.filtered(JournalFilter(query = "mind-killer")).timeline.map { it.key })
         assertEquals(listOf("read-10", "read-11"), journal.filtered(JournalFilter(query = "HERBERT")).timeline.map { it.key })
         assertEquals(1, journal.filtered(JournalFilter(year = 1999)).readingNow.size)
     }
@@ -128,5 +130,80 @@ class TimelineTest {
     @Test fun `an empty journal says so`() {
         val empty = buildJournal(emptyList(), emptyMap(), books = { JournalBook(it, "") })
         assertEquals(listOf(JournalRow.Stats, JournalRow.Nothing), journalRows(empty))
+    }
+
+    private fun clipped(
+        work: Long,
+        at: Long,
+        quote: String? = null,
+        id: String = "c$work-$at",
+    ) = ClippedText(work, quote, id = id, createdAt = at)
+
+    @Test fun `a book with only clippings has a card dated by the newest, without a status`() {
+        // 2 January 2025 and 5 June 2025.
+        val built = buildJournal(reads, reviews, { JournalBook(it, "B$it") }, listOf(clipped(9, 1_735_800_000), clipped(9, 1_749_100_000)))
+        val card = built.timeline.single { it.workId == 9L }
+        assertNull(card.read)
+        assertEquals("work-9", card.key)
+        assertEquals(2, card.clippings)
+        assertEquals(java.time.LocalDate.of(2025, 6, 5), card.date)
+        assertTrue(built.months().any { it.month == YearMonth.of(2025, 6) && card in it.entries })
+        assertTrue(built.filtered(JournalFilter(status = ReadStatus.Finished)).timeline.none { it.workId == 9L })
+        assertTrue(built.filtered(JournalFilter(year = 2025)).timeline.any { it.workId == 9L })
+        assertTrue(!built.hasReadFor(9))
+    }
+
+    @Test fun `clippings sit on the newest read, and a review without a read joins them`() {
+        val built =
+            buildJournal(
+                reads,
+                reviews,
+                { JournalBook(it, "B$it") },
+                listOf(clipped(1, 100), clipped(4, 200), clipped(5, 300)),
+            )
+        assertEquals(listOf(1, 0), built.timeline.filter { it.workId == 1L }.map { it.clippings })
+        assertEquals(1, built.readingNow.single().clippings)
+        assertTrue(built.withoutRead.isEmpty())
+        // Book 5 is only wanted: its review is on the clippings card.
+        assertEquals(
+            "Read it years ago",
+            built.timeline
+                .single { it.workId == 5L }
+                .review
+                ?.body,
+        )
+    }
+
+    @Test fun `the search says which clipping matched, not when the title did`() {
+        val built =
+            buildJournal(
+                reads,
+                reviews,
+                { JournalBook(it, "Book $it") },
+                listOf(clipped(9, 1, "the spice must flow", "a"), clipped(9, 2, "nothing here", "b")),
+            )
+        assertEquals(
+            "a",
+            built
+                .filtered(JournalFilter(query = "SPICE flow"))
+                .timeline
+                .single { it.workId == 9L }
+                .matched,
+        )
+        assertNull(
+            built
+                .filtered(JournalFilter(query = "book 9"))
+                .timeline
+                .single()
+                .matched,
+        )
+    }
+
+    @Test fun `a goal counts each book once in the year it was finished, never an unknown date`() {
+        assertEquals(1, journal.finishedBooks(2026))
+        assertEquals(1, journal.finishedBooks(2024))
+        val again = reads + read(16, 1, "2026-06-01")
+        assertEquals(1, buildJournal(again, reviews, { JournalBook(it, "B") }).finishedBooks(2026))
+        assertEquals(0, journal.finishedBooks(1970))
     }
 }

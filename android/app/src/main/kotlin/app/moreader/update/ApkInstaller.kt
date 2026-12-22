@@ -14,6 +14,8 @@ import app.moreader.MoreaderApplication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
@@ -129,6 +131,7 @@ class PackageInstallerApkInstaller(
             throw e
         } catch (e: IOException) {
             created?.let(::abandon)
+            currentCoroutineContext().ensureActive()
             throw UpdateException(UpdateError.Install, e)
         } catch (e: RuntimeException) {
             // Android refuses in several ways (SecurityException, IllegalStateException, too many sessions, ...).

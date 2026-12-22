@@ -4,6 +4,7 @@ import androidx.paging.PagingSource
 import app.moreader.data.db.LibraryEntity
 import app.moreader.data.db.OutboxEntity
 import app.moreader.data.db.WorkEntity
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.WorkQueries
@@ -159,7 +160,7 @@ class LibraryVisibilityTest {
             suspend fun offline(includeHidden: Boolean) =
                 a.db
                     .library()
-                    .rawWorks(WorkQueries.page(1, null, null, 50, 0, includeHidden))
+                    .rawWorks(WorkQueries.all(1, null, includeHidden))
                     .map { it.id }
             assertEquals(listOf(2L, 3L, 4L, 5L), offline(false))
             assertEquals(listOf(1L, 2L, 3L, 4L, 5L), offline(true))
@@ -181,7 +182,9 @@ class LibraryVisibilityTest {
                 )
             }
             val source =
-                WorksPagingSource(a.api, a.db.library(), a.mappers, 1, null, null, {}, {}, { 0 }, hiddenLibraries = setOf(1L))
+                WorksPagingSource(a.api, a.db.library(), a.mappers, 1, null, LibraryFilter.NONE, {
+                    emptyList()
+                }, {}, {}, { 0 }, hiddenLibraries = setOf(1L))
             val page = source.load(PagingSource.LoadParams.Refresh(null, 1, false)) as PagingSource.LoadResult.Page
             assertEquals(listOf(2L), page.data.map { it.id })
             assertEquals(null, page.nextKey)

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,10 +24,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -52,6 +55,7 @@ import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.formatNumber
+import app.moreader.ui.common.genreName
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
@@ -67,6 +71,9 @@ object DetailTags {
     const val VOLUME = "detail-volume"
     const val DIRECTION = "detail-direction"
     const val GENRES = "detail-genres"
+
+    fun genre(slug: String) = "detail-genre-$slug"
+
     const val TAGS = "detail-tags"
     const val CHOOSE = "detail-choose-format"
     const val PRIMARY_MISSING = "detail-missing"
@@ -109,19 +116,44 @@ fun WorkDetailScreen(
     onIdentify: (() -> Unit)? = null,
     /** The book in the Journal, with the editor open when `edit`; null keeps the review on this page. */
     onJournal: ((edit: Boolean) -> Unit)? = null,
+    /** The page of this book's clippings. */
+    onClippings: () -> Unit = {},
+    /** Filters the Library by a genre of the book; null: genres are only shown. */
+    onGenre: ((slug: String) -> Unit)? = null,
 ) {
+    // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
+    val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (onBack != null) {
+            val work = state.work
+            if (onBack != null || work != null) {
                 TopAppBar(
                     title = {},
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                            }
                         }
                     },
+                    actions = {
+                        if (work != null) {
+                            BookGear(
+                                personal = state.personal,
+                                actions = personalActions,
+                                openDialog = dialog,
+                                onOpenInBrowser = onOpenInBrowser,
+                                onIdentify = onIdentify?.takeIf { work.canIdentify },
+                                offline = state.error == LoadError.Offline,
+                                onRetry = onRetry,
+                                onJournal = onJournal,
+                            )
+                        }
+                    },
+                    // Beside the list (no Back) the screen around it has made room for the system bars already.
+                    windowInsets = if (onBack != null) TopAppBarDefaults.windowInsets else WindowInsets(0),
                 )
             }
         },
@@ -147,7 +179,7 @@ fun WorkDetailScreen(
                             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            Header(work, sideBySide, state.personal, onOpenSeries)
+                            Header(work, sideBySide, state.personal, onOpenSeries, onGenre)
                             // Keyed: on a tablet the pane is reused, and a half-done "clear the rating?" must not move to the next book.
                             key(work.summary.id) {
                                 BookActions(
@@ -158,12 +190,11 @@ fun WorkDetailScreen(
                                     actions = personalActions,
                                     onListen = onListen,
                                     onRead = onRead,
-                                    onOpenInBrowser = onOpenInBrowser,
+                                    openDialog = dialog,
+                                    admin = onOpenInBrowser != null,
                                     onOpenFolder = onOpenFolder,
-                                    onIdentify = onIdentify?.takeIf { work.canIdentify },
-                                    offline = state.error == LoadError.Offline,
-                                    onRetry = onRetry,
                                     onJournal = onJournal,
+                                    onClippings = onClippings,
                                 )
                             }
                             work.description?.let { Description(it) }
@@ -201,6 +232,7 @@ private fun Header(
     sideBySide: Boolean,
     personal: WorkPersonal?,
     onOpenSeries: (Long) -> Unit,
+    onGenre: ((String) -> Unit)?,
 ) {
     val cover: @Composable () -> Unit = {
         CoverImage(
@@ -209,7 +241,7 @@ private fun Header(
             Modifier.width(if (sideBySide) 180.dp else 200.dp).aspectRatio(CoverAspect),
         )
     }
-    val facts: @Composable () -> Unit = { Facts(work, onOpenSeries, personal?.hidden == true) }
+    val facts: @Composable () -> Unit = { Facts(work, onOpenSeries, personal?.hidden == true, onGenre) }
     if (sideBySide) {
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             cover()
@@ -229,6 +261,7 @@ private fun Facts(
     work: WorkDetail,
     onOpenSeries: (Long) -> Unit,
     hidden: Boolean,
+    onGenre: ((String) -> Unit)?,
 ) {
     val summary = work.summary
     Text(
@@ -266,7 +299,7 @@ private fun Facts(
             Chip(stringResource(R.string.detail_needs_review), DetailTags.NEEDS_REVIEW, MaterialTheme.colorScheme.tertiaryContainer)
         }
         work.ageRating?.let { Chip(stringResource(R.string.detail_age_rating, it)) }
-        if (work.genres.isNotEmpty()) Chips(work.genres, DetailTags.GENRES)
+        if (work.genres.isNotEmpty()) Genres(work.genres, onGenre)
         if (work.tags.isNotEmpty()) Chips(work.tags, DetailTags.TAGS)
         work.language?.let { Chip(it) }
         work.publishedYear?.let { Chip(it.toString()) }
@@ -286,6 +319,25 @@ private fun Facts(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag(DetailTags.IDENTIFIED_BY),
         )
+    }
+}
+
+/** The book's genres (ADR 0026), in words; a tap filters the Library by one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Genres(
+    genres: List<String>,
+    onGenre: ((String) -> Unit)?,
+) {
+    FlowRow(Modifier.testTag(DetailTags.GENRES), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        genres.forEach { slug ->
+            SuggestionChip(
+                onClick = { onGenre?.invoke(slug) },
+                enabled = onGenre != null,
+                label = { Text(genreName(slug)) },
+                modifier = Modifier.testTag(DetailTags.genre(slug)),
+            )
+        }
     }
 }
 

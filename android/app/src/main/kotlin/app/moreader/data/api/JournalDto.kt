@@ -162,6 +162,14 @@ data class ScopeInfoDto(
     @SerialName("hours_listened") val hoursListened: Double,
     @SerialName("rating_count") val ratingCount: Long,
     @SerialName("average_rating") val averageRating: Double? = null,
+    /** Books finished per genre, most first; empty from an older server. */
+    val genres: List<GenreBooksDto> = emptyList(),
+)
+
+@Serializable
+data class GenreBooksDto(
+    val slug: String,
+    val books: Long,
 )
 
 /** `GET /me/stats`: the charts behind the strip. */

@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -174,8 +176,10 @@ class UpdateController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: UpdateException) {
+                    currentCoroutineContext().ensureActive()
                     mutable.value = UpdateState.Failed(e.error, e.cause?.message.takeIf { e.error == UpdateError.Install })
                 } catch (_: IOException) {
+                    currentCoroutineContext().ensureActive()
                     mutable.value = UpdateState.Failed(UpdateError.Storage)
                 }
             }

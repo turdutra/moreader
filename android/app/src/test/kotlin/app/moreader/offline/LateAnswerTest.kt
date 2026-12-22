@@ -45,12 +45,12 @@ class LateAnswerTest {
             fake.start()
             a = AccountFixture(fake, folder.newFolder("files"))
             val repo = LibraryRepository(a.session(), a.api, a.db, {}, clock = { 1L })
-            repo.works(null, null).asSnapshot { scrollTo(299) }
+            repo.works(null).asSnapshot { scrollTo(299) }
 
             label = "New"
             delayMs = 500
             val shown =
-                repo.works(null, null).asSnapshot {
+                repo.works(null).asSnapshot {
                     scrollTo(130) // the stored list
                     delay(3_000) // the server's arrives
                 }

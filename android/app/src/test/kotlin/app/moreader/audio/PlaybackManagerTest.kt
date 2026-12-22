@@ -15,6 +15,8 @@ import app.moreader.support.TestHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,15 +93,20 @@ class PlaybackManagerTest {
                 },
                 httpClient = http.client,
                 prefsStore = PlayerPrefsStore(
-                    PreferenceDataStoreFactory.create(scope = scope) { folder.newFile("p.preferences_pb").also { it.delete() } },
+                    PreferenceDataStoreFactory.create(scope = storeScope) { folder.newFile("p.preferences_pb").also { it.delete() } },
                 ),
                 listeningOutbox = ListeningOutbox(Outbox(db.outbox())),
                 onUnauthorized = { unauthorizedGenerations += it },
             )
     }
 
+    /** The settings stores live in a scope of their own, which needs no main thread to finish. */
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @After fun tearDown() {
         manager.close()
+        // A settings write still on its way must end before the folder goes, or it fails in some later test.
+        runBlocking { storeScope.coroutineContext.job.cancelAndJoin() }
         db.close()
         fake.stop()
     }

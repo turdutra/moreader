@@ -58,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -96,11 +95,11 @@ import app.moreader.data.download.OpenBooks
 import app.moreader.data.journal.ClipRefusal
 import app.moreader.data.journal.ClipResult
 import app.moreader.data.journal.Clipping
-import app.moreader.data.journal.ClippingFilter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalNames
 import app.moreader.data.journal.PageRect
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
@@ -166,11 +165,12 @@ import app.moreader.ui.identify.IdentifyActions
 import app.moreader.ui.identify.IdentifyScreen
 import app.moreader.ui.identify.IdentifyViewModel
 import app.moreader.ui.identify.forget
+import app.moreader.ui.journal.BookClippingsScreen
 import app.moreader.ui.journal.JournalActions
 import app.moreader.ui.journal.JournalIcons
 import app.moreader.ui.journal.JournalScreen
+import app.moreader.ui.journal.JournalState
 import app.moreader.ui.journal.JournalTarget
-import app.moreader.ui.journal.JournalView
 import app.moreader.ui.journal.JournalViewModel
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.lang.LanguagesActions
@@ -178,16 +178,20 @@ import app.moreader.ui.lang.LanguagesScreen
 import app.moreader.ui.lang.LanguagesViewModel
 import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
+import app.moreader.ui.library.ActiveFilterLine
 import app.moreader.ui.library.AddBooksButton
+import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
+import app.moreader.ui.library.LibrarySettingsScreen
 import app.moreader.ui.library.LibraryTop
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
+import app.moreader.ui.library.SeriesSortButton
+import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.VolatileViewStore
-import app.moreader.ui.library.rememberHideOnScroll
 import app.moreader.ui.onboarding.InviteActions
 import app.moreader.ui.onboarding.InviteScreen
 import app.moreader.ui.onboarding.InviteViewModel
@@ -493,16 +497,19 @@ fun defaultDeviceName(): String {
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
-private const val ROUTE_FOLDER = "folder/{id}?kind={kind}"
+private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_DOWNLOADS = "downloads"
+private const val ROUTE_LIBRARY_SETTINGS = "library-settings"
 private const val ROUTE_JOURNAL = "journal"
 
-/** The journal opened at an entry, a clipping or a book's clippings (from a book page, a reader, the snackbar). */
-private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}&clip={clip}&clippings={clippings}&book={book}"
+/** The journal opened at an entry (from a book page). */
+private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}"
+
+/** One book's clippings (from the journal, a book page, a reader, the snackbar); work 0: the linked clipping's book. */
+private const val ROUTE_CLIPPINGS = "book-clippings?work={work}&clip={clip}"
 
 /** The "book" of a link that names none (a book from the phone has a negative id, so no small number will do). */
-private const val NO_BOOK = Long.MIN_VALUE
-private const val ROUTE_SERIES_DETAIL = "series/{id}?kind={kind}"
+private const val ROUTE_SERIES_DETAIL = "series/{id}?filtered={filtered}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_IDENTIFY = "identify/{id}"
@@ -575,6 +582,8 @@ fun SignedInRoot(
                             deps.account?.libraries,
                             deps.viewStore,
                             deps.account?.localBooks,
+                            deps.account?.filters,
+                            "${session.serverId}:${session.user.id}",
                         )
                     }
                 },
@@ -583,7 +592,20 @@ fun SignedInRoot(
     val seriesRepository =
         remember(deps) {
             val cache = deps.account?.let { SeriesCache(it.db.journal(), session.serverId) }
-            SeriesRepository(deps.api, cache, reachability, deps.onUnauthorized)
+            SeriesRepository(
+                deps.api,
+                cache,
+                reachability,
+                dates = {
+                    deps.account
+                        ?.db
+                        ?.library()
+                        ?.seriesDates(session.serverId)
+                        ?.associate { it.seriesId to (it.addedAt to it.lastReadAt) }
+                        .orEmpty()
+                },
+                onUnauthorized = deps.onUnauthorized,
+            )
         }
     val seriesListViewModel: SeriesListViewModel =
         viewModel(
@@ -692,9 +714,15 @@ fun SignedInRoot(
     fun openClippings(
         workId: Long? = null,
         clipping: String? = null,
-    ) = navController.navigate(
-        "journal-link?clippings=true&book=${workId ?: NO_BOOK}&clip=${clipping.orEmpty()}",
-    ) { launchSingleTop = true }
+    ) {
+        navController.navigate("book-clippings?work=${workId ?: 0L}&clip=${clipping.orEmpty()}") { launchSingleTop = true }
+    }
+
+    /** A genre tapped on a book page: the Library's books, filtered by it. */
+    fun filterByGenre(slug: String) {
+        libraryViewModel.showGenre(slug)
+        navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+    }
 
     /** A clipping: the reader at the exact spot, or the moment playing. Back returns to where this was tapped. */
     fun openClipping(
@@ -834,7 +862,7 @@ fun SignedInRoot(
                                 SeriesLibraryView(
                                     libraryViewModel,
                                     seriesListViewModel,
-                                    { navController.navigate("series/$it" + chipArgument(libraryViewModel)) },
+                                    { navController.navigate("series/$it?filtered=true") },
                                     modifier,
                                 )
                             },
@@ -844,11 +872,13 @@ fun SignedInRoot(
                                         FoldersLibraryView(
                                             libraryViewModel,
                                             folders,
-                                            { navController.navigate("folder/$it" + chipArgument(libraryViewModel)) },
+                                            { navController.navigate("folder/$it?filtered=true") },
                                             modifier,
                                         )
                                     }
                                 },
+                            onOpenLibrarySettings =
+                                if (deps.account == null) null else ({ navController.navigate(ROUTE_LIBRARY_SETTINGS) }),
                             onCheckUpdates = deps.checkForUpdates,
                             onDownloadSettings =
                                 if (deps.account != null && deps.downloadSettings != null) {
@@ -873,7 +903,8 @@ fun SignedInRoot(
                                         onOpenFolder = { navController.navigate("folder/$it") },
                                         onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                         onJournal = ::openJournal,
-                                        onOpenClipping = ::openClipping,
+                                        onClippings = { openClippings(workId = it) },
+                                        onGenre = ::filterByGenre,
                                     )
                                 }
                             },
@@ -881,10 +912,11 @@ fun SignedInRoot(
                     }
                     composable(ROUTE_SERIES_DETAIL, arguments = detailArguments) { entry ->
                         val id = entry.arguments?.getLong("id") ?: return@composable
-                        val kind = chipOf(entry.arguments)
+                        // Opened from the Library: the filter goes along.
+                        val filtered = entry.arguments?.getBoolean("filtered") == true
                         val viewModel: SeriesDetailViewModel =
                             viewModel(
-                                key = "series-${session.serverId}-${session.signedInAt}-$id-${kind?.wire.orEmpty()}",
+                                key = "series-${session.serverId}-${session.signedInAt}-$id-$filtered",
                                 factory = viewModelFactory {
                                     initializer {
                                         SeriesDetailViewModel(
@@ -892,7 +924,7 @@ fun SignedInRoot(
                                             id,
                                             deps.account?.downloads,
                                             deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
-                                            kind,
+                                            if (filtered) libraryViewModel.matching.map { it?.ids } else flowOf(null),
                                         )
                                     }
                                 },
@@ -935,7 +967,8 @@ fun SignedInRoot(
                                 onOpenFolder = { navController.navigate("folder/$it") },
                                 onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                 onJournal = ::openJournal,
-                                onOpenClipping = ::openClipping,
+                                onClippings = { openClippings(workId = it) },
+                                onGenre = ::filterByGenre,
                             )
                         }
                     }
@@ -955,7 +988,8 @@ fun SignedInRoot(
                             onOpenFolder = { navController.navigate("folder/$it") },
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onJournal = ::openJournal,
-                            onOpenClipping = ::openClipping,
+                            onClippings = { openClippings(workId = it) },
+                            onGenre = ::filterByGenre,
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -985,10 +1019,12 @@ fun SignedInRoot(
                                 null,
                             )
                         ).collectAsStateWithLifecycle()
-                        val kind = chipOf(entry.arguments)
+                        val filtered = entry.arguments?.getBoolean("filtered") == true
+                        val matching by libraryViewModel.matching.collectAsStateWithLifecycle()
+                        val left = matching?.ids.takeIf { filtered }
                         FolderScreen(
-                            // The chip of the Folders view filters inside too.
-                            state = if (kind == null) state else state.copy(works = state.works.filter { kind in it.kinds }),
+                            // The filter of the Folders view filters inside too.
+                            state = if (left == null) state else state.copy(works = state.works.filter { it.id in left }),
                             onBack = { navController.popBackStack() },
                             onOpenWork = { id -> ifHere(id) { navController.navigate("book/$id") } },
                             onRemove = viewModel::remove,
@@ -1013,6 +1049,7 @@ fun SignedInRoot(
                             onBack = null,
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
+                            onOpenClippings = ::openClippings,
                         )
                     }
                     composable(
@@ -1027,18 +1064,6 @@ fun SignedInRoot(
                                     type = NavType.BoolType
                                     defaultValue = false
                                 },
-                                navArgument("clip") {
-                                    type = NavType.StringType
-                                    defaultValue = ""
-                                },
-                                navArgument("clippings") {
-                                    type = NavType.BoolType
-                                    defaultValue = false
-                                },
-                                navArgument("book") {
-                                    type = NavType.LongType
-                                    defaultValue = NO_BOOK
-                                },
                             ),
                     ) { entry ->
                         val account = deps.account ?: return@composable
@@ -1048,19 +1073,6 @@ fun SignedInRoot(
                                 key = "journal-link-${entry.id}",
                                 factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
                             )
-                        val clip = args.getString("clip").orEmpty().ifEmpty { null }
-                        val clippings = args.getBoolean("clippings")
-                        val book = args.getLong("book", NO_BOOK)
-                        // Once: not again after Back or a rotation, which would undo what the user chose since.
-                        var applied by rememberSaveable { mutableStateOf(false) }
-                        LaunchedEffect(viewModel) {
-                            if (applied) return@LaunchedEffect
-                            applied = true
-                            if (clippings || clip != null) {
-                                viewModel.setView(JournalView.Clippings)
-                                if (book != NO_BOOK) viewModel.setClippingFilter(ClippingFilter(workId = book))
-                            }
-                        }
                         JournalRoute(
                             session,
                             deps,
@@ -1070,11 +1082,42 @@ fun SignedInRoot(
                                 JournalTarget(
                                     workId = args.getLong("work", -1L).takeIf { it >= 0 },
                                     edit = args.getBoolean("edit"),
-                                    clippingId = clip,
                                 ),
                             onBack = { navController.popBackStack() },
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
+                            onOpenClippings = ::openClippings,
+                        )
+                    }
+                    composable(
+                        ROUTE_CLIPPINGS,
+                        arguments =
+                            listOf(
+                                navArgument("work") {
+                                    type = NavType.LongType
+                                    defaultValue = 0L
+                                },
+                                navArgument("clip") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                    ) { entry ->
+                        val account = deps.account ?: return@composable
+                        val args = entry.arguments ?: return@composable
+                        val viewModel: JournalViewModel =
+                            viewModel(
+                                key = "book-clippings-${entry.id}",
+                                factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
+                            )
+                        BookClippingsRoute(
+                            deps,
+                            account,
+                            viewModel,
+                            workId = args.getLong("work", 0L).takeIf { it != 0L },
+                            clippingId = args.getString("clip").orEmpty().ifEmpty { null },
+                            onBack = { navController.popBackStack() },
+                            onOpenClipping = ::openClipping,
                         )
                     }
                     composable(ROUTE_DOWNLOADS) {
@@ -1161,6 +1204,22 @@ fun SignedInRoot(
                             player,
                             onClose = { navController.popBackStack() },
                             onShowClippings = { openClippings(workId = it) },
+                        )
+                    }
+                    composable(ROUTE_LIBRARY_SETTINGS) {
+                        val saved by libraryViewModel.savedFilter.collectAsStateWithLifecycle()
+                        val defaultSort by libraryViewModel.defaultSort.collectAsStateWithLifecycle()
+                        val options by libraryViewModel.options.collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { libraryViewModel.refreshOptions() }
+                        LibrarySettingsScreen(
+                            sort = defaultSort,
+                            filter = saved,
+                            options = options,
+                            hasPhone = libraryViewModel.hasLocal,
+                            canHide = libraryViewModel.hasHidden,
+                            onSort = libraryViewModel::setDefaultSort,
+                            onFilter = libraryViewModel::setDefaultFilter,
+                            onBack = { navController.popBackStack() },
                         )
                     }
                     composable(ROUTE_LIBRARIES) {
@@ -1331,20 +1390,11 @@ fun SignedInRoot(
 private val detailArguments =
     listOf(
         navArgument("id") { type = NavType.LongType },
-        navArgument("kind") {
-            type = NavType.StringType
-            defaultValue = ""
+        navArgument("filtered") {
+            type = NavType.BoolType
+            defaultValue = false
         },
     )
-
-private fun chipArgument(library: LibraryViewModel): String = library.kind.value
-    ?.let { "?kind=${it.wire}" }
-    .orEmpty()
-
-private fun chipOf(arguments: Bundle?): ItemKind? {
-    val wire = arguments?.getString("kind").orEmpty()
-    return ItemKind.entries.firstOrNull { it.wire == wire }
-}
 
 /** A tab keeps what was on it for when the user comes back. */
 private fun NavHostController.openTab(route: String) {
@@ -1397,18 +1447,12 @@ private fun JournalRoute(
     onBack: (() -> Unit)?,
     onOpenClipping: (Clipping, title: String) -> Unit,
     onOpenBook: (Long) -> Unit,
+    onOpenClippings: (workId: Long, clipping: String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val exporting by viewModel.export.collectAsStateWithLifecycle()
     val unlisted by viewModel.unlisted.collectAsStateWithLifecycle()
-    val context = LocalContext.current.applicationContext
-    val pictures =
-        remember(account) {
-            ClippingPictures(
-                PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local),
-                deps.pictureCache,
-            )
-        }
+    val pictures = rememberClippingPictures(deps, account)
     LaunchedEffect(viewModel) { viewModel.refresh() }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding)) {
@@ -1416,37 +1460,8 @@ private fun JournalRoute(
             JournalScreen(
                 state = state,
                 actions =
-                    JournalActions(
-                        onView = viewModel::setView,
-                        onFilter = viewModel::setFilter,
-                        onClippingFilter = viewModel::setClippingFilter,
-                        onToggle = viewModel::toggle,
-                        onExpand = viewModel::expand,
-                        onToggleStats = viewModel::toggleStats,
-                        onEdit = viewModel::edit,
-                        onCancelEdit = viewModel::cancelEdit,
-                        onSave = viewModel::save,
-                        onDeleteReview = viewModel::deleteReview,
-                        onGoal = viewModel::setGoal,
-                        onNote = viewModel::setNote,
-                        onDelete = viewModel::delete,
-                        onEditNote = viewModel::editNote,
-                        onTypeNote = viewModel::typeNote,
-                        onCloseNote = viewModel::closeNote,
-                        onDiscardNote = viewModel::discardNote,
-                        onDraft = viewModel::draft,
-                        onOpenClipping = { clipping ->
-                            onOpenClipping(
-                                clipping,
-                                state.data
-                                    ?.book(clipping.workId)
-                                    ?.title
-                                    .orEmpty(),
-                            )
-                        },
-                        onOpenBook = onOpenBook,
-                        onExport = viewModel::export,
-                    ),
+                    journalActions(viewModel, state, onOpenClipping)
+                        .copy(onOpenBook = onOpenBook, onOpenClippings = onOpenClippings),
                 target = target,
                 loadImage = pictures::load,
                 onBack = onBack,
@@ -1455,6 +1470,81 @@ private fun JournalRoute(
         }
     }
     ExportDialog(exporting, viewModel::dismissExport)
+}
+
+@Composable
+private fun rememberClippingPictures(
+    deps: SignedInDeps,
+    account: AccountServices,
+): ClippingPictures {
+    val context = LocalContext.current.applicationContext
+    return remember(account) {
+        ClippingPictures(PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local), deps.pictureCache)
+    }
+}
+
+private fun journalActions(
+    viewModel: JournalViewModel,
+    state: JournalState,
+    onOpenClipping: (Clipping, title: String) -> Unit,
+) = JournalActions(
+    onFilter = viewModel::setFilter,
+    onClippingKind = viewModel::setClippingKind,
+    onClippingOrder = viewModel::setClippingOrder,
+    onToggle = viewModel::toggle,
+    onExpand = viewModel::expand,
+    onToggleStats = viewModel::toggleStats,
+    onEdit = viewModel::edit,
+    onCancelEdit = viewModel::cancelEdit,
+    onSave = viewModel::save,
+    onDeleteReview = viewModel::deleteReview,
+    onDates = viewModel::saveDates,
+    onGoal = viewModel::setGoal,
+    onNote = viewModel::setNote,
+    onDelete = viewModel::delete,
+    onEditNote = viewModel::editNote,
+    onTypeNote = viewModel::typeNote,
+    onCloseNote = viewModel::closeNote,
+    onDiscardNote = viewModel::discardNote,
+    onDraft = viewModel::draft,
+    onOpenClipping = { clipping ->
+        onOpenClipping(
+            clipping,
+            state.data
+                ?.book(clipping.workId)
+                ?.title
+                .orEmpty(),
+        )
+    },
+    onExport = viewModel::export,
+)
+
+@Composable
+private fun BookClippingsRoute(
+    deps: SignedInDeps,
+    account: AccountServices,
+    viewModel: JournalViewModel,
+    workId: Long?,
+    clippingId: String?,
+    onBack: () -> Unit,
+    onOpenClipping: (Clipping, title: String) -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val pictures = rememberClippingPictures(deps, account)
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+        Column(Modifier.padding(padding)) {
+            OfflineLine()
+            BookClippingsScreen(
+                state = state,
+                actions = journalActions(viewModel, state, onOpenClipping),
+                workId = workId,
+                clippingId = clippingId,
+                loadImage = pictures::load,
+                onBack = onBack,
+            )
+        }
+    }
 }
 
 /** The words for a refused save. */
@@ -1873,11 +1963,12 @@ private fun WorkDetailRoute(
     onOpenFolder: (Long) -> Unit,
     onIdentify: (Long) -> Unit,
     onJournal: (workId: Long, edit: Boolean) -> Unit,
-    onOpenClipping: (Clipping, title: String) -> Unit,
+    onClippings: (workId: Long) -> Unit,
+    onGenre: (slug: String) -> Unit,
 ) {
     // A book from the phone (ADR 0024) has a page of its own.
     if (PhoneIds.isPhone(workId) && account != null) {
-        PhoneBookRoute(account, session, workId, onBack, onRead, onListen, onOpenClipping)
+        PhoneBookRoute(account, session, workId, onBack, onRead, onListen) { onClippings(workId) }
         return
     }
     val viewModel: WorkDetailViewModel =
@@ -1915,6 +2006,8 @@ private fun WorkDetailRoute(
         onOpenFolder = onOpenFolder,
         onIdentify = { onIdentify(workId) },
         onJournal = if (account == null) null else ({ edit -> onJournal(workId, edit) }),
+        onClippings = { onClippings(workId) },
+        onGenre = onGenre,
         onRetry = viewModel::retry,
         onBack = onBack,
         onListen = onListen,
@@ -1987,6 +2080,7 @@ private fun LibraryScaffold(
     seriesView: @Composable (Modifier) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
     onOpenAppearance: (() -> Unit)?,
+    onOpenLibrarySettings: (() -> Unit)?,
     onCheckUpdates: (() -> Unit)?,
     onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
@@ -1998,10 +2092,15 @@ private fun LibraryScaffold(
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val selected by viewModel.selectedWork.collectAsStateWithLifecycle()
     val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
-    val onPhone by viewModel.onPhone.collectAsStateWithLifecycle()
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val filterChanged by viewModel.changed.collectAsStateWithLifecycle()
+    val options by viewModel.options.collectAsStateWithLifecycle()
+    var choosingFilters by rememberSaveable { mutableStateOf(false) }
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val seriesSort by viewModel.seriesSort.collectAsStateWithLifecycle()
+    val onPhone = filter.onPhone
     val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
     val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
-    val (scroll, chipsVisible) = rememberHideOnScroll(view)
     var menuOpen by remember { mutableStateOf(false) }
     // No title bar: the account button sits at the end of the search row, so the list gets that height.
     val accountButton: @Composable () -> Unit = {
@@ -2043,6 +2142,15 @@ private fun LibraryScaffold(
                         },
                     )
                 }
+                if (onOpenLibrarySettings != null && options.newServer) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.library_settings)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenLibrarySettings()
+                        },
+                    )
+                }
                 if (onOpenAppearance != null) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_appearance)) },
@@ -2076,46 +2184,73 @@ private fun LibraryScaffold(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         val library: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier.fillMaxSize().nestedScroll(scroll)) {
+            Column(modifier.fillMaxSize()) {
                 LibraryTop(
                     view = view,
                     onViewChange = viewModel::onViewChange,
-                    query = filter.query,
+                    query = query,
                     onQueryChange = viewModel::onQueryChange,
-                    kind = filter.kind,
-                    onKindChange = viewModel::onKindChange,
-                    showHidden = filter.showHidden,
-                    onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
-                    onPhone = onPhone,
-                    onPhoneChange = if (view == LibraryView.Books && viewModel.hasLocal) viewModel::onPhoneChange else null,
-                    chipsVisible = chipsVisible,
+                    filterCount = filter.count,
+                    sortButton = {
+                        when (view) {
+                            LibraryView.Books -> {
+                                SortButton(sort, options.newServer, viewModel::chooseSort, viewModel::useSortAsDefault)
+                            }
+
+                            LibraryView.Series -> {
+                                if (options.newServer) SeriesSortButton(seriesSort, viewModel::chooseSeriesSort)
+                            }
+
+                            LibraryView.Folders -> {}
+                        }
+                    },
+                    onFilter = {
+                        viewModel.refreshOptions()
+                        choosingFilters = true
+                    },
                     actions = {
                         if (view == LibraryView.Books && onAddBooks != null) AddBooksButton(onAddBooks)
                         accountButton()
                     },
                 )
-                if (offline && !(view == LibraryView.Books && onPhone)) {
-                    val canShow = view == LibraryView.Books && viewModel.hasLocal
-                    OfflineBanner(onShowOnPhone = if (canShow) ({ viewModel.onPhoneChange(true) }) else null)
+                val unchecked by viewModel.unchecked.collectAsStateWithLifecycle()
+                ActiveFilterLine(
+                    filter,
+                    filterChanged,
+                    options,
+                    viewModel::clearFilter,
+                    viewModel::backToDefault,
+                    unchecked = unchecked,
+                )
+                if (offline && !onPhone) {
+                    OfflineBanner(onShowOnPhone = if (viewModel.hasLocal) viewModel::showOnPhone else null)
                 }
+                // A search that finds nothing within a filter offers to look everywhere.
+                val everywhere: (() -> Unit)? =
+                    if (query.isNotBlank() && filter.narrows) {
+                        { viewModel.applyFilter(LibraryFilter(showHidden = filter.showHidden)) }
+                    } else {
+                        null
+                    }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (view) {
                         LibraryView.Books -> {
                             if (onPhone) {
                                 LocalBooksContent(
                                     books = onThisPhone,
-                                    filtering = filter.query.isNotBlank() || filter.kind != null,
+                                    filtering = query.isNotBlank() || filter.narrows,
                                     selectedWorkId = if (twoPane) selected else null,
                                     onOpenWork = onOpenWork,
                                     minCellWidth = if (twoPane) 120 else 128,
                                     hiddenIds = hiddenIds,
+                                    onSearchWithoutFilters = everywhere,
                                 )
                                 return@Box
                             }
                             LibraryContent(
                                 works = works,
                                 continueItems = continueItems,
-                                filtering = filter.query.isNotBlank() || filter.kind != null,
+                                filtering = query.isNotBlank() || filter.narrows,
                                 selectedWorkId = if (twoPane) selected else null,
                                 onRefresh = {
                                     viewModel.sync()
@@ -2127,6 +2262,8 @@ private fun LibraryScaffold(
                                 minCellWidth = if (twoPane) 120 else 128,
                                 hiddenIds = hiddenIds,
                                 phoneBooks = phoneBooks,
+                                sort = sort,
+                                onSearchWithoutFilters = everywhere,
                             )
                         }
 
@@ -2141,6 +2278,23 @@ private fun LibraryScaffold(
                 }
             }
         }
+        if (choosingFilters) {
+            FilterSheet(
+                filter,
+                options,
+                hasPhone = viewModel.hasLocal,
+                canHide = viewModel.hasHidden,
+                onApply = {
+                    viewModel.applyFilter(it)
+                    choosingFilters = false
+                },
+                onMakeDefault = {
+                    viewModel.makeDefault(it)
+                    choosingFilters = false
+                },
+                onDismiss = { choosingFilters = false },
+            )
+        }
         if (twoPane) {
             Row(Modifier.padding(padding).fillMaxSize()) {
                 library(Modifier.weight(0.42f).fillMaxHeight())
@@ -2153,7 +2307,7 @@ private fun LibraryScaffold(
     }
 }
 
-/** The Series view: the server's series, searched by name, the chips counted volume by volume. */
+/** The Series view: the server's series, searched by name, the filter counted volume by volume. */
 @Composable
 private fun SeriesLibraryView(
     library: LibraryViewModel,
@@ -2163,10 +2317,12 @@ private fun SeriesLibraryView(
 ) {
     val state by series.state.collectAsStateWithLifecycle()
     val filter by library.filter.collectAsStateWithLifecycle()
+    val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
-    LaunchedEffect(filter.query) { series.onQueryChange(filter.query) }
+    val seriesSort by library.seriesSort.collectAsStateWithLifecycle()
+    LaunchedEffect(seriesSort) { series.setSort(seriesSort) }
+    LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
-    val kind = filter.kind
     SeriesListScreen(
         state = state,
         onQueryChange = library::onQueryChange,
@@ -2176,20 +2332,24 @@ private fun SeriesLibraryView(
         modifier = modifier,
         showSearch = false,
         // Until the answer is in, nothing is left out.
-        matching = if (kind == null) null else matching?.perSeries,
-        matchLabel = kind?.let { kindPlural(it) }.orEmpty(),
+        matching = if (filter.narrows) matching?.perSeries else null,
+        matchLabel = matchLabel(filter),
     )
 }
 
+/** "3 of 7 as audiobook" for one format; "3 of 7 in the filter" for anything else. */
 @Composable
-private fun kindPlural(kind: ItemKind): String =
-    when (kind) {
+private fun matchLabel(filter: LibraryFilter): String {
+    val format = filter.formats.singleOrNull()?.takeIf { filter.count == 1 }
+    return when (format) {
+        null -> stringResource(R.string.series_matching_filter)
         ItemKind.Audio -> stringResource(R.string.filter_audio)
         ItemKind.Comic -> stringResource(R.string.filter_comic)
-        else -> kind.label()
+        else -> format.label()
     }
+}
 
-/** The Folders view: every folder, with the count of what the chips leave in it. */
+/** The Folders view: every folder, with the count of what the filter leaves in it. */
 @Composable
 private fun FoldersLibraryView(
     library: LibraryViewModel,
@@ -2200,10 +2360,11 @@ private fun FoldersLibraryView(
     val state by folders.state.collectAsStateWithLifecycle()
     val members by folders.members.collectAsStateWithLifecycle()
     val filter by library.filter.collectAsStateWithLifecycle()
+    val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
     val smart = state.rows.filter { it.folder.smart }.map { it.folder.id }
-    LaunchedEffect(filter.kind, smart) { if (filter.kind != null) folders.refreshSmart(smart) }
-    val found = matching?.takeIf { filter.kind != null }
+    LaunchedEffect(filter.narrows, smart) { if (filter.narrows) folders.refreshSmart(smart) }
+    val found = matching?.takeIf { filter.narrows }
     FoldersScreen(
         state = state,
         actions =
@@ -2217,7 +2378,7 @@ private fun FoldersLibraryView(
             ),
         modifier = modifier,
         showTitle = false,
-        query = filter.query,
+        query = query,
         counts = found?.let { match -> members.mapValues { (_, ids) -> ids.count { it in match.ids } } },
     )
 }

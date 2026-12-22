@@ -3,12 +3,13 @@ package app.moreader.ui.series
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.download.DownloadManager
-import app.moreader.data.model.ItemKind
+import app.moreader.data.library.SeriesSort
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.toLoadError
+import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadPrompt
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
@@ -49,6 +50,12 @@ class SeriesListViewModel(
 
     private val queries = MutableStateFlow("")
 
+    private val retry = RetryAfterFailure(repository.reachability, viewModelScope)
+
+    private var sort = SeriesSort()
+
+    private var includeHidden = false
+
     init {
         load(reset = true)
         viewModelScope.launch {
@@ -84,8 +91,6 @@ class SeriesListViewModel(
         load(reset = _state.value.items.isEmpty())
     }
 
-    private var includeHidden = false
-
     /** "Show hidden" of the Series view. */
     fun setIncludeHidden(value: Boolean) {
         if (value == includeHidden) return
@@ -93,10 +98,18 @@ class SeriesListViewModel(
         load(reset = true)
     }
 
+    /** The order chosen for the Series view. */
+    fun setSort(value: SeriesSort) {
+        if (value == sort) return
+        sort = value
+        load(reset = true)
+    }
+
     /** The user's choice of libraries changed: the server's list is another one now. */
     fun reload() = load(reset = true)
 
     private fun load(reset: Boolean) {
+        retry.cancel()
         job?.cancel()
         _state.update {
             it.copy(
@@ -110,16 +123,18 @@ class SeriesListViewModel(
         val query = _state.value.query
             .trim()
             .ifEmpty { null }
+        val seen = retry.seen
         job =
             viewModelScope.launch {
                 // What is stored shows at once; the server's page replaces it.
-                val stored = if (reset) repository.cachedPage(query, includeHidden) else null
+                val stored = if (reset) repository.cachedPage(query, includeHidden, sort) else null
                 if (stored != null) _state.update { it.copy(items = stored.items, total = stored.total) }
                 try {
-                    val page = repository.page(offset, query, includeHidden = includeHidden)
+                    val page = repository.page(offset, query, includeHidden = includeHidden, sort = sort)
                     _state.update {
                         it.copy(items = it.items.take(offset) + page.items, total = page.total, loading = false)
                     }
+                    retry.succeeded()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -133,6 +148,7 @@ class SeriesListViewModel(
                             total = if (quiet) it.items.size.toLong() else it.total,
                         )
                     }
+                    if (error == LoadError.Offline) retry.later(seen) { load(reset = true) }
                 }
             }
     }
@@ -154,17 +170,19 @@ class SeriesDetailViewModel(
     downloads: DownloadManager? = null,
     /** Works only in libraries the user unticked: left out here too, before the server knows. */
     excluded: Flow<Set<Long>> = flowOf(emptySet()),
-    /** The chip of the Series view the series was opened from: only those volumes are listed. */
-    kind: ItemKind? = null,
+    /** The books the Library's filter leaves, for a series opened from it: only those volumes are listed. Null: all. */
+    filtered: Flow<Set<Long>?> = flowOf(null),
 ) : ViewModel() {
+    private val later = RetryAfterFailure(repository.reachability, viewModelScope)
+
     private val _state = MutableStateFlow(SeriesDetailState())
     val state: StateFlow<SeriesDetailState> =
-        combine(_state, excluded) { state, out ->
+        combine(_state, excluded, filtered) { state, out, left ->
             val series = state.series
-            if (series == null || (out.isEmpty() && kind == null)) {
+            if (series == null || (out.isEmpty() && left == null)) {
                 state
             } else {
-                val shown = series.volumes.filterNot { it.workId in out || (kind != null && kind !in it.kinds) }
+                val shown = series.volumes.filterNot { it.workId in out || (left != null && it.workId !in left) }
                 state.copy(series = series.copy(volumes = shown))
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, SeriesDetailState())
@@ -210,17 +228,21 @@ class SeriesDetailViewModel(
     }
 
     fun refresh() {
+        later.cancel()
         _state.update { it.copy(loading = true, error = null) }
+        val seen = later.seen
         viewModelScope.launch {
             repository.cachedDetail(seriesId)?.let { stored -> _state.update { it.copy(series = it.series ?: stored) } }
             try {
                 val detail = repository.detail(seriesId)
                 _state.value = SeriesDetailState(detail, loading = false)
+                later.succeeded()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val error = e.toLoadError()
                 _state.update { it.copy(loading = false, error = error.takeUnless { e -> e == LoadError.Offline && it.series != null }) }
+                if (error == LoadError.Offline) later.later(seen, ::refresh)
             }
         }
     }

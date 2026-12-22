@@ -3,16 +3,20 @@ package app.moreader.data.sync
 import app.moreader.data.db.PersonalDao
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.db.ReviewEntity
+import app.moreader.data.journal.FinishForm
+import app.moreader.data.journal.FinishMode
 import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneOffset
 
 /** The user's own rating and review of a work. */
@@ -231,10 +235,10 @@ class ShelfRepository(
         body: String,
         year: Int?,
         month: Int?,
-    ) {
+    ): Long {
         require(halfStars != null || body.isNotBlank()) { "a review needs a rating or some text" }
         require((year == null) == (month == null)) { "a year and a month go together" }
-        readLock.withLock {
+        return readLock.withLock {
             val now = clock()
             val id = minOf(-1L, (personal.minReadId(serverId) ?: 0L) - 1)
             val finishedOn = if (year != null && month != null) "%04d-%02d-01".format(java.util.Locale.ROOT, year, month) else null
@@ -262,7 +266,52 @@ class ShelfRepository(
                 JournalReviewOp.serializer(),
                 JournalReviewOp(id, workId, body, halfStars?.toLong(), year?.toLong(), month?.toLong()),
             )
+            id
         }
+    }
+
+    /**
+     * The dates set on a Journal card: those of the read [readId], which keeps its status; or, for a review without a
+     * read, of the finished read this makes of it ("I read this before").
+     */
+    suspend fun setReadDates(
+        workId: Long,
+        readId: Long?,
+        form: FinishForm,
+    ) {
+        if (readId != null) {
+            reportingFinished(workId) { writeDates(readId, form) }
+            return
+        }
+        val review = personal.review(serverId, workId)?.takeIf { !it.deleted } ?: return
+        val month = form.finishedOn?.let(YearMonth::from)
+        val made = addPastRead(workId, review.ratingHalfStars, review.body, month?.year, month?.monthValue)
+        // What "I read this before" does not take: a day, and a start.
+        if (form.mode == FinishMode.Day || (form.mode == FinishMode.Month && form.started != null)) writeDates(made, form)
+    }
+
+    private suspend fun writeDates(
+        readId: Long,
+        form: FinishForm,
+    ) = readLock.withLock {
+        val row = personal.read(serverId, readId) ?: return@withLock
+        val finishedOn = form.finishedOn?.toString()
+        val startedOn = form.started?.toString().takeIf { form.mode != FinishMode.Unknown }
+        val precision = form.mode.name.lowercase(java.util.Locale.ROOT)
+        personal.upsertRead(
+            row.copy(
+                startedOn = startedOn,
+                finishedOn = finishedOn,
+                updatedAt = clock(),
+                datePrecision = precision.takeIf { form.mode != FinishMode.Day },
+            ),
+        )
+        val fields = mutableMapOf<String, JsonElement>("status" to JsonPrimitive(row.status), "date_precision" to JsonPrimitive(precision))
+        if (form.mode != FinishMode.Unknown) {
+            fields["finished_on"] = finishedOn?.let(::JsonPrimitive) ?: JsonNull
+            fields["started_on"] = startedOn?.let(::JsonPrimitive) ?: JsonNull
+        }
+        writer.queue(OutboxKinds.READ_UPDATE, ReadUpdateOp.serializer(), ReadUpdateOp(readId, JsonObject(fields)))
     }
 
     /** Replaces the status, dates and format of a read. Returns false for a second open read. */

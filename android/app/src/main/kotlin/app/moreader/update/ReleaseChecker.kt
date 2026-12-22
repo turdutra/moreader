@@ -1,5 +1,7 @@
 package app.moreader.update
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -73,6 +75,7 @@ class ReleaseChecker(
         } catch (e: UpdateException) {
             CheckResult.Failed(e.error)
         } catch (_: IOException) {
+            currentCoroutineContext().ensureActive()
             CheckResult.Failed(UpdateError.Offline, counts = false)
         }
     }

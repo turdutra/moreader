@@ -6,7 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -58,7 +60,8 @@ class ReaderPrefsTest {
                     keepScreenOn = true,
                 )
             DataStoreReaderPrefsStore(dataStore()).update { wanted }
-            scope.cancel() // the first store is gone: read the file again with a new one
+            // The first store lets go of the file only once its scope has finished: then a new one may read it.
+            scope.coroutineContext.job.cancelAndJoin()
             val again = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val reread = PreferenceDataStoreFactory.create(scope = again) { folder.root.resolve("reader.preferences_pb") }
             assertEquals(wanted, DataStoreReaderPrefsStore(reread).prefs.first())

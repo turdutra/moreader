@@ -338,7 +338,7 @@ class SyncRepositoryTest {
                     .library()
                     .rawWorks(
                         app.moreader.data.repo.WorkQueries
-                            .page(1, null, null, 10, 0),
+                            .all(1, null),
                     ).size,
             )
             assertEquals(300L, p.syncState(1, 7)!!.changesSince)

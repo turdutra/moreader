@@ -71,6 +71,18 @@ data class WorkEntity(
      * version 6). What "My libraries" is applied with offline.
      */
     @ColumnInfo(defaultValue = "") val libraryIds: String = "",
+    /** `,fantasy,classics,` (database version 12); null when not known (an older server's list). */
+    val genres: String? = null,
+    /** A language code (database version 12); null when the book has none or it is not known. */
+    val language: String? = null,
+    /** Waits for someone to identify it (database version 12). */
+    @ColumnInfo(defaultValue = "0") val needsReview: Boolean = false,
+    /** What the Library sorts by besides the title (database version 12); unix seconds, null when not known. */
+    val addedAt: Long? = null,
+    val lastReadAt: Long? = null,
+    val publishedYear: Int? = null,
+    /** The first author as the server files it; null when not known. */
+    val authorSort: String? = null,
 )
 
 /** The fields only the detail call returns. */

@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -59,7 +61,12 @@ class PhoneReadingTest {
         local = DownloadsAndPhoneBooks(a.downloads, books)
     }
 
+    /** The settings stores live in a scope of their own, which needs no main thread to finish. */
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @After fun tearDown() {
+        // A settings write still on its way must end before the folder goes, or it fails in some later test.
+        runBlocking { storeScope.coroutineContext.job.cancelAndJoin() }
         a.close()
         fake.stop()
     }
@@ -135,7 +142,7 @@ class PhoneReadingTest {
                 httpClient = a.http.client,
                 prefsStore =
                     PlayerPrefsStore(
-                        PreferenceDataStoreFactory.create(scope = scope) { folder.newFile("p.preferences_pb").also { it.delete() } },
+                        PreferenceDataStoreFactory.create(scope = storeScope) { folder.newFile("p.preferences_pb").also { it.delete() } },
                     ),
                 listeningOutbox = ListeningOutbox(a.outbox),
                 onUnauthorized = {},

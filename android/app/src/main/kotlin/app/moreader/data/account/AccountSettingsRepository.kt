@@ -2,8 +2,12 @@ package app.moreader.data.account
 
 import app.moreader.data.api.AccountSettingsDto
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
+import app.moreader.data.api.LibraryFilterDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.toDto
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.SettingsPatchOp
 import app.moreader.data.sync.SyncWriter
@@ -35,6 +39,8 @@ data class SettingsChange(
     val translationTarget: String? = null,
     val dictionaries: List<String>? = null,
     val setupDone: Boolean? = null,
+    val libraryFilter: LibraryFilter? = null,
+    val librarySort: String? = null,
 ) {
     /** The body of `PATCH /me/settings`: only what changes. */
     fun toJson(): JsonObject =
@@ -44,6 +50,8 @@ data class SettingsChange(
             translationTarget?.let { put("translation_target", JsonPrimitive(it)) }
             dictionaries?.let { list -> put("dictionaries", JsonArray(list.map(::JsonPrimitive))) }
             setupDone?.let { put("setup_done", JsonPrimitive(it)) }
+            librarySort?.let { put("library_sort", JsonPrimitive(it)) }
+            libraryFilter?.let { put("library_filter", ApiJson.encodeToJsonElement(LibraryFilterDto.serializer(), it.toDto())) }
         }
 
     fun applyTo(settings: AccountSettingsDto) =
@@ -53,6 +61,8 @@ data class SettingsChange(
             translationTarget = translationTarget ?: settings.translationTarget,
             dictionaries = dictionaries ?: settings.dictionaries,
             setupDone = setupDone ?: settings.setupDone,
+            libraryFilter = libraryFilter?.toDto() ?: settings.libraryFilter,
+            librarySort = librarySort ?: settings.librarySort,
         )
 }
 

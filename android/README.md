@@ -14,14 +14,14 @@ What works now:
 - Invite links (ADR 0021): "I have an invite link" on the first screen takes a pasted
   `https://<server>/invite/<code>` and makes the account. `moreader://invite?server=...&code=...` (the web page's
   "Open in the app") opens the same screen with the link filled in; nothing is sent until you press a button.
-- Library: grid of works with covers, search, format filter (EPUB / PDF / audiobooks), paging, a Continue
+- Library: grid of works with covers, search, Sort and Filter, paging, a Continue
   row, pull to refresh, empty/error/offline states. On a tablet (840 dp or wider) the list and the detail
   of the selected book sit side by side.
 - Work detail (the same page as the web client): cover, title, credits, series, chips, then one row of buttons and
   the description (folded, "Show all"). The buttons: **Read** / **Listen** / **Continue at 42%** / **Continue at
   1:02:05** for the format used last, with ▾ for every format and how far it is; **Download ▾** (per format, with
   its size); five stars (tap to rate, which offers a review; tap the same rating to clear it); **Status ▾** (with the
-  reading history); and one **gear**: folders, hide, review, notes and highlights (with the Markdown export), file
+  reading history). The **gear** is at the top right: folders, hide, review, notes and highlights (with the Markdown export), file
   details, and **Identify…** for whoever may (ADR 0022). Admins also get "Open in browser" there for the admin
   tools, and see who identified a book; who may identify sees a "Needs review" chip. Reviews are private.
 - **Identify** (ADR 0022): the server's suggested matches, or a search by title, author and ISBN; a result shows
@@ -61,7 +61,7 @@ What works now:
   the download. A book open in a reader or loaded in the player is removed only when it is closed (ADR 0015,
   amendment 2).
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
-  and "Hide / Unhide" on a work, a "Show hidden" chip in the library, and a star in the comic reader that bookmarks the
+  and "Hide / Unhide" on a work, "Show hidden" in the Library's filter, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
 - **My libraries (ADR 0014).** "Libraries" in the account menu: untick one to leave its books out of the grid, series,
   search and Continue row (not access control; downloads stay). Works offline through the outbox. The works list and
@@ -71,9 +71,16 @@ What works now:
 ## Journal, clippings and three tabs (ADR 0023)
 
 - **Tabs:** Library, Journal, Downloads. The Library switches between Books, Series and Folders; each view keeps its
-  own search and chips while the app runs, and the last view comes back after a restart. The chips hide on the way down.
-  A series or folder opened from a filtered view shows only the matching books.
-- **Journal:** the timeline is built on the phone (`data/journal/Timeline.kt`, the same rules as the server's) from
+  own search while the app runs, and the last view comes back after a restart. A series or folder opened from a
+  filtered view shows only the matching books.
+- **Filter and Sort** (amendment of 2026-12-22): one filter for all three views (`data/library/LibraryFilter.kt`: sent
+  to the server in its filter language, applied by the same rules to what is stored), with Apply, Make default and
+  Clear; the line under the top says what is on. Sorting (`LibrarySort.kt`) orders the cache as the server orders its
+  pages and places phone books by the same key. The defaults are account settings (`library_filter`, `library_sort`;
+  "On this phone" stays on the device) and are also in the account menu under "Library settings". With an older server
+  there is no Make default, no default sort and no sort by author or year.
+- **Journal:** one list of books. A book with clippings and no read has a card dated by the newest one; a card's
+  clippings row opens that book's clippings page. The timeline is built on the phone (`data/journal/Timeline.kt`, the same rules as the server's) from
   the synced reads, reviews, clippings and positions, so it reads offline. The server is asked for what Room cannot
   know: the titles of books never browsed here (`journal_works`) and the statistics (`journal_cache`, shown again
   offline). A book whose files are gone (`work.gone`) has no book page.
@@ -93,7 +100,7 @@ What works now:
 
 **Not tested without a device:** swipe detection over the Readium and foliate views (what ends a visit), the quote
 being scrolled to and marked for a moment, the crop frame under a real finger, long press against the pinch and swipe
-gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, chips hiding while scrolling.
+gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, the filter sheet on a real screen.
 
 ## Books from the phone (ADR 0024)
 
@@ -102,7 +109,7 @@ gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, 
   against the storage limit. "Check new phone books against my server" is in Download settings.
 - **Formats:** EPUB, PDF, MOBI/AZW3, FB2 (also zipped), CBZ, CBR, audiobook files (several picked together with one
   album, folder or name pattern make one book). Not CB7, CBT or folders of images.
-- **Where:** in the Library among the server's books by title, with a phone badge, and under the "On this phone" chip
+- **Where:** in the Library among the server's books by title, with a phone badge, and under the "On this phone" filter
   (that list also has the server's downloaded books and is read from Room alone, so it works with the server away); on the
   Downloads tab (remove, mark as finished, look up on the server). A tap opens the book's own page. Signing out keeps
   them unless you tick "Also remove them".

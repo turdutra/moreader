@@ -41,6 +41,8 @@ import app.moreader.data.lang.LanguagePrefs
 import app.moreader.data.lang.LocalDictionaries
 import app.moreader.data.lang.PendingPacks
 import app.moreader.data.lang.StoredPendingPacks
+import app.moreader.data.library.AccountLibraryFilters
+import app.moreader.data.model.Role
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.BoundedDns
@@ -431,6 +433,15 @@ class AppContainer(
                     },
                 ),
             settings = settings,
+            filters =
+                AccountLibraryFilters(
+                    settings,
+                    api,
+                    database,
+                    session.serverId,
+                    libraries,
+                    admin = session.user.role == Role.Admin,
+                ),
         )
     }
 

@@ -24,7 +24,7 @@ import app.moreader.ui.common.MessageState
 @Composable
 fun LocalBooksContent(
     books: List<WorkSummary>,
-    /** A search or a chip is on: an empty list says nothing matches. */
+    /** A search or a filter is on: an empty list says nothing matches. */
     filtering: Boolean,
     selectedWorkId: Long?,
     onOpenWork: (Long) -> Unit,
@@ -32,14 +32,11 @@ fun LocalBooksContent(
     gridState: LazyGridState = rememberLazyGridState(),
     minCellWidth: Int = 128,
     hiddenIds: Set<Long> = emptySet(),
+    onSearchWithoutFilters: (() -> Unit)? = null,
 ) {
     if (books.isEmpty()) {
         if (filtering) {
-            MessageState(
-                title = stringResource(R.string.library_empty_search_title),
-                body = stringResource(R.string.library_empty_search_body),
-                modifier = modifier,
-            )
+            NothingFound(onSearchWithoutFilters, modifier)
         } else {
             MessageState(
                 title = stringResource(R.string.phone_empty_title),

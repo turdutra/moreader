@@ -93,6 +93,16 @@ data class WorkSummaryDto(
     val hidden: Boolean = false,
     /** The libraries holding an item of the work that this user may access. */
     @SerialName("library_ids") val libraryIds: List<Long> = emptyList(),
+    /** Null: an older server, which does not say. */
+    val genres: List<String>? = null,
+    val language: String? = null,
+    @SerialName("needs_review") val needsReview: Boolean = false,
+    /** Null from an older server. */
+    @SerialName("added_at") val addedAt: Long? = null,
+    @SerialName("last_read_at") val lastReadAt: Long? = null,
+    /** The first author's name as the server files it ("Miller, Madeline"). */
+    @SerialName("author_sort") val authorSort: String? = null,
+    @SerialName("published_year") val publishedYear: Long? = null,
 )
 
 @Serializable

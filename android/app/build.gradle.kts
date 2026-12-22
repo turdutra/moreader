@@ -164,6 +164,7 @@ tasks.withType<Test>().configureEach {
     inputs.file(rootProject.file("../openapi.json")).withPropertyName("openapiJson")
     // Books from the phone are tested against files the server's scanner is tested against too (ADR 0024).
     inputs.dir(rootProject.file("../fixtures/phone")).withPropertyName("phoneFixtures")
+    inputs.file(rootProject.file("../fixtures/author_sort.json")).withPropertyName("authorSortFixture")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

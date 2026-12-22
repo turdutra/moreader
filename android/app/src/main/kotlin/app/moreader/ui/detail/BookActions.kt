@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,7 +64,7 @@ data class BookFile(
     val durationSeconds: Double? = null,
 )
 
-private enum class BookDialog { PromptReview, EditReview, History, Folders, Notes, Details }
+internal enum class BookDialog { PromptReview, EditReview, History, Folders, Notes, Details }
 
 private val STATUSES = listOf(ReadStatus.Want, ReadStatus.Reading, ReadStatus.Finished, ReadStatus.Abandoned)
 
@@ -70,8 +72,8 @@ private val STATUSES = listOf(ReadStatus.Want, ReadStatus.Reading, ReadStatus.Fi
 private fun Format.name(): String = item.kind.label() + (number?.let { " $it" } ?: "")
 
 /**
- * The one row of buttons of a book page (Read or Listen, Download, the stars, Status and the gear), my review and the
- * downloads under it, and the dialogs they open.
+ * The one row of buttons of a book page (Read or Listen, Download, the stars and Status), my review and the downloads
+ * under it, and the dialogs they and the gear ([BookGear], in the page's top bar) open.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,21 +85,18 @@ internal fun BookActions(
     actions: WorkPersonalActions?,
     onListen: (Long) -> Unit,
     onRead: ((WorkItem) -> Unit)?,
-    /** Set for admins only: the admin tools are in the web client. */
-    onOpenInBrowser: (() -> Unit)?,
+    /** The open dialog, shared with the gear. */
+    openDialog: MutableState<BookDialog?>,
+    admin: Boolean,
     onOpenFolder: (Long) -> Unit,
-    /** Opens "Identify"; null for who may not. */
-    onIdentify: (() -> Unit)?,
-    /** The server cannot be reached: "Identify" is off, and opening the menu tries again. */
-    offline: Boolean,
-    onRetry: () -> Unit,
     /**
      * Opens the book's entry in the Journal, with the review editor when `edit` (ADR 0023). The personal part of the
      * page is then one line leading there; null keeps the review dialog here (no journal).
      */
     onJournal: ((edit: Boolean) -> Unit)? = null,
+    onClippings: () -> Unit = {},
 ) {
-    var dialog by rememberSaveable { mutableStateOf<BookDialog?>(null) }
+    var dialog by openDialog
     // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     var clearing by rememberSaveable { mutableStateOf(false) }
@@ -131,45 +130,6 @@ internal fun BookActions(
                 }
                 StatusMenu(status, actions.onStatus) { dialog = BookDialog.History }
             }
-            GearMenu(
-                gearSections(onOpenInBrowser != null, mine != null, mine?.hidden == true, body.isNotBlank(), onIdentify != null),
-                offline = offline,
-                onOpen = { if (offline && onIdentify != null) onRetry() },
-            ) { entry ->
-                when (entry) {
-                    GearEntry.Folders -> {
-                        dialog = BookDialog.Folders
-                    }
-
-                    GearEntry.Hide -> {
-                        actions?.onHide?.invoke()
-                    }
-
-                    GearEntry.Unhide -> {
-                        actions?.onUnhide?.invoke()
-                    }
-
-                    GearEntry.WriteReview, GearEntry.EditReview -> {
-                        if (onJournal != null) onJournal(true) else dialog = BookDialog.EditReview
-                    }
-
-                    GearEntry.Notes -> {
-                        dialog = BookDialog.Notes
-                    }
-
-                    GearEntry.FileDetails -> {
-                        dialog = BookDialog.Details
-                    }
-
-                    GearEntry.Identify -> {
-                        onIdentify?.invoke()
-                    }
-
-                    GearEntry.OpenInBrowser -> {
-                        onOpenInBrowser?.invoke()
-                    }
-                }
-            }
         }
         if (mine != null && actions != null && onJournal != null) {
             PersonalLine(rating, body, actions, onJournal) {
@@ -178,6 +138,11 @@ internal fun BookActions(
                     picked = it
                     dialog = BookDialog.PromptReview
                 }
+            }
+        }
+        if (mine != null && mine.clippings > 0 && onJournal != null) {
+            TextButton(onClick = onClippings, modifier = Modifier.testTag(PersonalTags.CLIPPINGS)) {
+                Text(pluralStringResource(R.plurals.clippings_count, mine.clippings, mine.clippings))
             }
         }
         if (clearing && rating != null) {
@@ -266,7 +231,66 @@ internal fun BookActions(
         }
 
         BookDialog.Details -> {
-            FileDetailsDialog(work, files, admin = onOpenInBrowser != null, onDismiss = close)
+            FileDetailsDialog(work, files, admin = admin, onDismiss = close)
+        }
+    }
+}
+
+/** The gear of a book page: what else can be done with the book. Its dialogs are [BookActions]'s. */
+@Composable
+internal fun BookGear(
+    personal: WorkPersonal?,
+    actions: WorkPersonalActions?,
+    openDialog: MutableState<BookDialog?>,
+    /** Set for admins only: the admin tools are in the web client. */
+    onOpenInBrowser: (() -> Unit)?,
+    /** Opens "Identify"; null for who may not. */
+    onIdentify: (() -> Unit)?,
+    /** The server cannot be reached: "Identify" is off, and opening the menu tries again. */
+    offline: Boolean,
+    onRetry: () -> Unit,
+    onJournal: ((edit: Boolean) -> Unit)?,
+) {
+    var dialog by openDialog
+    val mine = personal?.takeIf { actions != null }
+    val body = mine?.review?.body.orEmpty()
+    GearMenu(
+        gearSections(onOpenInBrowser != null, mine != null, mine?.hidden == true, body.isNotBlank(), onIdentify != null),
+        offline = offline,
+        onOpen = { if (offline && onIdentify != null) onRetry() },
+    ) { entry ->
+        when (entry) {
+            GearEntry.Folders -> {
+                dialog = BookDialog.Folders
+            }
+
+            GearEntry.Hide -> {
+                actions?.onHide?.invoke()
+            }
+
+            GearEntry.Unhide -> {
+                actions?.onUnhide?.invoke()
+            }
+
+            GearEntry.WriteReview, GearEntry.EditReview -> {
+                if (onJournal != null) onJournal(true) else dialog = BookDialog.EditReview
+            }
+
+            GearEntry.Notes -> {
+                dialog = BookDialog.Notes
+            }
+
+            GearEntry.FileDetails -> {
+                dialog = BookDialog.Details
+            }
+
+            GearEntry.Identify -> {
+                onIdentify?.invoke()
+            }
+
+            GearEntry.OpenInBrowser -> {
+                onOpenInBrowser?.invoke()
+            }
         }
     }
 }

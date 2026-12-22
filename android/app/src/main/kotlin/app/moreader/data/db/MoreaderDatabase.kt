@@ -55,7 +55,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         JournalWorkEntity::class,
         JournalCacheEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -229,6 +229,28 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** What the Library filters by, so that it filters offline too (ADR 0023 amendment). */
+        val MIGRATION_11_12 =
+            object : Migration(11, 12) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `genres` TEXT")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `language` TEXT")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `needsReview` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `addedAt` INTEGER")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `lastReadAt` INTEGER")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `publishedYear` INTEGER")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `authorSort` TEXT")
+                    // What the opened books already said. Genres are a JSON array of plain words.
+                    val detail = "FROM work_details d WHERE d.serverId = works.serverId AND d.workId = works.id"
+                    db.execSQL(
+                        "UPDATE works SET language = (SELECT d.language $detail), publishedYear = (SELECT d.publishedYear $detail), " +
+                            "needsReview = COALESCE((SELECT d.matchState = 'needs_review' $detail), 0), " +
+                            "genres = (SELECT CASE WHEN d.genresJson = '[]' THEN '' " +
+                            "ELSE ',' || replace(replace(replace(d.genresJson, '[\"', ''), '\"]', ''), '\",\"', ',') || ',' END $detail)",
+                    )
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -243,6 +265,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
+                    MIGRATION_11_12,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

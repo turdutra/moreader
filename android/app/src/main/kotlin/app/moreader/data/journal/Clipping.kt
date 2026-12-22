@@ -5,6 +5,8 @@ import app.moreader.data.db.ClippingEntity
 import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ItemKind
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /** A rectangle of a page as fractions of it, from the top left. */
 data class PageRect(
@@ -59,16 +61,7 @@ fun ClippingEntity.toClipping(): Clipping =
         createdAt = createdAt,
     )
 
-/** What the clippings view shows: a kind, a book and words. */
-data class ClippingFilter(
-    val kind: ClippingGroup? = null,
-    val workId: Long? = null,
-    val query: String = "",
-) {
-    val active: Boolean get() = kind != null || workId != null || query.isNotBlank()
-}
-
-/** The kinds as the filter offers them. */
+/** The kinds as the filter of a book's clippings offers them. */
 enum class ClippingGroup(
     val kinds: Set<ClippingKind>,
 ) {
@@ -77,18 +70,26 @@ enum class ClippingGroup(
     Moments(setOf(ClippingKind.Moment)),
 }
 
-/** What [filter] leaves; the words are looked for in the quote, the note and the book's title and authors. */
-fun List<Clipping>.filtered(
-    filter: ClippingFilter,
-    books: (Long) -> JournalBook,
+enum class ClippingOrder { Newest, Book }
+
+/** How far into its file a clipping is: the page, the time, or how far through an ebook. */
+private fun placeOf(c: Clipping): Double {
+    c.pageIndex?.let { return it.toDouble() }
+    c.positionS?.let { return it }
+    val locations = c.locator?.get("locations") as? JsonObject ?: return 0.0
+    return listOf("totalProgression", "position", "progression")
+        .firstNotNullOfOrNull { (locations[it] as? JsonPrimitive)?.doubleOrNull } ?: 0.0
+}
+
+/** The clippings of one book, newest first or in the book's order (one file after the other). */
+fun List<Clipping>.ofBook(
+    workId: Long,
+    kind: ClippingGroup? = null,
+    order: ClippingOrder = ClippingOrder.Newest,
 ): List<Clipping> {
-    val words = fold(filter.query).split(Regex("\\s+")).filter { it.isNotEmpty() }
-    return filter { c ->
-        if (filter.kind != null && c.kind !in filter.kind.kinds) return@filter false
-        if (filter.workId != null && c.workId != filter.workId) return@filter false
-        if (words.isEmpty()) return@filter true
-        val book = books(c.workId)
-        val said = fold(listOfNotNull(c.quote, c.note, book.title, book.authors).joinToString("\n"))
-        words.all { it in said }
+    val mine = filter { it.workId == workId && (kind == null || it.kind in kind.kinds) }
+    return when (order) {
+        ClippingOrder.Newest -> mine.sortedByDescending { it.createdAt }
+        ClippingOrder.Book -> mine.sortedWith(compareBy({ it.itemId ?: Long.MAX_VALUE }, ::placeOf, { it.createdAt }))
     }
 }

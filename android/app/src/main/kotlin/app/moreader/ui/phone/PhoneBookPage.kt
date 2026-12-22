@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,14 +16,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -46,7 +47,6 @@ import app.moreader.data.db.PhoneBookEntity
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.ClippingRepository
-import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkItem
 import app.moreader.data.phone.LinkResult
@@ -77,7 +77,7 @@ object PhoneBookTags {
     const val REMOVE = "phone-book-remove"
     const val REMOVE_CONFIRM = "phone-book-remove-confirm"
 
-    fun clipping(id: String) = "phone-book-clipping-$id"
+    const val CLIPPINGS = "phone-book-clippings"
 }
 
 /** What the page of a book from the phone shows. */
@@ -96,7 +96,7 @@ class PhoneBookActions(
     val onLookUp: () -> Unit,
     val onRemove: () -> Unit,
     val onDismissLink: () -> Unit,
-    val onOpenClipping: (Clipping) -> Unit,
+    val onShowClippings: () -> Unit,
 )
 
 /** The page of one book from the phone: what the app knows of it, with the local copy of its notes (ADR 0024). */
@@ -154,7 +154,7 @@ fun PhoneBookRoute(
     onBack: (() -> Unit)?,
     onRead: (WorkItem, title: String) -> Unit,
     onListen: (Long) -> Unit,
-    onOpenClipping: (Clipping, title: String) -> Unit,
+    onShowClippings: () -> Unit,
 ) {
     val books = account.phoneBooks ?: return
     val viewModel: PhoneBookViewModel =
@@ -184,7 +184,7 @@ fun PhoneBookRoute(
                 onLookUp = viewModel::lookUp,
                 onRemove = viewModel::remove,
                 onDismissLink = viewModel::dismissLink,
-                onOpenClipping = { onOpenClipping(it, book?.title.orEmpty()) },
+                onShowClippings = onShowClippings,
             ),
         onBack = onBack,
     )
@@ -199,9 +199,16 @@ fun PhoneBookScreen(
 ) {
     val book = state.book
     Column(modifier.fillMaxSize().testTag(PhoneBookTags.SCREEN)) {
-        if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+        // Back on the left, the book's menu on the right, both staying while the page scrolls.
+        if (onBack != null || book != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (book != null) PhoneBookMenu(book, actions)
             }
         }
         when {
@@ -230,8 +237,6 @@ private fun PhoneBookContent(
     state: PhoneBookState,
     actions: PhoneBookActions,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    var confirmRemove by remember { mutableStateOf(false) }
     val kind = ItemKind.entries.firstOrNull { it.wire == book.kind } ?: ItemKind.Unknown
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -254,45 +259,8 @@ private fun PhoneBookContent(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = actions.onPrimary, modifier = Modifier.weight(1f).testTag(PhoneBookTags.PRIMARY)) {
-                Text(stringResource(if (kind == ItemKind.Audio) R.string.action_listen else R.string.read_start))
-            }
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.testTag(PhoneBookTags.MENU)) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(if (book.finished) R.string.phone_mark_unfinished else R.string.phone_mark_finished),
-                            )
-                        },
-                        modifier = Modifier.testTag(PhoneBookTags.FINISHED),
-                        onClick = {
-                            menu = false
-                            actions.onFinished(!book.finished)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.phone_look_up)) },
-                        modifier = Modifier.testTag(PhoneBookTags.LOOK_UP),
-                        onClick = {
-                            menu = false
-                            actions.onLookUp()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.finished_remove)) },
-                        modifier = Modifier.testTag(PhoneBookTags.REMOVE),
-                        onClick = {
-                            menu = false
-                            confirmRemove = true
-                        },
-                    )
-                }
-            }
+        Button(onClick = actions.onPrimary, modifier = Modifier.fillMaxWidth().testTag(PhoneBookTags.PRIMARY)) {
+            Text(stringResource(if (kind == ItemKind.Audio) R.string.action_listen else R.string.read_start))
         }
         Text(stringResource(R.string.phone_book_clippings), style = MaterialTheme.typography.titleMedium)
         if (state.clippings.isEmpty()) {
@@ -302,7 +270,51 @@ private fun PhoneBookContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        state.clippings.forEach { clipping -> ClippingLine(clipping, actions.onOpenClipping) }
+        if (state.clippings.isNotEmpty()) {
+            TextButton(onClick = actions.onShowClippings, modifier = Modifier.testTag(PhoneBookTags.CLIPPINGS)) {
+                Text(pluralStringResource(R.plurals.clippings_count, state.clippings.size, state.clippings.size))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneBookMenu(
+    book: PhoneBookEntity,
+    actions: PhoneBookActions,
+) {
+    var menu by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, modifier = Modifier.testTag(PhoneBookTags.MENU)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (book.finished) R.string.phone_mark_unfinished else R.string.phone_mark_finished)) },
+                modifier = Modifier.testTag(PhoneBookTags.FINISHED),
+                onClick = {
+                    menu = false
+                    actions.onFinished(!book.finished)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.phone_look_up)) },
+                modifier = Modifier.testTag(PhoneBookTags.LOOK_UP),
+                onClick = {
+                    menu = false
+                    actions.onLookUp()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.finished_remove)) },
+                modifier = Modifier.testTag(PhoneBookTags.REMOVE),
+                onClick = {
+                    menu = false
+                    confirmRemove = true
+                },
+            )
+        }
     }
     if (confirmRemove) {
         ConfirmRemoval(
@@ -313,50 +325,5 @@ private fun PhoneBookContent(
             onConfirm = actions.onRemove,
             onDismiss = { confirmRemove = false },
         )
-    }
-}
-
-/** One clipping of the book as words: the quote, the page or the moment, and the note. A tap opens the book there. */
-@Composable
-private fun ClippingLine(
-    clipping: Clipping,
-    onOpen: (Clipping) -> Unit,
-) {
-    Card(
-        onClick = { onOpen(clipping) },
-        modifier = Modifier.fillMaxWidth().testTag(PhoneBookTags.clipping(clipping.id)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            when (clipping.kind) {
-                ClippingKind.Quote -> {
-                    Text("“${clipping.quote.orEmpty()}”", style = MaterialTheme.typography.bodyMedium, maxLines = 4)
-                }
-
-                ClippingKind.Page, ClippingKind.Region -> {
-                    Text(
-                        stringResource(R.string.phone_clipping_page, (clipping.pageIndex ?: 0) + 1),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-
-                ClippingKind.Moment -> {
-                    Text(
-                        stringResource(
-                            R.string.clipping_moment,
-                            app.moreader.ui.common
-                                .formatClock(clipping.positionS ?: 0.0),
-                            (clipping.spanS ?: 30.0).toInt(),
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-
-                ClippingKind.Unknown -> {}
-            }
-            clipping.note?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
     }
 }
