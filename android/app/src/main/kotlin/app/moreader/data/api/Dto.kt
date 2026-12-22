@@ -157,6 +157,8 @@ data class WorkDetailDto(
     /** Who last identified it and when; admins only. */
     @SerialName("identified_by") val identifiedBy: String? = null,
     @SerialName("identified_at") val identifiedAt: Long? = null,
+    /** Where the description comes from, to be credited (ADR 0029). */
+    val source: SourceInfoDto? = null,
     /** The libraries holding an item of the work that this user may access. */
     @SerialName("library_ids") val libraryIds: List<Long> = emptyList(),
 )
@@ -332,6 +334,19 @@ data class SeriesDetailDto(
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("cover_work_id") val coverWorkId: Long? = null,
     @SerialName("reading_direction") val readingDirection: ReadingDirection? = null,
+    val description: String? = null,
+    @SerialName("published_year") val publishedYear: Long? = null,
+    val source: SourceInfoDto? = null,
+)
+
+/** Where a work's or a series' description comes from (ADR 0029). */
+@Serializable
+data class SourceInfoDto(
+    /** `anilist`. */
+    val provider: String,
+    /** The name to show: `AniList`. */
+    val name: String,
+    val url: String,
 )
 
 @Serializable

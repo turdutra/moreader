@@ -5,6 +5,7 @@ import app.moreader.data.lang.LanguagePack
 import app.moreader.data.lang.LocalDictionaries
 import app.moreader.data.lang.Translation
 import app.moreader.data.lang.Translator
+import app.moreader.data.lang.fractionOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +58,11 @@ class LanguageDownloadsTest {
     }
 
     private fun downloads(translator: Translator) = LanguageDownloads(scope, LocalDictionaries(tmp.newFolder()), translator) { true }
+
+    @Test fun `an unknown size is no fraction, not a negative one`() {
+        assertNull(fractionOf(-1))
+        assertEquals(0.5f, fractionOf(50))
+    }
 
     @Test fun `the engine's reason is kept when a model download fails`() {
         val downloads = downloads(FailingTranslator(IllegalStateException("Failed to download model: host unreachable")))

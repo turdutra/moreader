@@ -1,8 +1,11 @@
 package app.moreader.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -11,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import app.moreader.R
 import app.moreader.data.model.ItemKind
+import app.moreader.data.model.MetadataSource
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesDetail
@@ -148,5 +152,47 @@ class SeriesUiTest {
         }
         rule.onNodeWithText(string(R.string.retry)).performClick()
         assertEquals(1, retries)
+    }
+
+    @Test fun `a manga series shows its description, year and credit, and Identify in its menu`() {
+        val identified = mutableListOf<Long>()
+        val links = mutableListOf<String>()
+        val uris =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    links += uri
+                }
+            }
+        val manga =
+            detail.copy(
+                description = "Neo-Tokyo, after the war.",
+                publishedYear = 1982,
+                source = MetadataSource("AniList", "https://anilist.co/manga/1"),
+            )
+        rule.setContent {
+            CompositionLocalProvider(LocalUriHandler provides uris) {
+                MoreaderTheme {
+                    SeriesDetailScreen(
+                        SeriesDetailState(manga, loading = false, identifyWorkId = 1),
+                        {},
+                        {},
+                        {},
+                        onIdentify = { identified += it },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Neo-Tokyo, after the war.").assertIsDisplayed()
+        rule.onNodeWithText("1982").assertIsDisplayed()
+        rule.onNodeWithText("From AniList").performClick()
+        assertEquals(listOf("https://anilist.co/manga/1"), links)
+        rule.onNodeWithTag(SeriesTags.MENU).performClick()
+        rule.onNodeWithTag(SeriesTags.IDENTIFY).performClick()
+        assertEquals(listOf(1L), identified)
+    }
+
+    @Test fun `without the permission a series has no menu`() {
+        rule.setContent { MoreaderTheme { SeriesDetailScreen(SeriesDetailState(detail, loading = false), {}, {}, {}, onIdentify = {}) } }
+        rule.onNodeWithTag(SeriesTags.MENU).assertDoesNotExist()
     }
 }

@@ -55,6 +55,7 @@ import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.SourceCredit
 import app.moreader.ui.common.formatNumber
 import app.moreader.ui.common.genreName
 import app.moreader.ui.common.label
@@ -204,7 +205,10 @@ fun WorkDetailScreen(
                                     onClippings = onClippings,
                                 )
                             }
-                            work.description?.let { Description(it) }
+                            work.description?.let {
+                                Description(it)
+                                work.source?.let { source -> SourceCredit(source) }
+                            }
                             key(work.summary.id) { SimilarRow(stringResource(R.string.similar_books), similar, onOpenSimilar) }
                         }
                     }
@@ -381,14 +385,17 @@ private fun Chip(
 
 /** Plain text, folded when it is long. */
 @Composable
-private fun Description(text: String) {
+internal fun Description(
+    text: String,
+    lines: Int = DESCRIPTION_LINES,
+) {
     var expanded by rememberSaveable(text) { mutableStateOf(false) }
     var overflows by remember(text) { mutableStateOf(false) }
     Column {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) Int.MAX_VALUE else DESCRIPTION_LINES,
+            maxLines = if (expanded) Int.MAX_VALUE else lines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
             modifier = Modifier.testTag(DetailTags.DESCRIPTION),

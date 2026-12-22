@@ -11,6 +11,9 @@
     <string name="because_you_liked">Porque você gostou de %1$s</string>
     <string name="not_in_library">Não está na sua biblioteca</string>
     <string name="see_on_hardcover">Ver no Hardcover</string>
+    <string name="see_on_anilist">Ver no AniList</string>
+    <string name="from_source">Fonte: %1$s</string>
+    <string name="identify_series_note">Isto muda todos os volumes da série.</string>
     <plurals name="sel_books">
         <item quantity="one">%1$d livro</item>
         <item quantity="many">%1$d livros</item>
@@ -229,6 +232,7 @@
     <string name="action_listen">Ouvir</string>
     <string name="action_listen_continue">Continuar em %1$s</string>
     <string name="player_loading">Carregando…</string>
+    <string name="loading">Carregando…</string>
     <string name="player_position_of">%1$s de %2$s</string>
     <string name="player_play">Reproduzir</string>
     <string name="player_pause">Pausar</string>
@@ -411,7 +415,6 @@
     <string name="languages_failed">O download falhou. Tente de novo.</string>
     <string name="languages_failed_reason">O download falhou (%1$s). Tente de novo.</string>
     <string name="languages_waiting_wifi">Não baixado: “Somente Wi-Fi” está ativado (Menu › Downloads e armazenamento).</string>
-    <string name="lookup_no_book_language">O livro não informa o idioma, então não há dicionário para ele.</string>
     <string name="lookup_no_dictionary">Não há dicionário de %1$s neste celular.</string>
     <string name="lookup_not_found">Não está no dicionário.</string>
     <string name="lookup_word_not_found">“%1$s” não está no dicionário.</string>
@@ -482,6 +485,7 @@
     <string name="source_openlibrary">Open Library</string>
     <string name="source_googlebooks">Google Books</string>
     <string name="source_hardcover">Hardcover</string>
+    <string name="source_anilist">AniList</string>
     <string name="source_audnexus">Audnexus</string>
     <string name="gear_admin">Admin</string>
     <string name="personal_in_folders">Nas minhas pastas:</string>

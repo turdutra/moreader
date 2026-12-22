@@ -20,11 +20,11 @@ sealed interface DictionaryState {
     data object Loading : DictionaryState
 
     /**
-     * No dictionary of this language is on the device (null: the book does not say its language). [onServer] is
+     * No dictionary of this language is on the device. [onServer] is
      * whether the server has one to download, null when it could not be asked.
      */
     data class NoDictionary(
-        val language: String?,
+        val language: String,
         val onServer: Boolean? = null,
     ) : DictionaryState
 
@@ -101,7 +101,7 @@ class LookupController(
                                 // A late answer is dropped, also from something that did not stop when cancelled.
                                 ensureActive()
                                 _state.update { it.copy(dictionary = found) }
-                                found is DictionaryState.NoDictionary && found.language != null && found.onServer != false
+                                found is DictionaryState.NoDictionary && found.onServer != false
                             }
 
                             LookupKind.Translation -> {
@@ -113,6 +113,13 @@ class LookupController(
                         }
                     if (!missing) break
                     finished.first { it != seen }
+                    // The download is done: the answer is on its way, so no "model needed" and no second "Download".
+                    _state.update {
+                        when (kind) {
+                            LookupKind.Dictionary -> it.copy(dictionary = DictionaryState.Loading)
+                            LookupKind.Translation -> it.copy(translation = TranslationState.Loading)
+                        }
+                    }
                 }
             }
     }
@@ -128,12 +135,13 @@ class LookupController(
         source: String?,
         into: String,
     ): DictionaryState {
-        if (source == null) return DictionaryState.NoDictionary(null)
+        // A book that does not say its language is taken for English, as on the web.
+        val from = source ?: "en"
         val query = LookupQuery.parse(text) ?: return DictionaryState.NotFound
         return try {
-            val answer = dictionary.lookup(source, query, into.takeIf { it != source })
+            val answer = dictionary.lookup(from, query, into.takeIf { it != from })
             when {
-                answer == null -> DictionaryState.NoDictionary(source, onServer(source))
+                answer == null -> DictionaryState.NoDictionary(from, onServer(from))
                 answer.isEmpty -> DictionaryState.NotFound
                 else -> DictionaryState.Found(answer)
             }

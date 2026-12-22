@@ -205,4 +205,41 @@ class IdentifyViewModelTest {
             val vm = model()
             assertEquals(LoadError.Offline, vm.until { !it.busy }.error)
         }
+
+    @Test fun `a comic in a series is searched by the series title, for all its volumes`() =
+        runBlocking {
+            val comic =
+                detail("Vol. 1", cover = false).dropLast(1).replace(
+                    "\"items\":[]",
+                    "\"items\":[{\"id\":50,\"library_id\":1,\"kind\":\"comic\",\"files_count\":1,\"missing\":false,\"added_at\":1}]",
+                ) + ",\"series\":{\"id\":4,\"name\":\"Akira\",\"index\":1.0}}"
+            fake.json("GET", "/api/v1/works/5", comic)
+            repo.refreshWork(5)
+            stored("[]")
+            found("[]")
+            val vm = model()
+            val state = vm.until { !it.busy }
+            assertEquals("Akira", vm.title)
+            assertTrue(state.comic && state.inSeries)
+            assertEquals("Akira", asked("/api/v1/works/5/candidates").single().url.queryParameter("q"))
+        }
+
+    @Test fun `the credit of a description is kept with the book, and goes when the server no longer says it`() =
+        runBlocking {
+            val credit = ",\"source\":{\"provider\":\"anilist\",\"name\":\"AniList\",\"url\":\"https://anilist.co/manga/1\"}}"
+            fake.json("GET", "/api/v1/works/5", detail("Akira", cover = false).dropLast(1) + credit)
+            repo.refreshWork(5)
+            assertEquals(
+                "https://anilist.co/manga/1",
+                repo
+                    .observeWork(5)
+                    .first()!!
+                    .source!!
+                    .url,
+            )
+
+            fake.json("GET", "/api/v1/works/5", detail("Akira", cover = false))
+            repo.refreshWork(5)
+            assertNull(repo.observeWork(5).first()!!.source)
+        }
 }

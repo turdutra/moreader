@@ -35,6 +35,8 @@ data class ExternalBookDto(
     val id: Long,
     val title: String,
     val url: String,
+    /** `hardcover` or `anilist`; [id] is unique only together with it. Answers kept from before have only Hardcover. */
+    val provider: String = "hardcover",
     val authors: List<String> = emptyList(),
     /** Plain text. */
     val description: String? = null,

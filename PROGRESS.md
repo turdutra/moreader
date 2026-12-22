@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0029 Android, on `t3/manga-android` (with the server's contract): Identify for comics (series note,
+  no ISBN, "Identify…" in a comic series' menu), series description, year and "From AniList", "See on AniList". Also
+  the review findings on "Look up" and "Translate". Android lint left to CI; not run on a device.
 - 2026-12-22: ADR 0029 web, on `t3/manga-web`: Identify says it changes the whole series and has no ISBN for comics;
   the series page has the description, year, "From AniList" and Identify (gear); "See on AniList" in the popup. Has
   `t3/manga-server` merged for the types. Not run in a browser.

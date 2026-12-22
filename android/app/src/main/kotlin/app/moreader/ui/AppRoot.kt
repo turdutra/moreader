@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -246,6 +247,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -986,10 +988,20 @@ fun SignedInRoot(
                                             deps.account?.downloads,
                                             deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
                                             if (filtered) libraryViewModel.matching.map { it?.ids } else flowOf(null),
-                                        )
+                                        ) { workId ->
+                                            libraryViewModel.repository.refreshWork(workId)
+                                            libraryViewModel.repository
+                                                .observeWork(workId)
+                                                .first()
+                                                ?.canIdentify == true
+                                        }
                                     }
                                 },
                             )
+                        LifecycleResumeEffect(viewModel) {
+                            viewModel.onShown()
+                            onPauseOrDispose {}
+                        }
                         val state by viewModel.state.collectAsStateWithLifecycle()
                         val prompt by viewModel.downloadPrompt.collectAsStateWithLifecycle()
                         SeriesDetailScreen(
@@ -997,6 +1009,7 @@ fun SignedInRoot(
                             onBack = { navController.popBackStack() },
                             onRetry = viewModel::retry,
                             onOpenVolume = ::openVolume,
+                            onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onDownloadAll =
                                 if (viewModel.canDownload) {
                                     { notificationPrompt.start(viewModel::downloadAll) }

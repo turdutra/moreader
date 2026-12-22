@@ -1,7 +1,9 @@
 package app.moreader.ui.lang
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
@@ -9,9 +11,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,7 +59,15 @@ fun LookupContent(
     onDownload: (LanguagePack) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth().testTag(LookupTags.ROOT).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // TalkBack is told what came of the button: this container stays while what is in it changes.
+    val said = spoken(state, downloads)
+    Column(
+        modifier.fillMaxWidth().testTag(LookupTags.ROOT).padding(vertical = 4.dp).semantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = said
+        },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         when (state.kind) {
             LookupKind.Translation -> Translated(state, downloads, onDownload)
             LookupKind.Dictionary -> Defined(state.dictionary, downloads, onDownload)
@@ -72,18 +88,10 @@ private fun Defined(
             }
 
             is DictionaryState.NoDictionary -> {
-                val language = dictionary.language
-                if (language == null) {
-                    Hint(stringResource(R.string.lookup_no_book_language))
-                } else if (dictionary.onServer == false) {
-                    Hint(stringResource(R.string.lookup_no_server_dictionary, languageName(language)))
+                if (dictionary.onServer == false) {
+                    Hint(noDictionaryText(dictionary))
                 } else {
-                    Missing(
-                        stringResource(R.string.lookup_no_dictionary, languageName(language)),
-                        listOf(LanguagePack(LanguagePack.Kind.Dictionary, language)),
-                        downloads,
-                        onDownload,
-                    )
+                    Missing(noDictionaryText(dictionary), listOf(dictionary.pack()), downloads, onDownload)
                 }
             }
 
@@ -122,12 +130,7 @@ private fun Translated(
                     }
 
                     is Translation.ModelMissing -> {
-                        Missing(
-                            stringResource(R.string.lookup_model_missing, result.languages.joinToString { languageName(it) }),
-                            result.languages.map { LanguagePack(LanguagePack.Kind.Model, it) },
-                            downloads,
-                            onDownload,
-                        )
+                        Missing(modelMissingText(result), result.packs(), downloads, onDownload)
                     }
 
                     is Translation.Unsupported -> {
@@ -155,7 +158,6 @@ private fun Missing(
     downloads: Map<LanguagePack, PackDownload>,
     onDownload: (LanguagePack) -> Unit,
 ) {
-    Hint(text)
     val here = packs.mapNotNull { downloads[it] }
     val running = here.firstOrNull { !it.failed && !it.waitingForWifi }
     if (running != null) {
@@ -164,17 +166,106 @@ private fun Missing(
         if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = bar) else LinearProgressIndicator(bar)
         return
     }
+    val problem = problem(here)
+    val button: @Composable () -> Unit = {
+        OutlinedButton(onClick = { packs.forEach(onDownload) }, modifier = Modifier.testTag(LookupTags.DOWNLOAD)) {
+            Text(stringResource(R.string.languages_download))
+        }
+    }
+    // Lying down there is little height: the button goes beside the text, in view without scrolling.
+    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Hint(text)
+                problem?.let { Hint(it) }
+            }
+            button()
+        }
+    } else {
+        Hint(text)
+        problem?.let { Hint(it) }
+        button()
+    }
+}
+
+/** Why the download did not happen, when it was tried. */
+@Composable
+private fun problem(here: List<PackDownload>): String? {
     val failed = here.firstOrNull { it.failed }
-    if (failed != null) {
-        Hint(
-            failed.error?.let { stringResource(R.string.languages_failed_reason, it) } ?: stringResource(R.string.languages_failed),
-        )
+    return if (failed != null) {
+        failed.error?.let { stringResource(R.string.languages_failed_reason, it) } ?: stringResource(R.string.languages_failed)
     } else if (here.any { it.waitingForWifi }) {
-        Hint(stringResource(R.string.languages_waiting_wifi))
+        stringResource(R.string.languages_waiting_wifi)
+    } else {
+        null
     }
-    OutlinedButton(onClick = { packs.forEach(onDownload) }, modifier = Modifier.testTag(LookupTags.DOWNLOAD)) {
-        Text(stringResource(R.string.languages_download))
+}
+
+private fun DictionaryState.NoDictionary.pack() = LanguagePack(LanguagePack.Kind.Dictionary, language)
+
+private fun Translation.ModelMissing.packs() = languages.map { LanguagePack(LanguagePack.Kind.Model, it) }
+
+@Composable
+private fun noDictionaryText(state: DictionaryState.NoDictionary): String =
+    stringResource(
+        if (state.onServer == false) R.string.lookup_no_server_dictionary else R.string.lookup_no_dictionary,
+        languageName(state.language),
+    )
+
+@Composable
+private fun modelMissingText(missing: Translation.ModelMissing): String =
+    stringResource(R.string.lookup_model_missing, missing.languages.joinToString { languageName(it) })
+
+/** The panel in one line: loading, the result or what is in the way. */
+@Composable
+private fun spoken(
+    state: LookupState,
+    downloads: Map<LanguagePack, PackDownload>,
+): String {
+    val loading = stringResource(R.string.loading)
+
+    @Composable
+    fun withProblem(
+        text: String,
+        packs: List<LanguagePack>,
+    ) = listOfNotNull(text, problem(packs.mapNotNull { downloads[it] })).joinToString(" ")
+
+    return when (state.kind) {
+        LookupKind.Dictionary -> {
+            when (val dictionary = state.dictionary) {
+                DictionaryState.Loading -> loading
+                is DictionaryState.NoDictionary -> withProblem(noDictionaryText(dictionary), listOf(dictionary.pack()))
+                DictionaryState.NotFound -> stringResource(R.string.lookup_not_found)
+                is DictionaryState.Found -> headline(dictionary.answer)
+            }
+        }
+
+        LookupKind.Translation -> {
+            when (val result = (state.translation as? TranslationState.Result)?.translation) {
+                null -> loading
+                is Translation.Done -> result.text
+                is Translation.ModelMissing -> withProblem(modelMissingText(result), result.packs())
+                is Translation.Unsupported -> stringResource(R.string.lookup_unsupported, languageName(result.language))
+                Translation.Unavailable -> stringResource(R.string.lookup_unavailable)
+                Translation.Failed -> stringResource(R.string.lookup_failed)
+            }
+        }
     }
+}
+
+/** The first entry of the answer and its first meaning; the rest is read by moving through it. */
+@Composable
+private fun headline(answer: DictionaryAnswer): String {
+    val entry = answer.phrase.firstOrNull() ?: answer.words.firstNotNullOfOrNull { it.entries.firstOrNull() }
+    if (entry == null) return stringResource(R.string.lookup_not_found)
+    val meaning = entry.translations.joinToString().ifEmpty {
+        entry.senses
+            .firstOrNull()
+            ?.glosses
+            ?.joinToString(": ")
+            .orEmpty()
+    }
+    return "${entry.word}: $meaning"
 }
 
 @Composable

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.model.Candidate
 import app.moreader.data.model.ContributorRole
+import app.moreader.data.model.ItemKind
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
@@ -18,6 +19,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class IdentifyState(
+    /** A comic is looked up as its series: no ISBN, and the answer goes to all its volumes (ADR 0029). */
+    val comic: Boolean = false,
+    val inSeries: Boolean = false,
     /** What can be picked; null before there is anything to show. */
     val candidates: List<Candidate>? = null,
     /** [candidates] come from a search made here, not from the server's own automatic match. */
@@ -58,7 +62,12 @@ class IdentifyViewModel(
     init {
         viewModelScope.launch {
             repository.observeWork(workId).first()?.summary?.let { work ->
-                title = work.title
+                val comic = ItemKind.Comic in work.kinds || repository.observeWork(workId).first()?.items.orEmpty().any {
+                    it.kind == ItemKind.Comic
+                }
+                val series = work.series?.name
+                _state.update { it.copy(comic = comic, inSeries = comic && series != null) }
+                title = series?.takeIf { comic } ?: work.title
                 author = work.credited(ContributorRole.Author).joinToString(", ") { it.name }
             }
             val stored =

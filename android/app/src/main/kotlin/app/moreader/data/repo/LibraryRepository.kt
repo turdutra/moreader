@@ -9,8 +9,10 @@ import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.CandidateDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.SourceInfoDto
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.api.WorkPageDto
+import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.download.DownloadManager
@@ -318,7 +320,15 @@ class LibraryRepository(
             dao.observeWork(session.serverId, id),
             dao.observeDetail(session.serverId, id),
             dao.observeItems(session.serverId, id),
-        ) { work, detail, items -> work?.let { mappers.toModel(it, detail, items) } }
+            db.journal().observeCache(session.serverId, sourceKey(id)),
+        ) { work, detail, items, kept ->
+            val source =
+                kept?.let { runCatching { ApiJson.decodeFromString(SourceInfoDto.serializer(), it.json) }.getOrNull() }
+            work?.let { mappers.toModel(it, detail, items).copy(source = source?.toSource()) }
+        }
+
+    /** The credit of a work's description has no column: it is kept beside the Journal's answers (ADR 0029). */
+    private fun sourceKey(workId: Long) = "source:work:$workId"
 
     /** Fetches the detail and caches it; returns its items. @throws java.io.IOException @throws ApiException */
     suspend fun refreshWork(id: Long): List<WorkItem> =
@@ -341,6 +351,13 @@ class LibraryRepository(
 
     private suspend fun save(dto: WorkDetailDto) {
         val now = clock()
+        val source = dto.source
+        if (source == null) {
+            db.journal().deleteCache(session.serverId, sourceKey(dto.id))
+        } else {
+            val json = ApiJson.encodeToString(SourceInfoDto.serializer(), source)
+            db.journal().upsertCache(JournalCacheEntity(session.serverId, sourceKey(dto.id), json, now))
+        }
         dao.saveWorkDetail(
             mappers.toEntity(dto, now),
             mappers.detailEntity(dto, now),

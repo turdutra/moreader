@@ -25,9 +25,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,7 +46,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,12 +69,15 @@ import app.moreader.data.repo.SeriesOrder
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
+import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.OfflineLine
+import app.moreader.ui.common.SourceCredit
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
+import app.moreader.ui.detail.Description
 import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.SelectionMark
 import app.moreader.ui.library.selectableCard
@@ -79,6 +87,8 @@ object SeriesTags {
     const val SEARCH = "series-search"
     const val CONTINUE = "series-continue"
     const val VOLUMES = "series-volumes"
+    const val MENU = "series-menu"
+    const val IDENTIFY = "series-identify"
 
     fun card(id: Long) = "series-$id"
 
@@ -270,6 +280,8 @@ fun SeriesDetailScreen(
     modifier: Modifier = Modifier,
     /** Downloads every volume (after a size confirmation); null hides the button. */
     onDownloadAll: (() -> Unit)? = null,
+    /** "Identify…" for a comic series, through this volume. */
+    onIdentify: ((workId: Long) -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -288,6 +300,8 @@ fun SeriesDetailScreen(
                             Text(stringResource(R.string.series_download_all))
                         }
                     }
+                    val identify = state.identifyWorkId
+                    if (onIdentify != null && identify != null) SeriesMenu { onIdentify(identify) }
                 },
             )
         },
@@ -317,6 +331,34 @@ fun SeriesDetailScreen(
     }
 }
 
+/** The series page's menu (ADR 0029); "Identify" needs the server. */
+@Composable
+private fun SeriesMenu(onIdentify: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val offline = LocalOffline.current
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(SeriesTags.MENU)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.gear_menu))
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(stringResource(R.string.gear_identify))
+                        if (offline) Text(stringResource(R.string.gear_identify_offline), style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                enabled = !offline,
+                onClick = {
+                    open = false
+                    onIdentify()
+                },
+                modifier = Modifier.testTag(SeriesTags.IDENTIFY),
+            )
+        }
+    }
+}
+
 @Composable
 private fun SeriesBody(
     series: SeriesDetail,
@@ -339,6 +381,7 @@ private fun SeriesBody(
                             stringResource(R.string.series_read_count, series.finishedCount, series.workCount),
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        series.publishedYear?.let { Text(it.toString(), style = MaterialTheme.typography.bodySmall) }
                         series.readingDirection?.let { Text(it.label(), style = MaterialTheme.typography.bodySmall) }
                         series.ageRating?.let {
                             Text(
@@ -347,6 +390,10 @@ private fun SeriesBody(
                             )
                         }
                     }
+                }
+                series.description?.let {
+                    Description(it, lines = 3)
+                    series.source?.let { source -> SourceCredit(source) }
                 }
                 if (series.genres.isNotEmpty()) {
                     Text(series.genres.joinToString(" · "), style = MaterialTheme.typography.bodySmall)

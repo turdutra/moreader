@@ -96,7 +96,7 @@ class FirstLoginTest {
         /** The models it was asked to fetch. */
         val fetched = java.util.concurrent.CopyOnWriteArrayList<String>()
 
-        override val available = false
+        override var available = false
 
         override fun supported() = listOf("en", "fr", "pt")
 
@@ -140,6 +140,7 @@ class FirstLoginTest {
             .filter { it.kind == OutboxKinds.SETTINGS_PATCH }
 
     @Before fun setUp() {
+        NoTranslator.available = false
         fake.start()
         account = AccountFixture(fake, tmp.newFolder("files"))
     }
@@ -234,6 +235,7 @@ class FirstLoginTest {
             LanguagePrefs(
                 PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("lang.preferences_pb").also { it.delete() } },
             )
+        NoTranslator.available = true
         NoTranslator.fetched.clear()
         runBlocking { prefs.setTarget("pt") }
         val viewModel =
@@ -355,6 +357,10 @@ class FirstLoginTest {
                 )
             }
         }
+        // No Play services here: there is no "Translate" to offer.
+        rule.onNodeWithText("Look up words").assertExists()
+        rule.onNodeWithText("Translate sentences").assertDoesNotExist()
+        rule.onNodeWithTag(SetupTags.TARGET).assertDoesNotExist()
         rule.onNodeWithText("Light").performScrollTo().performClick()
         rule.onNodeWithText("Skip").performScrollTo().performClick()
 

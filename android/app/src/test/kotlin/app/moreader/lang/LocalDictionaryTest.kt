@@ -151,6 +151,47 @@ class LocalDictionaryTest {
             }
         }
 
+    @Test fun `a damaged dictionary is thrown away with its etag, so that Download fetches it whole`() =
+        runBlocking {
+            fake.start()
+            try {
+                val bytes = DictionaryFixture.build(folder.newFile()).readBytes()
+                fake.on("GET", "/api/v1/dictionaries/en/file") { request ->
+                    if (request.headers["If-None-Match"] == "\"v1\"") {
+                        MockResponse.Builder().code(304).build()
+                    } else {
+                        MockResponse
+                            .Builder()
+                            .addHeader("ETag", "\"v1\"")
+                            .body(Buffer().write(bytes))
+                            .build()
+                    }
+                }
+                val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
+                val dir = folder.root.resolve("damaged")
+                val file = dir.resolve("en.sqlite")
+
+                assertTrue(LocalDictionaries(dir).download(api, "en"))
+                file.writeText("damaged, and long enough to be looked at as a database file")
+                val store = LocalDictionaries(dir)
+                assertNull(store.lookup("en", LookupQuery.parse("bucket")!!, "pt"))
+                assertFalse(file.exists())
+                assertFalse(dir.resolve("en.etag").exists())
+                assertTrue(store.installed.value.isEmpty())
+
+                // And when nothing was looked up meanwhile: Download itself must not send the old etag.
+                assertTrue(store.download(api, "en"))
+                file.writeText("damaged, and long enough to be looked at as a database file")
+                val again = LocalDictionaries(dir)
+                assertTrue(again.download(api, "en"))
+                assertNull(fake.requests.last().headers["If-None-Match"])
+                assertNotNull(again.lookup("en", LookupQuery.parse("bucket")!!, "pt"))
+                again.clear()
+            } finally {
+                fake.stop()
+            }
+        }
+
     @Test fun `book languages are reduced to the codes dictionaries use`() {
         assertEquals("en", primaryLanguage("en-GB"))
         assertEquals("en", primaryLanguage("eng"))

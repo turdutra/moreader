@@ -2,7 +2,7 @@ package app.moreader.data.model
 
 /** A possible identity for a book, from one provider (ADR 0022). */
 data class Candidate(
-    /** `openlibrary`, `googlebooks`, `hardcover` or `audnexus`. */
+    /** `openlibrary`, `googlebooks`, `hardcover`, `audnexus` or, for comics, `anilist`. */
     val provider: String,
     val externalId: String,
     val title: String,

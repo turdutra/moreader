@@ -99,4 +99,11 @@ class IdentifyUiTest {
         state = state.copy(error = LoadError.Offline)
         rule.onNodeWithTag(IdentifyTags.ERROR).assertTextContains(string(R.string.error_offline))
     }
+
+    @Test fun `a comic in a series has no ISBN and says the change is for all volumes`() {
+        state = state.copy(comic = true, inSeries = true)
+        show()
+        rule.onNodeWithTag(IdentifyTags.ISBN).assertDoesNotExist()
+        rule.onNodeWithText("This changes all volumes of the series.").assertIsDisplayed()
+    }
 }

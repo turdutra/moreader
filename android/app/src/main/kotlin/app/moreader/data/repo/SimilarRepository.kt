@@ -11,13 +11,14 @@ import app.moreader.data.db.JournalDao
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 
 /** A book of one of the rows: of the library ([workId]) or outside it ([externalId]). */
 data class SimilarBook(
     val workId: Long? = null,
     val externalId: Long? = null,
+    /** Who suggested a book outside the library: [externalId] is unique only together with it. */
+    val provider: String? = null,
     val title: String,
     val authors: List<String> = emptyList(),
     val year: Long? = null,
@@ -25,7 +26,7 @@ data class SimilarBook(
     val description: String? = null,
     /** On this server, never another site. */
     val coverUrl: String? = null,
-    /** The book's page on hardcover.app; null when the server sent anything else. */
+    /** The book's page on its provider's site; null when the server sent anything else. */
     val url: String? = null,
     /** The liked book behind a recommendation. */
     val because: String? = null,
@@ -110,12 +111,13 @@ class SimilarRepository(
             } ?: item.external?.let { book ->
                 SimilarBook(
                     externalId = book.id,
+                    provider = book.provider,
                     title = book.title,
                     authors = book.authors,
                     year = book.publishedYear,
                     description = book.description,
                     coverUrl = book.coverUrl?.let { api.resolve(it).toString() },
-                    url = hardcoverUrl(book.url),
+                    url = externalUrl(book.provider, book.url),
                     because = because,
                 )
             }
@@ -126,11 +128,15 @@ class SimilarRepository(
         const val PENDING_DELAY_MS = 6_000L
         private const val BOOK_PREFIX = "similar:"
 
-        /** [url] if it is an https address of hardcover.app, else null. */
-        fun hardcoverUrl(url: String): String? =
-            url
-                .toHttpUrlOrNull()
-                ?.takeIf { it.isHttps && (it.host == "hardcover.app" || it.host.endsWith(".hardcover.app")) }
-                ?.toString()
+        /** [url] if it is an https page of [provider]'s own site, else null. */
+        fun externalUrl(
+            provider: String,
+            url: String,
+        ): String? =
+            when (provider) {
+                "hardcover" -> httpsPageOn(url, "hardcover.app")
+                "anilist" -> httpsPageOn(url, "anilist.co")
+                else -> null
+            }
     }
 }

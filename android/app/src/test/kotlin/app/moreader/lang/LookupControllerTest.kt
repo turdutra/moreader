@@ -136,10 +136,33 @@ class LookupControllerTest {
             c.show(LookupKind.Dictionary, "nothing", "en")
             runCurrent()
             assertEquals(DictionaryState.NotFound, c.state.value.dictionary)
+        }
 
+    @Test fun `a book that does not say its language is looked up as English`() =
+        runTest {
+            val c = controller()
             c.show(LookupKind.Dictionary, "kick", null)
             runCurrent()
-            assertEquals(DictionaryState.NoDictionary(null), c.state.value.dictionary)
+            assertEquals(listOf(Triple("en", "kick", "pt" as String?)), dictionary.asked)
+            assertTrue(c.state.value.dictionary is DictionaryState.Found)
+            assertEquals("the book still has none", null, c.state.value.source)
+        }
+
+    @Test fun `once the download is done the panel loads, without asking for it again`() =
+        runTest {
+            var missing = true
+            translator.result = { if (missing) Translation.ModelMissing(listOf("pt")) else Translation.Done("<$it>") }
+            val c = controller()
+            c.show(LookupKind.Translation, "kick", "en")
+            runCurrent()
+            missing = false
+            translator.delayMs = 5_000
+            finished.value++
+            runCurrent()
+            assertEquals(TranslationState.Loading, c.state.value.translation)
+            advanceTimeBy(5_001)
+            runCurrent()
+            assertEquals(Translation.Done("<kick>"), c.translated())
         }
 
     @Test fun `look up is only for a word or a short expression`() {

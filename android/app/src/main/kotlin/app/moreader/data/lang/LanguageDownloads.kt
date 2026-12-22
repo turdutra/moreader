@@ -65,7 +65,7 @@ class LanguageDownloads(
                 val next = if (total > 0) (bytes * 100 / total).toInt().coerceIn(0, 100) else -1
                 if (next != percent) {
                     percent = next
-                    _state.update { it + (pack to PackDownload(next / 100f)) }
+                    _state.update { it + (pack to PackDownload(fractionOf(next))) }
                 }
             }
         } catch (e: ApiException) {
@@ -145,5 +145,8 @@ class LanguageDownloads(
 
     private fun ApiException.isTemporary() = status >= 500 || status == 429
 }
+
+/** [percent] as 0 to 1, or null while the size is not known (-1): a bar that moves, not an empty one. */
+internal fun fractionOf(percent: Int): Float? = percent.takeIf { it >= 0 }?.let { it / 100f }
 
 private const val TAG = "LanguageDownloads"

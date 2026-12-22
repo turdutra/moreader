@@ -170,6 +170,8 @@ data class SeriesDetailState(
     val series: SeriesDetail? = null,
     val loading: Boolean = true,
     val error: LoadError? = null,
+    /** The volume "Identify" goes through for a comic series, when this user may (ADR 0029); null: not offered. */
+    val identifyWorkId: Long? = null,
 )
 
 class SeriesDetailViewModel(
@@ -180,7 +182,13 @@ class SeriesDetailViewModel(
     excluded: Flow<Set<Long>> = flowOf(emptySet()),
     /** The books the Library's filter leaves, for a series opened from it: only those volumes are listed. Null: all. */
     filtered: Flow<Set<Long>?> = flowOf(null),
+    /** Asks the server whether this user may identify the work. */
+    private val mayIdentify: suspend (workId: Long) -> Boolean = { false },
 ) : ViewModel() {
+    private var loading: Job? = null
+
+    private var shown = false
+
     private val later = RetryAfterFailure(repository.reachability, viewModelScope)
 
     private val _state = MutableStateFlow(SeriesDetailState())
@@ -235,16 +243,24 @@ class SeriesDetailViewModel(
         refresh()
     }
 
+    /** The screen is in front: coming back to it (from Identify, or a volume) loads it again. */
+    fun onShown() {
+        if (shown) refresh()
+        shown = true
+    }
+
     fun refresh() {
+        loading?.cancel()
         later.cancel()
         _state.update { it.copy(loading = true, error = null) }
         val seen = later.seen
-        viewModelScope.launch {
+        loading = viewModelScope.launch {
             repository.cachedDetail(seriesId)?.let { stored -> _state.update { it.copy(series = it.series ?: stored) } }
             try {
                 val detail = repository.detail(seriesId)
-                _state.value = SeriesDetailState(detail, loading = false)
+                _state.update { SeriesDetailState(detail, loading = false, identifyWorkId = it.identifyWorkId) }
                 later.succeeded()
+                offerIdentify(detail)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -253,5 +269,18 @@ class SeriesDetailViewModel(
                 if (error == LoadError.Offline) later.later(seen, ::refresh)
             }
         }
+    }
+
+    private suspend fun offerIdentify(series: SeriesDetail) {
+        val volume = series.volumes.firstOrNull { it.isComic } ?: return
+        val may =
+            try {
+                mayIdentify(volume.workId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return
+            }
+        _state.update { it.copy(identifyWorkId = volume.workId.takeIf { may }) }
     }
 }
