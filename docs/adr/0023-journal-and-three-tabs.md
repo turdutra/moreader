@@ -274,7 +274,7 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
   value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
 
 
-## Amendment (2026-12-22, v0.1.9): Library, Journal, Menu
+## Amendment (2026-12-22, v0.2.0): Library, Journal, Menu
 App only (the web has no downloads and keeps its account menu). The bottom bar is **Library · Journal · Menu**.
 This replaces the Downloads tab and the account button.
 
@@ -296,3 +296,22 @@ the Menu tab has a dot while a download has failed or an app update is waiting.
 4. the download settings, in place.
 
 Adding books from the phone stays in Library. Everything here works offline: no row or page waits for the server.
+
+## Amendment (2026-12-22, v0.2.0): a note on every clipping, clippings of a series
+**A note for every kind.** Saving a quote, a page or a moment asks for an optional note, as saving a region does: a
+small sheet (dialog on the web) with what is being saved (the words, the page, the time and its span), a note field,
+Save and Cancel. The keyboard does not open by itself, so Save stays one tap away. A moment keeps the time at which
+its button was pressed, however long the note takes, and the audio goes on. A note being written is never lost by
+rotation, a refused save or a tap outside.
+
+**Clippings of a series.** A Journal card stays one per volume, because dates, rating and review belong to a volume.
+The clippings page of a book in a series gets the switch **This book · Whole series**. Whole series shows the clippings
+of all volumes the user may see, under a heading per volume, in reading order, with the same search, kinds and
+actions. Comics and manga open on Whole series, other books on This book; a link to one clipping opens where that
+clipping is. The switch is not shown when no other volume has clippings.
+
+- API: `GET /api/v1/series/{id}/clippings?kind=&q=&limit=&offset=&clipping=` with the answer of
+  `GET /api/v1/works/{id}/clippings`, each clipping with its `work`, volumes in reading order and in a volume in book
+  order. Access as everywhere: 404 for a series the user may not see, nothing of a volume they may not see. A gone
+  volume's clippings are included.
+- The app does this from what is stored on the phone, also offline.

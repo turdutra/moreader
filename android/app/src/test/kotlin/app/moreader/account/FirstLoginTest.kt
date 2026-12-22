@@ -92,7 +92,7 @@ class FirstLoginTest {
             }
         }
 
-    private object NoTranslator : Translator {
+    internal object NoTranslator : Translator {
         /** The models it was asked to fetch. */
         val fetched = java.util.concurrent.CopyOnWriteArrayList<String>()
 

@@ -2,7 +2,7 @@ package app.moreader.update
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -54,7 +54,7 @@ class UpdateMenuTest {
 
     private fun temporary(name: String) = File.createTempFile(name, ".preferences_pb").also { it.delete() }
 
-    @Test fun `the account menu has Check for updates`() {
+    @Test fun `the Menu tab has Check for updates, also without an account`() {
         fake.json("GET", "/api/v1/works", Json.page(0, 0))
         fake.json("GET", "/api/v1/continue", "[]")
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.User), "Pixel")
@@ -82,7 +82,7 @@ class UpdateMenuTest {
                 )
             }
         }
-        rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).performClick()
+        rule.onNodeWithTag("tab-${R.string.tab_menu}").performClick()
         rule.onNodeWithText(string(R.string.menu_check_updates)).performClick()
         rule.await { checks == 1 }
     }

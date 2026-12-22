@@ -45,7 +45,7 @@ The messages live in [`i18n/`](i18n/README.md), one file per language, and every
 The language, the appearance (system, light or dark), the language to translate into and the
 dictionaries you want are saved with your account ([ADR 0025](docs/adr/0025-account-settings-and-first-login.md)).
 A new account is asked for them once, on its first sign-in (web or app; "Skip" is fine). Change them
-later in the web Settings, or in the app's account menu (Languages and Appearance). Every device
+later in the web Settings, or on the app's Menu tab (Languages and Appearance). Every device
 applies them at sign-in; other devices pick up a change at their next start or sync. Accounts that
 existed before this are not asked.
 
