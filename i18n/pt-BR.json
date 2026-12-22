@@ -1961,7 +1961,20 @@
 			"clippings_count": "{count, plural, one {# recorte} other {# recortes}}",
 			"clippings_title": "@common.clippings",
 			"clippings_order_newest": "Mais novos primeiro",
-			"clippings_order_book": "Ordem do livro"
+			"clippings_order_book": "Ordem do livro",
+			"filter_button": "Filtrar",
+			"filter_format": "Formato",
+			"filter_genre": "Gênero",
+			"filter_status": "Situação de leitura",
+			"filter_library": "Biblioteca",
+			"filter_language": "Idioma",
+			"status_not_started": "Não começados",
+			"filter_apply": "Aplicar",
+			"filter_make_default": "Usar como padrão",
+			"filter_clear": "Limpar",
+			"filter_back_to_default": "Voltar ao padrão",
+			"library_search_without_filters": "Buscar sem filtros",
+			"series_matching_filter": "no filtro"
 		},
 		"reader": {
 			"reader_back": "@common.back",

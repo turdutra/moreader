@@ -8,7 +8,7 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.WorkEntity
-import app.moreader.data.model.ItemKind
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.WorkSummary
 import java.io.IOException
 
@@ -23,7 +23,9 @@ internal class WorksPagingSource(
     private val mappers: Mappers,
     private val serverId: Long,
     private val query: String?,
-    private val kind: ItemKind?,
+    private val filter: LibraryFilter,
+    /** Everything cached that the search and [filter] leave, by title. */
+    private val cached: suspend () -> List<WorkEntity>,
     private val onOffline: (Boolean) -> Unit,
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long,
@@ -50,7 +52,7 @@ internal class WorksPagingSource(
             var shown: List<WorkEntity>
             var next: Int?
             do {
-                val page = first().takeIf { offset == 0 } ?: api.listWorks(limit, offset, query, kind, includeHidden)
+                val page = first().takeIf { offset == 0 } ?: api.listWorks(limit, offset, query, filter.serverFilter(), includeHidden)
                 val entities = page.items.map { mappers.toEntity(it, clock()) }
                 dao.upsertWorks(entities)
                 offset += page.items.size
@@ -75,19 +77,19 @@ internal class WorksPagingSource(
         limit: Int,
         cause: Exception,
     ): LoadResult<Int, WorkSummary> {
-        val cached = dao.rawWorks(WorkQueries.page(serverId, query, kind, limit, offset, includeHidden))
-        if (cached.isEmpty() && offset == 0 && dao.rawWorks(WorkQueries.page(serverId, null, null, 1, 0)).isEmpty()) {
+        val rows = cached().drop(offset).take(limit)
+        if (rows.isEmpty() && offset == 0 && dao.rawWorks(WorkQueries.all(serverId, null)).isEmpty()) {
             // Nothing was ever loaded: an error with a retry button beats an empty library.
             return LoadResult.Error(cause)
         }
         onOffline(true)
-        return page(cached, offset, limit)
+        return page(rows, offset, limit)
     }
 
     private suspend fun cachedPage(
         offset: Int,
         limit: Int,
-    ) = page(dao.rawWorks(WorkQueries.page(serverId, query, kind, limit, offset, includeHidden)), offset, limit)
+    ) = page(cached().drop(offset).take(limit), offset, limit)
 
     private fun page(
         cached: List<WorkEntity>,

@@ -1,5 +1,8 @@
 package app.moreader.data.api
 
+import app.moreader.data.library.FilterStatus
+import app.moreader.data.library.LibraryFilter
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
 import kotlinx.serialization.SerialName
@@ -155,6 +158,49 @@ data class AccountSettingsDto(
     @SerialName("ui_language") val uiLanguage: String? = null,
     val appearance: String? = null,
     @SerialName("translation_target") val translationTarget: String? = null,
+    /** The Library's default filter (ADR 0023 amendment); null: none. */
+    @SerialName("library_filter") val libraryFilter: LibraryFilterDto? = null,
+)
+
+/** The account's default Library filter. "On this phone" is not part of it: it stays on its device. */
+@Serializable
+data class LibraryFilterDto(
+    val formats: List<ItemKind> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val statuses: List<FilterStatus> = emptyList(),
+    val libraries: List<Long> = emptyList(),
+    val languages: List<String> = emptyList(),
+    @SerialName("show_hidden") val showHidden: Boolean = false,
+    @SerialName("needs_review") val needsReview: Boolean = false,
+) {
+    fun toFilter() =
+        LibraryFilter(
+            formats = formats.filter { it != ItemKind.Unknown }.toSet(),
+            genres = genres.toSet(),
+            statuses = statuses.toSet(),
+            libraries = libraries.toSet(),
+            languages = languages.toSet(),
+            showHidden = showHidden,
+            needsReview = needsReview,
+        )
+}
+
+fun LibraryFilter.toDto() =
+    LibraryFilterDto(
+        formats = formats.sorted(),
+        genres = genres.sorted(),
+        statuses = statuses.sorted(),
+        libraries = libraries.sorted(),
+        languages = languages.sorted(),
+        showHidden = showHidden,
+        needsReview = needsReview,
+    )
+
+/** A genre in use and how many of the books one may see have it (`GET /genres`). */
+@Serializable
+data class GenreCountDto(
+    val slug: String,
+    val count: Long,
 )
 
 /** A library the user may use. */

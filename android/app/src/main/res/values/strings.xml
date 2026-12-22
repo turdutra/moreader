@@ -711,4 +711,17 @@
     <string name="clippings_title">Clippings</string>
     <string name="clippings_order_newest">Newest first</string>
     <string name="clippings_order_book">Book order</string>
+    <string name="filter_button">Filter</string>
+    <string name="filter_format">Format</string>
+    <string name="filter_genre">Genre</string>
+    <string name="filter_status">Reading status</string>
+    <string name="filter_library">Library</string>
+    <string name="filter_language">Language</string>
+    <string name="status_not_started">Not started</string>
+    <string name="filter_apply">Apply</string>
+    <string name="filter_make_default">Make default</string>
+    <string name="filter_clear">Clear</string>
+    <string name="filter_back_to_default">Back to default</string>
+    <string name="library_search_without_filters">Search without filters</string>
+    <string name="series_matching_filter">in the filter</string>
 </resources>

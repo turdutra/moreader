@@ -1,6 +1,5 @@
 package app.moreader.ui.library
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,8 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,17 +45,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -67,7 +61,6 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import app.moreader.R
 import app.moreader.data.model.ContinueItem
-import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.Mappers
@@ -81,15 +74,15 @@ import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
+import app.moreader.ui.journal.JournalIcons
 import app.moreader.ui.phone.PhoneBadge
 
 object LibraryTags {
-    const val SHOW_HIDDEN = "library-show-hidden"
     const val GRID = "library-grid"
     const val SEARCH = "library-search"
     const val CONTINUE_ROW = "continue-row"
-    const val CHIPS = "library-chips"
-    const val ON_PHONE = "library-on-phone"
+    const val FILTER = "library-filter"
+    const val SEARCH_WITHOUT_FILTERS = "library-search-without-filters"
     const val ON_PHONE_GRID = "library-on-phone-grid"
     const val ADD_BOOKS = "library-add-books"
 
@@ -97,8 +90,8 @@ object LibraryTags {
 }
 
 /**
- * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the account button, the Books ·
- * Series · Folders switch, and the filter chips, which hide while the list is scrolled down and come back on the way up.
+ * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the account button, then the
+ * Books · Series · Folders switch with the Filter button, which says how many filters are on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,16 +100,9 @@ fun LibraryTop(
     onViewChange: (LibraryView) -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
-    kind: ItemKind?,
-    onKindChange: (ItemKind?) -> Unit,
+    filterCount: Int,
+    onFilter: () -> Unit,
     modifier: Modifier = Modifier,
-    /** "Show hidden" (ADR 0014); null hides the chip. */
-    onShowHiddenChange: ((Boolean) -> Unit)? = null,
-    showHidden: Boolean = false,
-    /** "On this phone" (ADR 0024); null hides the chip (the chip is for the Books view). */
-    onPhoneChange: ((Boolean) -> Unit)? = null,
-    onPhone: Boolean = false,
-    chipsVisible: Boolean = true,
     /** After the search field: the account button (a "+" for adding books goes before it). */
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -151,53 +137,32 @@ fun LibraryTop(
             )
             actions()
         }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            LibraryView.entries.forEachIndexed { index, entry ->
-                SegmentedButton(
-                    selected = view == entry,
-                    onClick = { onViewChange(entry) },
-                    shape = SegmentedButtonDefaults.itemShape(index, LibraryView.entries.size),
-                    modifier = Modifier.testTag(LibraryTags.view(entry)),
-                ) {
-                    Text(
-                        stringResource(
-                            when (entry) {
-                                LibraryView.Books -> R.string.view_books
-                                LibraryView.Series -> R.string.tab_series
-                                LibraryView.Folders -> R.string.tab_folders
-                            },
-                        ),
-                        maxLines = 1,
-                    )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                LibraryView.entries.forEachIndexed { index, entry ->
+                    SegmentedButton(
+                        selected = view == entry,
+                        onClick = { onViewChange(entry) },
+                        shape = SegmentedButtonDefaults.itemShape(index, LibraryView.entries.size),
+                        modifier = Modifier.testTag(LibraryTags.view(entry)),
+                        icon = {},
+                    ) {
+                        Text(
+                            stringResource(
+                                when (entry) {
+                                    LibraryView.Books -> R.string.view_books
+                                    LibraryView.Series -> R.string.tab_series
+                                    LibraryView.Folders -> R.string.tab_folders
+                                },
+                            ),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-        }
-        AnimatedVisibility(chipsVisible) {
-            LazyRow(Modifier.testTag(LibraryTags.CHIPS), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { KindChip(stringResource(R.string.filter_all), kind == null) { onKindChange(null) } }
-                item { KindChip(ItemKind.Epub.label(), kind == ItemKind.Epub) { onKindChange(ItemKind.Epub) } }
-                item { KindChip(ItemKind.Pdf.label(), kind == ItemKind.Pdf) { onKindChange(ItemKind.Pdf) } }
-                item { KindChip(stringResource(R.string.filter_audio), kind == ItemKind.Audio) { onKindChange(ItemKind.Audio) } }
-                item { KindChip(stringResource(R.string.filter_comic), kind == ItemKind.Comic) { onKindChange(ItemKind.Comic) } }
-                if (onPhoneChange != null) {
-                    item {
-                        FilterChip(
-                            selected = onPhone,
-                            onClick = { onPhoneChange(!onPhone) },
-                            label = { Text(stringResource(R.string.phone_chip)) },
-                            modifier = Modifier.testTag(LibraryTags.ON_PHONE),
-                        )
-                    }
-                }
-                if (onShowHiddenChange != null) {
-                    item {
-                        FilterChip(
-                            selected = showHidden,
-                            onClick = { onShowHiddenChange(!showHidden) },
-                            label = { Text(stringResource(R.string.filter_show_hidden)) },
-                            modifier = Modifier.testTag(LibraryTags.SHOW_HIDDEN),
-                        )
-                    }
+            IconButton(onClick = onFilter, modifier = Modifier.testTag(LibraryTags.FILTER)) {
+                BadgedBox(badge = { if (filterCount > 0) Badge { Text(filterCount.toString()) } }) {
+                    Icon(JournalIcons.Filter, contentDescription = stringResource(R.string.filter_button))
                 }
             }
         }
@@ -212,43 +177,13 @@ fun AddBooksButton(onClick: () -> Unit) {
     }
 }
 
-/** Says whether the chips show: scrolling a list down hides them, scrolling up brings them back. */
-@Composable
-fun rememberHideOnScroll(key: Any): Pair<NestedScrollConnection, Boolean> {
-    var visible by remember(key) { mutableStateOf(true) }
-    val slop = with(LocalDensity.current) { SCROLL_SLOP.toPx() }
-    val connection =
-        remember(key, slop) {
-            object : NestedScrollConnection {
-                private var run = 0f
-
-                override fun onPostScroll(
-                    consumed: Offset,
-                    available: Offset,
-                    source: NestedScrollSource,
-                ): Offset {
-                    // Only what the list really scrolled counts: a list at its end does not toggle anything.
-                    val moved = consumed.y
-                    if (moved == 0f) return Offset.Zero
-                    run = if (run * moved < 0) moved else run + moved
-                    if (run < -slop) visible = false
-                    if (run > slop) visible = true
-                    return Offset.Zero
-                }
-            }
-        }
-    return connection to visible
-}
-
-private val SCROLL_SLOP = 32.dp
-
 /** The books of the Library: the Continue row and the grid of works. Stateless. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryContent(
     works: LazyPagingItems<WorkSummary>,
     continueItems: List<ContinueItem>,
-    /** A search or a chip is on: the Continue row is left out and an empty grid says so. */
+    /** A search or a filter is on: the Continue row is left out and an empty grid says so. */
     filtering: Boolean,
     selectedWorkId: Long?,
     onRefresh: () -> Unit,
@@ -262,6 +197,8 @@ fun LibraryContent(
     onRetry: () -> Unit = {},
     /** Books from the phone (ADR 0024), mixed into the list by title; they show even while the server does not answer. */
     phoneBooks: List<WorkSummary> = emptyList(),
+    /** Set while a search finds nothing within a filter: looks everywhere instead. */
+    onSearchWithoutFilters: (() -> Unit)? = null,
 ) {
     val refresh = works.loadState.refresh
     PullToRefreshBox(
@@ -299,10 +236,7 @@ fun LibraryContent(
             }
 
             works.itemCount == 0 && filtering -> {
-                MessageState(
-                    title = stringResource(R.string.library_empty_search_title),
-                    body = stringResource(R.string.library_empty_search_body),
-                )
+                NothingFound(onSearchWithoutFilters)
             }
 
             else -> {
@@ -321,10 +255,25 @@ fun LibraryContent(
     }
 }
 
+/** "Nothing matches", with a way to search everywhere when a filter may be why. */
+@Composable
+internal fun NothingFound(
+    onSearchWithoutFilters: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    MessageState(
+        title = stringResource(R.string.library_empty_search_title),
+        body = stringResource(R.string.library_empty_search_body),
+        modifier = modifier,
+        actionLabel = onSearchWithoutFilters?.let { stringResource(R.string.library_search_without_filters) },
+        onAction = onSearchWithoutFilters,
+    )
+}
+
 /** "No connection: showing what is stored on this device." */
 @Composable
 fun OfflineBanner(
-    /** Turns on the "On this phone" chip; null offers nothing. */
+    /** Turns "On this phone" on; null offers nothing. */
     onShowOnPhone: (() -> Unit)? = null,
 ) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
@@ -341,15 +290,6 @@ fun OfflineBanner(
             }
         }
     }
-}
-
-@Composable
-private fun KindChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    FilterChip(selected = selected, onClick = onClick, label = { Text(label) })
 }
 
 @Composable

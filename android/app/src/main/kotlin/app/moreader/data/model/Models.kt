@@ -1,5 +1,7 @@
 package app.moreader.data.model
 
+import app.moreader.data.library.FilterFacts
+
 /** The app's own view of server data: what the UI shows and the cache stores. */
 data class Contributor(
     val id: Long,
@@ -28,6 +30,8 @@ data class WorkSummary(
     /** Comics: the volume and chapter this work is, when it is one. */
     val volumeNumber: Double? = null,
     val chapterNumber: Double? = null,
+    /** What the Library's filter looks at, for a book listed from the device; null otherwise. */
+    val facts: FilterFacts? = null,
 ) {
     fun credited(role: ContributorRole): List<Contributor> = contributors.filter { it.role == role }
 

@@ -2,17 +2,23 @@ package app.moreader.data.repo
 
 import androidx.sqlite.db.SimpleSQLiteQuery
 import app.moreader.data.db.EXCLUDED_WORKS_SQL
+import app.moreader.data.db.ReadEntity
+import app.moreader.data.db.WorkEntity
+import app.moreader.data.library.FilterFacts
+import app.moreader.data.library.FilterStatus
 import app.moreader.data.model.ItemKind
+import app.moreader.data.model.ReadStatus
 import java.util.Locale
 
-/** The offline version of `GET /works`: same filters, same order (title), applied to the cache. */
+/**
+ * The offline version of `GET /works`: the same order (title) and search, applied to the cache. The filter is applied to
+ * the rows with [LibraryFilter.matches][app.moreader.data.library.LibraryFilter.matches], the one rule for what the
+ * phone lists.
+ */
 internal object WorkQueries {
-    fun page(
+    fun all(
         serverId: Long,
         query: String?,
-        kind: ItemKind?,
-        limit: Int,
-        offset: Int,
         includeHidden: Boolean = true,
     ): SimpleSQLiteQuery {
         val args = mutableListOf<Any>(serverId)
@@ -22,19 +28,56 @@ internal object WorkQueries {
             sql.append(" AND instr(searchText, ?) > 0")
             args += it
         }
-        if (kind != null && kind != ItemKind.Unknown) {
-            sql.append(" AND instr(kinds, ?) > 0")
-            args += ",${kind.wire},"
-        }
         if (!includeHidden) {
             sql.append(" AND id NOT IN (SELECT workId FROM hidden_works WHERE serverId = ? AND deleted = 0)")
             args += serverId
             sql.append(" AND id NOT IN (").append(EXCLUDED_WORKS_SQL.replace(":serverId", "?")).append(')')
             repeat(EXCLUDED_WORKS_SQL.split(":serverId").size - 1) { args += serverId }
         }
-        sql.append(" ORDER BY sortTitle, id LIMIT ? OFFSET ?")
-        args += limit
-        args += offset
+        sql.append(" ORDER BY sortTitle, id")
         return SimpleSQLiteQuery(sql.toString(), args.toTypedArray())
     }
+}
+
+/**
+ * The status of each book the device has reads of, removed ones included (they say "none any more"): that of the latest
+ * read by its date, as the server picks it.
+ */
+internal fun statusesOf(reads: List<ReadEntity>): Map<Long, ReadStatus?> =
+    reads.groupBy { it.workId }.mapValues { (_, all) ->
+        all
+            .filterNot { it.deleted }
+            .maxWithOrNull(
+                compareBy<ReadEntity> {
+                    if (it.datePrecision == "unknown") {
+                        ""
+                    } else {
+                        it.finishedOn ?: it.startedOn ?: java.time.LocalDate
+                            .ofEpochDay(it.createdAt.floorDiv(86_400))
+                            .toString()
+                    }
+                }.thenBy { if (it.id < 0) Long.MAX_VALUE / 2 - it.id else it.id },
+            )?.let { read -> ReadStatus.entries.firstOrNull { it.wire == read.status } }
+    }
+
+/** What the filter knows of a cached work; [statuses] from [statusesOf]. */
+internal fun WorkEntity.facts(
+    statuses: Map<Long, ReadStatus?>,
+    hidden: Boolean = false,
+    onPhone: Boolean = false,
+): FilterFacts {
+    val cached = readStatus?.let { raw -> ReadStatus.entries.firstOrNull { it.wire == raw } }
+    return FilterFacts(
+        kinds = kinds.split(',').filter { it.isNotEmpty() }.map { wire ->
+            ItemKind.entries.firstOrNull { it.wire == wire }
+                ?: ItemKind.Unknown
+        },
+        genres = genres.orEmpty().split(',').filter { it.isNotEmpty() },
+        status = FilterStatus.of(if (id in statuses) statuses[id] else cached),
+        libraries = libraryIds.split(',').mapNotNull { it.toLongOrNull() },
+        language = language,
+        needsReview = needsReview,
+        hidden = hidden,
+        onPhone = onPhone,
+    )
 }

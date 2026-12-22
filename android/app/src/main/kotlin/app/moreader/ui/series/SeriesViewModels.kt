@@ -3,7 +3,6 @@ package app.moreader.ui.series
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.download.DownloadManager
-import app.moreader.data.model.ItemKind
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
@@ -154,17 +153,17 @@ class SeriesDetailViewModel(
     downloads: DownloadManager? = null,
     /** Works only in libraries the user unticked: left out here too, before the server knows. */
     excluded: Flow<Set<Long>> = flowOf(emptySet()),
-    /** The chip of the Series view the series was opened from: only those volumes are listed. */
-    kind: ItemKind? = null,
+    /** The books the Library's filter leaves, for a series opened from it: only those volumes are listed. Null: all. */
+    filtered: Flow<Set<Long>?> = flowOf(null),
 ) : ViewModel() {
     private val _state = MutableStateFlow(SeriesDetailState())
     val state: StateFlow<SeriesDetailState> =
-        combine(_state, excluded) { state, out ->
+        combine(_state, excluded, filtered) { state, out, left ->
             val series = state.series
-            if (series == null || (out.isEmpty() && kind == null)) {
+            if (series == null || (out.isEmpty() && left == null)) {
                 state
             } else {
-                val shown = series.volumes.filterNot { it.workId in out || (kind != null && kind !in it.kinds) }
+                val shown = series.volumes.filterNot { it.workId in out || (left != null && it.workId !in left) }
                 state.copy(series = series.copy(volumes = shown))
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, SeriesDetailState())

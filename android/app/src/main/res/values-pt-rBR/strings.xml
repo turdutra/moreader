@@ -725,4 +725,17 @@
     <string name="clippings_title">Recortes</string>
     <string name="clippings_order_newest">Mais novos primeiro</string>
     <string name="clippings_order_book">Ordem do livro</string>
+    <string name="filter_button">Filtrar</string>
+    <string name="filter_format">Formato</string>
+    <string name="filter_genre">Gênero</string>
+    <string name="filter_status">Situação de leitura</string>
+    <string name="filter_library">Biblioteca</string>
+    <string name="filter_language">Idioma</string>
+    <string name="status_not_started">Não começados</string>
+    <string name="filter_apply">Aplicar</string>
+    <string name="filter_make_default">Usar como padrão</string>
+    <string name="filter_clear">Limpar</string>
+    <string name="filter_back_to_default">Voltar ao padrão</string>
+    <string name="library_search_without_filters">Buscar sem filtros</string>
+    <string name="series_matching_filter">no filtro</string>
 </resources>

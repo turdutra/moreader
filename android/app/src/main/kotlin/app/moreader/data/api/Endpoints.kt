@@ -19,7 +19,8 @@ object Endpoints {
     val me = Endpoint("me", "GET", "/api/v1/auth/me")
     val checkInvite = Endpoint("check_invite", "POST", "/api/v1/invite/check")
     val redeemInvite = Endpoint("redeem_invite", "POST", "/api/v1/invite/redeem")
-    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "kind", "library_id", "include_hidden"))
+    val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "filter", "include_hidden"))
+    val listGenres = Endpoint("list_genres", "GET", "/api/v1/genres")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
     val listContinue = Endpoint("list_continue", "GET", "/api/v1/continue", setOf("limit", "include_hidden"))
@@ -105,6 +106,7 @@ object Endpoints {
             checkInvite,
             redeemInvite,
             listWorks,
+            listGenres,
             getWork,
             getCover,
             listContinue,
@@ -176,6 +178,8 @@ object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
+            "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
+            "GenreCount" to GenreCountDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,

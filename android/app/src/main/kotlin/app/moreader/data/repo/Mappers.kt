@@ -56,6 +56,9 @@ class Mappers(
         volumeNumber = dto.volumeNumber,
         chapterNumber = dto.chapterNumber,
         libraryIds = libraryColumn(dto.libraryIds),
+        genres = dto.genres?.let(::genreColumn),
+        language = dto.language,
+        needsReview = dto.needsReview,
     )
 
     fun toEntity(
@@ -87,6 +90,9 @@ class Mappers(
         volumeNumber = dto.volumeNumber,
         chapterNumber = dto.chapterNumber,
         libraryIds = libraryColumn(dto.libraryIds),
+        genres = genreColumn(dto.genres),
+        language = dto.language,
+        needsReview = dto.matchState == "needs_review",
     )
 
     fun detailEntity(
@@ -228,6 +234,9 @@ class Mappers(
     companion object {
         const val THUMB = "thumb"
         const val FULL = "full"
+
+        /** How [WorkEntity.genres] is written. */
+        fun genreColumn(genres: List<String>) = if (genres.isEmpty()) "" else genres.joinToString(",", prefix = ",", postfix = ",")
 
         /** How [WorkEntity.libraryIds] is written. */
         fun libraryColumn(ids: List<Long>) = if (ids.isEmpty()) "" else ids.joinToString(",", prefix = ",", postfix = ",")

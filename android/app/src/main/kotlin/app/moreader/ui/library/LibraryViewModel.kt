@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import app.moreader.data.library.FilterOptions
+import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.LibraryFilters
 import app.moreader.data.model.ContinueItem
-import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.LocalBooks.Companion.matching
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -44,79 +47,120 @@ class LibraryViewModel(
     private val viewStore: LibraryViewStore = VolatileViewStore(),
     /** What is on this phone, read from Room only; null when there is no account (ADR 0024). */
     private val local: LocalBooks? = null,
+    /** The account's default filter and what there is to filter by; null when there is no account. */
+    private val filters: LibraryFilters? = null,
 ) : ViewModel() {
     private val _view = MutableStateFlow(viewStore.lastView())
 
     /** Books, series or folders. */
     val view: StateFlow<LibraryView> = _view
 
-    /** Each view remembers its own search and chips while the app runs. */
-    private val filters = MutableStateFlow<Map<LibraryView, ViewFilter>>(emptyMap())
+    /** Each view remembers its own search while the app runs; the filter is the same in all three. */
+    private val queries = MutableStateFlow<Map<LibraryView, String>>(emptyMap())
 
-    /** The filter of the view on screen. */
-    val filter: StateFlow<ViewFilter> =
-        combine(_view, filters) { view, all -> all[view] ?: ViewFilter() }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, ViewFilter())
+    val query: StateFlow<String> =
+        combine(_view, queries) { view, all -> all[view].orEmpty() }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    /** The filter of the books grid, whatever view is on screen. */
-    private val books: Flow<ViewFilter> = filters.map { it[LibraryView.Books] ?: ViewFilter() }.distinctUntilChanged()
+    private val onPhoneDefault = MutableStateFlow(viewStore.onPhoneByDefault())
 
-    /** Hidden works are listed too (ADR 0014's "Show hidden"), marked. */
-    val showHidden: StateFlow<Boolean> =
-        filter.map { it.showHidden }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val defaultFilter: Flow<LibraryFilter> =
+        combine(filters?.saved ?: flowOf(LibraryFilter.NONE), onPhoneDefault) { saved, onPhone ->
+            saved.copy(onPhone = onPhone && local != null)
+        }.distinctUntilChanged()
 
-    val hasHidden: Boolean get() = hidden != null
+    /** Applied in this run of the app; null: the default, also when it changes (another device's "Make default"). */
+    private val applied = MutableStateFlow<LibraryFilter?>(null)
+
+    /** Null until the stored default was read, so that no unfiltered list flashes past. */
+    private val active: StateFlow<LibraryFilter?> =
+        combine(applied, defaultFilter) { chosen, default -> chosen ?: default }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The filter in force, for all three views. */
+    val filter: StateFlow<LibraryFilter> =
+        active.map { it ?: LibraryFilter.NONE }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryFilter.NONE)
+
+    /** Whether what is in force differs from the default: "Back to default" is offered. */
+    val changed: StateFlow<Boolean> =
+        combine(applied, defaultFilter) { chosen, default -> chosen != null && chosen != default }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val options: StateFlow<FilterOptions> =
+        (filters?.options ?: flowOf(FilterOptions()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilterOptions())
+
+    /** When the filter sheet opens: asks for the genres and libraries there are now. */
+    fun refreshOptions() {
+        val source = filters ?: return
+        viewModelScope.launch { source.refresh() }
+    }
+
+    /** "Apply": until the app is closed. */
+    fun applyFilter(filter: LibraryFilter) {
+        val before = this.filter.value
+        applied.value = filter
+        if (filter.showHidden != before.showHidden) refreshContinue()
+    }
+
+    /** "Make default": applies it, keeps it in the account; "On this phone" stays on this device. */
+    fun makeDefault(filter: LibraryFilter) {
+        applyFilter(filter)
+        viewStore.setOnPhoneByDefault(filter.onPhone)
+        onPhoneDefault.value = filter.onPhone
+        val source = filters ?: return
+        viewModelScope.launch { source.save(filter) }
+    }
+
+    fun clearFilter() = applyFilter(LibraryFilter.NONE)
+
+    fun backToDefault() {
+        applied.value = null
+        refreshContinue()
+    }
+
+    /** The offline line's "Show only books on this phone": turns that on, leaving the default as it is. */
+    fun showOnPhone() = applyFilter(filter.value.copy(onPhone = true))
 
     /** The works the user hid, for marking them when shown. */
     val hiddenIds: StateFlow<Set<Long>> =
         (hidden?.observeHiddenIds() ?: flowOf(emptySet())).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val hasHidden: Boolean get() = hidden != null
+
     val hasLocal: Boolean get() = local != null
 
-    /** The "On this phone" chip of the Books view. */
-    val onPhone: StateFlow<Boolean> =
-        books.map { it.onPhone }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val showHidden: Flow<Boolean> = active.filterNotNull().map { it.showHidden }.distinctUntilChanged()
 
-    fun onPhoneChange(value: Boolean) = update { it.copy(onPhone = value) }
+    private val bookQuery: Flow<String> = queries.map { it[LibraryView.Books].orEmpty() }.distinctUntilChanged()
 
-    /** Search and chip as the local lists use them: at once, the lists are small and in Room. */
-    private val localFilter: Flow<Pair<String, ItemKind?>> =
-        books.map { it.query.trim() to it.kind }.distinctUntilChanged()
+    /** Search and filter as the local lists use them: at once, the lists are small and in Room. */
+    private val localFilter: Flow<Pair<String, LibraryFilter>> =
+        combine(bookQuery.map { it.trim() }, active.filterNotNull(), ::Pair).distinctUntilChanged()
 
     /**
-     * "On this phone": the server's books with a complete download and the phone books, with the search and format chips.
-     * Only collected while the chip is on, and never touches the server.
+     * "On this phone": the server's books with a complete download and the phone books, with the search and the filter.
+     * Only collected while that is on, and never touches the server.
      */
     val onThisPhone: StateFlow<List<WorkSummary>> =
-        combine(onPhone, books.map { it.showHidden }.distinctUntilChanged(), ::Pair)
-            .flatMapLatest { (on, showHidden) ->
+        combine(active.filterNotNull().map { it.onPhone }.distinctUntilChanged(), showHidden, ::Pair)
+            .flatMapLatest { (on, hiddenToo) ->
                 if (on && local != null) {
-                    combine(local.onThisPhone(showHidden), localFilter) { all, (query, kind) -> all.matching(query, kind) }
+                    combine(local.onThisPhone(hiddenToo), localFilter) { all, (query, filter) -> all.matching(query, filter) }
                 } else {
                     flowOf(emptyList())
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** The phone books mixed into the Books view (not those the server's copy stands for), with the same search and chip. */
+    /** The phone books mixed into the Books view (not those the server's copy stands for), with the same search and filter. */
     val phoneBooks: StateFlow<List<WorkSummary>> =
         (
-            local?.let { source -> combine(source.phoneBooks(), localFilter) { all, (query, kind) -> all.matching(query, kind) } }
+            local?.let { source -> combine(source.phoneBooks(), localFilter) { all, (query, filter) -> all.matching(query, filter) } }
                 ?: flowOf(emptyList())
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun onViewChange(view: LibraryView) {
         _view.value = view
         viewStore.remember(view)
-    }
-
-    private fun update(change: (ViewFilter) -> ViewFilter) {
-        val view = _view.value
-        filters.value = filters.value + (view to change(filters.value[view] ?: ViewFilter()))
-    }
-
-    fun onShowHiddenChange(value: Boolean) {
-        update { it.copy(showHidden = value) }
-        refreshContinue()
     }
 
     /** Works only in unticked libraries. */
@@ -130,8 +174,7 @@ class LibraryViewModel(
 
     private data class GridKey(
         val query: String,
-        val kind: ItemKind?,
-        val showHidden: Boolean,
+        val filter: LibraryFilter,
         val hiddenLibraries: Set<Long>,
         val sent: Int,
         /** The server came back, or the user asked while it was away: load again. */
@@ -165,9 +208,6 @@ class LibraryViewModel(
 
     private val _selectedWork = MutableStateFlow<Long?>(null)
 
-    val query: StateFlow<String> = filter.map { it.query }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
-    val kind: StateFlow<ItemKind?> = filter.map { it.kind }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
     /** The book open in the detail pane (tablet layout). */
     val selectedWork: StateFlow<Long?> = _selectedWork
 
@@ -190,41 +230,54 @@ class LibraryViewModel(
                 }
             }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** What the server is asked to filter by: "On this phone" is not its question. */
+    private val serverFilter: Flow<LibraryFilter> = active.filterNotNull().map { it.copy(onPhone = false) }.distinctUntilChanged()
+
     /** The grid. A new search or filter swaps the whole [PagingData]; typing is debounced. */
     val works: Flow<PagingData<WorkSummary>> =
         combine(
-            books.map { it.query }.distinctUntilChanged().debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
-            books.map { it.kind }.distinctUntilChanged(),
-            books.map { it.showHidden }.distinctUntilChanged(),
+            bookQuery.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
+            serverFilter,
             hiddenLibraries,
             combine(sent, again) { a, b -> a to b },
-        ) { query, kind, showHidden, libraries, (sent, again) -> GridKey(query.trim(), kind, showHidden, libraries, sent, again) }
+        ) { query, filter, libraries, (sent, again) -> GridKey(query.trim(), filter, libraries, sent, again) }
             .distinctUntilChanged()
-            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.kind, it.showHidden, it.hiddenLibraries) }
+            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.filter, it.hiddenLibraries) }
             .cachedIn(viewModelScope)
 
     /**
-     * The books the chips of the Series or Folders view leave: null when no chip narrows anything (everything
-     * matches). Those views count and filter with it.
+     * The books the filter leaves, for the Series and Folders views and what is opened from them: null when nothing is
+     * narrowed (everything matches).
      */
     val matching: StateFlow<MatchingWorks?> =
-        combine(_view, filters, hiddenLibraries, sent, again) { view, all, libraries, sent, again ->
-            val filter = all[view] ?: ViewFilter()
-            val kind = filter.kind.takeIf { view != LibraryView.Books }
-            MatchKey(kind, filter.showHidden, libraries, sent, again)
+        combine(_view, active.filterNotNull(), hiddenLibraries, sent, again) { view, filter, libraries, sent, again ->
+            val asked = filter.takeIf { view != LibraryView.Books && it.narrows }
+            MatchKey(asked, libraries, sent, again)
         }.distinctUntilChanged()
             .flatMapLatest { key ->
-                flow {
-                    emit(null)
-                    if (key.kind != null) {
-                        emitAll(repository.matchingWorksLocalFirst(key.kind, key.showHidden, key.hiddenLibraries))
+                val filter = key.filter
+                when {
+                    filter == null -> {
+                        flowOf(null)
+                    }
+
+                    filter.onPhone && local != null -> {
+                        local.onThisPhone(filter.showHidden).map { books ->
+                            MatchingWorks.of(books.matching("", filter).map { it.id to it.series?.id })
+                        }
+                    }
+
+                    else -> {
+                        flow {
+                            emit(null)
+                            emitAll(repository.matchingWorksLocalFirst(filter, key.hiddenLibraries))
+                        }
                     }
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private data class MatchKey(
-        val kind: ItemKind?,
-        val showHidden: Boolean,
+        val filter: LibraryFilter?,
         val hiddenLibraries: Set<Long>,
         val sent: Int,
         val again: Int,
@@ -236,7 +289,7 @@ class LibraryViewModel(
             repository.continueReading(),
             hidden?.observeHiddenIds() ?: flowOf(emptySet()),
             excluded,
-            books.map { it.showHidden }.distinctUntilChanged(),
+            showHidden,
         ) { items, hiddenNow, excludedNow, showHidden ->
             if (showHidden) items else items.filterNot { it.workId in hiddenNow || it.workId in excludedNow }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -246,9 +299,9 @@ class LibraryViewModel(
         viewModelScope.launch { reachability?.recoveries?.drop(1)?.collect { refreshContinue() } }
     }
 
-    fun onQueryChange(value: String) = update { it.copy(query = value) }
-
-    fun onKindChange(kind: ItemKind?) = update { it.copy(kind = kind) }
+    fun onQueryChange(value: String) {
+        queries.value = queries.value + (_view.value to value)
+    }
 
     fun select(workId: Long?) {
         _selectedWork.value = workId
@@ -258,7 +311,7 @@ class LibraryViewModel(
     fun refreshContinue() {
         viewModelScope.launch {
             try {
-                repository.refreshContinue(filters.value[LibraryView.Books]?.showHidden == true)
+                repository.refreshContinue(filter.value.showHidden)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

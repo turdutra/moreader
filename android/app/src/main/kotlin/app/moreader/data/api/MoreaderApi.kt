@@ -127,7 +127,8 @@ class MoreaderApi(
         limit: Int,
         offset: Int,
         query: String?,
-        kind: ItemKind?,
+        /** The server's filter language; null: no filter. */
+        filter: JsonObject? = null,
         includeHidden: Boolean = false,
     ): WorkPageDto =
         get(
@@ -138,10 +139,12 @@ class MoreaderApi(
                     put("limit", limit.toString())
                     put("offset", offset.toString())
                     if (!query.isNullOrBlank()) put("q", query.trim())
-                    if (kind != null && kind != ItemKind.Unknown) put("kind", kind.wire)
+                    if (filter != null) put("filter", filter.toString())
                     if (includeHidden) put("include_hidden", "true")
                 },
         )
+
+    suspend fun genres(): List<GenreCountDto> = get(Endpoints.listGenres, ListSerializer(GenreCountDto.serializer()))
 
     suspend fun work(id: Long): WorkDetailDto = get(Endpoints.getWork, WorkDetailDto.serializer(), pathArgs = mapOf("id" to id.toString()))
 

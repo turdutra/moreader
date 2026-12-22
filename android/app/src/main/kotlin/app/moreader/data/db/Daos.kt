@@ -79,7 +79,29 @@ abstract class LibraryDao {
     ): List<Long>
 
     @Upsert
-    abstract suspend fun upsertWorks(works: List<WorkEntity>)
+    abstract suspend fun putWorks(works: List<WorkEntity>)
+
+    /** The genres column of every cached work that has any. */
+    @Query("SELECT genres FROM works WHERE serverId = :serverId AND genres IS NOT NULL AND genres != ''")
+    abstract fun observeGenres(serverId: Long): Flow<List<String>>
+
+    @Query("SELECT DISTINCT language FROM works WHERE serverId = :serverId AND language IS NOT NULL AND language != '' ORDER BY language")
+    abstract fun observeLanguages(serverId: Long): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM work_details WHERE serverId = :serverId AND canIdentify = 1)")
+    abstract fun observeMayIdentify(serverId: Long): Flow<Boolean>
+
+    /** An answer that does not say a book's genres (an older server) keeps what is known of them and its language. */
+    @Transaction
+    open suspend fun upsertWorks(works: List<WorkEntity>) {
+        putWorks(
+            works.map { new ->
+                if (new.genres != null) return@map new
+                val old = work(new.serverId, new.id)
+                new.copy(genres = old?.genres, language = new.language ?: old?.language)
+            },
+        )
+    }
 
     /** The caller builds the SQL (see [app.moreader.data.repo.WorkQueries]): search words and kind vary. */
     @RawQuery
@@ -323,6 +345,13 @@ abstract class PersonalDao {
         serverId: Long,
         workId: Long,
     ): Flow<List<ReadEntity>>
+
+    /** Every read, removed ones too: the filter needs to know whether the device has a say on a book's status. */
+    @Query("SELECT * FROM reads WHERE serverId = :serverId")
+    abstract suspend fun allReadsWithRemoved(serverId: Long): List<ReadEntity>
+
+    @Query("SELECT * FROM reads WHERE serverId = :serverId")
+    abstract fun observeReadsWithRemoved(serverId: Long): Flow<List<ReadEntity>>
 
     /** Every read of the server's signed-in user (the Downloads screen: which books are finished). */
     @Query("SELECT * FROM reads WHERE serverId = :serverId AND deleted = 0")

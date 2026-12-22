@@ -58,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -100,6 +99,7 @@ import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalNames
 import app.moreader.data.journal.PageRect
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
@@ -178,7 +178,9 @@ import app.moreader.ui.lang.LanguagesScreen
 import app.moreader.ui.lang.LanguagesViewModel
 import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
+import app.moreader.ui.library.ActiveFilterLine
 import app.moreader.ui.library.AddBooksButton
+import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryTop
 import app.moreader.ui.library.LibraryView
@@ -187,7 +189,6 @@ import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
 import app.moreader.ui.library.VolatileViewStore
-import app.moreader.ui.library.rememberHideOnScroll
 import app.moreader.ui.onboarding.InviteActions
 import app.moreader.ui.onboarding.InviteScreen
 import app.moreader.ui.onboarding.InviteViewModel
@@ -493,7 +494,7 @@ fun defaultDeviceName(): String {
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
-private const val ROUTE_FOLDER = "folder/{id}?kind={kind}"
+private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_JOURNAL = "journal"
 
@@ -504,7 +505,7 @@ private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}"
 private const val ROUTE_CLIPPINGS = "book-clippings?work={work}&clip={clip}"
 
 /** The "book" of a link that names none (a book from the phone has a negative id, so no small number will do). */
-private const val ROUTE_SERIES_DETAIL = "series/{id}?kind={kind}"
+private const val ROUTE_SERIES_DETAIL = "series/{id}?filtered={filtered}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
 private const val ROUTE_IDENTIFY = "identify/{id}"
@@ -577,6 +578,7 @@ fun SignedInRoot(
                             deps.account?.libraries,
                             deps.viewStore,
                             deps.account?.localBooks,
+                            deps.account?.filters,
                         )
                     }
                 },
@@ -836,7 +838,7 @@ fun SignedInRoot(
                                 SeriesLibraryView(
                                     libraryViewModel,
                                     seriesListViewModel,
-                                    { navController.navigate("series/$it" + chipArgument(libraryViewModel)) },
+                                    { navController.navigate("series/$it?filtered=true") },
                                     modifier,
                                 )
                             },
@@ -846,7 +848,7 @@ fun SignedInRoot(
                                         FoldersLibraryView(
                                             libraryViewModel,
                                             folders,
-                                            { navController.navigate("folder/$it" + chipArgument(libraryViewModel)) },
+                                            { navController.navigate("folder/$it?filtered=true") },
                                             modifier,
                                         )
                                     }
@@ -883,10 +885,11 @@ fun SignedInRoot(
                     }
                     composable(ROUTE_SERIES_DETAIL, arguments = detailArguments) { entry ->
                         val id = entry.arguments?.getLong("id") ?: return@composable
-                        val kind = chipOf(entry.arguments)
+                        // Opened from the Library: the filter goes along.
+                        val filtered = entry.arguments?.getBoolean("filtered") == true
                         val viewModel: SeriesDetailViewModel =
                             viewModel(
-                                key = "series-${session.serverId}-${session.signedInAt}-$id-${kind?.wire.orEmpty()}",
+                                key = "series-${session.serverId}-${session.signedInAt}-$id-$filtered",
                                 factory = viewModelFactory {
                                     initializer {
                                         SeriesDetailViewModel(
@@ -894,7 +897,7 @@ fun SignedInRoot(
                                             id,
                                             deps.account?.downloads,
                                             deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
-                                            kind,
+                                            if (filtered) libraryViewModel.matching.map { it?.ids } else flowOf(null),
                                         )
                                     }
                                 },
@@ -987,10 +990,12 @@ fun SignedInRoot(
                                 null,
                             )
                         ).collectAsStateWithLifecycle()
-                        val kind = chipOf(entry.arguments)
+                        val filtered = entry.arguments?.getBoolean("filtered") == true
+                        val matching by libraryViewModel.matching.collectAsStateWithLifecycle()
+                        val left = matching?.ids.takeIf { filtered }
                         FolderScreen(
-                            // The chip of the Folders view filters inside too.
-                            state = if (kind == null) state else state.copy(works = state.works.filter { kind in it.kinds }),
+                            // The filter of the Folders view filters inside too.
+                            state = if (left == null) state else state.copy(works = state.works.filter { it.id in left }),
                             onBack = { navController.popBackStack() },
                             onOpenWork = { id -> ifHere(id) { navController.navigate("book/$id") } },
                             onRemove = viewModel::remove,
@@ -1340,20 +1345,11 @@ fun SignedInRoot(
 private val detailArguments =
     listOf(
         navArgument("id") { type = NavType.LongType },
-        navArgument("kind") {
-            type = NavType.StringType
-            defaultValue = ""
+        navArgument("filtered") {
+            type = NavType.BoolType
+            defaultValue = false
         },
     )
-
-private fun chipArgument(library: LibraryViewModel): String = library.kind.value
-    ?.let { "?kind=${it.wire}" }
-    .orEmpty()
-
-private fun chipOf(arguments: Bundle?): ItemKind? {
-    val wire = arguments?.getString("kind").orEmpty()
-    return ItemKind.entries.firstOrNull { it.wire == wire }
-}
 
 /** A tab keeps what was on it for when the user comes back. */
 private fun NavHostController.openTab(route: String) {
@@ -2047,10 +2043,13 @@ private fun LibraryScaffold(
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val selected by viewModel.selectedWork.collectAsStateWithLifecycle()
     val hiddenIds by viewModel.hiddenIds.collectAsStateWithLifecycle()
-    val onPhone by viewModel.onPhone.collectAsStateWithLifecycle()
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val filterChanged by viewModel.changed.collectAsStateWithLifecycle()
+    val options by viewModel.options.collectAsStateWithLifecycle()
+    var choosingFilters by rememberSaveable { mutableStateOf(false) }
+    val onPhone = filter.onPhone
     val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
     val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
-    val (scroll, chipsVisible) = rememberHideOnScroll(view)
     var menuOpen by remember { mutableStateOf(false) }
     // No title bar: the account button sits at the end of the search row, so the list gets that height.
     val accountButton: @Composable () -> Unit = {
@@ -2125,46 +2124,52 @@ private fun LibraryScaffold(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         val library: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier.fillMaxSize().nestedScroll(scroll)) {
+            Column(modifier.fillMaxSize()) {
                 LibraryTop(
                     view = view,
                     onViewChange = viewModel::onViewChange,
-                    query = filter.query,
+                    query = query,
                     onQueryChange = viewModel::onQueryChange,
-                    kind = filter.kind,
-                    onKindChange = viewModel::onKindChange,
-                    showHidden = filter.showHidden,
-                    onShowHiddenChange = if (viewModel.hasHidden) viewModel::onShowHiddenChange else null,
-                    onPhone = onPhone,
-                    onPhoneChange = if (view == LibraryView.Books && viewModel.hasLocal) viewModel::onPhoneChange else null,
-                    chipsVisible = chipsVisible,
+                    filterCount = filter.count,
+                    onFilter = {
+                        viewModel.refreshOptions()
+                        choosingFilters = true
+                    },
                     actions = {
                         if (view == LibraryView.Books && onAddBooks != null) AddBooksButton(onAddBooks)
                         accountButton()
                     },
                 )
-                if (offline && !(view == LibraryView.Books && onPhone)) {
-                    val canShow = view == LibraryView.Books && viewModel.hasLocal
-                    OfflineBanner(onShowOnPhone = if (canShow) ({ viewModel.onPhoneChange(true) }) else null)
+                ActiveFilterLine(filter, filterChanged, options, viewModel::clearFilter, viewModel::backToDefault)
+                if (offline && !onPhone) {
+                    OfflineBanner(onShowOnPhone = if (viewModel.hasLocal) viewModel::showOnPhone else null)
                 }
+                // A search that finds nothing within a filter offers to look everywhere.
+                val everywhere: (() -> Unit)? =
+                    if (query.isNotBlank() && filter.narrows) {
+                        { viewModel.applyFilter(LibraryFilter(showHidden = filter.showHidden)) }
+                    } else {
+                        null
+                    }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (view) {
                         LibraryView.Books -> {
                             if (onPhone) {
                                 LocalBooksContent(
                                     books = onThisPhone,
-                                    filtering = filter.query.isNotBlank() || filter.kind != null,
+                                    filtering = query.isNotBlank() || filter.narrows,
                                     selectedWorkId = if (twoPane) selected else null,
                                     onOpenWork = onOpenWork,
                                     minCellWidth = if (twoPane) 120 else 128,
                                     hiddenIds = hiddenIds,
+                                    onSearchWithoutFilters = everywhere,
                                 )
                                 return@Box
                             }
                             LibraryContent(
                                 works = works,
                                 continueItems = continueItems,
-                                filtering = filter.query.isNotBlank() || filter.kind != null,
+                                filtering = query.isNotBlank() || filter.narrows,
                                 selectedWorkId = if (twoPane) selected else null,
                                 onRefresh = {
                                     viewModel.sync()
@@ -2176,6 +2181,7 @@ private fun LibraryScaffold(
                                 minCellWidth = if (twoPane) 120 else 128,
                                 hiddenIds = hiddenIds,
                                 phoneBooks = phoneBooks,
+                                onSearchWithoutFilters = everywhere,
                             )
                         }
 
@@ -2190,6 +2196,23 @@ private fun LibraryScaffold(
                 }
             }
         }
+        if (choosingFilters) {
+            FilterSheet(
+                filter,
+                options,
+                hasPhone = viewModel.hasLocal,
+                canHide = viewModel.hasHidden,
+                onApply = {
+                    viewModel.applyFilter(it)
+                    choosingFilters = false
+                },
+                onMakeDefault = {
+                    viewModel.makeDefault(it)
+                    choosingFilters = false
+                },
+                onDismiss = { choosingFilters = false },
+            )
+        }
         if (twoPane) {
             Row(Modifier.padding(padding).fillMaxSize()) {
                 library(Modifier.weight(0.42f).fillMaxHeight())
@@ -2202,7 +2225,7 @@ private fun LibraryScaffold(
     }
 }
 
-/** The Series view: the server's series, searched by name, the chips counted volume by volume. */
+/** The Series view: the server's series, searched by name, the filter counted volume by volume. */
 @Composable
 private fun SeriesLibraryView(
     library: LibraryViewModel,
@@ -2212,10 +2235,10 @@ private fun SeriesLibraryView(
 ) {
     val state by series.state.collectAsStateWithLifecycle()
     val filter by library.filter.collectAsStateWithLifecycle()
+    val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
-    LaunchedEffect(filter.query) { series.onQueryChange(filter.query) }
+    LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
-    val kind = filter.kind
     SeriesListScreen(
         state = state,
         onQueryChange = library::onQueryChange,
@@ -2225,20 +2248,24 @@ private fun SeriesLibraryView(
         modifier = modifier,
         showSearch = false,
         // Until the answer is in, nothing is left out.
-        matching = if (kind == null) null else matching?.perSeries,
-        matchLabel = kind?.let { kindPlural(it) }.orEmpty(),
+        matching = if (filter.narrows) matching?.perSeries else null,
+        matchLabel = matchLabel(filter),
     )
 }
 
+/** "3 of 7 as audiobook" for one format; "3 of 7 in the filter" for anything else. */
 @Composable
-private fun kindPlural(kind: ItemKind): String =
-    when (kind) {
+private fun matchLabel(filter: LibraryFilter): String {
+    val format = filter.formats.singleOrNull()?.takeIf { filter.count == 1 }
+    return when (format) {
+        null -> stringResource(R.string.series_matching_filter)
         ItemKind.Audio -> stringResource(R.string.filter_audio)
         ItemKind.Comic -> stringResource(R.string.filter_comic)
-        else -> kind.label()
+        else -> format.label()
     }
+}
 
-/** The Folders view: every folder, with the count of what the chips leave in it. */
+/** The Folders view: every folder, with the count of what the filter leaves in it. */
 @Composable
 private fun FoldersLibraryView(
     library: LibraryViewModel,
@@ -2249,10 +2276,11 @@ private fun FoldersLibraryView(
     val state by folders.state.collectAsStateWithLifecycle()
     val members by folders.members.collectAsStateWithLifecycle()
     val filter by library.filter.collectAsStateWithLifecycle()
+    val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
     val smart = state.rows.filter { it.folder.smart }.map { it.folder.id }
-    LaunchedEffect(filter.kind, smart) { if (filter.kind != null) folders.refreshSmart(smart) }
-    val found = matching?.takeIf { filter.kind != null }
+    LaunchedEffect(filter.narrows, smart) { if (filter.narrows) folders.refreshSmart(smart) }
+    val found = matching?.takeIf { filter.narrows }
     FoldersScreen(
         state = state,
         actions =
@@ -2266,7 +2294,7 @@ private fun FoldersLibraryView(
             ),
         modifier = modifier,
         showTitle = false,
-        query = filter.query,
+        query = query,
         counts = found?.let { match -> members.mapValues { (_, ids) -> ids.count { it in match.ids } } },
     )
 }

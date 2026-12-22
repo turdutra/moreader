@@ -5,12 +5,17 @@ import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.PhoneBookEntity
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.download.DownloadState
+import app.moreader.data.library.FilterFacts
+import app.moreader.data.library.FilterStatus
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.repo.Mappers
+import app.moreader.data.repo.facts
+import app.moreader.data.repo.statusesOf
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -38,6 +43,7 @@ class LocalBooks(
     private val downloads = db.downloads()
     private val hiddenWorks = db.personal().observeHiddenIds(serverId)
     private val excludedWorks = db.visibility().observeExcludedWorks(serverId)
+    private val reads = db.personal().observeReadsWithRemoved(serverId).map(::statusesOf)
 
     private fun complete(rows: List<DownloadEntity>) = rows.filter { it.state == DownloadState.COMPLETE }
 
@@ -60,11 +66,11 @@ class LocalBooks(
     fun onThisPhone(includeHidden: Boolean = false): Flow<List<WorkSummary>> =
         combine(
             phoneBooks(),
-            downloads.observeAll(serverId, userId),
+            combine(downloads.observeAll(serverId, userId), reads, ::Pair),
             phone.observeDownloadedWorks(serverId, userId),
             hiddenWorks,
             excludedWorks,
-        ) { phoneBooks, rows, works, hidden, excluded ->
+        ) { phoneBooks, (rows, statuses), works, hidden, excluded ->
             val left = if (includeHidden) emptySet() else hidden.toSet() + excluded.toSet()
             val cached = works.associateBy { it.id }
             val served =
@@ -75,8 +81,11 @@ class LocalBooks(
                     val base =
                         cached[workId]?.let(toModel)
                             ?: WorkSummary(workId, first.title, first.subtitle, emptyList(), null, kinds, false, null, null, null)
-                    // What is on the phone is what the chips and the card say.
-                    base.copy(kinds = kinds, coverUrl = cover ?: base.coverUrl)
+                    // What is on the phone is what the filter and the card say.
+                    val facts =
+                        cached[workId]?.facts(statuses, hidden = workId in hidden, onPhone = true)?.copy(kinds = kinds)
+                            ?: FilterFacts(kinds, status = FilterStatus.of(statuses[workId]), hidden = workId in hidden, onPhone = true)
+                    base.copy(kinds = kinds, coverUrl = cover ?: base.coverUrl, facts = facts)
                 }
             (served + phoneBooks).sortedForLibrary()
         }.distinctUntilChanged()
@@ -94,6 +103,12 @@ class LocalBooks(
             ratingHalfStars = null,
             readStatus = if (finished) ReadStatus.Finished else null,
             series = null,
+            facts =
+                FilterFacts(
+                    kinds = listOf(ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown),
+                    status = FilterStatus.of(ReadStatus.Finished.takeIf { finished }),
+                    onPhone = true,
+                ),
         )
     }
 
@@ -101,12 +116,13 @@ class LocalBooks(
         /** The Library's order: by title, as the server and its cache do. */
         fun List<WorkSummary>.sortedForLibrary(): List<WorkSummary> = sortedWith(compareBy({ Mappers.sortKey(it.title) }, { it.id }))
 
-        /** The Library's search: every word must be in the title, subtitle or a name. */
+        /** The Library's search and filter: every word must be in the title, subtitle or a name. */
         fun WorkSummary.matches(
             query: String,
-            kind: ItemKind?,
+            filter: LibraryFilter,
         ): Boolean {
-            if (kind != null && kind != ItemKind.Unknown && kind !in kinds) return false
+            // Hidden books are left out before this (see [onThisPhone]); a phone book cannot be hidden.
+            if (facts != null && !filter.copy(showHidden = true).matches(facts)) return false
             val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
             if (words.isEmpty()) return true
             val text = Mappers.searchText(title, subtitle, contributors.map { it.name })
@@ -115,7 +131,7 @@ class LocalBooks(
 
         fun List<WorkSummary>.matching(
             query: String,
-            kind: ItemKind?,
-        ) = filter { it.matches(query, kind) }
+            filter: LibraryFilter = LibraryFilter.NONE,
+        ) = filter { it.matches(query, filter) }
     }
 }
