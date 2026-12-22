@@ -1,5 +1,10 @@
 {
 	"common": {
+		"similarBooks": "Similar books",
+		"forYou": "For you",
+		"becauseYouLiked": "Because you liked {title}",
+		"notInLibrary": "Not in your library",
+		"seeOnHardcover": "See on Hardcover",
 		"cancel": "Cancel",
 		"back": "Back",
 		"retry": "Try again",

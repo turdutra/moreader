@@ -1,5 +1,10 @@
 {
 	"common": {
+		"similarBooks": "Livros parecidos",
+		"forYou": "Para você",
+		"becauseYouLiked": "Porque você gostou de {title}",
+		"notInLibrary": "Não está na sua biblioteca",
+		"seeOnHardcover": "Ver no Hardcover",
 		"cancel": "Cancelar",
 		"back": "Voltar",
 		"retry": "Tentar de novo",
