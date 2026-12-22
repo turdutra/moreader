@@ -273,3 +273,26 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - `AccountSettings.library_sort`: one of the works sorts, or null (by title). PATCH it with the
   value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
 
+
+## Amendment (2026-12-22, v0.1.9): Library, Journal, Menu
+App only (the web has no downloads and keeps its account menu). The bottom bar is **Library · Journal · Menu**.
+This replaces the Downloads tab and the account button.
+
+**Library.** Downloaded books are read from here. The place of the old account button holds an "On this phone"
+toggle: one tap shows only what is on the phone, a second tap shows everything. It is the filter's "On this phone",
+not a second state, so the line of active filters names it and "Make default" still works. Offline the banner keeps
+offering it.
+
+**Menu.** One plain list, with the user and the server as a label on top: Downloads and storage, Library settings,
+Languages, Libraries, Appearance, Check for updates, Sign out. Each row keeps the conditions it had in the account
+menu. "Downloads and storage" says its state in a second line ("3 downloading", "2 failed", or the space used), and
+the Menu tab has a dot while a download has failed or an app update is waiting.
+
+**Downloads and storage** is one page, without a gear:
+1. the space used, and the reason when something blocks downloads;
+2. running, waiting and failed downloads with Cancel and Retry (nothing when there are none);
+3. "Books on this phone (12)", which opens the list that was the Downloads tab: sort (also by size), remove, a phone
+   book's own actions, and the menu (check for changes, remove finished, remove all);
+4. the download settings, in place.
+
+Adding books from the phone stays in Library. Everything here works offline: no row or page waits for the server.

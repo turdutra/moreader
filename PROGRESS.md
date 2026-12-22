@@ -275,6 +275,8 @@
 - Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
   phone" filter in Library (only after local-first has been tried on a real phone); the account button
   becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
+- 2026-12-22 03:10 UTC: v0.1.9 started (Arthur: as quickly as possible): app tabs Library, Journal, Menu
+  (last amendment of ADR 0023), branch `t3/android-menu-tab`. App only, no server or web change.
 - 2026-12-22 03:05 UTC: v0.1.8 released from 7c3b065 (image, signed APKs, release notes): Filter button and
   sorting with defaults, genres and tags, clippings inside the book's Journal card, finish dates, gear at the
   top right. All CI green on main and on the tag. The 0.1.7 to 0.1.8 server update was rehearsed on real
