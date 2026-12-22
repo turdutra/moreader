@@ -2,6 +2,7 @@ package app.moreader.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,12 +33,14 @@ import app.moreader.ui.detail.WorkPersonal
 import app.moreader.ui.detail.WorkPersonalActions
 import app.moreader.ui.downloads.DownloadPrompt
 import app.moreader.ui.downloads.DownloadPromptDialog
+import app.moreader.ui.downloads.DownloadSettingsActions
 import app.moreader.ui.downloads.DownloadTags
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsState
 import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.downloads.DownloadsTopActions
+import app.moreader.ui.downloads.StorageScreen
 import app.moreader.ui.folders.FolderScreen
 import app.moreader.ui.folders.FolderState
 import app.moreader.ui.folders.FolderTags
@@ -54,6 +57,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+private val noSettings = DownloadSettingsActions({}, {}, {}, {}, {})
 
 private fun folder(
     id: Long,
@@ -107,9 +112,10 @@ class OfflineUiTest {
             MoreaderTheme {
                 Column {
                     Row {
-                        DownloadsTopActions(state, null, {}, {}, {}, onRemoveAll = { rec.calls += "deleteAll" })
+                        DownloadsTopActions(state, {}, {}, onRemoveAll = { rec.calls += "deleteAll" })
                     }
-                    DownloadsScreen(state, { null }, rec.actions)
+                    StorageScreen(state, { null }, rec.actions, noSettings, onOpenBooks = {}, modifier = Modifier.weight(1f))
+                    DownloadsScreen(state, { null }, rec.actions, Modifier.weight(1f))
                 }
             }
         }

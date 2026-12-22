@@ -104,7 +104,6 @@
     <string name="library_empty_search_body">Nenhum livro corresponde. Tente outras palavras ou limpe o filtro.</string>
     <string name="library_error_title">Não foi possível carregar a biblioteca</string>
     <string name="library_load_more_failed">Não foi possível carregar mais livros</string>
-    <string name="menu_account_of">Conta: %1$s</string>
     <string name="menu_sign_out">Sair</string>
     <string name="sign_out_not_notified">Você saiu neste aparelho, mas não foi possível acessar o servidor para encerrar a sessão. Você pode remover este aparelho na interface web, em suas sessões.</string>
     <string name="work_cover_description">Capa de %1$s</string>
@@ -158,6 +157,19 @@
     <string name="notification_channel_playback">Reprodução de audiolivros</string>
     <string name="player_skip_back_action">Voltar</string>
     <string name="player_skip_forward_action">Avançar</string>
+    <string name="tab_menu">Menu</string>
+    <string name="menu_attention">Requer atenção</string>
+    <string name="downloads_and_storage">Downloads e armazenamento</string>
+    <string name="downloads_status_running">%1$d baixando</string>
+    <string name="downloads_status_waiting">%1$d aguardando</string>
+    <plurals name="downloads_status_failed">
+        <item quantity="one">%1$d falhou</item>
+        <item quantity="many">%1$d falharam</item>
+        <item quantity="other">%1$d falharam</item>
+    </plurals>
+    <string name="downloads_status_used">%1$s usados</string>
+    <string name="downloads_books">Livros neste celular (%1$d)</string>
+    <string name="downloads_books_title">Livros neste celular</string>
     <string name="tab_library">Biblioteca</string>
     <string name="tab_series">Séries</string>
     <string name="series_search">Buscar séries</string>
@@ -207,7 +219,6 @@
     <string name="reader_no_file">O servidor não tem arquivo deste livro no momento.</string>
     <string name="ok">OK</string>
     <string name="tab_folders">Pastas</string>
-    <string name="tab_downloads">Downloads</string>
     <string name="download_notification_title">Baixando %1$s</string>
     <string name="download_channel">Downloads</string>
     <string name="download_batch_notification_title">Baixando: %1$d de %2$d concluídos</string>
@@ -234,11 +245,11 @@
         <item quantity="many">Baixar %1$d itens?</item>
         <item quantity="other">Baixar %1$d itens?</item>
     </plurals>
-    <string name="download_confirm_body">Ocupa cerca de %1$s neste aparelho. Você pode ler e ouvir sem conexão, e remover de novo na aba Downloads.</string>
+    <string name="download_confirm_body">Ocupa cerca de %1$s neste aparelho. Você pode ler e ouvir sem conexão, e remover de novo em Menu › Downloads e armazenamento.</string>
     <string name="download_confirm_skipped">Outros %1$d já estão aqui.</string>
     <string name="download_nothing_new">Tudo já está neste aparelho ou a caminho.</string>
     <string name="download_nothing">Não há nada para baixar aqui.</string>
-    <string name="download_over_limit">São %1$s, o que ultrapassaria seu limite de armazenamento de %2$s (%3$s usados). Remova algo ou aumente o limite na aba Downloads.</string>
+    <string name="download_over_limit">São %1$s, o que ultrapassaria seu limite de armazenamento de %2$s (%3$s usados). Remova algo ou aumente o limite em Menu › Downloads e armazenamento.</string>
     <string name="download_no_space">São necessários %1$s e o aparelho tem %2$s livres.</string>
     <string name="downloads_check">Verificar alterações</string>
     <string name="downloads_check_none">Nada mudou no servidor.</string>
@@ -357,9 +368,9 @@
     <string name="languages_delete">Excluir</string>
     <string name="languages_failed">O download falhou. Tente de novo.</string>
     <string name="languages_failed_reason">O download falhou (%1$s). Tente de novo.</string>
-    <string name="languages_waiting_wifi">Não baixado: “Somente Wi-Fi” está ativado (aba Downloads).</string>
+    <string name="languages_waiting_wifi">Não baixado: “Somente Wi-Fi” está ativado (Menu › Downloads e armazenamento).</string>
     <string name="lookup_no_book_language">O livro não informa o idioma, então não há dicionário para ele.</string>
-    <string name="lookup_no_dictionary">Não há dicionário de %1$s neste celular. Baixe-o na tela Idiomas (menu da conta).</string>
+    <string name="lookup_no_dictionary">Não há dicionário de %1$s neste celular. Baixe-o na tela Idiomas (Menu › Idiomas).</string>
     <string name="lookup_not_found">Não está no dicionário.</string>
     <string name="lookup_word_not_found">“%1$s” não está no dicionário.</string>
     <string name="lookup_too_long">Selecione menos palavras para o dicionário.</string>
@@ -610,6 +621,7 @@
     <string name="draft_keep">Continuar escrevendo</string>
     <string name="draft_save_failed">Não foi possível salvar. O texto continua aqui.</string>
     <string name="crop_note">Nota (opcional)</string>
+    <string name="menu_update_available">A versão %1$s está disponível</string>
     <string name="menu_check_updates">Procurar atualizações</string>
     <string name="update_title">Atualizações</string>
     <string name="update_checking">Procurando atualizações…</string>
@@ -673,10 +685,10 @@
     <string name="phone_problem_unsupported">Formato que o moreader não abre.</string>
     <string name="phone_problem_unreadable">Não foi possível ler o arquivo.</string>
     <string name="phone_problem_protected">O livro é protegido (DRM).</string>
-    <string name="phone_problem_over_limit">Passaria do limite de armazenamento. Remova algo ou aumente o limite na aba Downloads.</string>
+    <string name="phone_problem_over_limit">Passaria do limite de armazenamento. Remova algo ou aumente o limite em Menu › Downloads e armazenamento.</string>
     <string name="phone_problem_no_space">O aparelho não tem espaço livre suficiente.</string>
     <string name="phone_problem_file">%1$s: %2$s</string>
-    <string name="phone_sign_in_to_read">Depois de entrar, você encontra em Downloads.</string>
+    <string name="phone_sign_in_to_read">Você o encontrará na sua Biblioteca depois de entrar.</string>
     <string name="phone_open">Abrir</string>
     <string name="phone_on_phone">Adicionado deste celular · %1$s</string>
     <string name="phone_finished">Terminado</string>

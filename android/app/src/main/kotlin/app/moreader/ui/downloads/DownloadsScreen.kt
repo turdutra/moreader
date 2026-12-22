@@ -46,7 +46,6 @@ import app.moreader.data.db.PhoneBookEntity
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadSort
 import app.moreader.data.download.DownloadState
-import app.moreader.data.download.waitsItsTurn
 import app.moreader.data.phone.LinkResult
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -58,7 +57,6 @@ object DownloadsTags {
     const val WIFI = "downloads-wifi"
     const val BLOCKED = "downloads-blocked"
     const val BLOCKED_DISMISS = "downloads-blocked-dismiss"
-    const val GEAR = "downloads-gear"
     const val CHECK_PHONE = "downloads-check-phone"
     const val DELETE_ALL = "downloads-delete-all"
     const val DELETE_ALL_CONFIRM = "downloads-delete-all-confirm"
@@ -66,6 +64,10 @@ object DownloadsTags {
     const val USED = "downloads-used"
     const val BAR = "downloads-bar"
     const val SORT = "downloads-sort"
+    const val STORAGE = "downloads-storage"
+    const val STORAGE_BACK = "downloads-storage-back"
+    const val BOOKS = "downloads-books"
+    const val BOOKS_BACK = "downloads-books-back"
     const val MORE = "downloads-more"
     const val REMOVE_FINISHED = "downloads-remove-finished"
     const val REMOVE_FINISHED_CONFIRM = "downloads-remove-finished-confirm"
@@ -93,38 +95,33 @@ class DownloadsActions(
     val onLookUp: (itemId: Long) -> Unit = {},
     val onDismissLinkResult: () -> Unit = {},
     val onDismissCheck: () -> Unit = {},
-    val onOpenSettings: () -> Unit = {},
 )
 
-/**
- * What is on this device for offline use: the books, under one row with the storage and the sort order. Settings have
- * their own screen ([DownloadSettingsScreen]) and the actions on everything are in the top bar ([DownloadsTopActions]).
- */
+/** The books on this device: the finished downloads and the phone's own books, in the order the user chose. */
 @Composable
 fun DownloadsScreen(
     state: DownloadsState,
     coverUrl: (DownloadEntity) -> String?,
     actions: DownloadsActions,
     modifier: Modifier = Modifier,
-    backgroundRestricted: Boolean = rememberBackgroundRestricted(),
 ) {
     var confirmPhone by remember { mutableStateOf<DownloadEntity?>(null) }
-    var dismissed by rememberSaveable { mutableStateOf<String?>(null) }
-    val blocked = blockedBy(state, backgroundRestricted)?.takeIf { it.name != dismissed }
+    val books = state.onPhone
     LazyColumn(modifier.testTag(DownloadsTags.LIST), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Header(state, actions.onSort) }
-        blocked?.let { reason ->
-            item { BlockedLine(reason, onOpen = actions.onOpenSettings, onDismiss = { dismissed = reason.name }) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.End) {
+                SortMenu(state.settings.sort, actions.onSort)
+            }
         }
-        if (state.items.isEmpty()) {
+        if (books.isEmpty()) {
             item { MessageState(stringResource(R.string.downloads_empty), stringResource(R.string.downloads_empty_body)) }
         }
-        items(state.items, key = { it.itemId }) { row ->
+        items(books, key = { it.itemId }) { row ->
             val phone = state.phoneBooks[row.itemId]
             if (phone != null) {
                 PhoneRow(row, phone, coverUrl(row), actions, onRemove = { confirmPhone = row })
             } else {
-                DownloadRow(row, waitsItsTurn(row, state.items), coverUrl(row), actions)
+                DownloadRow(row, waitsItsTurn = false, coverUrl(row), actions)
             }
         }
     }
@@ -249,39 +246,30 @@ private fun PhoneRow(
     }
 }
 
-/**
- * The one row above the books: what the downloads take (against the limit the user set, or the room left on the phone)
- * as a thin bar with its words, and the sort order.
- */
+/** What the downloads take (against the limit the user set, or the room left on the phone), as words and a thin bar. */
 @Composable
-private fun Header(
-    state: DownloadsState,
-    onSort: (DownloadSort) -> Unit,
-) {
+internal fun StorageUsed(state: DownloadsState) {
     val limit = state.settings.limitBytes
     val whole = if (limit > 0) limit else state.usedBytes + state.freeBytes
-    Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                if (limit > 0) {
-                    stringResource(R.string.downloads_storage_limited, formatBytes(state.usedBytes), formatBytes(limit))
-                } else {
-                    stringResource(R.string.downloads_storage_unlimited, formatBytes(state.usedBytes), formatBytes(state.freeBytes))
-                },
-                Modifier.testTag(DownloadsTags.USED),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            val bar = Modifier.fillMaxWidth().height(2.dp).testTag(DownloadsTags.BAR)
-            if (state.checking) {
-                LinearProgressIndicator(bar)
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            if (limit > 0) {
+                stringResource(R.string.downloads_storage_limited, formatBytes(state.usedBytes), formatBytes(limit))
             } else {
-                LinearProgressIndicator(
-                    progress = { if (whole > 0) (state.usedBytes.toFloat() / whole).coerceIn(0f, 1f) else 0f },
-                    modifier = bar,
-                )
-            }
+                stringResource(R.string.downloads_storage_unlimited, formatBytes(state.usedBytes), formatBytes(state.freeBytes))
+            },
+            Modifier.testTag(DownloadsTags.USED),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        val bar = Modifier.fillMaxWidth().height(2.dp).testTag(DownloadsTags.BAR)
+        if (state.checking) {
+            LinearProgressIndicator(bar)
+        } else {
+            LinearProgressIndicator(
+                progress = { if (whole > 0) (state.usedBytes.toFloat() / whole).coerceIn(0f, 1f) else 0f },
+                modifier = bar,
+            )
         }
-        SortMenu(state.settings.sort, onSort)
     }
 }
 
@@ -323,7 +311,7 @@ fun rememberBackgroundRestricted(): Boolean {
 }
 
 @Composable
-private fun BlockedLine(
+internal fun BlockedLine(
     reason: DownloadsBlocked,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
@@ -391,7 +379,7 @@ private fun SortMenu(
 }
 
 @Composable
-private fun DownloadRow(
+internal fun DownloadRow(
     row: DownloadEntity,
     waitsItsTurn: Boolean,
     cover: String?,

@@ -123,7 +123,7 @@ fun NotificationPromptDialog(prompt: NotificationPrompt) {
     )
 }
 
-/** The "Background downloads" section of the Downloads tab, with the system's current answers. */
+/** The "Background downloads" section of the "Downloads and storage" page, with the system's current answers. */
 @Composable
 fun BackgroundDownloadsSection() {
     val context = LocalContext.current
