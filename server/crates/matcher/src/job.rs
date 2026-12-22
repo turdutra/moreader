@@ -18,6 +18,8 @@ pub struct JobSettings {
     /// Pause after each work. The providers have their own rate limiters; this keeps the job
     /// from running flat out when they are fast.
     pub pause: Duration,
+    /// The pause between two books whose genres are asked for again (ADR 0026).
+    pub fill_pause: Duration,
     /// The longest the job sleeps without being asked (it also wakes up for the next retry).
     pub idle: Duration,
 }
@@ -26,6 +28,7 @@ impl Default for JobSettings {
     fn default() -> Self {
         Self {
             pause: Duration::from_millis(250),
+            fill_pause: Duration::from_secs(20),
             idle: Duration::from_secs(15 * 60),
         }
     }
@@ -107,12 +110,28 @@ pub fn spawn(
             if n > 0 {
                 tracing::info!(works = n, "matching round finished");
             }
+            // Genres of older books (ADR 0026): one per round, so that new books go first.
+            if let Err(e) = crate::fill::from_records(&matcher.db, unix_now()).await {
+                tracing::warn!(error = %e, "cannot fill genres from the stored records");
+            }
+            let filling = match matcher.ask_next_genres(unix_now()).await {
+                Ok(asked) => asked != crate::fill::Asked::Idle,
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot ask for genres");
+                    false
+                }
+            };
             let wait = match db::matching::next_retry_at(&matcher.db).await {
                 Ok(Some(at)) => {
                     Duration::from_secs(u64::try_from((at - unix_now()).max(1)).unwrap_or(1))
                         .min(settings.idle)
                 }
                 _ => settings.idle,
+            };
+            let wait = if filling {
+                wait.min(settings.fill_pause)
+            } else {
+                wait
             };
             tokio::select! {
                 () = notify.notified() => {}

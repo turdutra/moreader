@@ -14,7 +14,7 @@ use domain::link::fold;
 use sqlx::FromRow;
 
 use crate::access::Access;
-use crate::clippings;
+use crate::clippings::{self, Preview, WorkClippings};
 use crate::reads::{self, DatePrecision, Read, ReadFormat, ReadStatus};
 use crate::reviews::{self, NewReview, Review};
 use crate::works::Contributor;
@@ -55,8 +55,30 @@ pub struct Entry {
     pub has_review: bool,
     /// How many clippings of the book the user has.
     pub clippings: i64,
+    /// The newest of them, newest first.
+    pub previews: Vec<Preview>,
+    /// With a search: the newest clipping of the book that says it.
+    pub matched: Option<Preview>,
+    /// Where it is among the matching entries of the timeline, clipped books included (0 is the
+    /// newest). 0 in [`Timeline::reading_now`].
+    pub position: i64,
     /// Only on the entries of [`Timeline::reading_now`].
     pub progress: Option<JournalProgress>,
+}
+
+/// A book with clippings and no read, in the timeline at the day of its newest clipping.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clipped {
+    pub work: JournalWork,
+    pub date: String,
+    /// When the newest clipping was made (unix seconds).
+    pub clipped_at: i64,
+    pub review: Option<Review>,
+    pub clippings: i64,
+    pub previews: Vec<Preview>,
+    pub matched: Option<Preview>,
+    /// As [`Entry::position`].
+    pub position: i64,
 }
 
 /// A review of a book that has no read to carry it.
@@ -65,6 +87,8 @@ pub struct Unread {
     pub work: JournalWork,
     pub review: Review,
     pub clippings: i64,
+    pub previews: Vec<Preview>,
+    pub matched: Option<Preview>,
 }
 
 /// Which entries [`timeline`] returns. Empty fields do not filter.
@@ -77,6 +101,8 @@ pub struct JournalFilter<'a> {
     pub has_review: bool,
     /// Title, author, review text, or the quote or note of a clipping.
     pub q: Option<&'a str>,
+    /// Also put the books that have clippings and no read in the timeline ([`Clipped`]).
+    pub include_clipped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +113,8 @@ pub struct Timeline {
     pub offset: i64,
     /// Finished and abandoned reads, newest first, unknown dates last.
     pub entries: Vec<Entry>,
+    /// The books with clippings and no read on this page (with `include_clipped`).
+    pub clipped: Vec<Clipped>,
     /// The open reads with status `reading`, most recently read first. Not filtered.
     pub reading_now: Vec<Entry>,
     /// Reviews of books without a read. Filtered by `has_review` and `q`, and empty when a year
@@ -184,9 +212,9 @@ async fn progress_by_work(db: &Db, access: &Access) -> Result<HashMap<i64, Journ
 struct Book {
     work: JournalWork,
     review: Option<Review>,
-    clippings: i64,
-    /// A clipping's quote or note says what is searched for.
-    quoted: bool,
+    clippings: WorkClippings,
+    /// The newest clipping whose quote or note says what is searched for.
+    matched: Option<Preview>,
 }
 
 impl Book {
@@ -200,7 +228,7 @@ impl Book {
         self.review
             .as_ref()
             .is_some_and(|r| fold(&r.body).contains(q))
-            || self.quoted
+            || self.matched.is_some()
     }
 
     fn has_text(&self) -> bool {
@@ -264,18 +292,19 @@ pub async fn timeline(
     .bind(access.user_id)
     .fetch_all(db.pool())
     .await?;
+    let q = filter.q.filter(|q| !q.trim().is_empty()).map(fold);
+    let mut kept = clippings::by_work(db, access).await?;
+    let mut matched = match q.as_deref().filter(|q| !q.is_empty()) {
+        Some(q) => clippings::matching_by_work(db, access, q).await?,
+        None => HashMap::new(),
+    };
     let ids: BTreeSet<i64> = all
         .iter()
         .map(|r| r.work_id)
         .chain(reviews.iter().map(|r| r.work_id))
+        .chain(kept.keys().copied().filter(|_| filter.include_clipped))
         .collect();
     let ids: Vec<i64> = ids.into_iter().collect();
-    let q = filter.q.filter(|q| !q.trim().is_empty()).map(fold);
-    let counts = clippings::count_by_work(db, access).await?;
-    let quoting = match q.as_deref().filter(|q| !q.is_empty()) {
-        Some(q) => clippings::works_saying(db, access, q).await?,
-        None => HashSet::new(),
-    };
     let read_works: HashSet<i64> = all.iter().map(|r| r.work_id).collect();
     let review_order: Vec<i64> = reviews.iter().map(|r| r.work_id).collect();
     let mut reviews: HashMap<i64, Review> = reviews.into_iter().map(|r| (r.work_id, r)).collect();
@@ -286,8 +315,8 @@ pub async fn timeline(
             let book = Book {
                 work,
                 review: reviews.remove(&id),
-                clippings: counts.get(&id).copied().unwrap_or_default(),
-                quoted: quoting.contains(&id),
+                clippings: kept.remove(&id).unwrap_or_default(),
+                matched: matched.remove(&id),
             };
             (id, book)
         })
@@ -312,7 +341,10 @@ pub async fn timeline(
             date: date_of(read),
             review: book.review.clone().filter(|_| carries),
             has_review: book.review.is_some(),
-            clippings: book.clippings,
+            clippings: book.clippings.count,
+            previews: book.clippings.previews.clone(),
+            matched: book.matched.clone(),
+            position: 0,
             progress: None,
         })
     };
@@ -341,19 +373,81 @@ pub async fn timeline(
         }
     }
 
+    // The books with clippings and no read, newest clipping first.
+    let mut clipped: Vec<Clipped> = Vec::new();
+    if filter.include_clipped {
+        let mut unread_books: Vec<&Book> = books
+            .iter()
+            .filter(|(id, b)| !read_works.contains(id) && b.clippings.count > 0)
+            .map(|(_, b)| b)
+            .collect();
+        unread_books.sort_by_key(|b| {
+            std::cmp::Reverse((
+                b.clippings.previews.first().map(|p| p.created_at),
+                b.work.id,
+            ))
+        });
+        for book in unread_books {
+            let Some(clipped_at) = book.clippings.previews.first().map(|p| p.created_at) else {
+                continue;
+            };
+            let date = dates::date_of_unix(clipped_at);
+            let year = year_of(&date);
+            years.extend(year);
+            let keep = !nothing
+                && filter.status.is_none()
+                && filter.year.is_none_or(|y| year == Some(y))
+                && (!filter.has_review || book.has_text())
+                && q.as_deref().is_none_or(|q| book.names(q) || book.says(q));
+            if keep {
+                clipped.push(Clipped {
+                    work: book.work.clone(),
+                    date,
+                    clipped_at,
+                    review: book.review.clone(),
+                    clippings: book.clippings.count,
+                    previews: book.clippings.previews.clone(),
+                    matched: book.matched.clone(),
+                    position: 0,
+                });
+            }
+        }
+    }
+
+    // One timeline of both, newest first; on the same day the clipped book comes first.
+    enum Line<'a> {
+        Read(&'a Read),
+        Clipped(Clipped),
+    }
+    let total = matching.len() + clipped.len();
+    let mut lines: Vec<Line<'_>> = Vec::with_capacity(total);
+    let mut clipped = clipped.into_iter().peekable();
+    for read in matching {
+        let date = date_of(read).unwrap_or_default();
+        while let Some(c) = clipped.next_if(|c| c.date >= date) {
+            lines.push(Line::Clipped(c));
+        }
+        lines.push(Line::Read(read));
+    }
+    lines.extend(clipped.map(Line::Clipped));
+
     let size = usize::try_from(limit).unwrap_or(usize::MAX).max(1);
     let mut start = usize::try_from(offset).unwrap_or(0);
     if let Some(id) = around
-        && let Some(at) = matching.iter().position(|r| r.id == id)
+        && let Some(at) = lines
+            .iter()
+            .position(|l| matches!(l, Line::Read(r) if r.id == id))
     {
         start = at / size * size;
     }
-    let entries = matching
-        .iter()
-        .skip(start)
-        .take(size)
-        .filter_map(|r| entry(r))
-        .collect();
+    let mut entries = Vec::new();
+    let mut clipped = Vec::new();
+    for (position, line) in (0_i64..).zip(lines).skip(start).take(size) {
+        match line {
+            Line::Read(read) => entries.extend(entry(read).map(|e| Entry { position, ..e })),
+            Line::Clipped(c) => clipped.push(Clipped { position, ..c }),
+        }
+    }
 
     let progress = progress_by_work(db, access).await?;
     let mut reading_now: Vec<Entry> = all
@@ -381,22 +475,27 @@ pub async fn timeline(
             .iter()
             .filter(|id| !read_works.contains(id))
             .filter_map(|id| books.get(id))
+            // With `include_clipped`, a book with clippings is in the timeline instead.
+            .filter(|b| !filter.include_clipped || b.clippings.count == 0)
             .filter(|b| !filter.has_review || b.has_text())
             .filter(|b| q.as_deref().is_none_or(|q| b.names(q) || b.says(q)))
             .filter_map(|b| {
                 Some(Unread {
                     work: b.work.clone(),
                     review: b.review.clone()?,
-                    clippings: b.clippings,
+                    clippings: b.clippings.count,
+                    previews: b.clippings.previews.clone(),
+                    matched: b.matched.clone(),
                 })
             })
             .collect()
     };
 
     Ok(Some(Timeline {
-        total: i64::try_from(matching.len()).unwrap_or(i64::MAX),
+        total: i64::try_from(total).unwrap_or(i64::MAX),
         offset: i64::try_from(start).unwrap_or(i64::MAX),
         entries,
+        clipped,
         reading_now,
         without_read,
         years: years.into_iter().rev().collect(),

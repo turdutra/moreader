@@ -452,6 +452,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/facets': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The genres, formats and languages of the books you can see, with counts. */
+		get: operations['get_facets'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/files/{id}/content': {
 		parameters: {
 			query?: never;
@@ -511,6 +528,23 @@ export interface paths {
 		 *     filter is answered with `valid: false`, not an HTTP error.
 		 */
 		post: operations['validate_filter'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/genres': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The genres of the books you can see, with counts. */
+		get: operations['list_genres'];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1588,7 +1622,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** Your clippings of a book, newest first. */
+		/** Your clippings of a book, newest first or in the order of the book, by kind. */
 		get: operations['list_work_clippings'];
 		put?: never;
 		post?: never;
@@ -1759,6 +1793,7 @@ export interface components {
 			appearance?: components['schemas']['Appearance'] | null;
 			/** @description The languages whose dictionaries you want on your devices. */
 			dictionaries: string[];
+			library_filter?: components['schemas']['LibraryFilter'] | null;
 			/** @description False until the first-login setup was finished or skipped. */
 			setup_done: boolean;
 			/** @description The language to translate into, as a language code (`pt`). */
@@ -2002,6 +2037,29 @@ export interface components {
 			start_s?: number | null;
 			title: string;
 		};
+		/** @description A book you have clippings of and never marked as read: a card without a reading status. */
+		ClippedBook: {
+			/**
+			 * Format: int64
+			 * @description When the newest clipping was made, unix seconds.
+			 */
+			clipped_at: number;
+			/** @description Up to three, newest first. */
+			clipping_previews: components['schemas']['ClippingPreview'][];
+			/** Format: int64 */
+			clippings: number;
+			/** @description The day of the newest clipping (`YYYY-MM-DD`, UTC): where it is filed. */
+			date: string;
+			has_review: boolean;
+			matched_clipping?: components['schemas']['ClippingPreview'] | null;
+			/**
+			 * Format: int64
+			 * @description As `JournalEntry.position`.
+			 */
+			position: number;
+			review?: components['schemas']['ReviewInfo'] | null;
+			work: components['schemas']['ReadWork'];
+		};
 		/** @description A clipping in the changes feed. */
 		ClippingChange: components['schemas']['ClippingInfo'] & {
 			/** @description True: it was deleted. The other fields are then still the last known values. */
@@ -2070,9 +2128,14 @@ export interface components {
 		 * @enum {string}
 		 */
 		ClippingKind: 'quote' | 'region' | 'page' | 'moment';
+		/**
+		 * @description The order of a list of clippings.
+		 * @enum {string}
+		 */
+		ClippingOrder: 'newest' | 'book';
 		/** @description One page of clippings. */
 		ClippingPage: {
-			/** @description Newest first. */
+			/** @description Newest first, or in the order of the book (`sort=book`). */
 			items: components['schemas']['ClippingEntry'][];
 			/** Format: int64 */
 			limit: number;
@@ -2083,6 +2146,40 @@ export interface components {
 			 * @description How many match in all.
 			 */
 			total: number;
+		};
+		/**
+		 * @description A clipping in short, on a card of the Journal. Its clippings page is
+		 *     `/journal/works/<work_id>/clippings`.
+		 */
+		ClippingPreview: {
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			id: string;
+			/**
+			 * Format: int64
+			 * @description The file it is in; null once that file is gone.
+			 */
+			item_id?: number | null;
+			item_kind?: components['schemas']['ItemKind'] | null;
+			kind: components['schemas']['ClippingKind'];
+			/** @description The same for the note. */
+			note?: string | null;
+			/**
+			 * Format: int64
+			 * @description The page of a page or region, 0 is the first.
+			 */
+			page_index?: number | null;
+			/**
+			 * Format: double
+			 * @description Where a moment starts, in seconds.
+			 */
+			position_s?: number | null;
+			rect?: components['schemas']['ClippingRect'] | null;
+			/** @description The start of a quote; in `matched_clipping`, the words around the match. */
+			text?: string | null;
 		};
 		/** @description A part of a page, as fractions (0 to 1) of its width and height, from the top left. */
 		ClippingRect: {
@@ -2612,6 +2709,12 @@ export interface components {
 			/** @description Human-readable explanation. */
 			message: string;
 		};
+		/** @description What can be chosen in the Library's filter, with counts. */
+		Facets: {
+			formats: components['schemas']['FormatCount'][];
+			genres: components['schemas']['GenreCount'][];
+			languages: components['schemas']['LanguageCount'][];
+		};
 		/** @description Optional features, switched on by the server's configuration. */
 		Features: {
 			/**
@@ -2653,6 +2756,11 @@ export interface components {
 			 */
 			track_no?: number | null;
 		};
+		/**
+		 * @description A reading status of the Library's filter. "Not started" is `unread` and `want`.
+		 * @enum {string}
+		 */
+		FilterStatus: 'unread' | 'want' | 'reading' | 'finished' | 'abandoned';
 		/** @description A file of the library with the fingerprint that was asked for, and its item. */
 		FingerprintMatch: {
 			/** Format: int64 */
@@ -2664,6 +2772,33 @@ export interface components {
 			 */
 			file_size: number;
 			item: components['schemas']['ItemDetail'];
+		};
+		/** @description A format and how many books have it. */
+		FormatCount: {
+			/** Format: int64 */
+			count: number;
+			kind: components['schemas']['ItemKind'];
+		};
+		/** @description A genre and how many books of it you finished. */
+		GenreBooks: {
+			/**
+			 * Format: int64
+			 * @description Finished reads of books with this genre (a book counts in each of its genres).
+			 */
+			books: number;
+			slug: string;
+		};
+		/** @description A genre and how many books have it. */
+		GenreCount: {
+			/** Format: int64 */
+			count: number;
+			/** @description The slug (`fantasy`); its name is `genre.<slug>` in the message catalog. */
+			slug: string;
+		};
+		/** @description The genres in use. */
+		GenreList: {
+			/** @description Most books first. Genres no book has are not listed. */
+			items: components['schemas']['GenreCount'][];
 		};
 		/** @description Liveness check, used by Docker/TrueNAS. */
 		Health: {
@@ -2801,6 +2936,8 @@ export interface components {
 		ItemKind: 'epub' | 'pdf' | 'audio' | 'comic' | 'mobi' | 'fb2';
 		/** @description One read in your Journal. Its address in the clients is `read.id` (`/journal?read=<id>`). */
 		JournalEntry: {
+			/** @description Up to three of them, newest first. */
+			clipping_previews: components['schemas']['ClippingPreview'][];
 			/**
 			 * Format: int64
 			 * @description How many clippings of the book you have.
@@ -2814,6 +2951,13 @@ export interface components {
 			date?: string | null;
 			/** @description The book has a review, on this entry or another: do not offer "Write a review". */
 			has_review: boolean;
+			matched_clipping?: components['schemas']['ClippingPreview'] | null;
+			/**
+			 * Format: int64
+			 * @description The place of this entry among all matching entries (`items` and `clipped` together, 0 is
+			 *     the newest): sort the two lists by it. 0 in `reading_now`.
+			 */
+			position: number;
 			progress?: components['schemas']['JournalProgress'] | null;
 			read: components['schemas']['ReadInfo'];
 			review?: components['schemas']['ReviewInfo'] | null;
@@ -2821,6 +2965,11 @@ export interface components {
 		};
 		/** @description A page of your Journal. */
 		JournalPage: {
+			/**
+			 * @description Only with `include_clipped=true`: the books on this page that have clippings and no
+			 *     read. They share `total`, `limit` and `offset` with `items`; order both by `position`.
+			 */
+			clipped: components['schemas']['ClippedBook'][];
 			/** @description Finished and abandoned reads, newest first; unknown dates last. A re-read is another entry. */
 			items: components['schemas']['JournalEntry'][];
 			/** Format: int64 */
@@ -2915,11 +3064,36 @@ export interface components {
 			/** Format: int64 */
 			work_id?: number | null;
 		};
+		/** @description A language and how many books have it. */
+		LanguageCount: {
+			/** @description The primary code (`en` also counts `en-GB`), as the `language` filter takes it. */
+			code: string;
+			/** Format: int64 */
+			count: number;
+		};
 		/**
 		 * @description Which libraries a user may use.
 		 * @enum {string}
 		 */
 		LibraryAccess: 'all' | 'some';
+		/**
+		 * @description The default filter of the Library (ADR 0026). Within a group any value matches, between
+		 *     groups all must. An empty group does not filter. Values that no longer mean anything to you
+		 *     (a genre that is gone, a library you lost) are left out of the answers.
+		 */
+		LibraryFilter: {
+			formats?: components['schemas']['ItemKind'][];
+			/** @description Genre slugs. */
+			genres?: string[];
+			/** @description Language codes (`en`). */
+			languages?: string[];
+			/** @description Library ids. */
+			libraries?: number[];
+			/** @description Only for who may identify books; false for everyone else. */
+			needs_review?: boolean;
+			show_hidden?: boolean;
+			statuses?: components['schemas']['FilterStatus'][];
+		};
 		/** @description A library folder. */
 		LibraryInfo: {
 			/**
@@ -3554,6 +3728,8 @@ export interface components {
 			 * @description Different books among them.
 			 */
 			distinct_works: number;
+			/** @description Books finished per genre, most first. */
+			genres: components['schemas']['GenreBooks'][];
 			/**
 			 * Format: double
 			 * @description Hours listened. Always 0 until listening sessions are recorded.
@@ -3831,8 +4007,10 @@ export interface components {
 		 *     read.
 		 */
 		UnreadReview: {
+			clipping_previews: components['schemas']['ClippingPreview'][];
 			/** Format: int64 */
 			clippings: number;
+			matched_clipping?: components['schemas']['ClippingPreview'] | null;
 			review: components['schemas']['ReviewInfo'];
 			work: components['schemas']['ReadWork'];
 		};
@@ -3917,6 +4095,7 @@ export interface components {
 			appearance?: components['schemas']['Appearance'] | null;
 			/** @description The whole list, at most 64 language codes. */
 			dictionaries?: string[] | null;
+			library_filter?: components['schemas']['LibraryFilter'] | null;
 			setup_done?: boolean | null;
 			/** @description A language code (`pt`, `zh-yue`); `null` forgets the choice. */
 			translation_target?: string | null;
@@ -4107,6 +4286,8 @@ export interface components {
 			authors?: string[] | null;
 			/** @description Plain text. */
 			description?: string | null;
+			/** @description The genres, as slugs, at most 5. Replaces the list. */
+			genres?: string[] | null;
 			/** @description ISBN-10 or ISBN-13 (hyphens allowed); stored as ISBN-13. */
 			isbn?: string | null;
 			/** @description Language code such as `en` or `pt-br`. */
@@ -4118,12 +4299,14 @@ export interface components {
 			reading_direction?: components['schemas']['ReadingDirection'] | null;
 			series?: components['schemas']['SeriesEdit'] | null;
 			subtitle?: string | null;
+			/** @description The tags, at most 15 of 60 characters. Replaces the list. */
+			tags?: string[] | null;
 			/** @description 1 to 500 characters. */
 			title?: string | null;
 			/**
 			 * @description Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,
 			 *     `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
-			 *     `narrators`, `cover`. Wins over a lock caused by editing the same field in this request.
+			 *     `narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request.
 			 */
 			unlock?: string[] | null;
 		};
@@ -6060,6 +6243,57 @@ export interface operations {
 			};
 		};
 	};
+	get_facets: {
+		parameters: {
+			query?: {
+				/** @description As on `GET /api/v1/works`. */
+				q?: string;
+				/** @description As on `GET /api/v1/works`. */
+				library_id?: number;
+				/** @description As on `GET /api/v1/works`. */
+				kind?: components['schemas']['ItemKind'];
+				/**
+				 * @description As on `GET /api/v1/works` (JSON text). To count the choices of one group (say genres),
+				 *     leave that group's own condition out.
+				 */
+				filter?: string;
+				/** @description As on `GET /api/v1/works`. Default false. */
+				include_hidden?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Facets'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) or filter (`invalid_filter`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_file_content: {
 		parameters: {
 			query?: {
@@ -6249,6 +6483,57 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['ValidateFilterResponse'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_genres: {
+		parameters: {
+			query?: {
+				/** @description As on `GET /api/v1/works`. */
+				q?: string;
+				/** @description As on `GET /api/v1/works`. */
+				library_id?: number;
+				/** @description As on `GET /api/v1/works`. */
+				kind?: components['schemas']['ItemKind'];
+				/**
+				 * @description As on `GET /api/v1/works` (JSON text). To count the choices of one group (say genres),
+				 *     leave that group's own condition out.
+				 */
+				filter?: string;
+				/** @description As on `GET /api/v1/works`. Default false. */
+				include_hidden?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['GenreList'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) or filter (`invalid_filter`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
 			/** @description Not signed in */
@@ -7912,6 +8197,13 @@ export interface operations {
 				limit?: number;
 				/** @description How many to skip (default 0). */
 				offset?: number;
+				/** @description `newest` (default) or `book`. */
+				sort?: components['schemas']['ClippingOrder'];
+				/**
+				 * @description A clipping id (from a link): answer with the page that has it (`offset` says where it
+				 *     starts). `offset` is then used only if the filters leave the clipping out.
+				 */
+				clipping?: string;
 			};
 			header?: never;
 			path?: never;
@@ -8246,6 +8538,11 @@ export interface operations {
 				limit?: number;
 				/** @description How many to skip (default 0). */
 				offset?: number;
+				/**
+				 * @description Also put the books with clippings and no read in the timeline (`clipped`). They are
+				 *     then left out of `reviews_without_read`. Default false (older clients).
+				 */
+				include_clipped?: boolean;
 				/**
 				 * @description A read id (from a link): answer with the page that has it. `offset` is then used only if
 				 *     the filters leave the read out.
@@ -10121,6 +10418,13 @@ export interface operations {
 				limit?: number;
 				/** @description How many to skip (default 0). */
 				offset?: number;
+				/** @description `newest` (default) or `book`. */
+				sort?: components['schemas']['ClippingOrder'];
+				/**
+				 * @description A clipping id (from a link): answer with the page that has it (`offset` says where it
+				 *     starts). `offset` is then used only if the filters leave the clipping out.
+				 */
+				clipping?: string;
 			};
 			header?: never;
 			path: {

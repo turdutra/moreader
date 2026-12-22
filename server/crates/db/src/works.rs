@@ -166,6 +166,12 @@ pub(crate) fn canonical_age_names_json() -> String {
     .unwrap_or_else(|_| "[]".to_owned())
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 /// Insert a work and its credits in one transaction; returns the work id.
 /// Crediting the same person twice in the same role gives [`crate::Error::Conflict`].
 pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
@@ -193,11 +199,17 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind(new.chapter_number)
     .bind(new.reading_direction.map(domain::ReadingDirection::as_str))
     .bind(&age_rating)
-    .bind(string_array_json(&new.genres))
-    .bind(string_array_json(&new.tags))
+    .bind("[]")
+    .bind("[]")
     .bind(domain::link::title_key(&new.title))
     .fetch_one(&mut *tx)
     .await?;
+
+    let terms: Vec<String> = new.genres.iter().chain(&new.tags).cloned().collect();
+    if !terms.is_empty() {
+        crate::genres::add_file_terms(&mut tx, work_id, &terms).await?;
+        crate::genres::recompute(&mut tx, work_id, unix_now()).await?;
+    }
 
     for (position, credit) in (0_i64..).zip(&new.authors) {
         let key = domain::normalize_name(&credit.name);
@@ -675,6 +687,69 @@ pub(crate) fn push_match(
         expr.push_sql(qb, access);
     }
     qb.push(")");
+}
+
+/// How many of the works that match have each genre, format and language.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facets {
+    /// Genre slug and works, most works first.
+    pub genres: Vec<(String, i64)>,
+    /// Item kind and works.
+    pub formats: Vec<(ItemKind, i64)>,
+    /// Primary language code (`en` for `en-GB`) and works.
+    pub languages: Vec<(String, i64)>,
+}
+
+/// The genres of the works that match `filter` and that the viewer may see, with counts.
+pub async fn genre_counts(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+) -> Result<Vec<(String, i64)>> {
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT g.value, COUNT(DISTINCT w.id) FROM works w JOIN json_each(w.genres) g",
+    );
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" GROUP BY g.value ORDER BY 2 DESC, 1");
+    let rows: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(slug, _)| domain::genre::is_genre(slug))
+        .collect())
+}
+
+/// The genres, formats and languages of the works that match, under the same rules as
+/// [`search`].
+pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Facets> {
+    let genres = genre_counts(db, access, filter).await?;
+
+    let mut qb = sqlx::QueryBuilder::new(format!(
+        "SELECT fi.kind, COUNT(DISTINCT w.id) FROM works w JOIN items fi ON fi.work_id = w.id AND {}",
+        access.item_cond("fi")
+    ));
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" GROUP BY fi.kind ORDER BY fi.kind");
+    let kinds: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT lower(substr(w.language, 1, instr(replace(w.language, '_', '-') || '-', '-') - 1)), \
+         COUNT(*) FROM works w",
+    );
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" AND w.language IS NOT NULL AND w.language <> '' GROUP BY 1 ORDER BY 2 DESC, 1");
+    let languages: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+
+    Ok(Facets {
+        genres,
+        formats: kinds
+            .into_iter()
+            .filter_map(|(k, n)| Some((k.parse().ok()?, n)))
+            .collect(),
+        languages: languages
+            .into_iter()
+            .filter(|(c, _)| !c.is_empty())
+            .collect(),
+    })
 }
 
 /// ` ORDER BY ... LIMIT ? OFFSET ?` for the page query (`s` is the joined series).

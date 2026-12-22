@@ -269,6 +269,16 @@ async fn serve() -> anyhow::Result<()> {
             },
         ),
     ];
+    // Genres of books from before they were kept, from the stored provider records (ADR 0026).
+    // No network: it runs also with matching off.
+    {
+        let db = db.clone();
+        background.push(tokio::spawn(async move {
+            if let Err(e) = matcher::fill::from_records(&db, scanning::unix_now()).await {
+                tracing::warn!(error = %e, "cannot fill genres from the stored records");
+            }
+        }));
+    }
     if auto_match {
         // Resumes what a restart interrupted (works not matched yet, failed ones when due).
         background.push(matcher::job::spawn(

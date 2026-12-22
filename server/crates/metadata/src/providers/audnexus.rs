@@ -154,7 +154,9 @@ fn candidate_from_book(v: Value) -> Result<Candidate> {
             .filter(|&s| s > 0),
         cover_urls: str_of(&v["image"]).into_iter().collect(),
         raw: v,
-    })
+        ..Candidate::default()
+    }
+    .with_terms())
 }
 
 #[async_trait::async_trait]

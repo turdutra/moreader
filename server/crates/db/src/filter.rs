@@ -20,8 +20,9 @@
 //! | `library_id` | an id or a list | the work has an item in that library |
 //! | `author`, `narrator` | a name (case and accents folded, exact) or an author id | credited in that role |
 //! | `series` | a name or a series id | the work is in that series |
-//! | `genre`, `tag` | a string | it is in the work's list (ASCII case ignored) |
-//! | `language` | a code, `en` also matches `en-GB` | the work's language |
+//! | `genre` | a genre slug or a list | it has one of the genres (ADR 0026) |
+//! | `tag` | a string | it is in the work's tags (ASCII case ignored) |
+//! | `language` | a code or a list, `en` also matches `en-GB` | the work's language |
 //! | `age_rating` | a rating (`"Teen"`: that rank), `{"max": "Teen"}` or `"unrated"` | ComicInfo age rating, on the ordered scale |
 //! | `read_status` | `unread want reading finished abandoned` or a list | the status of *your* latest read |
 //! | `rating` | `{"min": 1..10, "max": 1..10}` (half stars) or `"none"` | *your* rating |
@@ -139,9 +140,11 @@ pub enum Cond {
     Author(Who),
     Narrator(Who),
     Series(Who),
-    Genre(String),
+    /// Genre slugs; any of them (an unknown value matches nothing).
+    Genre(Vec<String>),
     Tag(String),
-    Language(String),
+    /// Language codes; any of them.
+    Language(Vec<String>),
     AgeRating(AgeTest),
     ReadStatus(Vec<StatusTest>),
     Rating(RatingTest),
@@ -472,18 +475,18 @@ fn parse_cond(field: &str, v: &Value, path: &str) -> Result<Cond, FilterError> {
         "author" => Cond::Author(who_of(v, path)?),
         "narrator" => Cond::Narrator(who_of(v, path)?),
         "series" => Cond::Series(who_of(v, path)?),
-        "genre" => Cond::Genre(text_of(v, path)?),
+        "genre" => Cond::Genre(many(v, path, text_of)?),
         "tag" => Cond::Tag(text_of(v, path)?),
-        "language" => {
-            let s = text_of(v, path)?;
+        "language" => Cond::Language(many(v, path, |v, p| {
+            let s = text_of(v, p)?;
             if !s
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             {
-                return err(path, "Expected a language code like \"en\" or \"pt-BR\".");
+                return err(p, "Expected a language code like \"en\" or \"pt-BR\".");
             }
-            Cond::Language(s)
-        }
+            Ok(s)
+        })?),
         "age_rating" => match v {
             Value::String(s) if s.trim().eq_ignore_ascii_case("unrated") => {
                 Cond::AgeRating(AgeTest::Unrated)
@@ -655,23 +658,35 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
                 .push_bind(name.clone())
                 .push(")");
         }
-        Cond::Genre(g) => {
-            qb.push("EXISTS (SELECT 1 FROM json_each(w.genres) fg WHERE lower(fg.value) = lower(")
-                .push_bind(g.clone())
-                .push("))");
+        Cond::Genre(values) => {
+            // Slugs, or words from before genres were slugs (an older smart folder).
+            let slugs: Vec<&str> = values
+                .iter()
+                .flat_map(|v| domain::genre::slugs_of(v))
+                .collect();
+            qb.push(
+                "EXISTS (SELECT 1 FROM json_each(w.genres) fg \
+                 WHERE fg.value IN (SELECT value FROM json_each(",
+            )
+            .push_bind(json_list(&slugs))
+            .push(")))");
         }
         Cond::Tag(t) => {
             qb.push("EXISTS (SELECT 1 FROM json_each(w.tags) ft WHERE lower(ft.value) = lower(")
                 .push_bind(t.clone())
                 .push("))");
         }
-        Cond::Language(code) => {
-            let lower = code.to_lowercase();
-            qb.push("(lower(w.language) = ")
-                .push_bind(lower.clone())
-                .push(" OR lower(w.language) LIKE ")
-                .push_bind(format!("{}-%", like_escape(&lower)))
-                .push(" ESCAPE '\\')");
+        Cond::Language(codes) => {
+            qb.push("(0");
+            for code in codes {
+                let lower = code.to_lowercase();
+                qb.push(" OR lower(w.language) = ")
+                    .push_bind(lower.clone())
+                    .push(" OR lower(w.language) LIKE ")
+                    .push_bind(format!("{}-%", like_escape(&lower)))
+                    .push(" ESCAPE '\\'");
+            }
+            qb.push(")");
         }
         Cond::AgeRating(test) => match test {
             AgeTest::Rank(rank) => {
