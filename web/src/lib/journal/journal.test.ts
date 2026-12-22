@@ -80,12 +80,23 @@ describe('journal URLs', () => {
 		expect(parseClippingUrl(new URLSearchParams('kind=moment&order=book&clipping=x'))).toEqual({
 			kind: 'moment',
 			order: 'book',
-			clipping: 'x'
+			clipping: 'x',
+			scope: null,
+			q: ''
 		});
 		expect(parseClippingUrl(new URLSearchParams('kind=highlight'))).toEqual({
 			kind: null,
 			order: 'newest',
-			clipping: null
+			clipping: null,
+			scope: null,
+			q: ''
+		});
+		expect(clippingsHref(4, { scope: 'series', q: ' wolf ' })).toBe(
+			'/journal/works/4/clippings?scope=series&q=wolf'
+		);
+		expect(parseClippingUrl(new URLSearchParams('scope=book&q=wolf'))).toMatchObject({
+			scope: 'book',
+			q: 'wolf'
 		});
 	});
 });

@@ -9,6 +9,13 @@
 - 2026-12-22: ADR 0027 Android, on `t3/similar-books-android`: "Similar books" at the bottom of the book page and
   "For you" in the Journal; external books open a sheet. Last answers kept offline in `journal_cache` (50 book pages,
   no schema change). Needs the server's routes. Android lint not run locally; not run on a device.
+- 2026-12-22: ADR 0023 (v0.2.0) server and web, on `t3/clipping-notes-web`: `GET /api/v1/series/{id}/clippings`; every
+  way of saving a clipping on the web asks for an optional note first (`NoteDialog`); "This book · Whole series" and a
+  search box on a book's clippings page. Needs PR #30 first. Not run in a browser (the e2e smoke test is updated, not
+  run). On the web a gone volume's page has no switch (its series is not known there).
+- 2026-12-22: ADR 0027 web, on `t3/similar-books-web`: `BookRow` with "Similar books" at the bottom of the book
+  page and "For you" in the Journal (after "Reading now"), the dialog of a book that is not in the library. Needs
+  the server PR (`t3/similar-books-server`, merged into this branch) first.
 - 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
   The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
   storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version

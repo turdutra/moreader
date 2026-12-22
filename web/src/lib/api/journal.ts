@@ -118,11 +118,28 @@ export function listClippings(query: ClippingQuery = {}, client: Api = api): Pro
 
 export function listWorkClippings(
 	workId: number,
-	query: { limit?: number; offset?: number; sort?: ClippingOrder; kind?: ClippingKind } = {},
+	query: {
+		limit?: number;
+		offset?: number;
+		sort?: ClippingOrder;
+		kind?: ClippingKind;
+		q?: string;
+	} = {},
 	client: Api = api
 ): Promise<ClippingPage> {
 	return call(
 		client.GET('/api/v1/works/{id}/clippings', { params: { path: { id: workId }, query } })
+	);
+}
+
+/** The clippings of every volume of a series: volumes in reading order, each in book order. */
+export function listSeriesClippings(
+	seriesId: number,
+	query: { limit?: number; offset?: number; kind?: ClippingKind; q?: string } = {},
+	client: Api = api
+): Promise<ClippingPage> {
+	return call(
+		client.GET('/api/v1/series/{id}/clippings', { params: { path: { id: seriesId }, query } })
 	);
 }
 

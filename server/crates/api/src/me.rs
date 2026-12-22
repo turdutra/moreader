@@ -16,6 +16,7 @@ use crate::session::AuthUser;
 use crate::settings::AccountSettings;
 use crate::state::{AppState, sync_time, unix_now};
 use crate::works::ContributorInfo;
+use crate::works::{ItemKind, SeriesRef};
 
 const DEFAULT_LIMIT: i64 = 200;
 const MAX_LIMIT: i64 = 1000;
@@ -37,6 +38,12 @@ pub struct ReadWork {
     pub language: Option<String>,
     /// Everyone credited (authors, narrators, translators), in credit order.
     pub authors: Vec<ContributorInfo>,
+    /// The series the book is in, as in the book list. Also for a gone book.
+    pub series: Option<SeriesRef>,
+    /// The formats of the book, as in the book list (`comic` among them: comics and manga); for
+    /// a gone book those its files were, if recorded.
+    #[schema(required = false)]
+    pub kinds: Vec<ItemKind>,
 }
 
 /// A read and its work.
@@ -59,6 +66,8 @@ impl From<ReadWithWork> for ReadEntry {
                 genres: r.genres,
                 language: r.language,
                 authors: r.authors.into_iter().map(Into::into).collect(),
+                series: r.series.map(Into::into),
+                kinds: r.kinds.into_iter().map(Into::into).collect(),
             },
             read: r.read.into(),
         }

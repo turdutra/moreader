@@ -1,13 +1,16 @@
 // The reader-2 components, rendered on the server side (no DOM).
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApi } from '../api/client';
 import type { ServerInfo } from '../api/info';
 import type { Annotation } from '../api/reader2';
 import { EMPTY_LOOKUP } from '../dictionary/lookup';
+import { saveClipping } from '../journal/saved.svelte';
 import { ReaderTools } from '../reader/tools.svelte';
 import AnnotationsPanel from './AnnotationsPanel.svelte';
 import SelectionPopup from './SelectionPopup.svelte';
+
+vi.mock('../journal/saved.svelte', () => ({ saved: {}, saveClipping: vi.fn() }));
 
 const nothing = () => undefined;
 
@@ -111,6 +114,59 @@ describe('selection popup', () => {
 		]);
 		expect(made.selection).toBeNull();
 		expect(made.editing).toMatchObject({ id: 'n', focusNote: true });
+	});
+});
+
+describe('save as clipping', () => {
+	it('keeps the selected words for the dialog, then sends them with the note', async () => {
+		const { made } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		// The dialog takes the focus and the selection goes.
+		made.select(null);
+		expect(made.clip).toEqual({
+			body: { id: expect.any(String), kind: 'quote', locator: selected.locator },
+			text: 'sana'
+		});
+		vi.mocked(saveClipping).mockImplementationOnce(async (_item, _body, onerror) => {
+			onerror?.('no');
+			return null;
+		});
+		await made.saveClip('  a word  ');
+		expect(saveClipping).toHaveBeenLastCalledWith(
+			1,
+			{ id: made.clip!.body.id, kind: 'quote', locator: selected.locator, note: 'a word' },
+			expect.any(Function)
+		);
+		// Refused: the dialog stays, with the reason, and nothing is lost.
+		expect(made.clip).not.toBeNull();
+		expect(made.clipError).toBe('no');
+	});
+
+	it('does not close or tell a newer dialog when an older answer comes late', async () => {
+		const { made } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		let answer: (value: unknown) => void = () => {};
+		vi.mocked(saveClipping).mockImplementationOnce(
+			() => new Promise((resolve) => (answer = resolve as typeof answer))
+		);
+		const sent = made.saveClip('old');
+		made.select(selected);
+		made.saveAsClipping();
+		const newer = made.clip;
+		answer({ id: 'first' });
+		await sent;
+		expect(made.clip).toBe(newer);
+	});
+
+	it('shows the dialog with the words and a note field', () => {
+		const { made } = tools({ translate: false });
+		made.select(selected);
+		made.saveAsClipping();
+		const html = render(SelectionPopup, { props: { tools: made, width: 800, height: 600 } }).body;
+		expect(html).toContain('<blockquote');
+		expect(html).toContain('Note (optional)');
 	});
 });
 

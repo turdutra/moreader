@@ -1367,6 +1367,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/series/{id}/clippings': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Your clippings of every volume of a series: the volumes in reading order, in a volume in the
+		 *     order of the book.
+		 */
+		get: operations['list_series_clippings'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/setup': {
 		parameters: {
 			query?: never;
@@ -3607,7 +3627,13 @@ export interface components {
 			gone?: boolean;
 			/** Format: int64 */
 			id: number;
+			/**
+			 * @description The formats of the book, as in the book list (`comic` among them: comics and manga); for
+			 *     a gone book those its files were, if recorded.
+			 */
+			kinds?: components['schemas']['ItemKind'][];
 			language?: string | null;
+			series?: components['schemas']['SeriesRef'] | null;
 			title: string;
 		};
 		/**
@@ -9530,6 +9556,69 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['SeriesDetail'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such series */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_series_clippings: {
+		parameters: {
+			query?: {
+				/** @description Only this kind. */
+				kind?: components['schemas']['ClippingKind'];
+				/** @description Search the quotes and notes (case and accents do not matter). */
+				q?: string;
+				/** @description Page size, 1 to 500 (default 100). */
+				limit?: number;
+				/** @description How many to skip (default 0). */
+				offset?: number;
+				/**
+				 * @description A clipping id (from a link): answer with the page that has it (`offset` says where it
+				 *     starts). `offset` is then used only if the filters leave the clipping out.
+				 */
+				clipping?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Series id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ClippingPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
 			/** @description Not signed in */

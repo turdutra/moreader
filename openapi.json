@@ -7207,6 +7207,123 @@
         ]
       }
     },
+    "/api/v1/series/{id}/clippings": {
+      "get": {
+        "tags": [
+          "clippings"
+        ],
+        "summary": "Your clippings of every volume of a series: the volumes in reading order, in a volume in the\norder of the book.",
+        "operationId": "list_series_clippings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ClippingKind"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search the quotes and notes (case and accents do not matter).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "clipping",
+            "in": "query",
+            "description": "A clipping id (from a link): answer with the page that has it (`offset` says where it\nstarts). `offset` is then used only if the filters leave the clipping out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClippingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such series",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup": {
       "post": {
         "tags": [
@@ -13966,10 +14083,28 @@
             "type": "integer",
             "format": "int64"
           },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            },
+            "description": "The formats of the book, as in the book list (`comic` among them: comics and manga); for\na gone book those its files were, if recorded."
+          },
           "language": {
             "type": [
               "string",
               "null"
+            ]
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef",
+                "description": "The series the book is in, as in the book list. Also for a gone book."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "title": {
