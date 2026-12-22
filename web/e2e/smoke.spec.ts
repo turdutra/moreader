@@ -1184,6 +1184,19 @@ test('the sort: reversed, made the default, changed in the settings', async ({ b
 	await page.goto('/?view=books');
 	await expect(page.getByTestId('work-card')).toHaveCount(books.length);
 	const byTitle = await titles(page);
+	// By author is the server's order (by surname), with the names shown as they are.
+	const answer = await page.request.get('/api/v1/works?sort=author&limit=100');
+	const filed = (await answer.json()).items as { title: string; author_sort?: string | null }[];
+	// (a surname first: "Poe, Edgar Allan" for Edgar Allan Poe)
+	expect(filed.some((w) => w.author_sort?.startsWith('Poe,'))).toBe(true);
+	await sortBy(page, /^Author/);
+	await expect(page).toHaveURL(/sort=author/);
+	await expect.poll(() => titles(page)).toEqual(filed.map((w) => w.title));
+	await expect(
+		page.getByTestId('work-card').filter({ hasText: 'Edgar Allan Poe' }).first()
+	).toBeVisible();
+	await sortBy(page, /^Title/);
+	await expect.poll(() => titles(page)).toEqual(byTitle);
 	// Choosing the one already on reverses it.
 	await sortBy(page, /^Title/);
 	await expect(page).toHaveURL(/sort=-title/);
