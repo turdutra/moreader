@@ -17,6 +17,9 @@
   ranking in `domain::similar`. With 10,000 books (debug build): similar 0.35 to 0.47 s, recommendations
   0.43 to 0.46 s (`cargo test -p api --test similar -- --ignored --nocapture`). Not tried against the real
   Hardcover API (no token here). Next: web and Android use it.
+- 2026-12-22: v0.2.0 app, on `t3/bulk-select-android` (ADR 0028): selecting many books and series (long press, ⋮ menu,
+  Select all, Hide with Undo, Unhide, Add to folder; offline, sent in batches of 500). Includes
+  `t3/android-menu-tab`; needs the server routes of `t3/bulk-select-web`. Not run on a device; version not bumped.
 - 2026-12-22: v0.1.9 server and web, on `t3/bulk-select-web`: selecting many books and series (ADR 0028):
   `works/ids`, `series/ids`, `series/works`, `me/hidden/remove`, the newly hidden ids from `me/hidden`;
   the ⋮ menu of the search row, tick boxes, select all, hide with Undo, add to folder. `ids` of

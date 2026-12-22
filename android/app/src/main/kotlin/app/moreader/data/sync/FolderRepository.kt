@@ -8,6 +8,7 @@ import app.moreader.data.db.CollectionEntity
 import app.moreader.data.db.CollectionWorkEntity
 import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.PersonalDao
+import app.moreader.data.db.WorkEntity
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.repo.Mappers
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** A folder as the Folders screen shows it. */
 data class Folder(
@@ -62,9 +64,20 @@ class FolderRepository(
     private val mappers: Mappers,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val cacheClock: () -> Long = System::currentTimeMillis,
+    private val transaction: Transaction = { it() },
 ) {
     private val serverId get() = writer.serverId
     private val idLock = Mutex()
+
+    /** Temporary ids the server replaced while the app runs: something on screen may still name one. */
+    private val created = ConcurrentHashMap<Long, Long>()
+
+    fun onCreated(
+        temporary: Long,
+        real: Long,
+    ) {
+        created[temporary] = real
+    }
 
     fun observeFolders(): Flow<List<Folder>> = personal.observeCollections(serverId).map { rows -> rows.map { it.toFolder() } }
 
@@ -83,13 +96,23 @@ class FolderRepository(
                 } else {
                     personal.observeCollectionWorks(serverId, collectionId).flatMapLatest { members ->
                         val ids = members.map { it.workId }
-                        library.observeWorksByIds(serverId, ids).map { rows ->
+                        observeCached(ids).map { rows ->
                             val byId = rows.associateBy { it.id }
                             members.mapNotNull { byId[it.workId]?.let(mappers::toModel) }
                         }
                     }
                 }
             }
+
+    /** In parts: old Androids take at most 999 values in one query, and a folder may hold thousands of books. */
+    private fun observeCached(ids: List<Long>): Flow<List<WorkEntity>> =
+        if (ids.size <= QUERY_PART) {
+            library.observeWorksByIds(serverId, ids)
+        } else {
+            combine(ids.chunked(QUERY_PART).map { library.observeWorksByIds(serverId, it) }) { parts ->
+                parts.flatMap { it }
+            }
+        }
 
     /** The books of every folder by folder id; a smart folder's are what the server last answered. */
     fun observeMembers(): Flow<Map<Long, Set<Long>>> =
@@ -229,21 +252,26 @@ class FolderRepository(
     }
 
     suspend fun addWorks(
-        id: Long,
+        folderId: Long,
         workIds: List<Long>,
     ) {
-        val row = live(id)
-        if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.", R.string.folder_refused_smart_works)
-        val now = clock()
-        val existing = personal.collectionWorks(serverId, id)
-        var next = (existing.maxOfOrNull { it.position } ?: -1L) + 1
-        val fresh = workIds.distinct().filter { w -> existing.none { it.workId == w } }
-        for (w in fresh) {
-            personal.upsertCollectionWork(CollectionWorkEntity(serverId, id, w, next++, now, now, deleted = false))
+        var queued = false
+        transaction {
+            val id = created[folderId] ?: folderId
+            val row = live(id)
+            if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.", R.string.folder_refused_smart_works)
+            val now = clock()
+            val existing = personal.collectionWorks(serverId, id)
+            var next = (existing.maxOfOrNull { it.position } ?: -1L) + 1
+            val inside = existing.mapTo(HashSet()) { it.workId }
+            val fresh = workIds.distinct().filterNot { it in inside }
+            personal.upsertCollectionWorkRows(fresh.map { CollectionWorkEntity(serverId, id, it, next++, now, now, deleted = false) })
+            fresh.chunked(OutboxKinds.BATCH_SIZE).forEach {
+                writer.queue(OutboxKinds.COLLECTION_WORKS_ADD, CollectionWorksOp.serializer(), CollectionWorksOp(id, it), wake = false)
+            }
+            queued = fresh.isNotEmpty()
         }
-        if (fresh.isNotEmpty()) {
-            writer.queue(OutboxKinds.COLLECTION_WORKS_ADD, CollectionWorksOp.serializer(), CollectionWorksOp(id, fresh))
-        }
+        if (queued) writer.wake()
     }
 
     suspend fun removeWork(
@@ -376,5 +404,6 @@ class FolderRepository(
     companion object {
         const val MAX_DEPTH = 8
         private const val PAGE = 200
+        private const val QUERY_PART = 900
     }
 }

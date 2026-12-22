@@ -16,7 +16,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -47,6 +49,11 @@ class SeriesListViewModel(
     private val _state = MutableStateFlow(SeriesListState())
     val state: StateFlow<SeriesListState> = _state
     private var job: Job? = null
+
+    private val _serverLoads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** The server answered for the list with no search. */
+    val serverLoads: SharedFlow<Unit> = _serverLoads
 
     private val queries = MutableStateFlow("")
 
@@ -135,6 +142,7 @@ class SeriesListViewModel(
                         it.copy(items = it.items.take(offset) + page.items, total = page.total, loading = false)
                     }
                     retry.succeeded()
+                    if (query == null) _serverLoads.tryEmit(Unit)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

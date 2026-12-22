@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
@@ -108,7 +107,7 @@ fun LibraryTop(
     modifier: Modifier = Modifier,
     /** The Sort button of the view; the folders keep their own order. */
     sortButton: @Composable () -> Unit = {},
-    /** After the search field: the "On this phone" toggle (a "+" for adding books goes before it). */
+    /** After the search field: the "On this phone" toggle, then the ⋮ menu. */
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
@@ -175,14 +174,6 @@ fun LibraryTop(
     }
 }
 
-/** "+" in the top row of the Books view: adds books from the phone (ADR 0024). */
-@Composable
-fun AddBooksButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.testTag(LibraryTags.ADD_BOOKS)) {
-        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.phone_add))
-    }
-}
-
 /** Shows only what is on the phone, or everything again. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -219,6 +210,8 @@ fun LibraryContent(
     sort: LibrarySort = LibrarySort.DEFAULT,
     /** Set while a search finds nothing within a filter: looks everywhere instead. */
     onSearchWithoutFilters: (() -> Unit)? = null,
+    /** Selecting many (ADR 0028); null: no selecting. */
+    selection: CardSelection? = null,
 ) {
     val refresh = works.loadState.refresh
     PullToRefreshBox(
@@ -229,7 +222,18 @@ fun LibraryContent(
         when {
             // Local books do not wait for the server (which may be slow, away or erroring).
             works.itemCount == 0 && phoneBooks.isNotEmpty() -> {
-                WorkGrid(works, emptyList(), selectedWorkId, onOpenWork, gridState, minCellWidth, hiddenIds, phoneBooks, sort)
+                WorkGrid(
+                    works,
+                    emptyList(),
+                    selectedWorkId,
+                    onOpenWork,
+                    gridState,
+                    minCellWidth,
+                    hiddenIds,
+                    phoneBooks,
+                    sort,
+                    selection,
+                )
             }
 
             works.itemCount == 0 && refresh is LoadState.Loading -> {
@@ -270,6 +274,7 @@ fun LibraryContent(
                     hiddenIds,
                     phoneBooks,
                     sort,
+                    selection,
                 )
             }
         }
@@ -324,6 +329,7 @@ private fun WorkGrid(
     hiddenIds: Set<Long>,
     phoneBooks: List<WorkSummary>,
     sort: LibrarySort,
+    selection: CardSelection?,
 ) {
     // Server pages arrive in the order; the phone books are placed among the ones loaded (see [mixEntries]). The places
     // hold indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be
@@ -358,13 +364,20 @@ private fun WorkGrid(
     ) {
         if (continueItems.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "continue") {
-                ContinueRow(continueItems, onOpenWork)
+                // While selecting, a tap here selects too.
+                ContinueRow(continueItems, if (selection?.active == true) selection.onToggle else onOpenWork)
             }
         }
         if (entries == null) {
             items(count = works.itemCount, key = works.itemKey { it.id }) { index ->
                 works[index]?.let { work ->
-                    WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+                    WorkCard(
+                        work,
+                        selected = work.id == selectedWorkId,
+                        hidden = work.id in hiddenIds,
+                        onClick = { onOpenWork(work.id) },
+                        selection = selection,
+                    )
                 }
             }
         } else {
@@ -379,7 +392,13 @@ private fun WorkGrid(
                 // Only asked for (which loads more pages near it) while it is still in the live list.
                 val work = entry.phone ?: if (entry.index < works.itemCount) works[entry.index] else snapshot.getOrNull(entry.index)
                 if (work != null) {
-                    WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+                    WorkCard(
+                        work,
+                        selected = work.id == selectedWorkId,
+                        hidden = work.id in hiddenIds,
+                        onClick = { onOpenWork(work.id) },
+                        selection = selection,
+                    )
                 }
             }
         }
@@ -441,13 +460,14 @@ internal fun WorkCard(
     selected: Boolean,
     hidden: Boolean,
     onClick: () -> Unit,
+    selection: CardSelection? = null,
 ) {
     val away = notOnPhone(work.id)
     val container = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background
     Column(
         Modifier
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .selectableCard(work.id, selection, onClick)
             .background(container)
             .padding(4.dp)
             .alpha(
@@ -463,6 +483,7 @@ internal fun WorkCard(
     ) {
         Box {
             CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+            SelectionMark(work.id, selection, Modifier.align(Alignment.TopStart))
             if (PhoneIds.isPhone(work.id)) PhoneBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
         }
         Text(work.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

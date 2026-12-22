@@ -302,6 +302,33 @@ data class HideRequestDto(
 @Serializable
 data class HideResponseDto(
     val hidden: Long,
+    /** Those newly hidden, for Undo (ADR 0028); an older server does not say. */
+    @SerialName("work_ids") val workIds: List<Long> = emptyList(),
+)
+
+// ---- selecting many (ADR 0028) ----
+
+/** `GET /works/ids` and `/series/ids`: at most 10,000 ids, [total] says how many match. */
+@Serializable
+data class IdListDto(
+    val total: Long,
+    val ids: List<Long>,
+)
+
+@Serializable
+data class SeriesWorksRequestDto(
+    @SerialName("series_ids") val seriesIds: List<Long>,
+    @SerialName("include_hidden") val includeHidden: Boolean = false,
+)
+
+@Serializable
+data class SeriesWorkIdsDto(
+    val ids: List<Long>,
+)
+
+@Serializable
+data class ShowResponseDto(
+    val shown: Long,
 )
 
 @Serializable

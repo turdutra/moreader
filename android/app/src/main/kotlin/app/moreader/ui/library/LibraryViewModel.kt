@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.filter
 import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibraryFilters
@@ -250,8 +251,8 @@ class LibraryViewModel(
     /** The grid is keyed by these, not by [excluded]: that set grows as pages are cached, and would restart the list. */
     private val hiddenLibraries: Flow<Set<Long>> = visibility?.observeHiddenLibraryIds() ?: flowOf(emptySet())
 
-    /** A new choice reached the server: what it listed before is stale. */
-    private val sent: Flow<Int> = visibility?.sent ?: flowOf(0)
+    /** A new choice (of libraries, or a batch of hidden books) reached the server: what it listed before is stale. */
+    private val sent: Flow<Int> = combine(visibility?.sent ?: flowOf(0), hidden?.sent ?: flowOf(0)) { a, b -> a + b }
 
     private data class GridKey(
         val query: String,
@@ -266,6 +267,12 @@ class LibraryViewModel(
     private val reachability = repository.reachability
     private val asked = MutableStateFlow(0)
     private val again: Flow<Int> = combine(reachability?.recoveries ?: flowOf(0), asked) { back, pulled -> back + pulled }
+
+    /** Many books were hidden, unhidden or put in a folder here: the lists are asked for again. */
+    fun listChanged() {
+        asked.value++
+        refreshContinue()
+    }
 
     /** "Retry": try the server at once. */
     fun retryNow() {
@@ -315,6 +322,12 @@ class LibraryViewModel(
     /** What the server is asked to filter by: "On this phone" is not its question. */
     private val serverFilter: Flow<LibraryFilter> = active.filterNotNull().map { it.copy(onPhone = false) }.distinctUntilChanged()
 
+    /** What to leave out of the grid at once when hidden books are not shown: hidden here, known to the server or not. */
+    private val hiddenHere: Flow<Set<Long>> =
+        combine(showHidden, hidden?.observeHiddenIds() ?: flowOf(emptySet())) { shown, ids ->
+            if (shown) emptySet() else ids
+        }.distinctUntilChanged()
+
     /** How many screens show the grid now. */
     private val observers = MutableStateFlow(0)
 
@@ -329,6 +342,7 @@ class LibraryViewModel(
             .distinctUntilChanged()
             .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.filter, it.hiddenLibraries, it.sort) }
             .cachedIn(viewModelScope)
+            .combine(hiddenHere) { page, out -> if (out.isEmpty()) page else page.filter { it.id !in out } }
             .onStart { observers.update { it + 1 } }
             .onCompletion { observers.update { it - 1 } }
 

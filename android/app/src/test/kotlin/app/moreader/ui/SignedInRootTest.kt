@@ -6,16 +6,19 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
@@ -64,6 +67,7 @@ import app.moreader.ui.library.FilterTags
 import app.moreader.ui.library.LibrarySettingsTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
+import app.moreader.ui.library.SelectionTags
 import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.menu.MenuTags
 import app.moreader.ui.phone.PhoneBadgeTags
@@ -397,7 +401,7 @@ class SignedInRootTest {
         // By title among the server's books, after Emma; the server never had it.
         rule.waitForText("Dune")
         rule.waitForText("The Phone & the Book")
-        rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertIsDisplayed()
+        rule.onNodeWithTag(SelectionTags.MENU).assertIsDisplayed()
         rule.onNodeWithTag(PhoneBadgeTags.BADGE, useUnmergedTree = true).assertIsDisplayed()
 
         // The filter: only what is here.
@@ -418,17 +422,44 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun `the plus is only in the Books view`() {
+    fun `adding books is in the menu of Books and Series, with nothing selected, and Folders has no menu`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val phone = PhoneBooks(fixture().filesDir, fixture().db, Media3AudioTags(context), pdfCover = { null })
         show(withDownloads = true, phone = phone)
         rule.waitForText("Dune")
-        rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertIsDisplayed()
+        for (view in listOf(LibraryView.Books, LibraryView.Series)) {
+            rule.onNodeWithTag(LibraryTags.view(view)).performClick()
+            rule.onNodeWithTag(SelectionTags.MENU).performClick()
+            rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertIsDisplayed()
+            rule.onNodeWithTag(SelectionTags.SELECT).performClick()
+            rule.onNodeWithTag(SelectionTags.END).performClick()
+        }
 
-        rule.onNodeWithTag(LibraryTags.view(LibraryView.Series)).performClick()
+        rule.onNodeWithTag(LibraryTags.view(LibraryView.Folders)).performClick()
 
-        rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertDoesNotExist()
+        rule.onNodeWithTag(SelectionTags.MENU).assertDoesNotExist()
         rule.onNodeWithTag(LibraryTags.FILTER).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a long press selects, a tap then toggles, and Back ends the selection before anything else`() {
+        show(withDownloads = true)
+        rule.waitForText("Dune")
+        rule.onNodeWithTag(SelectionTags.LINE).assertDoesNotExist()
+
+        rule.onNodeWithTag("work-1").performTouchInput { longClick() }
+        rule.onNodeWithTag(SelectionTags.LINE).assertIsDisplayed()
+        rule.onNodeWithTag("work-1").assertIsSelected()
+        rule.onNodeWithTag("work-2").assertIsNotSelected().performClick()
+        rule.onNodeWithTag("work-2").assertIsSelected()
+        rule.onNodeWithText(rule.activity.getString(R.string.sel_selected, "2")).assertIsDisplayed()
+
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+
+        rule.onNodeWithTag(SelectionTags.LINE).assertDoesNotExist()
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText("About Dune.")
     }
 
     @Test

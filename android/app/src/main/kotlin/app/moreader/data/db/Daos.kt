@@ -472,6 +472,25 @@ abstract class PersonalDao {
     @Upsert
     abstract suspend fun upsertHidden(row: HiddenWorkEntity)
 
+    /** Every row, the unhidden ones too. */
+    @Query("SELECT * FROM hidden_works WHERE serverId = :serverId")
+    abstract suspend fun hiddenRows(serverId: Long): List<HiddenWorkEntity>
+
+    @Upsert
+    abstract suspend fun upsertHiddenRows(rows: List<HiddenWorkEntity>)
+
+    @Query(
+        "SELECT DISTINCT seriesId FROM works WHERE serverId = :serverId AND seriesId IS NOT NULL AND id IN " +
+            "(SELECT workId FROM hidden_works WHERE serverId = :serverId AND deleted = 0)",
+    )
+    abstract fun observeSeriesWithHidden(serverId: Long): Flow<List<Long>>
+
+    @Query(
+        "SELECT DISTINCT seriesId FROM works WHERE serverId = :serverId AND seriesId IS NOT NULL AND id NOT IN " +
+            "(SELECT workId FROM hidden_works WHERE serverId = :serverId AND deleted = 0)",
+    )
+    abstract fun observeSeriesWithVisible(serverId: Long): Flow<List<Long>>
+
     @Transaction
     open suspend fun mergeHidden(row: HiddenWorkEntity): Boolean {
         val current = hidden(row.serverId, row.workId)
@@ -542,6 +561,9 @@ abstract class PersonalDao {
 
     @Upsert
     abstract suspend fun upsertCollectionWork(row: CollectionWorkEntity)
+
+    @Upsert
+    abstract suspend fun upsertCollectionWorkRows(rows: List<CollectionWorkEntity>)
 
     @Transaction
     open suspend fun mergeCollectionWork(row: CollectionWorkEntity): Boolean {
@@ -1137,6 +1159,12 @@ abstract class JournalDao {
 
     @Upsert
     abstract suspend fun upsertCache(row: JournalCacheEntity)
+
+    @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` IN (:keys)")
+    abstract suspend fun caches(
+        serverId: Long,
+        keys: List<String>,
+    ): List<JournalCacheEntity>
 
     @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
     abstract suspend fun deleteCache(

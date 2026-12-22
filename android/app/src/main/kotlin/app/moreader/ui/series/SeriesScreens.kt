@@ -70,6 +70,9 @@ import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
+import app.moreader.ui.library.CardSelection
+import app.moreader.ui.library.SelectionMark
+import app.moreader.ui.library.selectableCard
 
 object SeriesTags {
     const val LIST = "series-list"
@@ -96,6 +99,7 @@ fun SeriesListScreen(
     /** With a chip on: how many volumes of each series match, and what they are called; series with none are left out. */
     matching: Map<Long, Int>? = null,
     matchLabel: String = "",
+    selection: CardSelection? = null,
 ) {
     val focus = LocalFocusManager.current
     val items = if (matching == null) state.items else state.items.filter { (matching[it.id] ?: 0) > 0 }
@@ -153,7 +157,7 @@ fun SeriesListScreen(
             }
 
             else -> {
-                SeriesGrid(state.copy(items = items), onOpen, onLoadMore, onRetry, matching, matchLabel)
+                SeriesGrid(state.copy(items = items), onOpen, onLoadMore, onRetry, matching, matchLabel, selection)
             }
         }
     }
@@ -167,6 +171,7 @@ private fun SeriesGrid(
     onRetry: () -> Unit,
     matching: Map<Long, Int>?,
     matchLabel: String,
+    selection: CardSelection?,
 ) {
     val grid = rememberLazyGridState()
     val nearEnd by remember {
@@ -188,7 +193,7 @@ private fun SeriesGrid(
         modifier = Modifier.fillMaxSize().testTag(SeriesTags.LIST),
     ) {
         items(state.items, key = { it.id }) { series ->
-            SeriesCard(series, matching?.get(series.id), matchLabel, onClick = { onOpen(series.id) })
+            SeriesCard(series, matching?.get(series.id), matchLabel, onClick = { onOpen(series.id) }, selection)
         }
         if (state.error != null) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "error") {
@@ -207,14 +212,18 @@ private fun SeriesCard(
     matched: Int?,
     matchLabel: String,
     onClick: () -> Unit,
+    selection: CardSelection?,
 ) {
     Column(
         Modifier
-            .clickable(onClick = onClick)
+            .selectableCard(series.id, selection, onClick)
             .testTag(SeriesTags.card(series.id)),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        StackedCover(series)
+        Box {
+            StackedCover(series)
+            SelectionMark(series.id, selection, Modifier.align(Alignment.TopStart))
+        }
         Text(series.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             if (matched != null) {

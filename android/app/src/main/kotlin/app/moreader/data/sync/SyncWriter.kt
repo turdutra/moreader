@@ -33,6 +33,9 @@ class SyncWriter(
     /** Whether a row with [dedupeKey] has not reached the server. */
     suspend fun waiting(dedupeKey: String): Boolean = outbox.waiting(serverId, userId, dedupeKey)
 
+    /** Whether a row of one of [kinds] has not reached the server. */
+    suspend fun waitingKind(kinds: Set<String>): Boolean = outbox.waitingKind(serverId, userId, kinds)
+
     /** Forgets the row with [dedupeKey]: what it said no longer counts. */
     suspend fun drop(dedupeKey: String) = outbox.drop(serverId, userId, dedupeKey)
 

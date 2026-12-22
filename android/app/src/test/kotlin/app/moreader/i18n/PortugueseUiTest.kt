@@ -112,10 +112,6 @@ class PortugueseUiTest {
                         onQueryChange = {},
                         filterCount = 0,
                         onFilter = {},
-                        actions = {
-                            app.moreader.ui.library
-                                .AddBooksButton {}
-                        },
                     )
                     app.moreader.ui.library
                         .LocalBooksContent(emptyList(), filtering = false, selectedWorkId = null, onOpenWork = {})

@@ -48,6 +48,10 @@ class OutboxHandlers(
     private val onLibrariesSent: suspend () -> Unit = {},
     /** Clippings of the Journal (ADR 0023). */
     private val journal: JournalDao? = null,
+    /** The server took a batch of hidden or unhidden works: its lists are other ones now. */
+    private val onHiddenSent: () -> Unit = {},
+    /** A folder made offline got its id from the server. */
+    private val onFolderCreated: (temporary: Long, real: Long) -> Unit = { _, _ -> },
 ) {
     private val rule = journal?.let { PositionRule(api, it, serverId) }
 
@@ -64,6 +68,16 @@ class OutboxHandlers(
             OutboxKinds.HIDDEN_ADD to
                 op(WorkOp.serializer(), onRefused = { revertHidden(it.workId) }) { api.hideWorks(listOf(it.workId)) },
             OutboxKinds.HIDDEN_REMOVE to op(WorkOp.serializer(), missingIsDone = true) { api.unhideWork(it.workId) },
+            OutboxKinds.HIDDEN_ADD_BATCH to
+                op(WorksOp.serializer()) {
+                    hideBatch(it.workIds)
+                    onHiddenSent()
+                },
+            OutboxKinds.HIDDEN_REMOVE_BATCH to
+                op(WorksOp.serializer()) {
+                    showBatch(it.workIds)
+                    onHiddenSent()
+                },
             OutboxKinds.COLLECTION_CREATE to
                 op(CollectionCreateOp.serializer(), onRefused = { markCollectionDeleted(it.collectionId) }) { createCollection(it) },
             OutboxKinds.COLLECTION_UPDATE to
@@ -87,7 +101,7 @@ class OutboxHandlers(
                     CollectionWorksOp.serializer(),
                     needsServerId = { it.collectionId },
                     onRefused = { revertCollectionWorks(it.collectionId, it.workIds) },
-                ) { api.addCollectionWorks(it.collectionId, it.workIds) },
+                ) { addWorksBatch(it.collectionId, it.workIds) },
             OutboxKinds.COLLECTION_WORKS_REMOVE to
                 op(CollectionWorkRemoveOp.serializer(), missingIsDone = true, needsServerId = { it.collectionId }) {
                     api.removeCollectionWork(it.collectionId, it.workId)
@@ -210,6 +224,70 @@ class OutboxHandlers(
 
     private class HeldForTheUser : Exception()
 
+    // ---- batches: one refused id must not keep the others out (the server answers 404 for the whole request) ----
+
+    /** Sends [ids] in order, halving a refused part until the refused ids stand alone. */
+    private suspend fun splitting(
+        ids: List<Long>,
+        refused: suspend (Long) -> Unit,
+        send: suspend (List<Long>) -> Unit,
+    ) {
+        if (ids.isEmpty()) return
+        try {
+            send(ids)
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+            if (ids.size == 1) {
+                refused(ids.single())
+            } else {
+                splitting(ids.subList(0, ids.size / 2), refused, send)
+                splitting(ids.subList(ids.size / 2, ids.size), refused, send)
+            }
+        }
+    }
+
+    private suspend fun hideBatch(ids: List<Long>) =
+        ids.chunked(OutboxKinds.BATCH_SIZE).forEach { part -> splitting(part, ::revertHidden) { api.hideWorks(it) } }
+
+    private suspend fun showBatch(ids: List<Long>) {
+        for (part in ids.chunked(OutboxKinds.BATCH_SIZE)) {
+            try {
+                api.showWorks(part)
+            } catch (e: ApiException) {
+                // A server without the route answers 405 (or 404): one at a time, a gone one counts as done.
+                if (e.status != 404 && e.status != 405) throw e
+                for (id in part) {
+                    try {
+                        api.unhideWork(id)
+                    } catch (one: ApiException) {
+                        if (one.status != 404) throw one
+                    }
+                }
+            }
+        }
+    }
+
+    /** As [hideBatch]; a folder that is gone refuses everything at once instead of id by id. */
+    private suspend fun addWorksBatch(
+        collectionId: Long,
+        ids: List<Long>,
+    ) {
+        for (part in ids.chunked(OutboxKinds.BATCH_SIZE)) {
+            try {
+                api.addCollectionWorks(collectionId, part)
+            } catch (e: ApiException) {
+                if (e.status != 404 || part.size == 1) throw e
+                try {
+                    api.collectionWorks(collectionId, 1, 0)
+                } catch (probe: ApiException) {
+                    // Only "gone" refuses the add; a busy or failing server is asked again later.
+                    throw if (probe.status == 404) e else probe
+                }
+                splitting(part, { revertCollectionWorks(collectionId, listOf(it)) }) { api.addCollectionWorks(collectionId, it) }
+            }
+        }
+    }
+
     private suspend fun putReview(op: ReviewPutOp) {
         val saved = api.putReview(op.workId, ReviewRequestDto(op.body, op.ratingHalfStars))
         personal.mergeReview(saved.toEntity(serverId))
@@ -240,6 +318,7 @@ class OutboxHandlers(
             )
         personal.remapCollection(serverId, op.collectionId, made.toEntity(serverId))
         outbox.remap(serverId, userId, OutboxKinds.COLLECTION_ID_FIELDS, op.collectionId, made.id)
+        onFolderCreated(op.collectionId, made.id)
     }
 
     private suspend fun createBookmark(op: BookmarkCreateOp) {

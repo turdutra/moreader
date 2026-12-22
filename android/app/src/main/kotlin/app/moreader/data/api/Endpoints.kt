@@ -60,6 +60,10 @@ object Endpoints {
     val listCollectionWorks =
         Endpoint("list_collection_works", "GET", "/api/v1/collections/{id}/works", setOf("limit", "offset", "include_hidden"))
     val hideWorks = Endpoint("hide_works", "POST", "/api/v1/me/hidden")
+    val showWorks = Endpoint("unhide_works", "POST", "/api/v1/me/hidden/remove")
+    val listWorkIds = Endpoint("list_work_ids", "GET", "/api/v1/works/ids", setOf("q", "filter", "include_hidden", "sort"))
+    val listSeriesIds = Endpoint("list_series_ids", "GET", "/api/v1/series/ids", setOf("q", "filter", "include_hidden", "sort"))
+    val listSeriesWorks = Endpoint("list_series_work_ids", "POST", "/api/v1/series/works")
     val unhideWork = Endpoint("unhide_work", "DELETE", "/api/v1/me/hidden/{work_id}")
     val librarySummaries = Endpoint("list_library_summaries", "GET", "/api/v1/libraries/summary")
     val getMySettings = Endpoint("get_my_settings", "GET", "/api/v1/me/settings")
@@ -144,6 +148,10 @@ object Endpoints {
             removeCollectionWork,
             listCollectionWorks,
             hideWorks,
+            showWorks,
+            listWorkIds,
+            listSeriesIds,
+            listSeriesWorks,
             unhideWork,
             librarySummaries,
             getMySettings,
@@ -241,6 +249,10 @@ object ApiSchemas {
             "WorkIds" to WorkIdsDto.serializer().descriptor,
             "HideRequest" to HideRequestDto.serializer().descriptor,
             "HideResponse" to HideResponseDto.serializer().descriptor,
+            "ShowResponse" to ShowResponseDto.serializer().descriptor,
+            "IdList" to IdListDto.serializer().descriptor,
+            "SeriesWorksRequest" to SeriesWorksRequestDto.serializer().descriptor,
+            "SeriesWorkIds" to SeriesWorkIdsDto.serializer().descriptor,
             "AddedWorks" to AddedWorksDto.serializer().descriptor,
             "CreateBookmarkRequest" to CreateBookmarkRequestDto.serializer().descriptor,
             "CreateAnnotationRequest" to CreateAnnotationRequestDto.serializer().descriptor,

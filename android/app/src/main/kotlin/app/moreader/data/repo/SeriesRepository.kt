@@ -30,6 +30,22 @@ class SeriesCache(
         serializer: KSerializer<T>,
     ): T? = dao.cache(serverId, key)?.let { runCatching { ApiJson.decodeFromString(serializer, it.json) }.getOrNull() }
 
+    /** Many at once, by key; what is not stored (or unreadable) is left out. */
+    suspend fun <T> readAll(
+        keys: List<String>,
+        serializer: KSerializer<T>,
+    ): Map<String, T> =
+        keys
+            .chunked(QUERY_PART)
+            .flatMap { dao.caches(serverId, it) }
+            .mapNotNull { row ->
+                runCatching { ApiJson.decodeFromString(serializer, row.json) }.getOrNull()?.let { row.key to it }
+            }.toMap()
+
+    private companion object {
+        const val QUERY_PART = 900
+    }
+
     suspend fun <T> write(
         key: String,
         serializer: KSerializer<T>,
@@ -62,6 +78,12 @@ class SeriesRepository(
         val named = stored.items.filter { query == null || it.name.contains(query, ignoreCase = true) }
         val found = if (asked != null) named else sorted(named, sort)
         return SeriesPage(found.size.toLong(), 0, found.map(::summary)).takeIf { found.isNotEmpty() }
+    }
+
+    /** The volumes of the series stored here (those not hidden when they were read), in reading order. */
+    suspend fun cachedVolumes(ids: List<Long>): Map<Long, List<Long>> {
+        val stored = cache?.readAll(ids.map(::detailKey), SeriesDetailDto.serializer()).orEmpty()
+        return stored.values.associate { series -> series.id to series.works.map { it.id } }
     }
 
     suspend fun cachedDetail(id: Long): SeriesDetail? = cache?.read(detailKey(id), SeriesDetailDto.serializer())?.let(::detail)

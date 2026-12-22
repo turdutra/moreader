@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -108,6 +109,7 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.SelectionRepository
 import app.moreader.data.repo.SeriesCache
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.SessionManager
@@ -176,7 +178,7 @@ import app.moreader.ui.lang.LanguagesViewModel
 import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
 import app.moreader.ui.library.ActiveFilterLine
-import app.moreader.ui.library.AddBooksButton
+import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibrarySettingsScreen
@@ -187,6 +189,13 @@ import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
 import app.moreader.ui.library.OnPhoneToggle
+import app.moreader.ui.library.Selection
+import app.moreader.ui.library.SelectionDialogs
+import app.moreader.ui.library.SelectionLine
+import app.moreader.ui.library.SelectionMenu
+import app.moreader.ui.library.SelectionSearch
+import app.moreader.ui.library.SelectionSnackbar
+import app.moreader.ui.library.SelectionViewModel
 import app.moreader.ui.library.SeriesSortButton
 import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.VolatileViewStore
@@ -665,6 +674,37 @@ fun SignedInRoot(
             ?.map { rows -> rows.any { it.state == DownloadState.FAILED } } ?: flowOf(false)
     }.collectAsStateWithLifecycle(false)
     val updateWaiting by deps.updateWaiting.collectAsStateWithLifecycle(null)
+    // Selecting many books and series (ADR 0028).
+    val selectionViewModel: SelectionViewModel? =
+        deps.account?.let { account ->
+            viewModel(
+                key = "selection-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                factory =
+                    viewModelFactory {
+                        initializer {
+                            SelectionViewModel(
+                                SelectionRepository(
+                                    deps.api,
+                                    libraryViewModel.repository,
+                                    seriesRepository,
+                                    account.hidden,
+                                    account.libraries,
+                                    account.localBooks,
+                                    deps.onUnauthorized,
+                                ),
+                                account.hidden,
+                                account.folders,
+                                createSavedStateHandle(),
+                                serverSeriesLoads = seriesListViewModel.serverLoads,
+                                onChanged = {
+                                    libraryViewModel.listChanged()
+                                    seriesListViewModel.reload()
+                                },
+                            )
+                        }
+                    },
+            )
+        }
     val windowSize = currentWindowAdaptiveInfoV2().windowSizeClass
     // List and detail side by side from 840 dp wide (large tablets, unfolded foldables).
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
@@ -687,6 +727,20 @@ fun SignedInRoot(
         delay(STARTUP_CLEANUP_DELAY_MS)
         account.downloads.removePending()
         account.phoneBooks?.removePending()
+    }
+
+    // Leaving the Library ends the selection.
+    LaunchedEffect(route) {
+        if (route != null && route != ROUTE_LIBRARY) selectionViewModel?.clear()
+    }
+
+    // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
+    val hiddenSent by remember(deps) { deps.account?.hidden?.sent ?: MutableStateFlow(0) }.collectAsStateWithLifecycle()
+    LaunchedEffect(hiddenSent) {
+        if (hiddenSent > 0) {
+            libraryViewModel.refreshContinue()
+            seriesListViewModel.reload()
+        }
     }
 
     // A new choice of libraries reached the server: what it listed before is stale.
@@ -860,14 +914,17 @@ fun SignedInRoot(
                         LibraryScaffold(
                             viewModel = libraryViewModel,
                             onAddBooks = addBooks,
+                            selectionViewModel = selectionViewModel,
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
-                            seriesView = { modifier ->
+                            seriesView = { modifier, selection ->
                                 SeriesLibraryView(
                                     libraryViewModel,
                                     seriesListViewModel,
                                     { navController.navigate("series/$it?filtered=true") },
                                     modifier,
+                                    selection,
+                                    selectionViewModel,
                                 )
                             },
                             foldersView =
@@ -2070,9 +2127,10 @@ private fun IdentifyRoute(
 private fun LibraryScaffold(
     viewModel: LibraryViewModel,
     onAddBooks: (() -> Unit)?,
+    selectionViewModel: SelectionViewModel?,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
-    seriesView: @Composable (Modifier) -> Unit,
+    seriesView: @Composable (Modifier, CardSelection?) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
@@ -2092,6 +2150,15 @@ private fun LibraryScaffold(
     val onPhone = filter.onPhone
     val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
     val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
+    val selection = selectionViewModel?.selection?.collectAsStateWithLifecycle()?.value ?: Selection()
+    val cards =
+        selectionViewModel?.let { model ->
+            remember(selection.active, selection.ids, model) { CardSelection(selection.active, selection.ids, model::toggle) }
+        }
+    if (selectionViewModel != null) {
+        val search = SelectionSearch(view, query, filter, sort, seriesSort)
+        LaunchedEffect(search) { selectionViewModel.onSearch(search) }
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
@@ -2121,11 +2188,14 @@ private fun LibraryScaffold(
                         choosingFilters = true
                     },
                     actions = {
-                        if (view == LibraryView.Books && onAddBooks != null) AddBooksButton(onAddBooks)
-                        // No title bar: it sits at the end of the search row, so the list gets that height.
+                        // No title bar: they sit at the end of the search row, so the list gets that height.
                         if (viewModel.hasLocal) OnPhoneToggle(onPhone, viewModel::toggleOnPhone)
+                        if (selectionViewModel != null && view != LibraryView.Folders) {
+                            LibrarySelectionMenu(selectionViewModel, selection, onAddBooks)
+                        }
                     },
                 )
+                if (selectionViewModel != null) SelectionLine(selection, selectionViewModel::clear)
                 val unchecked by viewModel.unchecked.collectAsStateWithLifecycle()
                 ActiveFilterLine(
                     filter,
@@ -2157,6 +2227,7 @@ private fun LibraryScaffold(
                                     minCellWidth = if (twoPane) 120 else 128,
                                     hiddenIds = hiddenIds,
                                     onSearchWithoutFilters = everywhere,
+                                    selection = cards,
                                 )
                                 return@Box
                             }
@@ -2177,11 +2248,12 @@ private fun LibraryScaffold(
                                 phoneBooks = phoneBooks,
                                 sort = sort,
                                 onSearchWithoutFilters = everywhere,
+                                selection = cards,
                             )
                         }
 
                         LibraryView.Series -> {
-                            seriesView(Modifier.fillMaxSize())
+                            seriesView(Modifier.fillMaxSize(), cards)
                         }
 
                         LibraryView.Folders -> {
@@ -2208,6 +2280,15 @@ private fun LibraryScaffold(
                 onDismiss = { choosingFilters = false },
             )
         }
+        if (selectionViewModel != null) {
+            val dialog by selectionViewModel.dialog.collectAsStateWithLifecycle()
+            SelectionDialogs(
+                dialog,
+                onConfirmHide = selectionViewModel::confirmHide,
+                onFolder = selectionViewModel::addToFolder,
+                onDismiss = selectionViewModel::dismissDialog,
+            )
+        }
         if (twoPane) {
             Row(Modifier.padding(padding).fillMaxSize()) {
                 library(Modifier.weight(0.42f).fillMaxHeight())
@@ -2217,7 +2298,41 @@ private fun LibraryScaffold(
         } else {
             library(Modifier.padding(padding))
         }
+        if (selectionViewModel != null) {
+            val message by selectionViewModel.message.collectAsStateWithLifecycle()
+            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                SelectionSnackbar(message, selectionViewModel::undo, selectionViewModel::messageShown)
+            }
+        }
     }
+    // Composed only while selecting, so that it comes before any other Back handling.
+    if (selection.active) BackHandler { selectionViewModel?.clear() }
+}
+
+/** The ⋮ of the search row, wired to the selection. */
+@Composable
+private fun LibrarySelectionMenu(
+    model: SelectionViewModel,
+    selection: Selection,
+    onAddBooks: (() -> Unit)?,
+) {
+    val count by model.matchCount.collectAsStateWithLifecycle()
+    val canUnhide by model.canUnhide.collectAsStateWithLifecycle()
+    val busy by model.busy.collectAsStateWithLifecycle()
+    SelectionMenu(
+        selection = selection,
+        matchCount = count,
+        canUnhide = canUnhide,
+        busy = busy,
+        onOpen = model::countMatching,
+        onSelect = model::start,
+        onSelectAll = model::selectAll,
+        onAddToFolder = model::chooseFolder,
+        onHide = model::hide,
+        onUnhide = model::unhide,
+        onClear = model::clear,
+        onAddBooks = onAddBooks,
+    )
 }
 
 /** The Series view: the server's series, searched by name, the filter counted volume by volume. */
@@ -2227,8 +2342,16 @@ private fun SeriesLibraryView(
     series: SeriesListViewModel,
     onOpen: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    selection: CardSelection? = null,
+    selecting: SelectionViewModel? = null,
 ) {
     val state by series.state.collectAsStateWithLifecycle()
+    // Hidden here and perhaps not by the server yet.
+    val hiddenHere = selecting
+        ?.hiddenSeries
+        ?.collectAsStateWithLifecycle()
+        ?.value
+        .orEmpty()
     val filter by library.filter.collectAsStateWithLifecycle()
     val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
@@ -2237,7 +2360,12 @@ private fun SeriesLibraryView(
     LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
     SeriesListScreen(
-        state = state,
+        state =
+            if (filter.showHidden || hiddenHere.isEmpty()) {
+                state
+            } else {
+                state.copy(items = state.items.filterNot { it.id in hiddenHere })
+            },
         onQueryChange = library::onQueryChange,
         onOpen = onOpen,
         onLoadMore = series::loadMore,
@@ -2247,6 +2375,7 @@ private fun SeriesLibraryView(
         // Until the answer is in, nothing is left out.
         matching = if (filter.narrows) matching?.perSeries else null,
         matchLabel = matchLabel(filter),
+        selection = selection,
     )
 }
 
