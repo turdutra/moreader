@@ -23,7 +23,8 @@ const PROVIDER_LABELS: Record<string, string> = {
 	openlibrary: 'Open Library',
 	googlebooks: 'Google Books',
 	hardcover: 'Hardcover',
-	audnexus: 'Audnexus'
+	audnexus: 'Audnexus',
+	anilist: 'AniList'
 };
 
 export function providerLabel(provider: string): string {

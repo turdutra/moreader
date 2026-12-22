@@ -484,6 +484,7 @@
 			"movedOwn": "Movido para um livro separado:"
 		},
 		"series": {
+			"menu": "Menu da série",
 			"volumes": "Volumes",
 			"chapters": "Capítulos",
 			"specials": "Especiais",

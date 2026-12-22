@@ -5,6 +5,8 @@ import { buildQuery } from '../url';
 
 export type WorkSummary = components['schemas']['WorkSummary'];
 export type WorkDetail = components['schemas']['WorkDetail'];
+/** Where the description came from (ADR 0029): "From AniList" links to `url`. */
+export type Source = components['schemas']['SourceInfo'];
 export type WorkPage = components['schemas']['WorkPage'];
 export type ItemInfo = components['schemas']['ItemInfo'];
 export type ItemKind = components['schemas']['ItemKind'];

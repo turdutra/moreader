@@ -14,11 +14,20 @@
 		author?: string;
 		/** Run the first search right away (the Inbox opens it on demand). */
 		autoSearch?: boolean;
+		/** Comics have no ISBN to search by (ADR 0029). */
+		comic?: boolean;
 		/** Called with the work after a candidate was applied. */
 		onapplied: (work: WorkDetail) => void;
 	}
 
-	let { workId, title = '', author = '', autoSearch = false, onapplied }: Props = $props();
+	let {
+		workId,
+		title = '',
+		author = '',
+		autoSearch = false,
+		comic = false,
+		onapplied
+	}: Props = $props();
 
 	// The form starts from the book's values; the person edits it from there.
 	// svelte-ignore state_referenced_locally
@@ -75,10 +84,12 @@
 			{t('common.author')}
 			<input bind:value={by} maxlength="200" />
 		</label>
-		<label class="field">
-			{t('common.isbnOptional')}
-			<input bind:value={isbn} maxlength="40" autocomplete="off" />
-		</label>
+		{#if !comic}
+			<label class="field">
+				{t('common.isbnOptional')}
+				<input bind:value={isbn} maxlength="40" autocomplete="off" />
+			</label>
+		{/if}
 		<button class="btn" type="submit" disabled={searching}>
 			{searching ? t('common.searching') : t('common.search')}
 		</button>
