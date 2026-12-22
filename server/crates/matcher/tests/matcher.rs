@@ -1318,3 +1318,98 @@ async fn nothing_is_sent_about_a_work_of_a_library_that_opted_out() {
         "no provider was asked"
     );
 }
+
+#[tokio::test]
+async fn genres_come_from_every_provider_that_knows_the_book_and_locks_hold() {
+    let rig = Rig::new().await;
+    let isbn = "9780441172719";
+    let mut ol = dune("openlibrary", None);
+    ol.genres = vec!["Fiction, science fiction, general".into(), "Deserts".into()];
+    let mut hardcover = dune("hardcover", None);
+    hardcover.genres = vec!["Classics".into()];
+    let matcher = rig.matcher(vec![
+        Arc::new(Fake::new("openlibrary").with_isbn(isbn, ol)),
+        Arc::new(Fake::new("hardcover").with_results(vec![hardcover])),
+    ]);
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    let found = matcher.search(id, None, None).await.unwrap();
+    assert!(!found.candidates.is_empty());
+    let id2 = rig.work("Dune", "Frank Herbert", Some(isbn)).await;
+    matcher.match_work(id2, false, 100).await.unwrap();
+    let work = works::get(&rig.db, id2).await.unwrap().unwrap().work;
+    assert!(
+        work.genre_list().contains(&"science-fiction".to_owned()),
+        "{work:?}"
+    );
+    assert!(work.tag_list().contains(&"Deserts".to_owned()));
+}
+
+/// Books matched before genres were kept: the stored record first, then the provider again.
+#[tokio::test]
+async fn older_books_are_filled_from_records_and_then_by_asking() {
+    let rig = Rig::new().await;
+    let isbn = "9780441172719";
+    let with_record = rig.work("Dune", "Frank Herbert", None).await;
+    let without = rig.work("Dune Messiah", "Frank Herbert", Some(isbn)).await;
+    for (work, raw) in [
+        (
+            with_record,
+            serde_json::json!({"provider": "googlebooks", "external_id": "a", "title": "Dune",
+                "authors": [], "narrators": [], "cover_urls": [],
+                "raw": {"volumeInfo": {"categories": ["Fiction / Science Fiction / Space Opera"]}}}),
+        ),
+        (
+            without,
+            serde_json::json!({"provider": "openlibrary", "external_id": "b", "title": "Dune",
+                "authors": [], "narrators": [], "cover_urls": [], "raw": {}}),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO metadata_sources (work_id, provider, external_id, raw_json, fetched_at,
+                 applied_at) VALUES (?, ?, 'x', ?, 1, 1)",
+        )
+        .bind(work)
+        .bind(raw["provider"].as_str().unwrap())
+        .bind(raw.to_string())
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO genre_backfill (work_id, stage) VALUES (?, 'local')")
+            .bind(work)
+            .execute(rig.db.pool())
+            .await
+            .unwrap();
+    }
+    assert_eq!(matcher::fill::from_records(&rig.db, 100).await.unwrap(), 2);
+    let genres = async |id| {
+        works::get(&rig.db, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .work
+            .genre_list()
+    };
+    assert_eq!(genres(with_record).await, ["science-fiction"]);
+    assert!(genres(without).await.is_empty());
+
+    let mut fresh = dune("openlibrary", None);
+    fresh.genres = vec!["Fantasy fiction".into()];
+    let matcher = rig.matcher(vec![Arc::new(
+        Fake::new("openlibrary").with_isbn(isbn, fresh),
+    )]);
+    assert_eq!(
+        matcher.ask_next_genres(200).await.unwrap(),
+        matcher::fill::Asked::Done(without)
+    );
+    assert_eq!(genres(without).await, ["fantasy"]);
+    assert_eq!(
+        matcher.ask_next_genres(200).await.unwrap(),
+        matcher::fill::Asked::Idle
+    );
+    assert!(
+        matching::get_match(&rig.db, without)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

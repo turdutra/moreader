@@ -166,3 +166,30 @@ iTunes Search (audiobook covers, in PLAN.md) is not implemented in this step.
 and documented-shape responses (Google Books, Hardcover; see `tests/data/README.md`) are served by
 a local `wiremock` server. `cargo test -p metadata --test live -- --ignored --nocapture` calls the
 real services.
+
+## Genres and tags (ADR 0026)
+
+What is taken from each record (`metadata::terms`, as the provider writes it) and mapped to
+slugs and tags by `domain::genre`:
+
+| Provider | Genres from | Tags from | Not taken |
+|---|---|---|---|
+| Hardcover | search `genres`; edition `book.cached_tags.Genre` | search `tags`; `cached_tags.Tag` | moods, content warnings |
+| Audnexus | `genres` of type `genre` | `genres` of type `tag` | |
+| Open Library | search `subject`; edition and work `subjects`, `genres` | `subject_place(s)`, `subject_time(s)` | `subject_people` |
+| Google Books | `volumeInfo.categories`, `mainCategory` | | |
+
+A tag that the table knows as a genre counts as that genre; an unknown genre becomes a tag.
+Order of sources, best first: Hardcover, Audnexus, the file, Open Library, Google Books. At most
+5 genres and 15 tags. Each source's words are kept (`work_genre_sources`), so the lists can be
+computed again. When a candidate is applied, other providers' candidates for the same book
+(same ISBN, ASIN, or title and first author) count too.
+
+Open Library is asked for the work also when the edition has no subjects (one request more).
+
+**Books matched before this** are filled once: from the stored records at start-up (no network),
+then, for records without genres, by looking the book up again, one book every 20 seconds within
+the usual rate limits, at most 3 failed tries each. This step is part of the matching job
+(`MOREADER_AUTO_MATCH=off` stops it), skips libraries with lookups turned off and does not count
+as a match attempt.
+
