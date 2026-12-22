@@ -86,11 +86,11 @@ const JOIN: &str = "LEFT JOIN comic_match m ON m.series_id = w.series_id
 
 /// The target of a work, if it is a comic.
 pub async fn target_of(db: &Db, work_id: i64) -> Result<Option<Target>> {
-    let found: Option<Option<i64>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let found: Option<Option<i64>> = sqlx::query_scalar(
         "SELECT w.series_id FROM works w WHERE w.id = ?
            AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind = 'comic')
-           AND NOT EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind <> 'comic')"
-    )))
+           AND NOT EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind <> 'comic')",
+    )
     .bind(work_id)
     .fetch_optional(db.pool())
     .await?;
