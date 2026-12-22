@@ -87,7 +87,6 @@ import app.moreader.audio.PlaybackPort
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
-import app.moreader.data.lang.canLookUp
 import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
@@ -101,6 +100,7 @@ import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalNames
 import app.moreader.data.journal.PageRect
 import app.moreader.data.lang.LookupKind
+import app.moreader.data.lang.canLookUp
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role

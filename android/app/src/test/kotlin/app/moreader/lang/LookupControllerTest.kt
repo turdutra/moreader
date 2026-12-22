@@ -1,6 +1,5 @@
 package app.moreader.lang
 
-import app.moreader.data.lang.canLookUp
 import app.moreader.data.lang.Dictionary
 import app.moreader.data.lang.DictionaryAnswer
 import app.moreader.data.lang.DictionaryEntry
@@ -11,6 +10,7 @@ import app.moreader.data.lang.LookupQuery
 import app.moreader.data.lang.Translation
 import app.moreader.data.lang.TranslationState
 import app.moreader.data.lang.Translator
+import app.moreader.data.lang.canLookUp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
