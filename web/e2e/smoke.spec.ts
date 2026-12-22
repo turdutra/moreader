@@ -1138,8 +1138,12 @@ test('a default filter: applied after a reload and in a new session, cleared, ba
 		)
 		.toEqual(['epub']);
 	const cards = page.getByTestId('work-card');
-	const epubs = await cards.count();
+	// From the server: the list on screen may still be loading.
+	const found = await page.request.get('/api/v1/works?kind=epub&limit=1');
+	const epubs = ((await found.json()) as { total: number }).total;
+	expect(epubs).toBeGreaterThan(0);
 	expect(epubs).toBeLessThan(books.length);
+	await expect(cards).toHaveCount(epubs);
 	await page.reload();
 	await expect(line).toContainText('EPUB');
 	await expect(cards).toHaveCount(epubs);
@@ -1176,9 +1180,9 @@ test('the sort: reversed, made the default, changed in the settings', async ({ b
 		await on.getByRole('button', { name: /^Sort: / }).click();
 		await on.getByRole('menu').getByRole('menuitemradio', { name: entry }).click();
 	};
+	const books = await listTitles(page.request);
 	await page.goto('/?view=books');
-	const cards = page.getByTestId('work-card');
-	await expect(cards.first()).toBeVisible();
+	await expect(page.getByTestId('work-card')).toHaveCount(books.length);
 	const byTitle = await titles(page);
 	// Choosing the one already on reverses it.
 	await sortBy(page, /^Title/);
