@@ -1,6 +1,9 @@
 package app.moreader.similar
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
@@ -140,6 +143,27 @@ class SimilarUiTest {
             }
             rule.waitUntil(5_000) { books.isNotEmpty() }
             rule.onNodeWithText("Emma").assertIsDisplayed()
+        } finally {
+            account.close()
+            fake.stop()
+        }
+    }
+    @Test fun `opened again, the row is there in the first frame`() {
+        val fake = FakeServer().start()
+        val account = AccountFixture(fake, files.root)
+        try {
+            fake.json("GET", "/api/v1/works/1/similar", SimilarJson.answer(SimilarJson.work(2, "Emma")))
+            val services = account.services()
+            var open by mutableStateOf(true)
+            val frames = mutableListOf<Int>()
+            rule.setContent { if (open) frames += rememberSimilar(services, 1).size }
+            rule.waitUntil(5_000) { frames.last() == 1 }
+            open = false
+            rule.waitForIdle()
+            frames.clear()
+            open = true
+            rule.waitUntil(5_000) { frames.isNotEmpty() }
+            assertEquals(1, frames.first())
         } finally {
             account.close()
             fake.stop()

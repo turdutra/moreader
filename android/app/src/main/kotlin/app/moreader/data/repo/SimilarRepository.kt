@@ -74,8 +74,8 @@ class SimilarRepository(
                         return@flow
                     }
                 val pending = answer.status == "pending"
-                // "Still looking" does not take away what is on screen.
-                if (!(pending && answer.items.isEmpty() && shown?.items?.isNotEmpty() == true)) {
+                // "Still looking" does not take away what is on screen or kept.
+                if (!(pending && answer.items.size < (shown?.items?.size ?: 0))) {
                     shown = answer
                     store(key, answer)
                     emit(toBooks(answer.items))
