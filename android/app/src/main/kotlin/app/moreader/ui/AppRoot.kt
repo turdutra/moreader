@@ -1070,7 +1070,16 @@ fun SignedInRoot(
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                         val id = entry.arguments?.getLong("id") ?: return@composable
-                        IdentifyRoute(libraryViewModel.repository, id, onBack = { navController.popBackStack() })
+                        IdentifyRoute(
+                            libraryViewModel.repository,
+                            id,
+                            onIdentified = { series ->
+                                // The suggestions came from the old match.
+                                deps.account?.similarShown?.clear()
+                                if (series) deps.saveScope.launch { libraryViewModel.repository.refreshVolumesBeside(id) }
+                            },
+                            onBack = { navController.popBackStack() },
+                        )
                     }
                     composable(ROUTE_FOLDER, arguments = detailArguments) { entry ->
                         val id = entry.arguments?.getLong("id") ?: return@composable
@@ -2116,6 +2125,8 @@ private fun WorkDetailRoute(
 private fun IdentifyRoute(
     repository: LibraryRepository,
     workId: Long,
+    /** It worked; true: for all volumes of a series. */
+    onIdentified: (series: Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -2131,7 +2142,12 @@ private fun IdentifyRoute(
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val done = state.done
-    LaunchedEffect(done) { if (done) onBack() }
+    LaunchedEffect(done) {
+        if (done) {
+            onIdentified(state.inSeries)
+            onBack()
+        }
+    }
     IdentifyScreen(
         state,
         title = viewModel.title,

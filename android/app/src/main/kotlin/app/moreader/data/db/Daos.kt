@@ -183,6 +183,17 @@ abstract class LibraryDao {
         workId: Long,
     )
 
+    /** The other books of a book's series whose detail is kept here. */
+    @Query(
+        "SELECT w.id FROM works w JOIN work_details d ON d.serverId = w.serverId AND d.workId = w.id " +
+            "WHERE w.serverId = :serverId AND w.id <> :workId " +
+            "AND w.seriesId = (SELECT seriesId FROM works WHERE serverId = :serverId AND id = :workId)",
+    )
+    abstract suspend fun keptVolumesBeside(
+        serverId: Long,
+        workId: Long,
+    ): List<Long>
+
     /** Saves a work with its detail and replaces its items (an item may have been removed). */
     @Transaction
     open suspend fun saveWorkDetail(
@@ -1182,6 +1193,13 @@ abstract class JournalDao {
         serverId: Long,
         pattern: String,
         keep: Int,
+    )
+
+    /** The kept suggestions of a user (ADR 0027): "similar:<user>:<book>". */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` LIKE 'similar:' || :userId || ':%'")
+    abstract suspend fun deleteSimilar(
+        serverId: Long,
+        userId: Long,
     )
 
     /** A resync: the series lists and pages are fetched again (the user may see less than before). */

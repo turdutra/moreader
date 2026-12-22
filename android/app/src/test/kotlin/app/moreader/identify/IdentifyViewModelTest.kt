@@ -242,4 +242,35 @@ class IdentifyViewModelTest {
             repo.refreshWork(5)
             assertNull(repo.observeWork(5).first()!!.source)
         }
+
+    @Test fun `the other volumes kept here are fetched again after a series was identified`() =
+        runBlocking {
+            fun volume(
+                id: Int,
+                title: String,
+                series: Int,
+            ) = detail(title, cover = false).replaceFirst("\"id\":5", "\"id\":$id").dropLast(1) +
+                ",\"series\":{\"id\":$series,\"name\":\"S\",\"index\":1.0}}"
+
+            for ((id, series) in listOf(5 to 4, 6 to 4, 7 to 9)) {
+                fake.json("GET", "/api/v1/works/$id", volume(id, "old $id", series))
+                repo.refreshWork(id.toLong())
+            }
+            for ((id, series) in listOf(6 to 4, 7 to 9)) fake.json("GET", "/api/v1/works/$id", volume(id, "new $id", series))
+            repo.refreshVolumesBeside(5)
+            assertEquals(
+                "new 6",
+                repo
+                    .observeWork(6)
+                    .first()!!
+                    .summary.title,
+            )
+            assertEquals(
+                "old 7",
+                repo
+                    .observeWork(7)
+                    .first()!!
+                    .summary.title,
+            )
+        }
 }

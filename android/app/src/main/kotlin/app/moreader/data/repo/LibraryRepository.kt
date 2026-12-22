@@ -394,13 +394,33 @@ class LibraryRepository(
         guardedValue {
             val dto = api.applyCandidate(workId, candidate.provider, candidate.externalId)
             save(dto)
+            db.journal().deleteSimilar(session.serverId, session.user.id)
             dto.coverUrl?.let { mappers.coverUrls(it) }.orEmpty()
         }
 
     /** Says a book has no match, and reloads it. @throws java.io.IOException @throws ApiException */
     suspend fun markNoMatch(workId: Long) {
         guardedValue { api.markNoMatch(workId) }
+        db.journal().deleteSimilar(session.serverId, session.user.id)
         refreshWork(workId)
+    }
+
+    /**
+     * A comic is identified as its series (ADR 0029): fetches the other volumes kept here again, so that they do not
+     * show the old match offline. What cannot be fetched now comes when the book is opened.
+     */
+    suspend fun refreshVolumesBeside(workId: Long) {
+        for (id in dao.keptVolumesBeside(session.serverId, workId)) {
+            try {
+                refreshWork(id)
+            } catch (_: IOException) {
+                return
+            } catch (_: ApiException) {
+                // this book is gone or hidden from the user; the others follow
+            } catch (_: BadResponseException) {
+                // likewise
+            }
+        }
     }
 
     private fun candidate(dto: CandidateDto) =

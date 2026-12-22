@@ -144,11 +144,13 @@ class SetupViewModel(
                     .toSet()
             for (language in checked - installed) downloads.dictionary(api, language, onUnauthorized)
             if (chosen.canTranslate && chosen.downloadsModel) downloads.model(chosen.target)
+            // Without a translator nobody was asked: dictionaries then show words in the language of the app.
+            val target = if (chosen.canTranslate) chosen.target else chosen.language.tag?.substringBefore('-') ?: chosen.target
             settings.save(
                 SettingsChange(
                     uiLanguage = chosen.language.tag,
                     appearance = chosen.appearance.wire,
-                    translationTarget = chosen.target.takeIf { LANGUAGE_CODE.matches(it) },
+                    translationTarget = target.takeIf { LANGUAGE_CODE.matches(it) },
                     // The server did not say what it has: the saved list stays.
                     dictionaries = checked.takeUnless { chosen.dictionariesFailed || chosen.loadingDictionaries },
                     setupDone = true,
