@@ -66,6 +66,7 @@ import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.repo.SeriesOrder
+import app.moreader.data.repo.SimilarBook
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -83,6 +84,7 @@ import app.moreader.ui.detail.Description
 import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.SelectionMark
 import app.moreader.ui.library.selectableCard
+import app.moreader.ui.similar.SimilarRow
 
 object SeriesTags {
     const val LIST = "series-list"
@@ -288,6 +290,9 @@ fun SeriesDetailScreen(
     onIdentify: ((workId: Long) -> Unit)? = null,
     /** A tap on a genre: the Library with only that one. */
     onGenre: ((slug: String) -> Unit)? = null,
+    /** "Similar books" (ADR 0027), after the volumes; nothing is shown without any. */
+    similar: List<SimilarBook> = emptyList(),
+    onOpenSimilar: (workId: Long) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier,
@@ -317,7 +322,7 @@ fun SeriesDetailScreen(
             OfflineLine()
             when {
                 series != null -> {
-                    SeriesBody(series, onOpenVolume, onGenre)
+                    SeriesBody(series, onOpenVolume, onGenre, similar, onOpenSimilar)
                 }
 
                 state.error != null -> {
@@ -370,6 +375,8 @@ private fun SeriesBody(
     series: SeriesDetail,
     onOpenVolume: (SeriesVolume) -> Unit,
     onGenre: ((String) -> Unit)?,
+    similar: List<SimilarBook>,
+    onOpenSimilar: (Long) -> Unit,
 ) {
     val target = SeriesOrder.firstUnfinished(series.volumes) ?: SeriesOrder.first(series.volumes)
     val started = SeriesOrder.started(series.volumes)
@@ -418,6 +425,9 @@ private fun SeriesBody(
         items(series.volumes, key = { it.workId }) { volume ->
             VolumeRow(volume, onClick = { onOpenVolume(volume) })
             HorizontalDivider()
+        }
+        if (similar.isNotEmpty()) {
+            item(key = "similar") { SimilarRow(stringResource(R.string.similar_books), similar, onOpenSimilar) }
         }
     }
 }

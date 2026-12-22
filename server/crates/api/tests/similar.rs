@@ -941,3 +941,56 @@ async fn ten_thousand_books() {
     assert!(!keys(&t.recommendations().await).is_empty());
     println!("recommendations: {:?}", start.elapsed());
 }
+
+#[tokio::test]
+async fn a_series_suggests_other_books_and_never_its_own() {
+    let t = rig().await;
+    let mut volumes = Vec::new();
+    // More volumes than the row has room for.
+    for i in 1..=12 {
+        let id = t.book(&format!("Earthsea {i}"), "Le Guin").await;
+        t.series(id, "Earthsea", f64::from(i)).await;
+        volumes.push(id);
+    }
+    let single = t.book("The Dispossessed", "Le Guin").await;
+    let second = t.book("Orsinia 2", "Le Guin").await;
+    t.series(second, "Orsinia", 2.0).await;
+    let first = t.book("Orsinia 1", "Le Guin").await;
+    t.series(first, "Orsinia", 1.0).await;
+    t.book("Emma", "Jane Austen").await;
+    let series: i64 = sqlx::query_scalar("SELECT series_id FROM works WHERE id = ?")
+        .bind(volumes[0])
+        .fetch_one(t.db().pool())
+        .await
+        .unwrap();
+    let uri = format!("/api/v1/series/{series}/similar");
+
+    // The library's own guess: another series by its first volume.
+    let r = t.get(&uri).await;
+    assert_eq!(r["source"], json!("library"));
+    let mut found = keys(&r);
+    found.sort();
+    let mut expected = [format!("w{single}"), format!("w{first}")];
+    expected.sort();
+    assert_eq!(found, expected);
+
+    // Hardcover's list of the first volume, without what belongs to the series.
+    t.matched(volumes[0], 1).await;
+    let mut missing = book(20, "Earthsea 13", "Le Guin");
+    missing.series = Some("EARTHSEA".into());
+    t.fake.list(
+        1,
+        vec![
+            book(21, "Earthsea 2", "Le Guin"),
+            missing,
+            book(22, "Orsinia 2", "Le Guin"),
+            book(23, "Orsinia 1", "Le Guin"),
+            book(24, "Kindred", "Octavia Butler"),
+        ],
+    );
+    t.get(&uri).await;
+    t.fetch().await;
+    let r = t.get(&uri).await;
+    assert_eq!(r["source"], json!("hardcover"));
+    assert_eq!(keys(&r), [format!("w{second}"), "x24".to_owned()]);
+}

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import app.moreader.R
 import app.moreader.data.model.ItemKind
@@ -27,6 +28,7 @@ import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.SimilarBook
 import app.moreader.support.string
 import app.moreader.ui.common.LocalOnPhoneOnly
 import app.moreader.ui.common.LocalSeriesOnPhoneOnly
@@ -162,6 +164,25 @@ class SeriesUiTest {
         rule.onNodeWithTag(TagChipTags.MORE).assertTextEquals("+3").performClick()
         rule.onNodeWithText("tag 9").assertExists()
         rule.onNodeWithTag(TagChipTags.MORE).assertDoesNotExist()
+    }
+
+    @Test fun `similar books come after the volumes and open`() {
+        val opened = mutableListOf<Long>()
+        rule.setContent {
+            MoreaderTheme {
+                SeriesDetailScreen(
+                    SeriesDetailState(detail, loading = false),
+                    {},
+                    {},
+                    {},
+                    similar = listOf(SimilarBook(workId = 9, title = "Vagabond")),
+                    onOpenSimilar = { opened += it },
+                )
+            }
+        }
+        rule.onNodeWithTag(SeriesTags.VOLUMES).performScrollToNode(hasText("Vagabond"))
+        rule.onNodeWithText("Vagabond").performClick()
+        assertEquals(listOf(9L), opened)
     }
 
     @Test fun `offline, a series with nothing on the phone and a volume that is not there are marked`() {

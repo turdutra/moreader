@@ -862,6 +862,13 @@ const PROBES: &[Probe] = &[
     ),
     direct(
         "GET",
+        "/api/v1/series/{id}/similar",
+        "/api/v1/series/{series}/similar",
+        None,
+        &[200],
+    ),
+    direct(
+        "GET",
         "/api/v1/series/{id}",
         "/api/v1/series/{series}?include_hidden=true",
         None,

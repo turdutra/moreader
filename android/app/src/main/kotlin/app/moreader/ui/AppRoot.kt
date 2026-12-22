@@ -1012,6 +1012,8 @@ fun SignedInRoot(
                             onRetry = viewModel::retry,
                             onOpenVolume = ::openVolume,
                             onGenre = ::filterByGenre,
+                            similar = rememberSimilar(deps.account, seriesId = id),
+                            onOpenSimilar = ::openSimilar,
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onDownloadAll =
                                 if (viewModel.canDownload) {

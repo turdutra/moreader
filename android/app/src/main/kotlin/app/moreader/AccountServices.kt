@@ -68,11 +68,11 @@ class AccountServices(
     val filters: LibraryFilters? = null,
 ) {
     /**
-     * The rows of suggestions already shown (ADR 0027), by book (0: "For you"): a page that is opened again with Back
+     * The rows of suggestions already shown (ADR 0027), by book (0: "For you") or series: a page that is opened again with Back
      * has its row in the first frame, so its scroll position holds. Used on the main thread only.
      */
     val similarShown =
-        object : LinkedHashMap<Long, List<SimilarBook>>() {
-            override fun removeEldestEntry(eldest: Map.Entry<Long, List<SimilarBook>>) = size > SimilarRepository.KEPT_BOOKS
+        object : LinkedHashMap<String, List<SimilarBook>>() {
+            override fun removeEldestEntry(eldest: Map.Entry<String, List<SimilarBook>>) = size > SimilarRepository.KEPT_BOOKS
         }
 }

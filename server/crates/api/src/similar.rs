@@ -319,6 +319,7 @@ async fn similar_comics(
     access: &Access,
     id: i64,
     target: Target,
+    whole: Option<&Whole>,
 ) -> Result<SimilarBooks, ApiError> {
     let matcher = state.matcher().ok_or_else(access::no_such_work)?;
     let known = matcher.comic_similar(target, unix_now()).await?;
@@ -330,6 +331,7 @@ async fn similar_comics(
         .map(|t| manga::key(&t));
     let is_own = |work: i64| {
         work == id
+            || whole.is_some_and(|w| w.works.contains(&work))
             || own.contains(&work)
             || shelves
                 .iter()
@@ -381,11 +383,7 @@ async fn similar_comics(
         .filter(|s| comics.ids.contains(&s.id))
         .map(shelved)
         .collect();
-    let this = match catalog.iter().find(|s| s.id == id) {
-        Some(s) => s.clone(),
-        None => own_shelf(&state.db, id).await?,
-    };
-    let ids = neighbours(&this, &catalog, MAX_LIBRARY);
+    let ids = library_guess(state, id, whole, catalog).await?;
     let mut works = work_items(state, access, &ids).await?;
     Ok(SimilarBooks {
         status: status(known.pending),
@@ -488,14 +486,125 @@ pub(crate) async fn similar(
     user: AuthUser,
     ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<SimilarBooks>, ApiError> {
-    let access = &user.access;
-    access::require_work(&state, access, id).await?;
+    access::require_work(&state, &user.access, id).await?;
+    Ok(Json(similar_to(&state, &user.access, id, None).await?))
+}
+
+/// Books like a whole series: as for one of its books, without the series itself and with one
+/// book of any other series.
+#[utoipa::path(
+    get, path = "/api/v1/series/{id}/similar", operation_id = "get_similar_to_series", tag = "series",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Series id")),
+    responses(
+        (status = 200, body = SimilarBooks),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such series", body = ErrorBody),
+    )
+)]
+pub(crate) async fn similar_to_series(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<i64>,
+) -> Result<Json<SimilarBooks>, ApiError> {
+    let (db, access) = (&state.db, &user.access);
+    let no_such = || ApiError::not_found("No such series.");
+    // A series of which every book is hidden still has its page.
+    let series = db::series::get(db, access, id, true)
+        .await?
+        .ok_or_else(no_such)?;
+    let rows = db::series::works(db, access, id, true).await?;
+    let first = rows.first().ok_or_else(no_such)?.work.id;
+    let shelves = db::similar::shelves(db, access).await?;
+    let mut volumes: Vec<Shelved> = shelves
+        .iter()
+        .filter(|s| s.series_id == Some(id))
+        .map(shelved)
+        .collect();
+    if volumes.is_empty() {
+        volumes.push(own_shelf(db, first).await?);
+    }
+    let mut this = Shelved::default();
+    for volume in volumes {
+        this.authors.extend(volume.authors);
+        this.traits.extend(volume.traits);
+    }
+    let whole = Whole {
+        works: rows.iter().map(|w| w.work.id).collect(),
+        id,
+        name: fold(&series.name),
+        this,
+        series_of: shelves
+            .iter()
+            .filter_map(|s| Some((s.id, s.series_id?)))
+            .collect(),
+    };
+    Ok(Json(similar_to(&state, access, first, Some(&whole)).await?))
+}
+
+/// The series whose suggestions are asked for, when it is not one book.
+struct Whole {
+    id: i64,
+    works: HashSet<i64>,
+    /// Folded.
+    name: String,
+    /// What its volumes are about and by whom, together.
+    this: Shelved,
+    /// The series of each work that may be offered.
+    series_of: HashMap<i64, i64>,
+}
+
+/// What the library itself has like the work `id`, or like the series.
+async fn library_guess(
+    state: &AppState,
+    id: i64,
+    whole: Option<&Whole>,
+    catalog: Vec<Shelved>,
+) -> Result<Vec<i64>, ApiError> {
+    let Some(whole) = whole else {
+        // The book itself may be hidden, and so not among them.
+        let this = match catalog.iter().find(|s| s.id == id) {
+            Some(s) => s.clone(),
+            None => own_shelf(&state.db, id).await?,
+        };
+        return Ok(neighbours(&this, &catalog, MAX_LIBRARY));
+    };
+    // Every other series is there by its first volume.
+    let mut firsts: HashMap<i64, Shelved> = HashMap::new();
+    let mut others = Vec::new();
+    for book in catalog {
+        match book.series {
+            Some(series) if series == whole.id => {}
+            Some(series) => {
+                let at = |s: &Shelved| s.index.unwrap_or(f64::MAX);
+                let sooner = firsts
+                    .get(&series)
+                    .is_none_or(|f| at(&book).total_cmp(&at(f)).then(book.id.cmp(&f.id)).is_lt());
+                if sooner {
+                    firsts.insert(series, book);
+                }
+            }
+            None => others.push(book),
+        }
+    }
+    others.extend(firsts.into_values());
+    Ok(neighbours(&whole.this, &others, MAX_LIBRARY))
+}
+
+/// Books like the work `id`; with `whole`, like the series it stands for.
+async fn similar_to(
+    state: &AppState,
+    access: &Access,
+    id: i64,
+    whole: Option<&Whole>,
+) -> Result<SimilarBooks, ApiError> {
     if let Some(matcher) = state.matcher()
         && let Some(target) = matcher.comic_target(id).await?
     {
-        return Ok(Json(similar_comics(&state, access, id, target).await?));
+        return similar_comics(state, access, id, target, whole).await;
     }
-    let known = known(&state, id, 0).await?;
+    let is_own = |work: i64| work == id || whole.is_some_and(|w| w.works.contains(&work));
+    let known = known(state, id, 0).await?;
 
     let mut listed = None;
     if !known.ids.is_empty() {
@@ -505,22 +614,17 @@ pub(crate) async fn similar(
         if !access.has_age_limit()
             || found
                 .values()
-                .any(|f| matches!(f, Found::Library(work) if *work != id))
+                .any(|f| matches!(f, Found::Library(work) if !is_own(*work)))
         {
             listed = Some((books, found));
         }
     }
     let Some((books, found)) = listed else {
         let shelves = db::similar::shelves(&state.db, access).await?;
-        // The book itself may be hidden, and so not among them.
         let catalog: Vec<Shelved> = shelves.iter().map(shelved).collect();
-        let this = match catalog.iter().find(|s| s.id == id) {
-            Some(s) => s.clone(),
-            None => own_shelf(&state.db, id).await?,
-        };
-        let ids = neighbours(&this, &catalog, MAX_LIBRARY);
-        let mut works = work_items(&state, access, &ids).await?;
-        return Ok(Json(SimilarBooks {
+        let ids = library_guess(state, id, whole, catalog).await?;
+        let mut works = work_items(state, access, &ids).await?;
+        return Ok(SimilarBooks {
             status: status(known.pending),
             source: SimilarSource::Library,
             items: ids
@@ -528,22 +632,31 @@ pub(crate) async fn similar(
                 .filter_map(|id| works.remove(id))
                 .map(of_library)
                 .collect(),
-        }));
+        });
     };
 
     let mut in_library = Vec::new();
     let mut others = Vec::new();
     // Another edition of a book already there.
     let mut titles = HashSet::new();
+    // For a series, one book of any other.
+    let mut taken = HashSet::new();
     for book_id in &known.ids {
         match found.get(book_id) {
             Some(&Found::Library(work))
-                if work != id && in_library.len() < MAX_LIBRARY && !in_library.contains(&work) =>
+                if !is_own(work)
+                    && in_library.len() < MAX_LIBRARY
+                    && !in_library.contains(&work) =>
             {
-                in_library.push(work);
+                let series = whole.and_then(|w| w.series_of.get(&work));
+                if series.is_none_or(|s| taken.insert(*s)) {
+                    in_library.push(work);
+                }
             }
             Some(Found::External) if !access.has_age_limit() => {
                 if let Some(book) = books.get(book_id)
+                    // A volume of the series that the library lacks is not another book like it.
+                    && !whole.is_some_and(|w| book.series.as_deref().map(fold).as_ref() == Some(&w.name))
                     && titles.insert((fold(&book.title), book.authors.first().map(|a| fold(a))))
                 {
                     others.push(external(id, book));
@@ -552,7 +665,7 @@ pub(crate) async fn similar(
             _ => {}
         }
     }
-    let mut works = work_items(&state, access, &in_library).await?;
+    let mut works = work_items(state, access, &in_library).await?;
     let mut items: Vec<SimilarBook> = in_library
         .iter()
         .filter_map(|id| works.remove(id))
@@ -564,11 +677,11 @@ pub(crate) async fn similar(
         external: Some(book),
         because: Vec::new(),
     }));
-    Ok(Json(SimilarBooks {
+    Ok(SimilarBooks {
         status: status(known.pending),
         source: SimilarSource::Hardcover,
         items,
-    }))
+    })
 }
 
 fn of_library(work: WorkSummary) -> SimilarBook {

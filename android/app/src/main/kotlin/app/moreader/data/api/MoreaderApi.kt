@@ -629,6 +629,10 @@ class MoreaderApi(
     suspend fun similarBooks(workId: Long): SimilarBooksDto =
         get(Endpoints.similarWorks, SimilarBooksDto.serializer(), pathArgs = idArg(workId))
 
+    /** Books like a whole series, without its own volumes; 404 on an older server. */
+    suspend fun similarToSeries(seriesId: Long): SimilarBooksDto =
+        get(Endpoints.similarToSeries, SimilarBooksDto.serializer(), pathArgs = idArg(seriesId))
+
     suspend fun recommendations(): RecommendationsDto = get(Endpoints.myRecommendations, RecommendationsDto.serializer())
 
     // ---- the libraries the user chose not to see ----

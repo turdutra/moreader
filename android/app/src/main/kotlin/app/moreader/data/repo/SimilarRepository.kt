@@ -48,18 +48,27 @@ class SimilarRepository(
 ) {
     /** The books like [workId], or "For you" when it is null. A pending answer is asked for once more. */
     fun books(workId: Long?): Flow<List<SimilarBook>> =
+        if (workId == null) {
+            row("for-you:$userId") { api.recommendations().let { SimilarBooksDto(it.status, it.items) } }
+        } else {
+            row("$BOOK_PREFIX$userId:$workId") { api.similarBooks(workId) }
+        }
+
+    /** The books like a whole series, in the same way. */
+    fun ofSeries(seriesId: Long): Flow<List<SimilarBook>> =
+        row("$BOOK_PREFIX$userId:series-$seriesId") { api.similarToSeries(seriesId) }
+
+    private fun row(
+        key: String,
+        ask: suspend () -> SimilarBooksDto,
+    ): Flow<List<SimilarBook>> =
         flow {
-            val key = if (workId == null) "for-you:$userId" else "$BOOK_PREFIX$userId:$workId"
             var shown = cache.cache(serverId, key)?.let { decode(it.json) }
             shown?.let { emit(toBooks(it.items)) }
             for (attempt in 1..2) {
                 val answer =
                     try {
-                        if (workId == null) {
-                            api.recommendations().let { SimilarBooksDto(it.status, it.items) }
-                        } else {
-                            api.similarBooks(workId)
-                        }
+                        ask()
                     } catch (e: ApiException) {
                         // 404: an older server, or a book this user may no longer see.
                         if (e.status == 404) {
