@@ -33,11 +33,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -54,6 +58,8 @@ class LibraryViewModel(
     private val local: LocalBooks? = null,
     /** The account's default filter and what there is to filter by; null when there is no account. */
     private val filters: LibraryFilters? = null,
+    /** Whose choices this device keeps: "server:user". */
+    private val account: String = "",
 ) : ViewModel() {
     private val _view = MutableStateFlow(viewStore.lastView())
 
@@ -66,7 +72,7 @@ class LibraryViewModel(
     val query: StateFlow<String> =
         combine(_view, queries) { view, all -> all[view].orEmpty() }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    private val onPhoneDefault = MutableStateFlow(viewStore.onPhoneByDefault())
+    private val onPhoneDefault = MutableStateFlow(viewStore.onPhoneByDefault(account))
 
     private val defaultFilter: Flow<LibraryFilter> =
         combine(filters?.saved ?: flowOf(LibraryFilter.NONE), onPhoneDefault) { saved, onPhone ->
@@ -177,7 +183,7 @@ class LibraryViewModel(
 
     /** From the settings screen: keeps a default without applying it over what was chosen in this run. */
     fun setDefaultFilter(filter: LibraryFilter) {
-        viewStore.setOnPhoneByDefault(filter.onPhone)
+        viewStore.setOnPhoneByDefault(account, filter.onPhone)
         onPhoneDefault.value = filter.onPhone
         val source = filters ?: return
         viewModelScope.launch { source.save(filter) }
@@ -302,6 +308,9 @@ class LibraryViewModel(
     /** What the server is asked to filter by: "On this phone" is not its question. */
     private val serverFilter: Flow<LibraryFilter> = active.filterNotNull().map { it.copy(onPhone = false) }.distinctUntilChanged()
 
+    /** How many screens show the grid now. */
+    private val observers = MutableStateFlow(0)
+
     /** The grid. A new search or filter swaps the whole [PagingData]; typing is debounced. */
     val works: Flow<PagingData<WorkSummary>> =
         combine(
@@ -313,11 +322,15 @@ class LibraryViewModel(
             .distinctUntilChanged()
             .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.filter, it.hiddenLibraries, it.sort) }
             .cachedIn(viewModelScope)
+            .onStart { observers.update { it + 1 } }
+            .onCompletion { observers.update { it - 1 } }
 
     /**
      * The books the filter leaves, for the Series and Folders views and what is opened from them: null when nothing is
      * narrowed (everything matches).
      */
+    private var matchedFor: LibraryFilter? = null
+
     val matching: StateFlow<MatchingWorks?> =
         combine(_view, active.filterNotNull(), hiddenLibraries, sent, again) { view, filter, libraries, sent, again ->
             val asked = filter.takeIf { view != LibraryView.Books && it.narrows }
@@ -338,8 +351,14 @@ class LibraryViewModel(
 
                     else -> {
                         flow {
-                            emit(null)
-                            emitAll(repository.matchingWorksLocalFirst(filter, key.hiddenLibraries))
+                            // Loading the same filter again keeps what matched: nothing flashes back in meanwhile.
+                            if (filter == matchedFor) {
+                                emit(repository.matchingWorks(filter, key.hiddenLibraries))
+                            } else {
+                                emit(null)
+                                emitAll(repository.matchingWorksLocalFirst(filter, key.hiddenLibraries))
+                            }
+                            matchedFor = filter
                         }
                     }
                 }
@@ -366,6 +385,7 @@ class LibraryViewModel(
     init {
         refreshContinue()
         askAgainAfterOneFailure()
+        checkStoredBooks()
         // Which sorts the server knows, for the menu.
         refreshOptions()
         viewModelScope.launch { reachability?.recoveries?.drop(1)?.collect { refreshContinue() } }
@@ -378,7 +398,7 @@ class LibraryViewModel(
     private fun askAgainAfterOneFailure() {
         val server = reachability ?: return
         viewModelScope.launch {
-            combine(repository.offline, server.online) { failed, online -> failed && online }
+            combine(repository.offline, server.online, observers) { failed, online, shown -> failed && online && shown > 0 }
                 .distinctUntilChanged()
                 .collectLatest { stuck ->
                     var attempt = 0
@@ -388,6 +408,26 @@ class LibraryViewModel(
                         if (server.recoveries.value == seen) asked.value++
                     }
                 }
+        }
+    }
+
+    /**
+     * A genre or language filter looks only at what the phone knows: books cached before it kept those are left out, and
+     * the filter line says so while the server does not answer for them.
+     */
+    val unchecked: StateFlow<Boolean> =
+        combine(filter, offline, repository.observeUnchecked()) { filter, away, unknown ->
+            unknown > 0 && (away || filter.onPhone) && (filter.genres.isNotEmpty() || filter.languages.isNotEmpty())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Once after an update: the stored books are asked about again, so that they have genres and languages. */
+    private fun checkStoredBooks() {
+        val source = filters ?: return
+        viewModelScope.launch {
+            if (repository.observeUnchecked().first() == 0) return@launch
+            source.options.first { it.newServer }
+            // Each time the server comes back, until it has answered for all of them.
+            (reachability?.recoveries ?: flowOf(0)).first { repository.checkStoredBooks() }
         }
     }
 

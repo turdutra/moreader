@@ -583,6 +583,7 @@ fun SignedInRoot(
                             deps.viewStore,
                             deps.account?.localBooks,
                             deps.account?.filters,
+                            "${session.serverId}:${session.user.id}",
                         )
                     }
                 },
@@ -2212,7 +2213,15 @@ private fun LibraryScaffold(
                         accountButton()
                     },
                 )
-                ActiveFilterLine(filter, filterChanged, options, viewModel::clearFilter, viewModel::backToDefault)
+                val unchecked by viewModel.unchecked.collectAsStateWithLifecycle()
+                ActiveFilterLine(
+                    filter,
+                    filterChanged,
+                    options,
+                    viewModel::clearFilter,
+                    viewModel::backToDefault,
+                    unchecked = unchecked,
+                )
                 if (offline && !onPhone) {
                     OfflineBanner(onShowOnPhone = if (viewModel.hasLocal) viewModel::showOnPhone else null)
                 }

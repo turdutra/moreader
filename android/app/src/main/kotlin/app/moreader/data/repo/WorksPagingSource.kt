@@ -41,6 +41,12 @@ internal class WorksPagingSource(
     /** How far into the list this source has loaded. */
     private val onLoaded: (Int) -> Unit = {},
 ) : PagingSource<Int, WorkSummary>() {
+    /**
+     * The ids already given out by this source. The order can change between two pages (recently read, rating, another
+     * device reading meanwhile) and the grid is keyed by id: none is given twice.
+     */
+    private val emitted = LinkedHashSet<Long>()
+
     // Always restart from the top: pages are keyed by offset and nothing is loaded in front of a key.
     override fun getRefreshKey(state: PagingState<Int, WorkSummary>): Int? = null
 
@@ -58,11 +64,16 @@ internal class WorksPagingSource(
                 val entities = page.items.map { mappers.toEntity(it, clock()) }
                 dao.upsertWorks(entities)
                 offset += page.items.size
-                shown = entities.filterIndexed { i, _ -> !onlyIn(page.items[i].libraryIds, hiddenLibraries) }
+                shown =
+                    entities
+                        .filterIndexed { i, _ -> !onlyIn(page.items[i].libraryIds, hiddenLibraries) }
+                        .filterNot { it.id in emitted }
+                        .distinctBy { it.id }
                 next = offset.takeUnless { page.items.isEmpty() || it >= page.total }
             } while (shown.isEmpty() && next != null)
             onOffline(false)
             onLoaded(offset)
+            shown.forEach { emitted += it.id }
             LoadResult.Page(data = shown.map(mappers::toModel), prevKey = null, nextKey = next)
         } catch (e: IOException) {
             fromCache(offset, limit, e)
@@ -79,7 +90,7 @@ internal class WorksPagingSource(
         limit: Int,
         cause: Exception,
     ): LoadResult<Int, WorkSummary> {
-        val rows = cached().drop(offset).take(limit)
+        val rows = cachedAfter(offset, limit)
         if (rows.isEmpty() && offset == 0 && dao.rawWorks(WorkQueries.all(serverId, null)).isEmpty()) {
             // Nothing was ever loaded: an error with a retry button beats an empty library.
             return LoadResult.Error(cause)
@@ -91,7 +102,24 @@ internal class WorksPagingSource(
     private suspend fun cachedPage(
         offset: Int,
         limit: Int,
-    ) = page(cached().drop(offset).take(limit), offset, limit)
+    ) = page(cachedAfter(offset, limit), offset, limit)
+
+    /**
+     * The next stored books: those after the last one given out, wherever it stands now, else from [offset]. Never one
+     * that was given out already.
+     */
+    private suspend fun cachedAfter(
+        offset: Int,
+        limit: Int,
+    ): List<WorkEntity> {
+        val all = cached()
+        val last = emitted.lastOrNull()
+        val at = if (last == null) -1 else all.indexOfFirst { it.id == last }
+        return all
+            .drop(if (at >= 0) at + 1 else offset)
+            .filterNot { it.id in emitted }
+            .take(limit)
+    }
 
     private fun page(
         cached: List<WorkEntity>,
@@ -99,6 +127,7 @@ internal class WorksPagingSource(
         limit: Int,
     ): LoadResult<Int, WorkSummary> {
         onLoaded(offset + cached.size)
+        cached.forEach { emitted += it.id }
         return LoadResult.Page(
             data = cached.map(mappers::toModel),
             prevKey = null,

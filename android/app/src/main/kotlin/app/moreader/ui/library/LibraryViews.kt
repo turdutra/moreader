@@ -11,10 +11,13 @@ interface LibraryViewStore {
 
     fun remember(view: LibraryView)
 
-    /** Whether "On this phone" is part of the default filter. It is this device's and stays here. */
-    fun onPhoneByDefault(): Boolean
+    /** Whether "On this phone" is part of the default filter of [account]. It is this device's and stays here. */
+    fun onPhoneByDefault(account: String): Boolean
 
-    fun setOnPhoneByDefault(value: Boolean)
+    fun setOnPhoneByDefault(
+        account: String,
+        value: Boolean,
+    )
 }
 
 class PreferencesViewStore(
@@ -29,11 +32,27 @@ class PreferencesViewStore(
         preferences.edit().putString(KEY, view.name).apply()
     }
 
-    override fun onPhoneByDefault(): Boolean = preferences.getBoolean(ON_PHONE, false)
-
-    override fun setOnPhoneByDefault(value: Boolean) {
-        preferences.edit().putBoolean(ON_PHONE, value).apply()
+    override fun onPhoneByDefault(account: String): Boolean {
+        // What was kept before it was kept by account is the signed-in one's.
+        if (preferences.contains(ON_PHONE)) {
+            val old = preferences.getBoolean(ON_PHONE, false)
+            preferences
+                .edit()
+                .putBoolean(key(account), old)
+                .remove(ON_PHONE)
+                .apply()
+        }
+        return preferences.getBoolean(key(account), false)
     }
+
+    override fun setOnPhoneByDefault(
+        account: String,
+        value: Boolean,
+    ) {
+        preferences.edit().putBoolean(key(account), value).apply()
+    }
+
+    private fun key(account: String) = "$ON_PHONE:$account"
 
     private companion object {
         const val KEY = "view"
@@ -44,17 +63,21 @@ class PreferencesViewStore(
 /** No memory (tests and previews). */
 class VolatileViewStore(
     private var view: LibraryView = LibraryView.Books,
-    private var onPhone: Boolean = false,
 ) : LibraryViewStore {
+    private val onPhone = mutableSetOf<String>()
+
     override fun lastView(): LibraryView = view
 
     override fun remember(view: LibraryView) {
         this.view = view
     }
 
-    override fun onPhoneByDefault(): Boolean = onPhone
+    override fun onPhoneByDefault(account: String): Boolean = account in onPhone
 
-    override fun setOnPhoneByDefault(value: Boolean) {
-        onPhone = value
+    override fun setOnPhoneByDefault(
+        account: String,
+        value: Boolean,
+    ) {
+        if (value) onPhone += account else onPhone -= account
     }
 }

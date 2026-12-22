@@ -88,6 +88,12 @@ abstract class LibraryDao {
     )
     abstract suspend fun seriesDates(serverId: Long): List<SeriesDates>
 
+    @Query("SELECT COUNT(*) FROM works WHERE serverId = :serverId AND genres IS NULL")
+    abstract fun observeUnchecked(serverId: Long): Flow<Int>
+
+    @Query("UPDATE works SET genres = '' WHERE serverId = :serverId AND genres IS NULL")
+    abstract suspend fun markChecked(serverId: Long)
+
     /** The genres column of every cached work that has any. */
     @Query("SELECT genres FROM works WHERE serverId = :serverId AND genres IS NOT NULL AND genres != ''")
     abstract fun observeGenres(serverId: Long): Flow<List<String>>
@@ -336,6 +342,9 @@ abstract class PersonalDao {
         serverId: Long,
         itemId: Long,
     ): ProgressEntity?
+
+    @Query("SELECT itemId FROM progress WHERE serverId = :serverId")
+    abstract fun observePositionedItems(serverId: Long): Flow<List<Long>>
 
     @Query("SELECT * FROM progress WHERE serverId = :serverId AND itemId = :itemId")
     abstract fun observeProgress(

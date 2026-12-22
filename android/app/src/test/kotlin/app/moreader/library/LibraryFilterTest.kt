@@ -218,7 +218,7 @@ class LibraryFilterTest {
 
             library.makeDefault(LibraryFilter(genres = setOf("war"), onPhone = true))
 
-            assertTrue(store.onPhoneByDefault())
+            assertTrue(store.onPhoneByDefault(""))
             withTimeout(5_000) {
                 while (a.db
                         .outbox()
@@ -249,7 +249,7 @@ class LibraryFilterTest {
 
             library.awaitFilter { it.onPhone }
             assertTrue(library.changed.value)
-            assertFalse(store.onPhoneByDefault())
+            assertFalse(store.onPhoneByDefault(""))
         }
 
     @Test fun `the phone's own books go through the same filter`() {

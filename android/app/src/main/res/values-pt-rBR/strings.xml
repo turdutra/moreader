@@ -808,4 +808,5 @@
     <string name="finish_exact_date">Data exata</string>
     <string name="finish_month_and_year">Só mês e ano</string>
     <string name="finish_dont_remember">Não lembro</string>
+    <string name="filter_unchecked">Alguns livros não puderam ser verificados.</string>
 </resources>

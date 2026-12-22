@@ -193,6 +193,30 @@ class LibraryRepository(
         if (work != null) save(work)
     }
 
+    /** How many stored books say nothing of their genres (and language): kept before the app knew them. */
+    fun observeUnchecked(): Flow<Int> = dao.observeUnchecked(session.serverId)
+
+    /** Asks the server about every book again. True once it answered for all of them. */
+    suspend fun checkStoredBooks(): Boolean =
+        try {
+            var offset = 0
+            do {
+                val page = api.listWorks(MATCH_PAGE, offset, null, null, true)
+                dao.upsertWorks(page.items.map { mappers.toEntity(it, clock()) })
+                offset += page.items.size
+            } while (page.items.isNotEmpty() && offset < page.total)
+            // What it did not mention is no longer in the user's library.
+            dao.markChecked(session.serverId)
+            true
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            false
+        } catch (_: IOException) {
+            false
+        } catch (_: BadResponseException) {
+            false
+        }
+
     /** The cached works the search and [filter] leave, in [sort]'s order: what shows without the server. */
     suspend fun cachedWorks(
         query: String?,

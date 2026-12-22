@@ -2094,7 +2094,8 @@
 			"finish_started_on_label": "@common.startedOnLabel",
 			"finish_exact_date": "@common.exactDate",
 			"finish_month_and_year": "@common.monthAndYear",
-			"finish_dont_remember": "@common.dontRemember"
+			"finish_dont_remember": "@common.dontRemember",
+			"filter_unchecked": "Alguns livros não puderam ser verificados."
 		},
 		"reader": {
 			"reader_back": "@common.back",

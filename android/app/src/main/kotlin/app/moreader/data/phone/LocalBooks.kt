@@ -45,6 +45,9 @@ class LocalBooks(
     private val phoneCoverOf: (itemId: Long) -> String?,
 ) {
     private val phone = db.phone()
+
+    /** The phone books with a saved position: started, so "Reading" until marked finished. */
+    private val positioned = db.personal().observePositionedItems(PhoneIds.SERVER_ID)
     private val downloads = db.downloads()
     private val hiddenWorks = db.personal().observeHiddenIds(serverId)
     private val excludedWorks = db.visibility().observeExcludedWorks(serverId)
@@ -66,10 +69,12 @@ class LocalBooks(
      * download of its server item is left out (the server's book shows), until that download is gone.
      */
     fun phoneBooks(): Flow<List<WorkSummary>> =
-        combine(phone.observeAll(), downloads.observeAll(serverId, userId)) { books, rows ->
+        combine(phone.observeAll(), downloads.observeAll(serverId, userId), positioned) { books, rows, read ->
             val have = complete(rows).map { it.itemId }.toSet()
-            books.filterNot { it.linkedServerId == serverId && it.linkedItemId in have }
-        }.map { books -> books.map { it.toSummary() }.sortedForLibrary() }
+            books
+                .filterNot { it.linkedServerId == serverId && it.linkedItemId in have }
+                .map { it.toSummary(reading = PhoneIds.itemId(it.id) in read) }
+        }.map { books -> books.sortedForLibrary() }
             .distinctUntilChanged()
 
     /**
@@ -106,8 +111,14 @@ class LocalBooks(
             (served + phoneBooks).sortedForLibrary()
         }.distinctUntilChanged()
 
-    private fun PhoneBookEntity.toSummary(): WorkSummary {
+    private fun PhoneBookEntity.toSummary(reading: Boolean): WorkSummary {
         val itemId = PhoneIds.itemId(id)
+        val status =
+            when {
+                finished -> ReadStatus.Finished
+                reading -> ReadStatus.Reading
+                else -> null
+            }
         return WorkSummary(
             id = itemId,
             title = title,
@@ -117,7 +128,7 @@ class LocalBooks(
             kinds = listOf(ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown),
             missing = false,
             ratingHalfStars = null,
-            readStatus = if (finished) ReadStatus.Finished else null,
+            readStatus = status,
             series = null,
             // A phone book is "added" when it came to the phone, and "read" when it was last opened.
             sortValues =
@@ -131,7 +142,7 @@ class LocalBooks(
             facts =
                 FilterFacts(
                     kinds = listOf(ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown),
-                    status = FilterStatus.of(ReadStatus.Finished.takeIf { finished }),
+                    status = FilterStatus.of(status),
                     onPhone = true,
                 ),
         )

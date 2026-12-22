@@ -794,4 +794,5 @@
     <string name="finish_exact_date">Exact date</string>
     <string name="finish_month_and_year">Month and year only</string>
     <string name="finish_dont_remember">I don\'t remember</string>
+    <string name="filter_unchecked">Some books could not be checked.</string>
 </resources>

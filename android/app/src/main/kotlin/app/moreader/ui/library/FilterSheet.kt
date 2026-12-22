@@ -122,20 +122,30 @@ fun ActiveFilterLine(
     onClear: () -> Unit,
     onBackToDefault: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Some stored books lack what a genre or language filter looks at. */
+    unchecked: Boolean = false,
 ) {
     if (filter.count == 0 && !changed) return
     Row(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).testTag(FilterTags.LINE),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            filterNames(filter, options),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                filterNames(filter, options),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (unchecked) {
+                Text(
+                    stringResource(R.string.filter_unchecked),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
         if (filter.count > 0) {
             TextButton(onClick = onClear, modifier = Modifier.testTag(FilterTags.LINE_CLEAR)) {
                 Text(stringResource(R.string.filter_clear))
