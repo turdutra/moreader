@@ -1102,3 +1102,161 @@ async fn the_journal_exports_as_markdown() {
         "{text}"
     );
 }
+
+/// A series of three comic volumes (numbers 1, 2 and 10), added out of order; volume 1 is
+/// rated for adults.
+struct Saga {
+    b: Books,
+    series: i64,
+    /// `(work, item)` by volume: 1, 2, 10.
+    volumes: [(i64, i64); 3],
+}
+
+async fn saga() -> Saga {
+    let b = books().await;
+    let series = db::works::series_get_or_create(b.lib.app.db(), "Berserk")
+        .await
+        .unwrap();
+    let mut volumes = [(0, 0); 3];
+    for (slot, number) in [(2, 10.0), (0, 1.0), (1, 2.0)] {
+        let work = b.lib.work(&format!("Berserk {number}"), "Miura").await;
+        let file = format!("{number}.cbz");
+        let (item, _) = b
+            .lib
+            .item(work, ItemKind::Comic, &file, &[(&file, 1)])
+            .await;
+        sqlx::query(
+            "UPDATE works SET series_id = ?, volume_number = ?, age_rating = ? WHERE id = ?",
+        )
+        .bind(series)
+        .bind(number)
+        .bind(if number == 1.0 {
+            "Mature 17+"
+        } else {
+            "Everyone"
+        })
+        .bind(work)
+        .execute(b.lib.app.db().pool())
+        .await
+        .unwrap();
+        volumes[slot] = (work, item);
+    }
+    // Made in the reverse of reading order, and page 5 before page 1.
+    for (volume, page, id) in [
+        (2, 0, "vol10-p0"),
+        (1, 5, "vol02-p5"),
+        (1, 1, "vol02-p1"),
+        (0, 3, "vol01-p3"),
+    ] {
+        b.clip(
+            volumes[volume].1,
+            json!({"kind": "page", "page_index": page, "id": id, "note": format!("note {id}")}),
+        )
+        .await;
+    }
+    Saga { b, series, volumes }
+}
+
+#[tokio::test]
+async fn a_series_lists_its_volumes_in_reading_order_and_each_in_book_order() {
+    let Saga { b, series, volumes } = saga().await;
+    let uri = format!("/api/v1/series/{series}/clippings");
+    let all = b.get(&uri).await;
+    assert_eq!(all["total"], 4);
+    assert_eq!(
+        ids(&all["items"]),
+        ["vol01-p3", "vol02-p1", "vol02-p5", "vol10-p0"]
+    );
+    assert_eq!(all["items"][0]["work"]["id"], volumes[0].0);
+    assert_eq!(all["items"][3]["work"]["title"], "Berserk 10");
+
+    let page = b.get(&format!("{uri}?limit=2&offset=2")).await;
+    assert_eq!(ids(&page["items"]), ["vol02-p5", "vol10-p0"]);
+    let around = b.get(&format!("{uri}?limit=2&clipping=vol02-p5")).await;
+    assert_eq!(around["offset"], 2);
+    assert_eq!(ids(&around["items"]), ["vol02-p5", "vol10-p0"]);
+    let found = b.get(&format!("{uri}?q=VOL02")).await;
+    assert_eq!(ids(&found["items"]), ["vol02-p1", "vol02-p5"]);
+    assert_eq!(b.get(&format!("{uri}?kind=quote")).await["total"], 0);
+    assert_eq!(b.get(&format!("{uri}?kind=page")).await["total"], 4);
+
+    // A hidden volume stays in your own lists.
+    let r = b
+        .post("/api/v1/me/hidden", json!({"work_ids": [volumes[1].0]}))
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.json);
+    assert_eq!(b.get(&uri).await["total"], 4);
+    // Another user has none of them.
+    let other = b.other_user().await;
+    let theirs = b.lib.app.send(Req::get(&uri).bearer(&other)).await;
+    assert_eq!(theirs.json["total"], 0);
+    assert_eq!(
+        b.status(&other, "/api/v1/series/999999/clippings").await,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_series_shows_only_the_volumes_you_may_see_and_keeps_gone_ones() {
+    let Saga { b, series, volumes } = saga().await;
+    let uri = format!("/api/v1/series/{series}/clippings");
+    let user_id = db::users::find_by_username(b.lib.app.db(), "reader")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let r = b
+        .lib
+        .app
+        .send(
+            Req::patch(&format!("/api/v1/users/{user_id}"))
+                .bearer(&b.lib.admin)
+                .json(json!({"max_age_rating": "Teen"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(
+        ids(&b.get(&uri).await["items"]),
+        ["vol02-p1", "vol02-p5", "vol10-p0"]
+    );
+
+    // The files of volume 2, then of every volume, are purged: the clippings stay.
+    purge(&b, &[volumes[1].1]).await;
+    let kept = b.get(&uri).await;
+    assert_eq!(ids(&kept["items"]), ["vol02-p1", "vol02-p5", "vol10-p0"]);
+    assert_eq!(kept["items"][0]["work"]["gone"], true);
+    purge(&b, &[volumes[2].1]).await;
+    assert_eq!(b.get(&uri).await["total"], 3);
+}
+
+#[tokio::test]
+async fn the_journal_search_finds_the_note_of_every_kind_and_names_it() {
+    let b = books().await;
+    let mut page = json!({"kind": "page", "page_index": 1});
+    let mut region =
+        json!({"kind": "region", "page_index": 2, "rect": {"x": 0, "y": 0, "w": 0.5, "h": 0.5}});
+    let mut moment = json!({"kind": "moment", "position_s": 10});
+    let mut words = quote("Sing, goddess");
+    words["note"] = json!("Ágata");
+    page["note"] = json!("Berílio");
+    region["note"] = json!("Citrino");
+    moment["note"] = json!("Diamante");
+    let ids = [
+        (b.clip(b.epub, words).await, ["agata", "goddess"]),
+        (b.clip(b.comic, page).await, ["berilio", "BER%C3%8DLIO"]),
+        (b.clip(b.comic, region).await, ["citrino", "citrino"]),
+        (b.clip(b.audio, moment).await, ["diamante", "diamante"]),
+    ];
+    for (clip, searches) in ids {
+        for q in searches {
+            let found = b
+                .get(&format!("/api/v1/me/journal?include_clipped=true&q={q}"))
+                .await;
+            assert_eq!(found["total"], 1, "{q}: {found}");
+            assert_eq!(
+                found["clipped"][0]["matched_clipping"]["id"], clip["id"],
+                "{q}"
+            );
+        }
+    }
+}
