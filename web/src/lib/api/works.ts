@@ -4,7 +4,13 @@ import type { components } from './schema';
 import { buildQuery } from '../url';
 
 export type WorkSummary = components['schemas']['WorkSummary'];
-export type WorkDetail = components['schemas']['WorkDetail'];
+/** Where the description came from (ADR 0029): "From AniList" links to `url`. */
+export interface Source {
+	provider: string;
+	name: string;
+	url: string;
+}
+export type WorkDetail = components['schemas']['WorkDetail'] & { source?: Source | null };
 export type WorkPage = components['schemas']['WorkPage'];
 export type ItemInfo = components['schemas']['ItemInfo'];
 export type ItemKind = components['schemas']['ItemKind'];

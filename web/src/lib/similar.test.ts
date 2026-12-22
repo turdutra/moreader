@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SimilarBook } from './api/similar';
-import { hardcoverUrl, loadBookRow, ownCover, PENDING_WAIT_MS } from './similar';
+import {
+	anilistUrl,
+	externalKey,
+	hardcoverUrl,
+	loadBookRow,
+	ownCover,
+	PENDING_WAIT_MS
+} from './similar';
 
 const item = (id: number): SimilarBook => ({
 	work: null,
@@ -79,6 +86,24 @@ describe('addresses', () => {
 		]) {
 			expect(hardcoverUrl(bad), bad).toBeNull();
 		}
+	});
+
+	it('links only https anilist.co pages', () => {
+		expect(anilistUrl('https://anilist.co/manga/30002')).toBe('https://anilist.co/manga/30002');
+		for (const bad of [
+			'http://anilist.co/manga/1',
+			'https://anilist.co.example.com/manga/1',
+			'https://hardcover.app/books/dune',
+			'https://user@anilist.co/manga/1',
+			'javascript:alert(1)'
+		]) {
+			expect(anilistUrl(bad), bad).toBeNull();
+		}
+	});
+
+	it('tells books of two providers apart', () => {
+		expect(externalKey({ id: 1, provider: 'anilist' })).not.toBe(externalKey({ id: 1 }));
+		expect(externalKey({ id: 1 })).toBe(externalKey({ id: 1, provider: 'hardcover' }));
 	});
 
 	it('takes covers from this server only', () => {

@@ -2,7 +2,7 @@
 // are kept so the pages that import them did not change when the server side was merged.
 import { api, call, type Api } from './client';
 import type { components } from './schema';
-import type { WorkDetail, IdList, ItemInfo, ItemKind, WorkSummary } from './works';
+import type { WorkDetail, IdList, ItemInfo, ItemKind, Source, WorkSummary } from './works';
 import { createRead, listMyReadsOfWork, updateRead } from './reviews';
 import { todayLocal } from '../dates';
 
@@ -44,7 +44,11 @@ export type SeriesSummary = Schemas['SeriesSummary'];
 export type SeriesPage = Schemas['SeriesPage'];
 /** One work in a series, in the order the server sent (volume, chapter, title; specials last). */
 export type SeriesWork = Schemas['SeriesWork'];
-export type SeriesDetail = Schemas['SeriesDetail'];
+export type SeriesDetail = Schemas['SeriesDetail'] & {
+	description?: string | null;
+	published_year?: number | null;
+	source?: Source | null;
+};
 
 export interface SeriesQuery {
 	q?: string;

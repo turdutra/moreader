@@ -15,6 +15,7 @@
 	import BookRow from '../../../lib/components/BookRow.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
+	import SourceCredit from '../../../lib/components/SourceCredit.svelte';
 	import { errorMessage, groupCredits, identifiedText, joinNames } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { genreName } from '../../../lib/library/genres';
@@ -98,8 +99,11 @@
 	// Asked for once the book is on screen, and again only for another book.
 	const shownId = $derived(work?.id ?? null);
 	let similar = $state.raw<{ id: number; items: SimilarBook[] } | null>(null);
+	// Identifying a book changes what it is similar to.
+	const shownSource = $derived(work?.source?.url ?? null);
 	$effect(() => {
 		const id = shownId;
+		void shownSource;
 		similar = null;
 		if (id === null) return;
 		return loadBookRow(
@@ -252,6 +256,7 @@
 			{#if work.description}
 				<!-- Plain text only: never {@html}. Line breaks come from the CSS. -->
 				<p class="description">{work.description}</p>
+				<SourceCredit source={work.source} />
 			{/if}
 		</div>
 	</article>

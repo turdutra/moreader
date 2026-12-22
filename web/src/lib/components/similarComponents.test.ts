@@ -43,6 +43,13 @@ describe('BookRow', () => {
 		expect(html).toContain('src="/api/v1/works/1/similar/5/cover"');
 		expect(html.match(/>Not in your library</g)).toHaveLength(1);
 	});
+
+	it('takes the same id from two providers', () => {
+		const other = { ...away, external: { ...external, provider: 'anilist', title: 'Vagabond' } };
+		const html = row([away, other]);
+		expect(html).toContain('Hyperion');
+		expect(html).toContain('Vagabond');
+	});
 });
 
 describe('ExternalBookDialog', () => {
@@ -58,6 +65,25 @@ describe('ExternalBookDialog', () => {
 		expect(html).toContain('target="_blank" rel="noopener noreferrer"');
 		expect(html).toContain('Seven pilgrims &lt;tell> their tales.');
 		expect(dialog({ ...external, description: null })).not.toContain('class="description');
+	});
+
+	const anilist = { ...external, provider: 'anilist', url: 'https://anilist.co/manga/30002' };
+
+	it('says AniList for a book from there', () => {
+		const html = dialog(anilist);
+		expect(html).toContain('See on AniList');
+		expect(html).toContain('href="https://anilist.co/manga/30002"');
+		expect(html).not.toContain('Hardcover');
+	});
+
+	it('links each provider only to its own site', () => {
+		for (const book of [
+			{ ...anilist, url: external.url },
+			{ ...external, provider: 'hardcover', url: anilist.url },
+			{ ...external, provider: 'other' }
+		]) {
+			expect(dialog(book)).not.toContain('See on');
+		}
 	});
 
 	it('has no link and no picture for other addresses', () => {

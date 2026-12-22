@@ -151,3 +151,17 @@ export function readingDirectionLabel(direction: string): string {
 			return t('common.leftToRight');
 	}
 }
+
+/**
+ * Too long for three lines, so it is folded and gets a button. Shorter ones are shown whole, so
+ * that nothing is ever hidden without a way to see it.
+ */
+export function isLongDescription(text: string): boolean {
+	return text.length > 200 || text.split('\n').length > 3;
+}
+
+/** The volume through which a comic series is identified (ADR 0029): its first comic, or null. */
+export function identifyTarget(works: SeriesWork[]): SeriesWork | null {
+	const comics = works.filter((w) => w.kinds.includes('comic'));
+	return comics.find((w) => !w.missing) ?? comics[0] ?? null;
+}

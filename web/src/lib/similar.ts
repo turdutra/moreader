@@ -34,18 +34,29 @@ export function loadBookRow(
 	};
 }
 
-/** The address of an external book's page: only https on hardcover.app, else null. */
-export function hardcoverUrl(url: string): string | null {
+/** `url` if it is an https page of `site` (or of a subdomain of it), else null. */
+function pageOn(site: string, url: string): string | null {
 	try {
 		const parsed = new URL(url);
 		const host = parsed.hostname;
-		const ours = host === 'hardcover.app' || host.endsWith('.hardcover.app');
+		const ours = host === site || host.endsWith(`.${site}`);
 		return parsed.protocol === 'https:' && ours && !parsed.username && !parsed.password
 			? parsed.href
 			: null;
 	} catch {
 		return null;
 	}
+}
+
+/** The address of an external book's page: only https on hardcover.app, else null. */
+export const hardcoverUrl = (url: string): string | null => pageOn('hardcover.app', url);
+
+/** The same for anilist.co (ADR 0029). */
+export const anilistUrl = (url: string): string | null => pageOn('anilist.co', url);
+
+/** What tells two suggested books apart; a server from before ADR 0029 says no provider. */
+export function externalKey(book: { id: number; provider?: string }): string {
+	return `${book.provider ?? 'hardcover'}:${book.id}`;
 }
 
 /** A cover the server serves itself (`/api/…`); pictures from elsewhere are never loaded. */

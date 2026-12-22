@@ -5,7 +5,7 @@
 	import type { ExternalBook, SimilarBook } from '../api/similar';
 	import { joinText } from '../format';
 	import { t } from '../i18n/index.svelte';
-	import { ownCover } from '../similar';
+	import { externalKey, ownCover } from '../similar';
 	import Cover from './Cover.svelte';
 	import ExternalBookDialog from './ExternalBookDialog.svelte';
 
@@ -21,7 +21,9 @@
 	let opened = $state.raw<ExternalBook | null>(null);
 	// What a later answer says about the same book; an answer without it does not close the dialog.
 	const open = $derived<ExternalBook | null>(
-		items.find((i) => opened !== null && i.external?.id === opened.id)?.external ?? opened
+		items.find(
+			(i) => opened !== null && i.external && externalKey(i.external) === externalKey(opened)
+		)?.external ?? opened
 	);
 
 	/** What one entry shows. */
@@ -66,7 +68,7 @@
 	<section class="book-row" aria-labelledby={id} data-testid={id}>
 		<h2 {id}>{heading}</h2>
 		<ul>
-			{#each items as item (item.work ? `w${item.work.id}` : `x${item.external!.id}`)}
+			{#each items as item (item.work ? `w${item.work.id}` : externalKey(item.external!))}
 				{const v = $derived(view(item))}
 				<li>
 					{#if item.work}
