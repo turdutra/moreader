@@ -2114,7 +2114,7 @@ export interface components {
 			isbn?: string | null;
 			language?: string | null;
 			narrators: string[];
-			/** @description The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`). */
+			/** @description The provider's name (`openlibrary`, `googlebooks`, `hardcover`, `audnexus`, `anilist` for comics). */
 			provider: string;
 			/** Format: int64 */
 			published_year?: number | null;
@@ -2127,6 +2127,7 @@ export interface components {
 			/** Format: double */
 			series_index?: number | null;
 			subtitle?: string | null;
+			/** @description For a comic in a series, the title of the series. */
 			title: string;
 		};
 		/** @description The result of a manual search. */
@@ -2874,15 +2875,21 @@ export interface components {
 			description?: string | null;
 			/**
 			 * Format: int64
-			 * @description Hardcover's book id.
+			 * @description The provider's id: unique only together with `provider`.
 			 */
 			id: number;
+			provider: components['schemas']['ExternalProvider'];
 			/** Format: int64 */
 			published_year?: number | null;
 			title: string;
-			/** @description The book's page on hardcover.app. */
+			/** @description The book's page on hardcover.app or anilist.co, as `provider` says. */
 			url: string;
 		};
+		/**
+		 * @description Who suggested a book that is not in the library.
+		 * @enum {string}
+		 */
+		ExternalProvider: 'hardcover' | 'anilist';
 		/** @description What can be chosen in the Library's filter, with counts. */
 		Facets: {
 			formats: components['schemas']['FormatCount'][];
@@ -3973,6 +3980,8 @@ export interface components {
 			cover_url?: string | null;
 			/** Format: int64 */
 			cover_work_id?: number | null;
+			/** @description What the series is about, plain text, or null (comics, ADR 0029). */
+			description?: string | null;
 			/** Format: int64 */
 			finished_count: number;
 			/** @description The genres of its works, each once, in the order of the works. */
@@ -3980,7 +3989,13 @@ export interface components {
 			/** Format: int64 */
 			id: number;
 			name: string;
+			/**
+			 * Format: int64
+			 * @description The year it started, or null.
+			 */
+			published_year?: number | null;
 			reading_direction?: components['schemas']['ReadingDirection'] | null;
+			source?: components['schemas']['SourceInfo'] | null;
 			tags: string[];
 			/** Format: int64 */
 			work_count: number;
@@ -4173,12 +4188,21 @@ export interface components {
 		 * @description Where the similar books come from.
 		 * @enum {string}
 		 */
-		SimilarSource: 'hardcover' | 'library';
+		SimilarSource: 'hardcover' | 'anilist' | 'library';
 		/**
 		 * @description Whether a list is still being fetched.
 		 * @enum {string}
 		 */
 		SimilarStatus: 'ready' | 'pending';
+		/** @description Where the metadata of a work or series comes from, to be credited (ADR 0029). */
+		SourceInfo: {
+			/** @description The name to show: `AniList`. */
+			name: string;
+			/** @description `anilist`. */
+			provider: string;
+			/** @description The https page of the entry there. */
+			url: string;
+		};
 		/** @description The answer of `POST /api/v1/items/{id}/split`. */
 		SplitResponse: {
 			/**
@@ -4510,6 +4534,7 @@ export interface components {
 			published_year?: number | null;
 			reading_direction?: components['schemas']['ReadingDirection'] | null;
 			series?: components['schemas']['SeriesRef'] | null;
+			source?: components['schemas']['SourceInfo'] | null;
 			subtitle?: string | null;
 			tags: string[];
 			title: string;
