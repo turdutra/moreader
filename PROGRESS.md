@@ -275,6 +275,10 @@
 - Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
   phone" filter in Library (only after local-first has been tried on a real phone); the account button
   becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
+- 2026-12-22 03:05 UTC: v0.1.8 released from 7c3b065 (image, signed APKs, release notes): Filter button and
+  sorting with defaults, genres and tags, clippings inside the book's Journal card, finish dates, gear at the
+  top right. All CI green on main and on the tag. The 0.1.7 to 0.1.8 server update was rehearsed on real
+  binaries with 6,005 test books. Not yet tried on a real phone.
 - 2026-12-21 23:37 UTC: v0.1.7 released (image, signed APKs, release notes): Journal and clippings on web
   and app, three tabs, local-first offline, first-login setup, books from the phone, new Downloads tab. The
   0.1.6 to 0.1.7 server update was tried on real binaries with test data. First release offered by the
