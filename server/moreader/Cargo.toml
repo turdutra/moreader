@@ -6,17 +6,17 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
-api = { version = "0.1.0", path = "../crates/api" }
+api = { version = "0.2.0", path = "../crates/api" }
 axum = "0.8.9"
-db = { version = "0.1.0", path = "../crates/db" }
-dictionary = { version = "0.1.0", path = "../crates/dictionary" }
-ingest = { version = "0.1.0", path = "../crates/ingest" }
-matcher = { version = "0.1.0", path = "../crates/matcher" }
-metadata = { version = "0.1.0", path = "../crates/metadata" }
+db = { version = "0.2.0", path = "../crates/db" }
+dictionary = { version = "0.2.0", path = "../crates/dictionary" }
+ingest = { version = "0.2.0", path = "../crates/ingest" }
+matcher = { version = "0.2.0", path = "../crates/matcher" }
+metadata = { version = "0.2.0", path = "../crates/metadata" }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "io-util", "sync", "time"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
-webui = { version = "0.1.0", path = "../crates/webui" }
+webui = { version = "0.2.0", path = "../crates/webui" }
 
 [lints]
 workspace = true
