@@ -13,6 +13,25 @@ import java.util.Locale
 const val MAX_QUERY_CHARS = 200
 const val MAX_QUERY_WORDS = 12
 
+/** "Look up" is for a word or a short expression: the most words of a selection that has it. */
+const val LOOK_UP_MAX_WORDS = 3
+
+/** The same for a language written without spaces, in characters. */
+const val LOOK_UP_MAX_CHARS_UNSPACED = 8
+
+private val UNSPACED_LANGUAGES = setOf("ja", "zh")
+
+/** Whether a selection in a book of [language] is short enough to have "Look up". */
+fun canLookUp(
+    text: String,
+    language: String?,
+): Boolean {
+    val words = LookupQuery.parse(text)?.words ?: return false
+    if (primaryLanguage(language) !in UNSPACED_LANGUAGES) return words.size <= LOOK_UP_MAX_WORDS
+    val length = words.sumOf { it.shown.codePointCount(0, it.shown.length) }
+    return length <= LOOK_UP_MAX_CHARS_UNSPACED
+}
+
 /** One word of a selection: as selected, and as it is looked up. */
 data class Word(
     val shown: String,

@@ -28,9 +28,6 @@ sealed interface DictionaryState {
         val onServer: Boolean? = null,
     ) : DictionaryState
 
-    /** The selection is too long to be an entry. */
-    data object TooLong : DictionaryState
-
     data object NotFound : DictionaryState
 
     data class Found(
@@ -132,7 +129,7 @@ class LookupController(
         into: String,
     ): DictionaryState {
         if (source == null) return DictionaryState.NoDictionary(null)
-        val query = LookupQuery.parse(text) ?: return DictionaryState.TooLong
+        val query = LookupQuery.parse(text) ?: return DictionaryState.NotFound
         return try {
             val answer = dictionary.lookup(source, query, into.takeIf { it != source })
             when {

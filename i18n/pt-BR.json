@@ -1701,7 +1701,6 @@
 			"lookup_no_dictionary": "Não há dicionário de {language} neste celular.",
 			"lookup_not_found": "Não está no dicionário.",
 			"lookup_word_not_found": "“{word}” não está no dicionário.",
-			"lookup_too_long": "Selecione menos palavras para o dicionário.",
 			"lookup_attribution": "Definições do Wikcionário, CC BY-SA 4.0",
 			"lookup_model_missing": "Para traduzir, este celular precisa do modelo de {language}.",
 			"lookup_unsupported": "Não é possível traduzir {language} neste celular.",

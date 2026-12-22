@@ -198,6 +198,20 @@ class Reader2UiTest {
         assertEquals(listOf("look up bucket in en", "translate bucket in en", "translate bucket in en"), asked)
     }
 
+    @Test fun `a long selection has translate and no look up`() {
+        var text by mutableStateOf("bucket")
+        rule.setContent {
+            val app = lookup()
+            val short = SelectionLookup(app.canTranslate, { words, _ -> words.split(" ").size <= 3 }, app.panel)
+            SelectionPanel(selection(text), "en", onHighlight = null, onNote = null, onClose = {}, lookup = short)
+        }
+        rule.onNodeWithTag(SelectionTags.LOOKUP).assertIsDisplayed()
+        rule.runOnIdle { text = "he kicked the bucket" }
+        rule.onNodeWithTag(SelectionTags.LOOKUP).assertDoesNotExist()
+        rule.onNodeWithTag(SelectionTags.TRANSLATE).assertIsDisplayed()
+        rule.onNodeWithTag(SelectionTags.COPY).assertIsDisplayed()
+    }
+
     @Test fun `translate is left out where it cannot work`() {
         rule.setContent {
             SelectionPanel(selection("bucket"), "pt", null, null, onClose = {}, lookup = lookup(translatable = false))

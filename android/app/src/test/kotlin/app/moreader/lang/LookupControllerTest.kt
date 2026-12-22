@@ -1,5 +1,6 @@
 package app.moreader.lang
 
+import app.moreader.data.lang.canLookUp
 import app.moreader.data.lang.Dictionary
 import app.moreader.data.lang.DictionaryAnswer
 import app.moreader.data.lang.DictionaryEntry
@@ -136,14 +137,22 @@ class LookupControllerTest {
             runCurrent()
             assertEquals(DictionaryState.NotFound, c.state.value.dictionary)
 
-            c.show(LookupKind.Dictionary, "word ".repeat(20), "en")
-            runCurrent()
-            assertEquals(DictionaryState.TooLong, c.state.value.dictionary)
-
             c.show(LookupKind.Dictionary, "kick", null)
             runCurrent()
             assertEquals(DictionaryState.NoDictionary(null), c.state.value.dictionary)
         }
+
+    @Test fun `look up is only for a word or a short expression`() {
+        assertTrue(canLookUp("kick", "en"))
+        assertTrue(canLookUp("“kick the bucket!”", "en"))
+        assertTrue(canLookUp("mother-in-law doesn't know", "en"))
+        assertFalse(canLookUp("kick the old bucket", "en"))
+        assertTrue("punctuation on its own is no word", canLookUp("kick , the bucket …", "en"))
+        assertFalse(canLookUp(" ... ", "en"))
+        assertTrue(canLookUp("kick the bucket", null))
+        assertTrue(canLookUp("一二三四五六七八。", "ja"))
+        assertFalse(canLookUp("一二三四五六七八九", "zh-TW"))
+    }
 
     @Test fun `translate can only work into another language the engine knows`() {
         assertTrue(translator.canTranslate("en", "pt"))

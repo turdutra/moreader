@@ -371,7 +371,6 @@
     <string name="lookup_no_dictionary">Não há dicionário de %1$s neste celular.</string>
     <string name="lookup_not_found">Não está no dicionário.</string>
     <string name="lookup_word_not_found">“%1$s” não está no dicionário.</string>
-    <string name="lookup_too_long">Selecione menos palavras para o dicionário.</string>
     <string name="lookup_attribution">Definições do Wikcionário, CC BY-SA 4.0</string>
     <string name="lookup_model_missing">Para traduzir, este celular precisa do modelo de %1$s.</string>
     <string name="lookup_unsupported">Não é possível traduzir %1$s neste celular.</string>

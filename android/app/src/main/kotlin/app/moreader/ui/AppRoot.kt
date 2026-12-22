@@ -87,6 +87,7 @@ import app.moreader.audio.PlaybackPort
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.lang.canLookUp
 import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
@@ -1727,7 +1728,10 @@ private fun BookReaderRoute(
         notes = notes,
         lookup =
             lookup?.let { model ->
-                SelectionLookup(canTranslate = { model.canTranslate(it) }) { translate, text, language ->
+                SelectionLookup(
+                    canTranslate = { model.canTranslate(it) },
+                    canLookUp = ::canLookUp,
+                ) { translate, text, language ->
                     val kind = if (translate) LookupKind.Translation else LookupKind.Dictionary
                     LookupPanel(model, kind, text, language)
                 }

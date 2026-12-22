@@ -52,10 +52,12 @@ import app.moreader.feature.reader.marks.ReaderSelection
 
 /**
  * The app's side of the popup's two buttons (ADR 0020), "Look up" and "Translate": [panel] is what one of them opens,
- * [canTranslate] whether there is a "Translate" for a book in this language.
+ * [canTranslate] whether there is a "Translate" for a book in this language, [canLookUp] whether the selection is
+ * short enough for "Look up".
  */
 class SelectionLookup(
     val canTranslate: @Composable (language: String?) -> Boolean = { true },
+    val canLookUp: (text: String, language: String?) -> Boolean = { _, _ -> true },
     val panel: @Composable (translate: Boolean, text: String, language: String?) -> Unit,
 )
 
@@ -141,6 +143,7 @@ internal fun SelectionPanel(
     // False: "Look up" is open; true: "Translate".
     var open by remember(selection.text, selection.locator) { mutableStateOf<Boolean?>(null) }
     val translatable = lookup?.canTranslate?.invoke(language) == true
+    val short = lookup?.canLookUp?.invoke(selection.text, language) == true
     // Short enough on a small phone that the page and its selection stay in view.
     val tallest = minOf(260, LocalConfiguration.current.screenHeightDp * 35 / 100).dp
     Surface(
@@ -177,8 +180,10 @@ internal fun SelectionPanel(
                     Text(stringResource(R.string.reader_select_copy))
                 }
                 if (lookup != null) {
-                    Toggle(R.string.reader_select_lookup, open == false, SelectionTags.LOOKUP) {
-                        open = if (open == false) null else false
+                    if (short) {
+                        Toggle(R.string.reader_select_lookup, open == false, SelectionTags.LOOKUP) {
+                            open = if (open == false) null else false
+                        }
                     }
                     if (translatable) {
                         Toggle(R.string.reader_select_translate, open == true, SelectionTags.TRANSLATE) {
@@ -187,7 +192,7 @@ internal fun SelectionPanel(
                     }
                 }
             }
-            val shown = open?.takeIf { !it || translatable }
+            val shown = open?.takeIf { if (it) translatable else short }
             if (lookup != null && shown != null) {
                 key(shown) {
                     Column(Modifier.fillMaxWidth().heightIn(max = tallest).verticalScroll(rememberScrollState())) {

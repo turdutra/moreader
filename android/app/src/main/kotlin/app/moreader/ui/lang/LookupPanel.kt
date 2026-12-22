@@ -87,10 +87,6 @@ private fun Defined(
                 }
             }
 
-            DictionaryState.TooLong -> {
-                Hint(stringResource(R.string.lookup_too_long))
-            }
-
             DictionaryState.NotFound -> {
                 Hint(stringResource(R.string.lookup_not_found))
             }

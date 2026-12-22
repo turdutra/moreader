@@ -1701,7 +1701,6 @@
 			"lookup_no_dictionary": "No {language} dictionary on this phone.",
 			"lookup_not_found": "Not in the dictionary.",
 			"lookup_word_not_found": "“{word}” is not in the dictionary.",
-			"lookup_too_long": "Select fewer words for the dictionary.",
 			"lookup_attribution": "Definitions from Wiktionary, CC BY-SA 4.0",
 			"lookup_model_missing": "To translate, this phone needs the {language} model.",
 			"lookup_unsupported": "{language} cannot be translated on this phone.",

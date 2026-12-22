@@ -362,7 +362,6 @@
     <string name="lookup_no_dictionary">No %1$s dictionary on this phone.</string>
     <string name="lookup_not_found">Not in the dictionary.</string>
     <string name="lookup_word_not_found">“%1$s” is not in the dictionary.</string>
-    <string name="lookup_too_long">Select fewer words for the dictionary.</string>
     <string name="lookup_attribution">Definitions from Wiktionary, CC BY-SA 4.0</string>
     <string name="lookup_model_missing">To translate, this phone needs the %1$s model.</string>
     <string name="lookup_unsupported">%1$s cannot be translated on this phone.</string>

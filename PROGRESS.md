@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0020 last amendment, Android, on `t3/lookup-translate-android` (after PR #36): the popup of a
+  selection has "Look up" (1 to 3 words; 8 characters in Japanese and Chinese) and "Translate", closed until pressed;
+  "Translate" is left out where it cannot work. A missing dictionary or model has a Download button in the panel.
+  First login and Languages have the two groups. Not run on a device.
 - 2026-12-22: ADR 0023 amendment (v0.2.0) Android, on `t3/clipping-notes-android` (after PR #31): a sheet with an
   optional note before a quote, page or moment is saved; This book · Whole series and a search field on a book's
   clippings page. Journal search fixed: a book being read now says which clipping matched, and the matched words are
