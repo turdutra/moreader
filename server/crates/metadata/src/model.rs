@@ -78,7 +78,22 @@ pub struct Candidate {
     pub duration_secs: Option<u32>,
     /// Best first.
     pub cover_urls: Vec<String>,
+    /// Genres and subjects as the provider writes them ([`crate::terms`]).
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// Tags, places and times as the provider writes them.
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub raw: serde_json::Value,
+}
+
+impl Candidate {
+    /// Fill `genres` and `tags` from `raw`.
+    #[must_use]
+    pub fn with_terms(mut self) -> Self {
+        (self.genres, self.tags) = crate::terms::from_raw(&self.provider, &self.raw);
+        self
+    }
 }
 
 /// A chapter of an audiobook (Audnexus).

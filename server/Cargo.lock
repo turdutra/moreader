@@ -74,6 +74,7 @@ dependencies = [
  "base64 0.23.1",
  "db",
  "dictionary",
+ "domain",
  "flate2",
  "http-body-util",
  "httpdate",

@@ -72,6 +72,8 @@ pub struct ScopeStats {
     pub rating_distribution: [i64; 10],
     /// The authors with the most finished reads, most first, at most [`TOP_AUTHORS`].
     pub top_authors: Vec<AuthorCount>,
+    /// Finished reads per genre slug, most first (a book counts in each of its genres).
+    pub genres: Vec<(String, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -314,7 +316,21 @@ async fn scope(
     .fetch_all(&mut *tx)
     .await?;
 
+    let genres: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} SELECT g.value, COUNT(*) AS books
+         FROM finished f JOIN works gw ON gw.id = f.work_id JOIN json_each(gw.genres) g
+         WHERE (?2 IS NULL OR (f.finished_on >= ?2 AND f.finished_on < ?3))
+         GROUP BY g.value ORDER BY books DESC, g.value",
+        finished_cte(access)
+    )))
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *tx)
+    .await?;
+
     Ok(ScopeStats {
+        genres,
         books_finished,
         distinct_works,
         pages_read,

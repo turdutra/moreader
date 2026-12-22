@@ -194,7 +194,8 @@ pub async fn postpone(
 
 /// SQL: the work `w` may be looked up at the providers, that is, not all of its items are in
 /// libraries that opted out of lookups (migration 0011). A work without items may be.
-const LOOKUPS_ALLOWED: &str = "(NOT EXISTS (SELECT 1 FROM items o WHERE o.work_id = w.id)
+pub(crate) const LOOKUPS_ALLOWED: &str =
+    "(NOT EXISTS (SELECT 1 FROM items o WHERE o.work_id = w.id)
      OR EXISTS (SELECT 1 FROM items o JOIN libraries l ON l.id = o.library_id
                 WHERE o.work_id = w.id AND l.metadata_lookups = 1))";
 

@@ -24,6 +24,7 @@ mod editing;
 mod error;
 mod export;
 mod files;
+mod genres;
 mod hidden;
 mod invites;
 mod item;
@@ -90,6 +91,7 @@ pub use dictionary_jobs::{
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
+pub use genres::{Facets, FormatCount, GenreCount, GenreList, LanguageCount};
 pub use hidden::{HideRequest, HideResponse, MyLibraries};
 pub use invites::{
     CreateInviteRequest, CreatedInvite, InviteCheckResponse, InviteCodeRequest, InviteInfo,
@@ -132,7 +134,9 @@ pub use scan::{
 pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
 pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER, IdentifyUser};
-pub use settings::{AccountSettings, Appearance, UiLanguage, UpdateSettingsRequest};
+pub use settings::{
+    AccountSettings, Appearance, FilterStatus, LibraryFilter, UiLanguage, UpdateSettingsRequest,
+};
 pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
 pub use state::{AppState, AuthConfig};
 pub use translate::{TranslateRequest, TranslateResponse, Translator};
@@ -270,6 +274,8 @@ impl Modify for SecurityAddon {
         works::list,
         works::get,
         works::validate_filter,
+        genres::list,
+        genres::facets,
         hidden::list,
         hidden::hide,
         hidden::unhide,
@@ -395,7 +401,9 @@ impl Modify for SecurityAddon {
         ClippingKind, ClippingRect, ClippingInfo, ClippingEntry, ClippingPage,
         CreateClippingRequest, UpdateClippingRequest, ClippingChange, DatePrecision,
         JournalEntry, JournalPage, JournalProgress, JournalSummary, UnreadReview,
-        PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest
+        PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest,
+        GenreCount, GenreList, FormatCount, LanguageCount, Facets, LibraryFilter, FilterStatus,
+        me::GenreBooks, journal::ClippingPreview, journal::ClippedBook, clippings::ClippingOrder
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -425,6 +433,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/info", get(info))
+        .route("/api/v1/genres", get(genres::list))
+        .route("/api/v1/facets", get(genres::facets))
         .route("/api/v1/setup", post(auth::setup))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))

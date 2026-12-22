@@ -24,6 +24,15 @@ pub trait MetadataProvider: Send + Sync {
         })
     }
 
+    /// The record with this id of the provider's own, with its subjects. Not supported by
+    /// default. Used to fill in genres of books matched before they were kept (ADR 0026).
+    async fn lookup_record(&self, _external_id: &str) -> Result<Option<Candidate>> {
+        Err(Error::Unsupported {
+            provider: self.name(),
+            operation: "record lookup",
+        })
+    }
+
     /// Title (+ author) search. Best matches first, as the provider ranks them; use
     /// [`crate::score`] to rank across providers. `Err(Unsupported)` when the provider has no
     /// search (Audnexus).

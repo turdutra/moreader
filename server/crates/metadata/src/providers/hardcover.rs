@@ -50,6 +50,7 @@ query EditionLookup($where: editions_bool_exp!) {
       image { url }
       contributions { contribution author { name } }
       book_series { position series { name } }
+      cached_tags
     }
   }
 }"#;
@@ -245,7 +246,9 @@ fn candidate_from_edition(e: Value) -> Result<Candidate> {
             .filter(|&n| n > 0),
         cover_urls,
         raw: e,
-    })
+        ..Candidate::default()
+    }
+    .with_terms())
 }
 
 /// A search hit's `document` (Typesense record of a book).
@@ -266,33 +269,36 @@ fn candidate_from_hit(doc: Value) -> Option<Candidate> {
     let series_index = doc["featured_series_position"].as_f64().map(|p| p as f32);
     // `isbns` lists every edition's ISBNs: not one edition, so leave the ISBN fields empty
     // (the list stays in `raw`).
-    Some(Candidate {
-        provider: NAME.into(),
-        external_id: id,
-        title,
-        subtitle: str_of(&doc["subtitle"]),
-        authors: strings("author_names"),
-        series_index: series_index.filter(|_| series.is_some()),
-        series,
-        description: doc["description"]
-            .as_str()
-            .map(strip_html)
-            .filter(|s| !s.is_empty()),
-        published_year: doc["release_year"]
-            .as_i64()
-            .and_then(|y| i32::try_from(y).ok()),
-        page_count: doc["pages"]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n > 0),
-        duration_secs: doc["audio_seconds"]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n > 0),
-        cover_urls: str_of(&doc["image"]["url"]).into_iter().collect(),
-        raw: doc,
-        ..Candidate::default()
-    })
+    Some(
+        Candidate {
+            provider: NAME.into(),
+            external_id: id,
+            title,
+            subtitle: str_of(&doc["subtitle"]),
+            authors: strings("author_names"),
+            series_index: series_index.filter(|_| series.is_some()),
+            series,
+            description: doc["description"]
+                .as_str()
+                .map(strip_html)
+                .filter(|s| !s.is_empty()),
+            published_year: doc["release_year"]
+                .as_i64()
+                .and_then(|y| i32::try_from(y).ok()),
+            page_count: doc["pages"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0),
+            duration_secs: doc["audio_seconds"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0),
+            cover_urls: str_of(&doc["image"]["url"]).into_iter().collect(),
+            raw: doc,
+            ..Candidate::default()
+        }
+        .with_terms(),
+    )
 }
 
 #[async_trait::async_trait]

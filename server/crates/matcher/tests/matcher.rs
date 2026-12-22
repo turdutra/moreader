@@ -1082,6 +1082,7 @@ async fn the_job_waits_for_a_failed_work_and_wakes_up_when_triggered() {
         m,
         &trigger,
         JobSettings {
+            fill_pause: std::time::Duration::from_millis(10),
             pause: Duration::ZERO,
             idle: Duration::from_secs(3600),
         },

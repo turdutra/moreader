@@ -2575,6 +2575,102 @@
         ]
       }
     },
+    "/api/v1/facets": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The genres, formats and languages of the books you can see, with counts.",
+        "operationId": "get_facets",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "As on `GET /api/v1/works` (JSON text). To count the choices of one group (say genres),\nleave that group's own condition out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`. Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Facets"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/files/{id}/content": {
       "get": {
         "tags": [
@@ -2823,6 +2919,102 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ValidateFilterResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/genres": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The genres of the books you can see, with counts.",
+        "operationId": "list_genres",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "As on `GET /api/v1/works` (JSON text). To count the choices of one group (say genres),\nleave that group's own condition out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`. Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenreList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -5205,6 +5397,24 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`newest` (default) or `book`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ClippingOrder"
+            }
+          },
+          {
+            "name": "clipping",
+            "in": "query",
+            "description": "A clipping id (from a link): answer with the page that has it (`offset` says where it\nstarts). `offset` is then used only if the filters leave the clipping out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5702,6 +5912,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "include_clipped",
+            "in": "query",
+            "description": "Also put the books with clippings and no read in the timeline (`clipped`). They are\nthen left out of `reviews_without_read`. Default false (older clients).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -8383,7 +8602,7 @@
         "tags": [
           "clippings"
         ],
-        "summary": "Your clippings of a book, newest first.",
+        "summary": "Your clippings of a book, newest first or in the order of the book, by kind.",
         "operationId": "list_work_clippings",
         "parameters": [
           {
@@ -8432,6 +8651,24 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`newest` (default) or `book`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ClippingOrder"
+            }
+          },
+          {
+            "name": "clipping",
+            "in": "query",
+            "description": "A clipping id (from a link): answer with the page that has it (`offset` says where it\nstarts). `offset` is then used only if the filters leave the clipping out.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9414,6 +9651,17 @@
             },
             "description": "The languages whose dictionaries you want on your devices."
           },
+          "library_filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryFilter",
+                "description": "The default filter of the Library; null: none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "setup_done": {
             "type": "boolean",
             "description": "False until the first-login setup was finished or skipped."
@@ -10001,6 +10249,73 @@
           }
         }
       },
+      "ClippedBook": {
+        "type": "object",
+        "description": "A book you have clippings of and never marked as read: a card without a reading status.",
+        "required": [
+          "work",
+          "date",
+          "clipped_at",
+          "has_review",
+          "clippings",
+          "clipping_previews",
+          "position"
+        ],
+        "properties": {
+          "clipped_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the newest clipping was made, unix seconds."
+          },
+          "clipping_previews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClippingPreview"
+            },
+            "description": "Up to three, newest first."
+          },
+          "clippings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": "string",
+            "description": "The day of the newest clipping (`YYYY-MM-DD`, UTC): where it is filed."
+          },
+          "has_review": {
+            "type": "boolean"
+          },
+          "matched_clipping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingPreview",
+                "description": "With `q`: the newest clipping whose quote or note matches."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "As `JournalEntry.position`."
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReviewInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work": {
+            "$ref": "#/components/schemas/ReadWork"
+          }
+        }
+      },
       "ClippingChange": {
         "allOf": [
           {
@@ -10165,6 +10480,14 @@
           "moment"
         ]
       },
+      "ClippingOrder": {
+        "type": "string",
+        "description": "The order of a list of clippings.",
+        "enum": [
+          "newest",
+          "book"
+        ]
+      },
       "ClippingPage": {
         "type": "object",
         "description": "One page of clippings.",
@@ -10180,7 +10503,7 @@
             "items": {
               "$ref": "#/components/schemas/ClippingEntry"
             },
-            "description": "Newest first."
+            "description": "Newest first, or in the order of the book (`sort=book`)."
           },
           "limit": {
             "type": "integer",
@@ -10194,6 +10517,87 @@
             "type": "integer",
             "format": "int64",
             "description": "How many match in all."
+          }
+        }
+      },
+      "ClippingPreview": {
+        "type": "object",
+        "description": "A clipping in short, on a card of the Journal. Its clippings page is\n`/journal/works/<work_id>/clippings`.",
+        "required": [
+          "id",
+          "kind",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The file it is in; null once that file is gone."
+          },
+          "item_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ClippingKind"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same for the note."
+          },
+          "page_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The page of a page or region, 0 is the first."
+          },
+          "position_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Where a moment starts, in seconds."
+          },
+          "rect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingRect",
+                "description": "The part of the page (or image) of a region."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The start of a quote; in `matched_clipping`, the words around the match."
           }
         }
       },
@@ -11491,6 +11895,35 @@
           }
         }
       },
+      "Facets": {
+        "type": "object",
+        "description": "What can be chosen in the Library's filter, with counts.",
+        "required": [
+          "genres",
+          "formats",
+          "languages"
+        ],
+        "properties": {
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatCount"
+            }
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GenreCount"
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LanguageCount"
+            }
+          }
+        }
+      },
       "Features": {
         "type": "object",
         "description": "Optional features, switched on by the server's configuration.",
@@ -11563,6 +11996,17 @@
           }
         }
       },
+      "FilterStatus": {
+        "type": "string",
+        "description": "A reading status of the Library's filter. \"Not started\" is `unread` and `want`.",
+        "enum": [
+          "unread",
+          "want",
+          "reading",
+          "finished",
+          "abandoned"
+        ]
+      },
       "FingerprintMatch": {
         "type": "object",
         "description": "A file of the library with the fingerprint that was asked for, and its item.",
@@ -11583,6 +12027,75 @@
           },
           "item": {
             "$ref": "#/components/schemas/ItemDetail"
+          }
+        }
+      },
+      "FormatCount": {
+        "type": "object",
+        "description": "A format and how many books have it.",
+        "required": [
+          "kind",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          }
+        }
+      },
+      "GenreBooks": {
+        "type": "object",
+        "description": "A genre and how many books of it you finished.",
+        "required": [
+          "slug",
+          "books"
+        ],
+        "properties": {
+          "books": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Finished reads of books with this genre (a book counts in each of its genres)."
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "GenreCount": {
+        "type": "object",
+        "description": "A genre and how many books have it.",
+        "required": [
+          "slug",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "slug": {
+            "type": "string",
+            "description": "The slug (`fantasy`); its name is `genre.<slug>` in the message catalog."
+          }
+        }
+      },
+      "GenreList": {
+        "type": "object",
+        "description": "The genres in use.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GenreCount"
+            },
+            "description": "Most books first. Genres no book has are not listed."
           }
         }
       },
@@ -11908,9 +12421,18 @@
           "read",
           "work",
           "has_review",
-          "clippings"
+          "clippings",
+          "clipping_previews",
+          "position"
         ],
         "properties": {
+          "clipping_previews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClippingPreview"
+            },
+            "description": "Up to three of them, newest first."
+          },
           "clippings": {
             "type": "integer",
             "format": "int64",
@@ -11926,6 +12448,22 @@
           "has_review": {
             "type": "boolean",
             "description": "The book has a review, on this entry or another: do not offer \"Write a review\"."
+          },
+          "matched_clipping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingPreview",
+                "description": "With `q`: the newest clipping whose quote or note matches."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The place of this entry among all matching entries (`items` and `clipped` together, 0 is\nthe newest): sort the two lists by it. 0 in `reading_now`."
           },
           "progress": {
             "oneOf": [
@@ -11965,11 +12503,19 @@
           "limit",
           "offset",
           "items",
+          "clipped",
           "reading_now",
           "reviews_without_read",
           "years"
         ],
         "properties": {
+          "clipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClippedBook"
+            },
+            "description": "Only with `include_clipped=true`: the books on this page that have clippings and no\nread. They share `total`, `limit` and `offset` with `items`; order both by `position`."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -12159,6 +12705,24 @@
           }
         }
       },
+      "LanguageCount": {
+        "type": "object",
+        "description": "A language and how many books have it.",
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The primary code (`en` also counts `en-GB`), as the `language` filter takes it."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "LibraryAccess": {
         "type": "string",
         "description": "Which libraries a user may use.",
@@ -12166,6 +12730,53 @@
           "all",
           "some"
         ]
+      },
+      "LibraryFilter": {
+        "type": "object",
+        "description": "The default filter of the Library (ADR 0026). Within a group any value matches, between\ngroups all must. An empty group does not filter. Values that no longer mean anything to you\n(a genre that is gone, a library you lost) are left out of the answers.",
+        "properties": {
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Genre slugs."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Language codes (`en`)."
+          },
+          "libraries": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Library ids."
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "Only for who may identify books; false for everyone else."
+          },
+          "show_hidden": {
+            "type": "boolean"
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterStatus"
+            }
+          }
+        }
       },
       "LibraryInfo": {
         "type": "object",
@@ -13461,7 +14072,8 @@
           "hours_listened",
           "rating_count",
           "rating_distribution",
-          "top_authors"
+          "top_authors",
+          "genres"
         ],
         "properties": {
           "average_rating": {
@@ -13481,6 +14093,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Different books among them."
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GenreBooks"
+            },
+            "description": "Books finished per genre, most first."
           },
           "hours_listened": {
             "type": "number",
@@ -14124,12 +14743,29 @@
         "required": [
           "work",
           "review",
-          "clippings"
+          "clippings",
+          "clipping_previews"
         ],
         "properties": {
+          "clipping_previews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClippingPreview"
+            }
+          },
           "clippings": {
             "type": "integer",
             "format": "int64"
+          },
+          "matched_clipping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClippingPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "review": {
             "$ref": "#/components/schemas/ReviewInfo"
@@ -14387,6 +15023,17 @@
               "type": "string"
             },
             "description": "The whole list, at most 64 language codes."
+          },
+          "library_filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryFilter",
+                "description": "The whole default filter of the Library; `null` removes it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "setup_done": {
             "type": [
@@ -14887,6 +15534,16 @@
             ],
             "description": "Plain text."
           },
+          "genres": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The genres, as slugs, at most 5. Replaces the list."
+          },
           "isbn": {
             "type": [
               "string",
@@ -14945,6 +15602,16 @@
               "null"
             ]
           },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags, at most 15 of 60 characters. Replaces the list."
+          },
           "title": {
             "type": [
               "string",
@@ -14960,7 +15627,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,\n`description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,\n`narrators`, `cover`. Wins over a lock caused by editing the same field in this request."
+            "description": "Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,\n`description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,\n`narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request."
           }
         },
         "additionalProperties": false

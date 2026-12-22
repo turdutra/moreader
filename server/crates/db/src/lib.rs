@@ -30,6 +30,7 @@ pub mod devices;
 pub mod edit;
 pub mod ereaders;
 pub mod filter;
+pub mod genres;
 pub mod hidden;
 pub mod hidden_libraries;
 pub mod invites;
@@ -197,6 +198,8 @@ impl Db {
 
     async fn migrated(pool: SqlitePool) -> Result<Self> {
         MIGRATOR.run(&pool).await?;
+        let db = Self { pool: pool.clone() };
+        genres::convert_pending(&db).await?;
         // Rows from before migration 0002 have no name key yet (SQL cannot compute it).
         backfill_keys(
             &pool,

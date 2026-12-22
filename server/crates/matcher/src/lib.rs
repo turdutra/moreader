@@ -22,6 +22,7 @@
 
 pub mod cooldown;
 pub mod cover;
+pub mod fill;
 pub mod job;
 pub mod plan;
 pub mod ssrf;
@@ -526,6 +527,7 @@ impl Matcher {
                     f64::from(score),
                     MatchState::AutoMatched,
                     None,
+                    &g.ranked.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
                     now,
                 )
                 .await
@@ -714,8 +716,22 @@ impl Matcher {
         // A person chose it: the state is "confirmed", the score says how well it fits.
         let query = self.query_for(&work).await?;
         let score = f64::from(metadata::score(&query, &candidate));
-        self.apply_candidate(&work, &candidate, score, MatchState::Confirmed, by, now)
-            .await
+        // What other providers said about the same book: for the genres (ADR 0026).
+        let others: Vec<Candidate> = db::matching::candidates(&self.db, work_id)
+            .await?
+            .into_iter()
+            .filter_map(|s| serde_json::from_str(&s.candidate_json).ok())
+            .collect();
+        self.apply_candidate(
+            &work,
+            &candidate,
+            score,
+            MatchState::Confirmed,
+            by,
+            &others,
+            now,
+        )
+        .await
     }
 
     fn seen_candidate(&self, provider: &str, external_id: &str) -> Result<Candidate> {
@@ -841,6 +857,7 @@ impl Matcher {
         score: f64,
         state: MatchState,
         by: Option<Identifier>,
+        others: &[Candidate],
         now: i64,
     ) -> Result<ApplyReport> {
         let locked = work.work.locked();
@@ -866,6 +883,9 @@ impl Matcher {
                 state,
                 score,
                 identified_by: by.as_ref().map(|b| b.user_id),
+                terms: fill::by_provider(std::iter::once(candidate).chain(others.iter().filter(
+                    |o| o.provider != candidate.provider && plan::same_book(o, candidate),
+                ))),
             },
             cover_urls: if plan::cover_allowed(&locked) {
                 candidate.cover_urls.iter().take(3).cloned().collect()
@@ -994,6 +1014,16 @@ fn merge_fresh(old: Candidate, fresh: Candidate) -> Candidate {
         asin: fresh.asin.or(old.asin),
         page_count: fresh.page_count.or(old.page_count),
         duration_secs: fresh.duration_secs.or(old.duration_secs),
+        genres: if fresh.genres.is_empty() {
+            old.genres
+        } else {
+            fresh.genres
+        },
+        tags: if fresh.tags.is_empty() {
+            old.tags
+        } else {
+            fresh.tags
+        },
         cover_urls: if fresh.cover_urls.is_empty() {
             old.cover_urls
         } else {
