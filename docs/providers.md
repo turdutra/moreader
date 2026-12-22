@@ -198,4 +198,6 @@ it), skips libraries with lookups turned off and does not count as a match attem
 - a provider that is rate limited, out of budget or refuses the key is waited for without using a
   try (a refused key for 6 hours); the other providers' answers are kept and only the missing one
   is asked later;
-- after 3 other failures a book is left as it is.
+- a provider that cannot be reached or fails as a whole (network, 5xx, API errors) is waited
+  for 15 minutes, doubling up to a day, without using a try;
+- after 3 answers that make no sense, 1 and then 4 hours apart, a book is left as it is.

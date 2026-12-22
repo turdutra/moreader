@@ -330,6 +330,17 @@ pub async fn postpone_ask(
     Ok(())
 }
 
+/// The failed tries counted for a work of the fill.
+pub async fn attempts(db: &Db, work_id: i64) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT attempts FROM genre_backfill WHERE work_id = ?")
+            .bind(work_id)
+            .fetch_optional(db.pool())
+            .await?
+            .unwrap_or(0),
+    )
+}
+
 /// How many requests the fill has made to `provider` on `day`.
 pub async fn requests_on(db: &Db, provider: &str, day: i64) -> Result<i64> {
     Ok(
