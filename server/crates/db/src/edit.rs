@@ -11,14 +11,16 @@
 
 use sqlx::{Sqlite, Transaction};
 
+use crate::genres;
 use crate::link;
 use crate::matching::{self, MatchState};
 use crate::reviews::{self, MoveCounts};
+use crate::works::string_array_json;
 use crate::{ContributorRole, Db, Result};
 
 /// The fields a person can lock. `series` covers the series and the position in it; `authors`
 /// and `narrators` are the credits of that role.
-pub const LOCKABLE_FIELDS: [&str; 11] = [
+pub const LOCKABLE_FIELDS: [&str; 13] = [
     "title",
     "subtitle",
     "description",
@@ -30,6 +32,8 @@ pub const LOCKABLE_FIELDS: [&str; 11] = [
     "authors",
     "narrators",
     "cover",
+    "genres",
+    "tags",
 ];
 
 /// True for a name in [`LOCKABLE_FIELDS`].
@@ -59,6 +63,9 @@ pub struct WorkPatch {
     /// The whole list of people credited as author, in order. An empty list removes them all.
     pub authors: Option<Vec<String>>,
     pub narrators: Option<Vec<String>>,
+    /// Genre slugs (`domain::genre`).
+    pub genres: Option<Vec<String>>,
+    pub tags: Option<Vec<String>>,
 }
 
 impl WorkPatch {
@@ -80,6 +87,8 @@ impl WorkPatch {
         add(self.published_year.is_some(), "published_year");
         add(self.authors.is_some(), "authors");
         add(self.narrators.is_some(), "narrators");
+        add(self.genres.is_some(), "genres");
+        add(self.tags.is_some(), "tags");
         out
     }
 
@@ -120,6 +129,12 @@ impl WorkPatch {
         }
         if !free("narrators") {
             out.narrators = None;
+        }
+        if !free("genres") {
+            out.genres = None;
+        }
+        if !free("tags") {
+            out.tags = None;
         }
         out
     }
@@ -226,6 +241,9 @@ pub struct AppliedCandidate {
     /// The user who picked it (ADR 0022); `None` when no person did (the automatic match and
     /// "match again").
     pub identified_by: Option<i64>,
+    /// The genres, subjects and tags of this record, and of other providers' records of the
+    /// same book (ADR 0026), by provider name.
+    pub terms: Vec<(String, Vec<String>)>,
 }
 
 /// [`apply_unlocked`] for a metadata candidate, **together with its record**: the provider's
@@ -253,6 +271,14 @@ pub async fn apply_candidate(
     )
     .await?;
     matching::clear_candidates_conn(&mut tx, work_id).await?;
+    genres::clear_providers(&mut tx, work_id).await?;
+    for (provider, terms) in &applied.terms {
+        if let Some(source) = domain::genre::Source::parse(provider) {
+            genres::set_source(&mut tx, work_id, source, terms).await?;
+        }
+    }
+    genres::recompute(&mut tx, work_id, now).await?;
+    genres::filled(&mut tx, work_id).await?;
     matching::set_match_conn(&mut tx, work_id, applied.state, Some(applied.score), now).await?;
     if let Some(user_id) = applied.identified_by {
         // `updated_at` moves too: clients cache by it, and a candidate may change only the cover.
@@ -341,6 +367,12 @@ async fn write_patch(
     if let Some(v) = &patch.published_year {
         qb.push(", published_year = ").push_bind(*v);
     }
+    if let Some(v) = &patch.genres {
+        qb.push(", genres = ").push_bind(string_array_json(v));
+    }
+    if let Some(v) = &patch.tags {
+        qb.push(", tags = ").push_bind(string_array_json(v));
+    }
 
     let mut locked = parse_locked(&current);
     for field in lock {
@@ -360,6 +392,12 @@ async fn write_patch(
     }
     if let Some(names) = &patch.narrators {
         replace_credits_tx(tx, work_id, ContributorRole::Narrator, names).await?;
+    }
+    // Handed back: the sources fill the list again.
+    // The mapping also depends on the language.
+    let remap = patch.language.is_some() && patch.genres.is_none() && patch.tags.is_none();
+    if remap || unlock.iter().any(|f| matches!(*f, "genres" | "tags")) {
+        genres::recompute(tx, work_id, now).await?;
     }
     Ok(Some(patch.clone()))
 }
@@ -425,15 +463,7 @@ pub(crate) async fn replace_credits_tx(
                 .await?;
         let author_id = match existing.as_slice() {
             [id] => *id,
-            _ => {
-                sqlx::query_scalar(
-                    "INSERT INTO authors (name, name_key) VALUES (?, ?) RETURNING id",
-                )
-                .bind(name)
-                .bind(&key)
-                .fetch_one(&mut **tx)
-                .await?
-            }
+            _ => crate::authors::insert(tx, name, &key, None).await?,
         };
         sqlx::query(
             "INSERT INTO work_authors (work_id, author_id, role, position) VALUES (?, ?, ?, ?)",
@@ -525,6 +555,8 @@ pub(crate) async fn merge_works_tx(
         outcome.user_data.reviews_dropped += counts.reviews_dropped;
         outcome.user_data.reads_moved += counts.reads_moved;
         outcome.user_data.reads_dropped += counts.reads_dropped;
+        genres::move_sources(tx, old, into).await?;
+        genres::recompute(tx, into, now).await?;
         sqlx::query("DELETE FROM works WHERE id = ?")
             .bind(old)
             .execute(&mut **tx)
@@ -669,6 +701,7 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     .bind(old)
     .execute(&mut *tx)
     .await?;
+    genres::move_sources(&mut tx, old, new).await?;
     sqlx::query("UPDATE items SET work_id = ?, updated_at = ? WHERE id = ?")
         .bind(new)
         .bind(now)

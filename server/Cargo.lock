@@ -74,6 +74,7 @@ dependencies = [
  "base64 0.23.1",
  "db",
  "dictionary",
+ "domain",
  "flate2",
  "http-body-util",
  "httpdate",
@@ -705,6 +706,7 @@ dependencies = [
 name = "domain"
 version = "0.1.7"
 dependencies = [
+ "serde_json",
  "unicode-normalization",
 ]
 
@@ -1799,6 +1801,7 @@ dependencies = [
  "metadata",
  "reqwest",
  "serde_json",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

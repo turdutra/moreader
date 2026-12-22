@@ -431,6 +431,9 @@ pub struct ReadWithWork {
     pub has_cover: bool,
     /// Its files were purged (ADR 0023).
     pub gone: bool,
+    /// Genre slugs and language of the book (ADR 0026).
+    pub genres: Vec<String>,
+    pub language: Option<String>,
     /// All credits, in credit order.
     pub authors: Vec<Contributor>,
 }
@@ -449,6 +452,8 @@ struct ReadRow {
     title: String,
     has_cover: bool,
     gone: bool,
+    genres: String,
+    language: Option<String>,
 }
 
 /// One page of the user's reads, newest first ([`SORT_DATE`], then id), with their works.
@@ -480,7 +485,7 @@ pub async fn list(
     .fetch_one(&mut *tx)
     .await?;
     let rows: Vec<ReadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.*, w.title, w.gone_at IS NOT NULL AS gone,
+        "SELECT r.*, w.title, w.gone_at IS NOT NULL AS gone, w.genres, w.language,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover
          FROM reads r JOIN works w ON w.id = r.work_id
          WHERE {where_clause}
@@ -532,6 +537,8 @@ pub async fn list(
             title: row.title,
             has_cover: row.has_cover,
             gone: row.gone,
+            genres: crate::works::parse_string_array(&row.genres),
+            language: row.language,
             read: row.read,
         })
         .collect();

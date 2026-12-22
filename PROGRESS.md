@@ -1,6 +1,19 @@
 # Progress
 
 ## Done
+- 2026-12-22: v0.1.8 server, on `t3/v018-server` (PR #24): genres and tags (ADR 0026: 44 slugs,
+  mapping in `domain::genre`, migration 0019, fill of older books), `/api/v1/genres` and
+  `/api/v1/facets`, several genres and languages per filter, `genres` and `language` on work
+  summaries, `library_filter` in the account settings, books with clippings and no read in the
+  Journal (`include_clipped`), previews and matched clipping, a book's clippings in book order,
+  books finished per genre. The API is described at the end of ADR 0023 and ADR 0026.
+  Sorting: `author` and `published` work sorts, series `sort`, `library_sort` in the account
+  settings, titles ordered without regard to accents (the `folded` SQLite collation).
+  `author` goes by surname (`domain::author`, EPUB `file-as`, migration 0020).
+  Review of PR #24 fixed: the fill (budget, pacing, partial answers, bad keys), a version of the
+  mapping rules, old filters, stale records, linking keeps hand-set genres, and stricter genre
+  mapping with an acceptance test on 52 real books (`domain/tests/quality.rs`).
+  Next: web and Android use it.
 - 2026-12-20: Wrote the scope and plan (`PLAN.md`) and the agent rules (`AGENTS.md`). No code yet.
 - 2026-12-20: ADRs 0001–0007 accepted (SvelteKit, Kotlin, GitHub, content-first scanner,
   Tailscale, ratings per work, pluggable translation with downloadable languages).

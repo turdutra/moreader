@@ -8,9 +8,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use db::clippings::{self, Clipping};
+use db::clippings::{self, Clipping, Preview};
 use db::dates::{self, date_of_unix};
-use db::journal::{self, Entry, JournalFilter, JournalWork};
+use db::journal::{self, Clipped, Entry, JournalFilter, JournalWork};
 use db::reads::{DatePrecision as DbPrecision, ReadStatus as DbStatus};
 use db::reviews::{self, NewReview, Review};
 use db::stats;
@@ -19,6 +19,7 @@ use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::annotations::invalid;
+use crate::clippings::{ClippingKind, ClippingRect};
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::export::{block, clock, line, markdown_attachment};
 use crate::me::{ReadWork, check_year};
@@ -37,6 +38,8 @@ impl From<JournalWork> for ReadWork {
             id: w.id,
             title: w.title,
             gone: w.gone,
+            genres: w.genres,
+            language: w.language,
             authors: w.authors.into_iter().map(Into::into).collect(),
         }
     }
@@ -51,6 +54,91 @@ pub struct JournalProgress {
     pub percent: f64,
     /// Unix seconds.
     pub updated_at: i64,
+}
+
+/// The longest excerpt of a quote or a note, in characters.
+const EXCERPT_CHARS: usize = 200;
+
+/// A clipping in short, on a card of the Journal. Its clippings page is
+/// `/journal/works/<work_id>/clippings`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ClippingPreview {
+    pub id: String,
+    pub kind: ClippingKind,
+    /// The start of a quote; in `matched_clipping`, the words around the match.
+    pub text: Option<String>,
+    /// The same for the note.
+    pub note: Option<String>,
+    /// The file it is in; null once that file is gone.
+    pub item_id: Option<i64>,
+    pub item_kind: Option<ItemKind>,
+    /// The page of a page or region, 0 is the first.
+    pub page_index: Option<i64>,
+    /// The part of the page (or image) of a region.
+    pub rect: Option<ClippingRect>,
+    /// Where a moment starts, in seconds.
+    pub position_s: Option<f64>,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
+/// `text` as words cut to [`EXCERPT_CHARS`], starting at the beginning or, when `q` (folded) is
+/// in it, a little before the first match.
+fn excerpt(text: &str, q: Option<&str>) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut start = 0;
+    if let Some(q) = q.filter(|q| !q.is_empty()) {
+        // The folded text, and where each word begins in it.
+        let mut folded = String::new();
+        let mut begins = Vec::with_capacity(words.len());
+        for word in &words {
+            let word = domain::link::fold(word);
+            if !folded.is_empty() && !word.is_empty() {
+                folded.push(' ');
+            }
+            begins.push(folded.len());
+            folded.push_str(&word);
+        }
+        if let Some(at) = folded.find(q) {
+            let word = begins.partition_point(|b| *b <= at).saturating_sub(1);
+            start = word.saturating_sub(5);
+        }
+    }
+    let joined = words[start..].join(" ");
+    let mut out: String = joined.chars().take(EXCERPT_CHARS).collect();
+    if joined.chars().count() > EXCERPT_CHARS {
+        out.push('…');
+    }
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    out
+}
+
+fn preview(p: Preview, q: Option<&str>) -> ClippingPreview {
+    let rect = match (p.rect_x, p.rect_y, p.rect_w, p.rect_h) {
+        (Some(x), Some(y), Some(w), Some(h)) => Some(ClippingRect { x, y, w, h }),
+        _ => None,
+    };
+    ClippingPreview {
+        kind: ClippingKind::from_column(&p.kind),
+        text: p.quote.map(|t| excerpt(&t, q)),
+        note: p.note.map(|t| excerpt(&t, q)),
+        item_kind: p
+            .item_kind
+            .and_then(|k| db::ItemKind::try_from(k).ok())
+            .map(Into::into),
+        item_id: p.item_id,
+        page_index: p.page_index,
+        rect,
+        position_s: p.position_s,
+        created_at: p.created_at,
+        id: p.id,
+    }
+}
+
+fn previews(list: Vec<Preview>) -> Vec<ClippingPreview> {
+    list.into_iter().map(|p| preview(p, None)).collect()
 }
 
 /// One read in your Journal. Its address in the clients is `read.id` (`/journal?read=<id>`).
@@ -69,26 +157,67 @@ pub struct JournalEntry {
     pub has_review: bool,
     /// How many clippings of the book you have.
     pub clippings: i64,
+    /// Up to three of them, newest first.
+    pub clipping_previews: Vec<ClippingPreview>,
+    /// With `q`: the newest clipping whose quote or note matches.
+    pub matched_clipping: Option<ClippingPreview>,
+    /// The place of this entry among all matching entries (`items` and `clipped` together, 0 is
+    /// the newest): sort the two lists by it. 0 in `reading_now`.
+    pub position: i64,
     /// Only in `reading_now`, and only when a position was saved.
     pub progress: Option<JournalProgress>,
 }
 
-impl From<Entry> for JournalEntry {
-    fn from(e: Entry) -> Self {
-        Self {
-            read: e.read.into(),
-            date: e.date,
-            work: e.work.into(),
-            review: e.review.map(Into::into),
-            has_review: e.has_review,
-            clippings: e.clippings,
-            progress: e.progress.map(|p| JournalProgress {
-                item_id: p.item_id,
-                item_kind: p.item_kind.into(),
-                percent: p.percent,
-                updated_at: p.updated_at,
-            }),
-        }
+fn journal_entry(e: Entry, q: Option<&str>) -> JournalEntry {
+    JournalEntry {
+        read: e.read.into(),
+        date: e.date,
+        work: e.work.into(),
+        review: e.review.map(Into::into),
+        has_review: e.has_review,
+        clippings: e.clippings,
+        clipping_previews: previews(e.previews),
+        matched_clipping: e.matched.map(|p| preview(p, q)),
+        position: e.position,
+        progress: e.progress.map(|p| JournalProgress {
+            item_id: p.item_id,
+            item_kind: p.item_kind.into(),
+            percent: p.percent,
+            updated_at: p.updated_at,
+        }),
+    }
+}
+
+/// A book you have clippings of and never marked as read: a card without a reading status.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ClippedBook {
+    pub work: ReadWork,
+    /// The day of the newest clipping (`YYYY-MM-DD`, UTC): where it is filed.
+    pub date: String,
+    /// When the newest clipping was made, unix seconds.
+    pub clipped_at: i64,
+    pub review: Option<ReviewInfo>,
+    pub has_review: bool,
+    pub clippings: i64,
+    /// Up to three, newest first.
+    pub clipping_previews: Vec<ClippingPreview>,
+    /// With `q`: the newest clipping whose quote or note matches.
+    pub matched_clipping: Option<ClippingPreview>,
+    /// As `JournalEntry.position`.
+    pub position: i64,
+}
+
+fn clipped_book(c: Clipped, q: Option<&str>) -> ClippedBook {
+    ClippedBook {
+        work: c.work.into(),
+        date: c.date,
+        clipped_at: c.clipped_at,
+        has_review: c.review.is_some(),
+        review: c.review.map(Into::into),
+        clippings: c.clippings,
+        clipping_previews: previews(c.previews),
+        matched_clipping: c.matched.map(|p| preview(p, q)),
+        position: c.position,
     }
 }
 
@@ -100,6 +229,8 @@ pub struct UnreadReview {
     pub work: ReadWork,
     pub review: ReviewInfo,
     pub clippings: i64,
+    pub clipping_previews: Vec<ClippingPreview>,
+    pub matched_clipping: Option<ClippingPreview>,
 }
 
 /// A page of your Journal.
@@ -112,6 +243,9 @@ pub struct JournalPage {
     pub offset: i64,
     /// Finished and abandoned reads, newest first; unknown dates last. A re-read is another entry.
     pub items: Vec<JournalEntry>,
+    /// Only with `include_clipped=true`: the books on this page that have clippings and no
+    /// read. They share `total`, `limit` and `offset` with `items`; order both by `position`.
+    pub clipped: Vec<ClippedBook>,
     /// Books you are reading (open reads with status `reading`). The filters do not apply.
     pub reading_now: Vec<JournalEntry>,
     /// Not paged. Empty when `year` or `status` is given.
@@ -135,6 +269,9 @@ pub struct JournalQuery {
     limit: Option<i64>,
     /// How many to skip (default 0).
     offset: Option<i64>,
+    /// Also put the books with clippings and no read in the timeline (`clipped`). They are
+    /// then left out of `reviews_without_read`. Default false (older clients).
+    include_clipped: Option<bool>,
     /// A read id (from a link): answer with the page that has it. `offset` is then used only if
     /// the filters leave the read out.
     read: Option<i64>,
@@ -174,7 +311,13 @@ pub(crate) async fn timeline(
         status,
         has_review: query.has_review.unwrap_or(false),
         q: query.q.as_deref(),
+        include_clipped: query.include_clipped.unwrap_or(false),
     };
+    let q = filter
+        .q
+        .filter(|q| !q.trim().is_empty())
+        .map(domain::link::fold);
+    let q = q.as_deref();
     let found = journal::timeline(&state.db, &user.access, &filter, limit, offset, query.read)
         .await?
         .ok_or_else(|| ApiError::not_found("No such read."))?;
@@ -182,8 +325,21 @@ pub(crate) async fn timeline(
         total: found.total,
         limit,
         offset: found.offset,
-        items: found.entries.into_iter().map(Into::into).collect(),
-        reading_now: found.reading_now.into_iter().map(Into::into).collect(),
+        items: found
+            .entries
+            .into_iter()
+            .map(|e| journal_entry(e, q))
+            .collect(),
+        clipped: found
+            .clipped
+            .into_iter()
+            .map(|c| clipped_book(c, q))
+            .collect(),
+        reading_now: found
+            .reading_now
+            .into_iter()
+            .map(|e| journal_entry(e, q))
+            .collect(),
         reviews_without_read: found
             .without_read
             .into_iter()
@@ -191,6 +347,8 @@ pub(crate) async fn timeline(
                 work: u.work.into(),
                 review: u.review.into(),
                 clippings: u.clippings,
+                clipping_previews: previews(u.previews),
+                matched_clipping: u.matched.map(|p| preview(p, q)),
             })
             .collect(),
         years: found.years,

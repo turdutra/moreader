@@ -118,6 +118,7 @@ pub fn parse_opf(xml: &str) -> Metadata {
                 m.authors.push(Person {
                     name: value,
                     role: attr(attrs, "role"),
+                    sort_name: attr(attrs, "file-as").filter(|s| !s.trim().is_empty()),
                 });
                 continue;
             }
@@ -229,6 +230,7 @@ mod tests {
         assert_eq!(m.title.as_deref(), Some("Equal Rites & Other Matters"));
         assert_eq!(m.authors.len(), 2);
         assert_eq!(m.authors[0].name, "Terry Pratchett");
+        assert_eq!(m.authors[0].sort_name.as_deref(), Some("Pratchett, Terry"));
         assert_eq!(m.authors[0].role.as_deref(), Some("aut"));
         assert_eq!(m.authors[1].role, None);
         assert_eq!(m.publisher.as_deref(), Some("Gollancz"));

@@ -234,3 +234,42 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
   the account menu.
 - **The gear** of a book page is at the top right, on web and app.
 - **The reading goal** is visible and settable on the Journal's collapsed statistics card; it counts distinct books.
+
+### API (amendment of 2026-12-22)
+- `GET /api/v1/me/journal?include_clipped=true` (always send it; without it the answer is as
+  before, for older clients): books with clippings and no read come in `clipped`, a list beside
+  `items`, each with `work`, `date` (day of the newest clipping), `clipped_at`, `review`,
+  `has_review`, `clippings`, `clipping_previews`, `matched_clipping`, `position`. They have no
+  read and no status. `total`, `limit` and `offset` count `items` and `clipped` together; show
+  both as one list ordered by `position`. They are left out of `reviews_without_read`. The
+  `status` filter leaves them out; `year`, `has_review` and `q` apply to them.
+- Every card (`items`, `clipped`, `reading_now`, `reviews_without_read`) has `clippings` (count)
+  and `clipping_previews`: up to three, newest first, `{id, kind, text, note, item_id,
+  item_kind, page_index, rect, position_s, created_at}`. `text` and `note` are excerpts of at
+  most 200 characters.
+- With `q`, `matched_clipping` is the newest clipping of the book whose quote or note matches,
+  its excerpt taken around the match; null when none does.
+- A book's clippings: `GET /api/v1/works/{id}/clippings?sort=newest|book&kind=&q=&limit=&offset=`.
+  For a link to one clipping add `clipping=<id>`: the answer is the page that has it, and
+  `offset` says where that page starts.
+
+### API (sorting)
+- `GET /api/v1/works?sort=`: `title` (default, A to Z), `author` (name of the first author, A to
+  Z), `added` (newest first), `published` (newest year first), `series`, `rating` (yours, best
+  first), `last_read` (yours, latest first). `-` in front reverses any of them. Books without the
+  value come last in both directions; ties are by title (A to Z), then id. Titles and names are
+  compared without case and accents. The same applies to a folder's works.
+- `author` goes by surname: the first credit with the role `author`, filed as
+  `domain::author::author_sort` says ("Miller, Madeline", "Assis, Machado de", "Le Guin, Ursula
+  K."), or as the file says (EPUB `file-as`, kept when it differs from the name). Stored per
+  author (migration 0020) and on the work, indexed. `WorkSummary.author_sort` is that name; to
+  sort the same offline, compare it lower-cased, without accents and with punctuation as spaces.
+  A library read before this has derived names only: `file-as` is picked up from files that are
+  new or changed.
+- `GET /api/v1/series?sort=`: `name` (default), `added` (a book added last first), `last_read`
+  (yours, latest first), with `-`.
+- To sort offline, `WorkSummary` has `author_sort`, `added_at`, `published_year`, `last_read_at`,
+  `my_rating_half_stars`, `authors` and `series.index`.
+- `AccountSettings.library_sort`: one of the works sorts, or null (by title). PATCH it with the
+  value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
+

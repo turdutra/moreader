@@ -151,8 +151,8 @@ async fn works_are_listed_in_reading_order_with_specials_last() {
     assert_eq!(w.work.direction(), Some(ReadingDirection::Rtl));
     assert_eq!(
         w.work.genre_list(),
-        ["Action", "Comedy"],
-        "trimmed, no empties or repeats"
+        ["adventure", "humor"],
+        "mapped to slugs, no empties or repeats"
     );
 }
 

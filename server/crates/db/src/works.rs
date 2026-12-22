@@ -128,6 +128,8 @@ pub struct NewWork {
 pub struct NewContributor {
     pub name: String,
     pub role: ContributorRole,
+    /// The file's own sort name (EPUB `file-as`), if it has one.
+    pub sort_name: Option<String>,
 }
 
 impl NewContributor {
@@ -135,6 +137,7 @@ impl NewContributor {
         Self {
             name: name.into(),
             role,
+            sort_name: None,
         }
     }
 }
@@ -166,6 +169,12 @@ pub(crate) fn canonical_age_names_json() -> String {
     .unwrap_or_else(|_| "[]".to_owned())
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 /// Insert a work and its credits in one transaction; returns the work id.
 /// Crediting the same person twice in the same role gives [`crate::Error::Conflict`].
 pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
@@ -193,11 +202,17 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind(new.chapter_number)
     .bind(new.reading_direction.map(domain::ReadingDirection::as_str))
     .bind(&age_rating)
-    .bind(string_array_json(&new.genres))
-    .bind(string_array_json(&new.tags))
+    .bind("[]")
+    .bind("[]")
     .bind(domain::link::title_key(&new.title))
     .fetch_one(&mut *tx)
     .await?;
+
+    let terms: Vec<String> = new.genres.iter().chain(&new.tags).cloned().collect();
+    if !terms.is_empty() {
+        crate::genres::add_file_terms(&mut tx, work_id, &terms).await?;
+        crate::genres::recompute(&mut tx, work_id, unix_now()).await?;
+    }
 
     for (position, credit) in (0_i64..).zip(&new.authors) {
         let key = domain::normalize_name(&credit.name);
@@ -209,18 +224,13 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
                 .fetch_all(&mut *tx)
                 .await?
         };
+        let sort = credit.sort_name.as_deref();
         let author_id = match existing.as_slice() {
-            [(id,)] => *id,
-            _ => {
-                let (id,): (i64,) = sqlx::query_as(
-                    "INSERT INTO authors (name, name_key) VALUES (?, ?) RETURNING id",
-                )
-                .bind(&credit.name)
-                .bind(&key)
-                .fetch_one(&mut *tx)
-                .await?;
-                id
+            [(id,)] => {
+                crate::authors::adopt_file_sort(&mut tx, *id, &credit.name, sort).await?;
+                *id
             }
+            _ => crate::authors::insert(&mut tx, &credit.name, &key, sort).await?,
         };
         sqlx::query(
             "INSERT INTO work_authors (work_id, author_id, role, position) VALUES (?, ?, ?, ?)",
@@ -458,6 +468,10 @@ pub enum SortKey {
     /// By when the viewer last read or listened to it. Most recent first by default; works they
     /// never opened last.
     LastRead,
+    /// By the first author, surname first. Ascending by default; works without an author last.
+    Author,
+    /// By the year of publication. Newest first by default; works without a year last.
+    Published,
     /// By position in a series, then title (the OPDS series feed).
     SeriesIndex,
     /// The order of a reading list (`Extra::collection_id`), then title. Not parseable: the
@@ -483,7 +497,7 @@ impl Default for Sort {
 }
 
 impl Sort {
-    /// `title`, `added`, `series`, `rating` or `last_read`, with a `-` in front for the opposite
+    /// `title`, `author`, `added`, `published`, `series`, `rating` or `last_read`, with a `-` in front for the opposite
     /// direction (`-title` is Z to A, `-added` oldest first). Anything else is an error that says
     /// what is accepted.
     pub fn parse(text: &str) -> std::result::Result<Self, String> {
@@ -497,10 +511,12 @@ impl Sort {
             "series" => SortKey::Series,
             "rating" => SortKey::Rating,
             "last_read" => SortKey::LastRead,
+            "author" => SortKey::Author,
+            "published" => SortKey::Published,
             _ => {
                 return Err(format!(
-                    "{text:?} is not a sort. Use title, added, series, rating or last_read, \
-                     optionally with a - in front to reverse it."
+                    "{text:?} is not a sort. Use title, author, added, published, series, rating \
+                     or last_read, optionally with a - in front to reverse it."
                 ));
             }
         };
@@ -527,6 +543,10 @@ pub struct WorkSummary {
     /// It waits for a person to pick its metadata. Always false for a viewer who may not identify
     /// books ([`Access::may_identify`]).
     pub needs_review: bool,
+    /// When the viewer last read or listened to it (unix seconds).
+    pub last_read_at: Option<i64>,
+    /// The first author's name, surname first: what the `author` sort goes by.
+    pub author_sort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -548,6 +568,17 @@ struct SummaryRow {
     missing: bool,
     hidden: bool,
     needs_review: bool,
+    last_read_at: Option<i64>,
+    author_sort: Option<String>,
+}
+
+/// SQL: when the viewer last read or listened to the work `w` (unix seconds), or NULL.
+pub(crate) fn last_read_sql(access: &Access, w: &str) -> String {
+    format!(
+        "(SELECT MAX(lp.updated_at) FROM progress lp JOIN items li ON li.id = lp.item_id \
+         WHERE lp.user_id = {} AND li.work_id = {w}.id)",
+        access.user_id
+    )
 }
 
 /// `%text%` for a `LIKE ... ESCAPE '\'`, with the wildcards in `text` made literal.
@@ -677,6 +708,95 @@ pub(crate) fn push_match(
     qb.push(")");
 }
 
+/// How many of the works that match have each genre, format and language.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facets {
+    /// Genre slug and works, most works first.
+    pub genres: Vec<(String, i64)>,
+    /// Item kind and works.
+    pub formats: Vec<(ItemKind, i64)>,
+    /// Primary language code (`en` for `en-GB`) and works.
+    pub languages: Vec<(String, i64)>,
+}
+
+/// The genres of the works that match `filter` and that the viewer may see, with counts.
+pub async fn genre_counts(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+) -> Result<Vec<(String, i64)>> {
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT g.value, COUNT(DISTINCT w.id) FROM works w JOIN json_each(w.genres) g",
+    );
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" GROUP BY g.value ORDER BY 2 DESC, 1");
+    let rows: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(slug, _)| domain::genre::is_genre(slug))
+        .collect())
+}
+
+/// The libraries the filter narrows to: its `library_id`, or a `library_id` condition that must
+/// hold (on its own or in the outermost `all`).
+fn chosen_libraries(filter: &WorkFilter) -> Vec<i64> {
+    let of = |f: &Filter| match f {
+        Filter::Cond(crate::filter::Cond::LibraryId(ids)) => ids.clone(),
+        _ => Vec::new(),
+    };
+    let mut out: Vec<i64> = filter.library_id.into_iter().collect();
+    match &filter.expr {
+        Some(Filter::All(list)) => out.extend(list.iter().flat_map(of)),
+        Some(single) => out.extend(of(single)),
+        None => {}
+    }
+    out
+}
+
+/// The genres, formats and languages of the works that match, under the same rules as
+/// [`search`].
+pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Facets> {
+    let genres = genre_counts(db, access, filter).await?;
+
+    let mut qb = sqlx::QueryBuilder::new(format!(
+        "SELECT fi.kind, COUNT(DISTINCT w.id) FROM works w JOIN items fi ON fi.work_id = w.id AND {}",
+        access.item_cond("fi")
+    ));
+    // With libraries chosen, only their items say which formats there are.
+    let libraries = chosen_libraries(filter);
+    if !libraries.is_empty() {
+        let list = libraries
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        qb.push(format!(" AND fi.library_id IN ({list})"));
+    }
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" GROUP BY fi.kind ORDER BY fi.kind");
+    let kinds: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT lower(substr(w.language, 1, instr(replace(w.language, '_', '-') || '-', '-') - 1)), \
+         COUNT(*) FROM works w",
+    );
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" AND w.language IS NOT NULL AND w.language <> '' GROUP BY 1 ORDER BY 2 DESC, 1");
+    let languages: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+
+    Ok(Facets {
+        genres,
+        formats: kinds
+            .into_iter()
+            .filter_map(|(k, n)| Some((k.parse().ok()?, n)))
+            .collect(),
+        languages: languages
+            .into_iter()
+            .filter(|(c, _)| !c.is_empty())
+            .collect(),
+    })
+}
+
 /// ` ORDER BY ... LIMIT ? OFFSET ?` for the page query (`s` is the joined series).
 fn push_order(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
@@ -692,25 +812,40 @@ fn push_order(
         }
     };
     qb.push(" ORDER BY ");
+    // Every order ends with the title and the id, so that pages do not overlap.
+    const BY_TITLE: &str = "w.title COLLATE folded, w.id";
     match sort.key {
         SortKey::Title => {
             qb.push(format!(
-                "w.title COLLATE NOCASE{}, w.id{}",
+                "w.title COLLATE folded{}, w.id{}",
                 dir(false),
                 dir(false)
             ));
         }
+        SortKey::Author => {
+            // The stored key of the surname-first name (migration 0020).
+            qb.push(format!(
+                "w.author_sort_key IS NULL, w.author_sort_key{}, {BY_TITLE}",
+                dir(false)
+            ));
+        }
+        SortKey::Published => {
+            qb.push(format!(
+                "w.published_year IS NULL, w.published_year{}, {BY_TITLE}",
+                dir(true)
+            ));
+        }
         SortKey::Added => {
-            qb.push(format!("w.created_at{}, w.id{}", dir(true), dir(true)));
+            qb.push(format!("w.created_at{}, {BY_TITLE}", dir(true)));
         }
         SortKey::Series => {
             let d = dir(false);
             qb.push(format!(
-                "w.series_id IS NULL, s.name COLLATE NOCASE{d}, \
+                "w.series_id IS NULL, s.name COLLATE folded{d}, w.series_id, \
                  (w.volume_number IS NULL AND w.chapter_number IS NULL), \
                  w.volume_number IS NULL, w.volume_number{d}, \
                  w.chapter_number IS NULL, w.chapter_number{d}, \
-                 w.series_index IS NULL, w.series_index{d}, w.title COLLATE NOCASE, w.id"
+                 w.series_index IS NULL, w.series_index{d}, {BY_TITLE}"
             ));
         }
         SortKey::Rating => {
@@ -720,28 +855,21 @@ fn push_order(
                 access.user_id
             );
             qb.push(format!(
-                "{rating} IS NULL, {rating}{}, w.title COLLATE NOCASE, w.id",
+                "{rating} IS NULL, {rating}{}, {BY_TITLE}",
                 dir(true)
             ));
         }
         SortKey::LastRead => {
-            let last = format!(
-                "(SELECT MAX(lp.updated_at) FROM progress lp JOIN items li ON li.id = lp.item_id \
-                 WHERE lp.user_id = {} AND li.work_id = w.id)",
-                access.user_id
-            );
-            qb.push(format!(
-                "{last} IS NULL, {last}{}, w.title COLLATE NOCASE, w.id",
-                dir(true)
-            ));
+            let last = last_read_sql(access, "w");
+            qb.push(format!("{last} IS NULL, {last}{}, {BY_TITLE}", dir(true)));
         }
         SortKey::Collection => {
             qb.push("(SELECT ocw.position FROM collection_works ocw WHERE ocw.collection_id = ")
                 .push_bind(extra.collection_id.unwrap_or(0))
-                .push(" AND ocw.work_id = w.id), w.title COLLATE NOCASE, w.id");
+                .push(" AND ocw.work_id = w.id), w.title COLLATE folded, w.id");
         }
         SortKey::SeriesIndex => {
-            qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE NOCASE, w.id");
+            qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE folded, w.id");
         }
     }
     qb.push(" LIMIT ");
@@ -788,11 +916,16 @@ pub(crate) async fn search_ext(
                 EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
                         AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden,
                 ({may_identify} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
-                        AND wm.state = 'needs_review')) AS needs_review
+                        AND wm.state = 'needs_review')) AS needs_review,
+                {last_read} AS last_read_at,
+                (SELECT au.sort_name FROM work_authors aw JOIN authors au ON au.id = aw.author_id
+                 WHERE aw.work_id = w.id AND aw.role = 'author'
+                 ORDER BY aw.position LIMIT 1) AS author_sort
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
         item_cond = access.item_cond("i"),
         user_id = access.user_id,
         may_identify = i64::from(access.may_identify()),
+        last_read = last_read_sql(access, "w"),
     ));
     push_filters(&mut page, access, filter, extra);
     push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
@@ -847,6 +980,8 @@ pub(crate) async fn search_ext(
             missing: row.missing,
             hidden: row.hidden,
             needs_review: row.needs_review,
+            last_read_at: row.last_read_at,
+            author_sort: row.author_sort,
             work: row.work,
         })
         .collect();

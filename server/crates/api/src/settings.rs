@@ -4,6 +4,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use db::access::Access;
 use db::settings::{self, Patch, Settings};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -11,6 +12,106 @@ use utoipa::ToSchema;
 use crate::error::{ApiError, ApiJson, ErrorBody};
 use crate::session::AuthUser;
 use crate::state::{AppState, unix_now};
+use crate::works::ItemKind;
+
+/// The most values one group of the default filter holds.
+const MAX_FILTER_VALUES: usize = 100;
+/// The longest value of the default filter.
+const MAX_FILTER_VALUE_CHARS: usize = 40;
+
+/// A reading status of the Library's filter. "Not started" is `unread` and `want`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FilterStatus {
+    Unread,
+    Want,
+    Reading,
+    Finished,
+    Abandoned,
+}
+
+/// The default filter of the Library (ADR 0026). Within a group any value matches, between
+/// groups all must. An empty group does not filter. Values that no longer mean anything to you
+/// (a genre that is gone, a library you lost) are left out of the answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LibraryFilter {
+    #[serde(default)]
+    pub formats: Vec<ItemKind>,
+    /// Genre slugs.
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub statuses: Vec<FilterStatus>,
+    /// Library ids.
+    #[serde(default)]
+    pub libraries: Vec<i64>,
+    /// Language codes (`en`).
+    #[serde(default)]
+    pub languages: Vec<String>,
+    #[serde(default)]
+    pub show_hidden: bool,
+    /// Only for who may identify books; false for everyone else.
+    #[serde(default)]
+    pub needs_review: bool,
+}
+
+impl LibraryFilter {
+    /// Check the sizes and drop repeats.
+    fn checked(mut self) -> Result<Self, ApiError> {
+        let too_big = self.formats.len() > MAX_FILTER_VALUES
+            || self.statuses.len() > MAX_FILTER_VALUES
+            || self.libraries.len() > MAX_FILTER_VALUES
+            || [&self.genres, &self.languages].iter().any(|list| {
+                list.len() > MAX_FILTER_VALUES
+                    || list
+                        .iter()
+                        .any(|v| v.chars().count() > MAX_FILTER_VALUE_CHARS)
+            });
+        if too_big {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "The default filter is too large.",
+            ));
+        }
+        for code in &self.languages {
+            if code.is_empty()
+                || !code
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err(ApiError::bad_request(
+                    "invalid_request",
+                    "A language is given by its code, such as en or pt.",
+                ));
+            }
+        }
+        fn unique<T: PartialEq + Clone>(list: &mut Vec<T>) {
+            let mut seen: Vec<T> = Vec::with_capacity(list.len());
+            list.retain(|v| {
+                let new = !seen.contains(v);
+                if new {
+                    seen.push(v.clone());
+                }
+                new
+            });
+        }
+        unique(&mut self.formats);
+        unique(&mut self.genres);
+        unique(&mut self.statuses);
+        unique(&mut self.libraries);
+        unique(&mut self.languages);
+        Ok(self)
+    }
+
+    /// What of the stored filter applies to this viewer now.
+    fn for_viewer(mut self, access: &Access, existing: &[i64]) -> Self {
+        self.genres.retain(|g| domain::genre::is_genre(g));
+        self.libraries
+            .retain(|id| existing.contains(id) && access.can_use_library(*id));
+        self.needs_review &= access.may_identify();
+        self
+    }
+}
 
 /// The most dictionary languages an account can ask for.
 const MAX_DICTIONARIES: usize = 64;
@@ -81,17 +182,38 @@ pub struct AccountSettings {
     pub dictionaries: Vec<String>,
     /// False until the first-login setup was finished or skipped.
     pub setup_done: bool,
+    /// The default filter of the Library; null: none.
+    pub library_filter: Option<LibraryFilter>,
+    /// The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title.
+    pub library_sort: Option<String>,
 }
 
-impl From<Settings> for AccountSettings {
-    fn from(s: Settings) -> Self {
-        Self {
+impl AccountSettings {
+    /// The stored settings as this viewer gets them.
+    pub(crate) async fn of(db: &db::Db, s: Settings, access: &Access) -> Result<Self, ApiError> {
+        let existing: Vec<i64> = match &s.library_filter {
+            Some(_) => db::libraries::list(db)
+                .await?
+                .into_iter()
+                .map(|l| l.id)
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok(Self {
+            library_sort: s
+                .library_sort
+                .filter(|sort| db::works::Sort::parse(sort).is_ok()),
+            library_filter: s
+                .library_filter
+                .as_deref()
+                .and_then(|json| serde_json::from_str::<LibraryFilter>(json).ok())
+                .map(|f| f.for_viewer(access, &existing)),
             ui_language: s.ui_language.as_deref().and_then(UiLanguage::parse),
             appearance: s.appearance.as_deref().and_then(Appearance::parse),
             translation_target: s.translation_target,
             dictionaries: s.dictionaries,
             setup_done: s.setup_done,
-        }
+        })
     }
 }
 
@@ -111,6 +233,14 @@ pub struct UpdateSettingsRequest {
     pub dictionaries: Option<Vec<String>>,
     #[serde(default)]
     pub setup_done: Option<bool>,
+    /// The whole default filter of the Library; `null` removes it.
+    #[serde(default, deserialize_with = "crate::reviews::double_option")]
+    #[schema(value_type = Option<LibraryFilter>)]
+    pub library_filter: Option<Option<LibraryFilter>>,
+    /// A works sort (`title`, `author`, `-added`, ...); `null` removes the default.
+    #[serde(default, deserialize_with = "crate::reviews::double_option")]
+    #[schema(value_type = Option<String>)]
+    pub library_sort: Option<Option<String>>,
 }
 
 fn language_code(code: &str) -> Result<(), ApiError> {
@@ -137,7 +267,10 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<AccountSettings>, ApiError> {
-    Ok(Json(settings::get(&state.db, user.id).await?.into()))
+    let stored = settings::get(&state.db, user.id).await?;
+    Ok(Json(
+        AccountSettings::of(&state.db, stored, &user.access).await?,
+    ))
 }
 
 /// Change some of your settings. Answers with all of them.
@@ -180,16 +313,27 @@ pub(crate) async fn update(
             Some(unique)
         }
     };
+    if let Some(Some(sort)) = &req.library_sort {
+        db::works::Sort::parse(sort).map_err(|m| ApiError::bad_request("invalid_sort", m))?;
+    }
     let patch = Patch {
         ui_language: req.ui_language.map(|v| v.as_str().to_owned()),
         appearance: req.appearance.map(|v| v.as_str().to_owned()),
         translation_target: req.translation_target,
         dictionaries,
         setup_done: req.setup_done,
+        library_sort: req.library_sort,
+        library_filter: match req.library_filter {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(filter)) => Some(Some(
+                serde_json::to_string(&filter.checked()?)
+                    .map_err(|e| ApiError::internal(e.to_string()))?,
+            )),
+        },
     };
+    let saved = settings::update(&state.db, user.id, patch, unix_now()).await?;
     Ok(Json(
-        settings::update(&state.db, user.id, patch, unix_now())
-            .await?
-            .into(),
+        AccountSettings::of(&state.db, saved, &user.access).await?,
     ))
 }

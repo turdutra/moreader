@@ -86,9 +86,13 @@ pub struct WorkEdit {
     /// Comics: how the reader turns pages (`ltr`, `rtl`, or `webtoon` for one long scroll).
     /// Not locked: a rescan never changes it.
     pub reading_direction: Option<crate::series::ReadingDirection>,
+    /// The genres, as slugs, at most 5. Replaces the list.
+    pub genres: Option<Vec<String>>,
+    /// The tags, at most 15 of 60 characters. Replaces the list.
+    pub tags: Option<Vec<String>>,
     /// Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,
     /// `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
-    /// `narrators`, `cover`. Wins over a lock caused by editing the same field in this request.
+    /// `narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request.
     pub unlock: Option<Vec<String>>,
 }
 
@@ -212,6 +216,38 @@ pub(crate) fn build_patch(req: WorkEdit) -> Result<(WorkPatch, Vec<String>), Api
     }
     if let Some(list) = req.narrators {
         patch.narrators = Some(names("narrators", list)?);
+    }
+    if let Some(mut list) = req.genres {
+        if list.iter().any(|g| !domain::genre::is_genre(g)) {
+            return Err(invalid("genres are slugs such as `fantasy`."));
+        }
+        let mut seen = Vec::new();
+        list.retain(|g| {
+            let new = !seen.contains(g);
+            if new {
+                seen.push(g.clone());
+            }
+            new
+        });
+        if list.len() > domain::genre::MAX_GENRES {
+            return Err(invalid("A book has at most 5 genres."));
+        }
+        patch.genres = Some(list);
+    }
+    if let Some(list) = req.tags {
+        let mut tags: Vec<String> = Vec::new();
+        for tag in list.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            if tag.chars().count() > 60 {
+                return Err(invalid("A tag can have at most 60 characters."));
+            }
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                tags.push(tag.to_owned());
+            }
+        }
+        if tags.len() > domain::genre::MAX_TAGS {
+            return Err(invalid("A book has at most 15 tags."));
+        }
+        patch.tags = Some(tags);
     }
     let unlock = req.unlock.unwrap_or_default();
     if let Some(bad) = unlock.iter().find(|f| !edit::is_lockable(f)) {

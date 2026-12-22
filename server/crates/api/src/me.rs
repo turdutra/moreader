@@ -31,6 +31,10 @@ pub struct ReadWork {
     /// 404). What you wrote about it stays. Absent from older servers (means false).
     #[schema(required = false)]
     pub gone: bool,
+    /// Genre slugs (ADR 0026), and the language code.
+    #[schema(required = false)]
+    pub genres: Vec<String>,
+    pub language: Option<String>,
     /// Everyone credited (authors, narrators, translators), in credit order.
     pub authors: Vec<ContributorInfo>,
 }
@@ -52,6 +56,8 @@ impl From<ReadWithWork> for ReadEntry {
                     .has_cover
                     .then(|| format!("/api/v1/works/{}/cover", r.read.work_id)),
                 gone: r.gone,
+                genres: r.genres,
+                language: r.language,
                 authors: r.authors.into_iter().map(Into::into).collect(),
             },
             read: r.read.into(),
@@ -160,6 +166,14 @@ pub struct TopAuthor {
     pub books: i64,
 }
 
+/// A genre and how many books of it you finished.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GenreBooks {
+    pub slug: String,
+    /// Finished reads of books with this genre (a book counts in each of its genres).
+    pub books: i64,
+}
+
 /// The numbers of one scope (the chosen year, or all time).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ScopeInfo {
@@ -180,6 +194,8 @@ pub struct ScopeInfo {
     pub rating_distribution: Vec<i64>,
     /// Up to 10 authors, most finished reads first.
     pub top_authors: Vec<TopAuthor>,
+    /// Books finished per genre, most first.
+    pub genres: Vec<GenreBooks>,
 }
 
 impl From<ScopeStats> for ScopeInfo {
@@ -192,6 +208,11 @@ impl From<ScopeStats> for ScopeInfo {
             average_rating: s.average_rating,
             rating_count: s.rating_count,
             rating_distribution: s.rating_distribution.to_vec(),
+            genres: s
+                .genres
+                .into_iter()
+                .map(|(slug, books)| GenreBooks { slug, books })
+                .collect(),
             top_authors: s
                 .top_authors
                 .into_iter()
@@ -466,7 +487,8 @@ pub(crate) async fn changes(
     let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
     let clipping_rows = clippings::changed_since(&state.db, access, since).await?;
     let hidden_libraries = hidden_libraries::list(&state.db, access).await?;
-    let settings = settings::get(&state.db, user.id).await?.into();
+    let stored = settings::get(&state.db, user.id).await?;
+    let settings = AccountSettings::of(&state.db, stored, &user.access).await?;
     Ok(Json(ChangesInfo {
         server_time,
         resync,

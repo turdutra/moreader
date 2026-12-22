@@ -16,6 +16,10 @@ pub struct Settings {
     /// Dictionary language codes, in the order they were given.
     pub dictionaries: Vec<String>,
     pub setup_done: bool,
+    /// The Library's default filter as JSON (ADR 0026), checked by the caller.
+    pub library_filter: Option<String>,
+    /// The Library's default sort, as `GET /api/v1/works` takes it.
+    pub library_sort: Option<String>,
 }
 
 /// What to change: `None` leaves a value as it is.
@@ -27,6 +31,10 @@ pub struct Patch {
     pub translation_target: Option<Option<String>>,
     pub dictionaries: Option<Vec<String>>,
     pub setup_done: Option<bool>,
+    /// `Some(None)` removes the default.
+    pub library_filter: Option<Option<String>>,
+    /// `Some(None)` removes the default.
+    pub library_sort: Option<Option<String>>,
 }
 
 #[derive(FromRow)]
@@ -36,6 +44,8 @@ struct Row {
     translation_target: Option<String>,
     dictionaries: String,
     setup_done: bool,
+    library_filter: Option<String>,
+    library_sort: Option<String>,
 }
 
 impl From<Row> for Settings {
@@ -47,12 +57,14 @@ impl From<Row> for Settings {
             // Only this module writes the column; an unreadable value counts as an empty list.
             dictionaries: serde_json::from_str(&r.dictionaries).unwrap_or_default(),
             setup_done: r.setup_done,
+            library_filter: r.library_filter,
+            library_sort: r.library_sort,
         }
     }
 }
 
-const SELECT: &str = "SELECT ui_language, appearance, translation_target, dictionaries, setup_done
-     FROM user_settings WHERE user_id = ?";
+const SELECT: &str = "SELECT ui_language, appearance, translation_target, dictionaries, setup_done,
+     library_filter, library_sort FROM user_settings WHERE user_id = ?";
 
 /// The settings of a user.
 pub async fn get(db: &Db, user_id: i64) -> Result<Settings> {
@@ -87,18 +99,27 @@ pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Set
     if let Some(v) = patch.setup_done {
         s.setup_done = v;
     }
+    if let Some(v) = patch.library_filter {
+        s.library_filter = v;
+    }
+    if let Some(v) = patch.library_sort {
+        s.library_sort = v;
+    }
     let dictionaries = serde_json::to_string(&s.dictionaries).unwrap_or_else(|_| "[]".to_owned());
     sqlx::query(
         "INSERT INTO user_settings (user_id, ui_language, appearance, translation_target,
-             dictionaries, setup_done, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+             dictionaries, setup_done, updated_at, library_filter,
+             library_sort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id) DO UPDATE SET
              ui_language = excluded.ui_language,
              appearance = excluded.appearance,
              translation_target = excluded.translation_target,
              dictionaries = excluded.dictionaries,
              setup_done = excluded.setup_done,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at,
+             library_filter = excluded.library_filter,
+             library_sort = excluded.library_sort",
     )
     .bind(user_id)
     .bind(&s.ui_language)
@@ -107,6 +128,8 @@ pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Set
     .bind(dictionaries)
     .bind(s.setup_done)
     .bind(now)
+    .bind(&s.library_filter)
+    .bind(&s.library_sort)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

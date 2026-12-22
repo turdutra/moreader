@@ -17,6 +17,7 @@ pub mod provider;
 pub mod providers;
 pub mod registry;
 pub mod score;
+pub mod terms;
 pub mod text;
 
 pub use error::{Error, Result};

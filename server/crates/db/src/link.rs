@@ -21,7 +21,7 @@ use std::path::Path;
 use domain::link::{BookKey, accents, fold, lookup_keys};
 use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
 
-use crate::works::{NewWork, Work, string_array_json};
+use crate::works::{NewWork, Work};
 use crate::{ContributorRole, Db, ItemKind, Result, covers, edit};
 
 /// The name of the one-off pass in `pending_tasks` (migration 0015).
@@ -339,7 +339,7 @@ async fn absorb_tx(
         sqlx::query(
             "UPDATE works SET title = ?, subtitle = ?, description = ?, series_id = ?,
                  series_index = ?, language = ?, isbn = ?, asin = ?, published_year = ?,
-                 age_rating = ?, genres = ?, tags = ? WHERE id = ?",
+                 age_rating = ? WHERE id = ?",
         )
         .bind(&work.title)
         .bind(&work.subtitle)
@@ -351,11 +351,15 @@ async fn absorb_tx(
         .bind(&work.asin)
         .bind(work.published_year)
         .bind(&work.age_rating)
-        .bind(&work.genres)
-        .bind(&work.tags)
         .bind(into)
         .execute(&mut **tx)
         .await?;
+    }
+
+    if everything {
+        let terms: Vec<String> = new.genres.iter().chain(&new.tags).cloned().collect();
+        crate::genres::add_file_terms(tx, into, &terms).await?;
+        crate::genres::recompute(tx, into, now).await?;
     }
 
     for (role, lock) in [
@@ -443,12 +447,6 @@ async fn fill_metadata(
         if work.series_id.is_some() {
             work.series_index = new.series_index;
         }
-    }
-    if work.genre_list().is_empty() {
-        work.genres = string_array_json(&new.genres);
-    }
-    if work.tag_list().is_empty() {
-        work.tags = string_array_json(&new.tags);
     }
     Ok(())
 }
@@ -797,8 +795,6 @@ async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) 
         isbn: donor.isbn.clone(),
         asin: donor.asin.clone(),
         age_rating: donor.age_rating.clone(),
-        genres: donor.genre_list(),
-        tags: donor.tag_list(),
         authors: credits
             .into_iter()
             .filter_map(|(name, role)| {
@@ -814,10 +810,42 @@ async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) 
     };
     // The two are visible to the same users: everything may move.
     absorb_tx(&mut tx, into, &donor, true, now).await?;
+    carry_edited_lists(&mut tx, from, into).await?;
     edit::merge_works_tx(&mut tx, into, &[from], now).await?;
     tx.commit().await?;
     remove_merged_covers(db, config_dir, from).await?;
     Ok(Merge::Done)
+}
+
+/// Genres and tags a person set on the donor move with their lock, unless the other work has its
+/// own locked (ADR 0026).
+async fn carry_edited_lists(tx: &mut Transaction<'_, Sqlite>, from: i64, into: i64) -> Result<()> {
+    for (field, statement) in [
+        (
+            "genres",
+            "UPDATE works SET genres = (SELECT genres FROM works WHERE id = ?1),
+                 locked_fields = json_insert(locked_fields, '$[#]', 'genres') WHERE id = ?2
+             AND EXISTS (SELECT 1 FROM works d, json_each(d.locked_fields) l
+                         WHERE d.id = ?1 AND l.value = ?3)
+             AND NOT EXISTS (SELECT 1 FROM json_each(works.locked_fields) WHERE value = ?3)",
+        ),
+        (
+            "tags",
+            "UPDATE works SET tags = (SELECT tags FROM works WHERE id = ?1),
+                 locked_fields = json_insert(locked_fields, '$[#]', 'tags') WHERE id = ?2
+             AND EXISTS (SELECT 1 FROM works d, json_each(d.locked_fields) l
+                         WHERE d.id = ?1 AND l.value = ?3)
+             AND NOT EXISTS (SELECT 1 FROM json_each(works.locked_fields) WHERE value = ?3)",
+        ),
+    ] {
+        sqlx::query(statement)
+            .bind(from)
+            .bind(into)
+            .bind(field)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Delete the cover files of the merged work `id`. Ids can be given out again, so this holds the

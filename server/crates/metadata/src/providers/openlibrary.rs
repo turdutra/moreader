@@ -28,7 +28,7 @@ const COVERS: &str = "https://covers.openlibrary.org";
 const MAX_AUTHORS: usize = 5;
 const SEARCH_LIMIT: u32 = 10;
 const SEARCH_FIELDS: &str = "key,title,subtitle,author_name,author_key,first_publish_year,cover_i,\
-number_of_pages_median,edition_count";
+number_of_pages_median,edition_count,subject,subject_place,subject_time";
 
 pub struct OpenLibrary {
     http: Http,
@@ -147,7 +147,9 @@ fn candidate_from_lookup(raw: Value, requested_isbn: &str) -> Result<Candidate> 
         duration_secs: None,
         cover_urls,
         raw,
-    })
+        ..Candidate::default()
+    }
+    .with_terms())
 }
 
 fn candidate_from_search_doc(doc: Value) -> Option<Candidate> {
@@ -158,23 +160,26 @@ fn candidate_from_search_doc(doc: Value) -> Option<Candidate> {
         .filter(|&c| c > 0)
         .map(|id| vec![cover_by_id(id, 'L'), cover_by_id(id, 'M')])
         .unwrap_or_default();
-    Some(Candidate {
-        provider: NAME.into(),
-        // A search hit is a *work*; the id is the work id (OL450063W).
-        external_id: id_of_key(key).to_string(),
-        title,
-        subtitle: str_of(&doc["subtitle"]),
-        authors: string_list(&doc["author_name"]),
-        published_year: doc["first_publish_year"]
-            .as_i64()
-            .and_then(|y| i32::try_from(y).ok()),
-        page_count: doc["number_of_pages_median"]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok()),
-        cover_urls,
-        raw: doc,
-        ..Candidate::default()
-    })
+    Some(
+        Candidate {
+            provider: NAME.into(),
+            // A search hit is a *work*; the id is the work id (OL450063W).
+            external_id: id_of_key(key).to_string(),
+            title,
+            subtitle: str_of(&doc["subtitle"]),
+            authors: string_list(&doc["author_name"]),
+            published_year: doc["first_publish_year"]
+                .as_i64()
+                .and_then(|y| i32::try_from(y).ok()),
+            page_count: doc["number_of_pages_median"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok()),
+            cover_urls,
+            raw: doc,
+            ..Candidate::default()
+        }
+        .with_terms(),
+    )
 }
 
 /// Is `key` an Open Library record path (`/authors/OL25342A`, `/works/OL450063W`)? Keys come
@@ -226,9 +231,10 @@ impl MetadataProvider for OpenLibrary {
             }
         }
 
-        // The work has the description when the edition has none.
+        // The work has the description and the subjects when the edition has none.
         let mut work = Value::Null;
-        if text_value(&edition["description"]).is_none()
+        if (text_value(&edition["description"]).is_none()
+            || edition["subjects"].as_array().is_none_or(Vec::is_empty))
             && let Some(key) = edition["works"][0]["key"]
                 .as_str()
                 .filter(|k| is_record_key(k))
@@ -242,6 +248,32 @@ impl MetadataProvider for OpenLibrary {
 
         let raw = json!({ "edition": edition, "authors": authors, "work": work });
         candidate_from_lookup(raw, &isbn).map(Some)
+    }
+
+    async fn lookup_record(&self, external_id: &str) -> Result<Option<Candidate>> {
+        // A search hit is a work (`OL450063W`); editions are found by their ISBN.
+        let key = format!("/works/{external_id}");
+        if !external_id.ends_with('W') || !is_record_key(&key) {
+            return Err(Error::Unsupported {
+                provider: NAME,
+                operation: "record lookup",
+            });
+        }
+        let work = match self.get(&format!("{key}.json"), &key).await {
+            Ok(w) => w,
+            Err(Error::NotFound { .. }) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(Some(
+            Candidate {
+                provider: NAME.into(),
+                external_id: external_id.to_owned(),
+                title: str_of(&work["title"]).unwrap_or_default(),
+                raw: work,
+                ..Candidate::default()
+            }
+            .with_terms(),
+        ))
     }
 
     async fn search(&self, query: &Query) -> Result<Vec<Candidate>> {

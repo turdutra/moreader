@@ -195,6 +195,7 @@ fn read_bytes(bytes: &[u8]) -> Result<Fb2Info, String> {
             m.authors.push(Person {
                 name,
                 role: Some("trl".into()),
+                sort_name: None,
             });
         }
     }
@@ -351,7 +352,8 @@ mod tests {
                 Person::author("Anon"),
                 Person {
                     name: "Tom Translator".into(),
-                    role: Some("trl".into())
+                    role: Some("trl".into()),
+                    sort_name: None
                 }
             ]
         );

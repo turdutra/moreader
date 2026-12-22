@@ -166,3 +166,38 @@ iTunes Search (audiobook covers, in PLAN.md) is not implemented in this step.
 and documented-shape responses (Google Books, Hardcover; see `tests/data/README.md`) are served by
 a local `wiremock` server. `cargo test -p metadata --test live -- --ignored --nocapture` calls the
 real services.
+
+## Genres and tags (ADR 0026)
+
+What is taken from each record (`metadata::terms`, as the provider writes it) and mapped to
+slugs and tags by `domain::genre`:
+
+| Provider | Genres from | Tags from | Not taken |
+|---|---|---|---|
+| Hardcover | search `genres`; edition `book.cached_tags.Genre` | search `tags`; `cached_tags.Tag` | moods, content warnings |
+| Audnexus | `genres` of type `genre` | `genres` of type `tag` | |
+| Open Library | search `subject`; edition and work `subjects`, `genres` | `subject_place(s)`, `subject_time(s)` | `subject_people` |
+| Google Books | `volumeInfo.categories`, `mainCategory` | | |
+
+A tag that the table knows as a genre counts as that genre; an unknown genre becomes a tag.
+Order of sources, best first: Hardcover, Audnexus, the file, Open Library, Google Books. At most
+5 genres and 15 tags. Each source's words are kept (`work_genre_sources`), so the lists can be
+computed again. When a candidate is applied, other providers' candidates for the same book
+(same ISBN, ASIN, or title and first author) count too.
+
+Open Library is asked for the work also when the edition has no subjects (one request more).
+
+**Books matched before this** are filled once: from the stored records at start-up (no network;
+only records of the same book as the latest applied one), then, for records without genres, by
+looking the book up again. This step is part of the matching job (`MOREADER_AUTO_MATCH=off` stops
+it), skips libraries with lookups turned off and does not count as a match attempt:
+
+- books waiting to be matched go first, and at least 20 seconds pass after the last request;
+- its own daily budget, kept in the database: Google Books 300 requests, Audnexus 500, Open
+  Library and Hardcover 1000;
+- a provider that is rate limited, out of budget or refuses the key is waited for without using a
+  try (a refused key for 6 hours); the other providers' answers are kept and only the missing one
+  is asked later;
+- a provider that cannot be reached or fails as a whole (network, 5xx, API errors) is waited
+  for 15 minutes, doubling up to a day, without using a try;
+- after 3 answers that make no sense, 1 and then 4 hours apart, a book is left as it is.

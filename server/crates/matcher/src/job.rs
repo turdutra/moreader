@@ -18,6 +18,8 @@ pub struct JobSettings {
     /// Pause after each work. The providers have their own rate limiters; this keeps the job
     /// from running flat out when they are fast.
     pub pause: Duration,
+    /// The pause between two books whose genres are asked for again (ADR 0026).
+    pub fill_pause: Duration,
     /// The longest the job sleeps without being asked (it also wakes up for the next retry).
     pub idle: Duration,
 }
@@ -26,6 +28,7 @@ impl Default for JobSettings {
     fn default() -> Self {
         Self {
             pause: Duration::from_millis(250),
+            fill_pause: Duration::from_secs(20),
             idle: Duration::from_secs(15 * 60),
         }
     }
@@ -87,9 +90,26 @@ pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
                 attempts,
             }) => tracing::info!(work_id, attempts, retry_at, %error, "matching deferred"),
             Ok(other) => tracing::debug!(work_id, ?other, "nothing to do"),
-            Err(e) => tracing::warn!(work_id, error = %e, "matching failed"),
+            Err(e) => {
+                tracing::warn!(work_id, error = %e, "matching failed");
+                record_error(matcher, work_id, &e.to_string(), now).await;
+            }
         }
         tokio::time::sleep(pause).await;
+    }
+}
+
+/// A work that could not be matched at all waits like one whose providers failed, so that it
+/// is neither tried at every round nor in the way of the genre fill.
+async fn record_error(matcher: &Matcher, work_id: i64, error: &str, now: i64) {
+    let before = match db::matching::get_match(&matcher.db, work_id).await {
+        Ok(found) => found.map_or(0, |m| m.attempts),
+        Err(_) => 0,
+    };
+    let next = now + crate::plan::backoff_secs(before + 1, None);
+    if let Err(e) = db::matching::record_failure(&matcher.db, work_id, error, next, now).await {
+        // Gone meanwhile, or the database is in trouble.
+        tracing::debug!(work_id, error = %e, "cannot record the failure");
     }
 }
 
@@ -107,12 +127,30 @@ pub fn spawn(
             if n > 0 {
                 tracing::info!(works = n, "matching round finished");
             }
+            // Genres of older books (ADR 0026): one per round, so that new books go first.
+            if let Err(e) = crate::fill::from_records(&matcher.db, unix_now()).await {
+                tracing::warn!(error = %e, "cannot fill genres from the stored records");
+            }
+            let pace = i64::try_from(settings.fill_pause.as_secs()).unwrap_or(i64::MAX);
+            let filling = match matcher.ask_next_genres(unix_now(), pace).await {
+                // Only while there is something it may soon do; else the usual wake-ups.
+                Ok(asked) => !matches!(asked, crate::fill::Asked::Idle | crate::fill::Asked::Busy),
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot ask for genres");
+                    false
+                }
+            };
             let wait = match db::matching::next_retry_at(&matcher.db).await {
                 Ok(Some(at)) => {
                     Duration::from_secs(u64::try_from((at - unix_now()).max(1)).unwrap_or(1))
                         .min(settings.idle)
                 }
                 _ => settings.idle,
+            };
+            let wait = if filling {
+                wait.min(settings.fill_pause)
+            } else {
+                wait
             };
             tokio::select! {
                 () = notify.notified() => {}

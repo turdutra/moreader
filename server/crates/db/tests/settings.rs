@@ -83,6 +83,8 @@ async fn a_patch_changes_only_what_it_names_and_goes_with_the_account() {
     assert_eq!(
         all,
         Settings {
+            library_filter: None,
+            library_sort: None,
             ui_language: Some("pt-BR".into()),
             appearance: Some("dark".into()),
             translation_target: Some("pt".into()),

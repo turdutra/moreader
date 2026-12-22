@@ -50,7 +50,7 @@ fn contributor_role(role: Option<&str>) -> Option<ContributorRole> {
 
 fn credits(item: &ScannedItem) -> Vec<NewContributor> {
     let mut out: Vec<NewContributor> = Vec::new();
-    let mut add = |name: &str, role: ContributorRole| {
+    let mut add = |name: &str, role: ContributorRole, sort: Option<&str>| {
         let Some(name) = clean(name) else { return };
         let key = normalize_name(&name);
         // The same person twice in the same role would break the primary key of the credits.
@@ -58,7 +58,10 @@ fn credits(item: &ScannedItem) -> Vec<NewContributor> {
             .iter()
             .any(|c| c.role == role && normalize_name(&c.name) == key)
         {
-            out.push(NewContributor::new(name, role));
+            out.push(NewContributor {
+                sort_name: sort.and_then(clean),
+                ..NewContributor::new(name, role)
+            });
         }
     };
 
@@ -66,21 +69,21 @@ fn credits(item: &ScannedItem) -> Vec<NewContributor> {
         Some(m) => {
             for person in &m.authors {
                 if let Some(role) = contributor_role(person.role.as_deref()) {
-                    add(&person.name, role);
+                    add(&person.name, role, person.sort_name.as_deref());
                 }
             }
         }
         None => {
             if let Some(clue) = best_clue(item, |c| !c.authors.is_empty()) {
                 for name in &clue.authors {
-                    add(name, ContributorRole::Author);
+                    add(name, ContributorRole::Author, None);
                 }
             }
         }
     }
     if let Some(m) = layers(item).find(|m| !m.narrators.is_empty()) {
         for name in &m.narrators {
-            add(name, ContributorRole::Narrator);
+            add(name, ContributorRole::Narrator, None);
         }
     }
     out
@@ -194,6 +197,7 @@ mod tests {
         Person {
             name: name.into(),
             role: role.map(Into::into),
+            sort_name: None,
         }
     }
 
