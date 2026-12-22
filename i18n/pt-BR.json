@@ -1,5 +1,8 @@
 {
 	"common": {
+		"seeOnAniList": "Ver no AniList",
+		"fromSource": "Fonte: {name}",
+		"identifySeriesNote": "Isto muda todos os volumes da série.",
 		"thisBook": "Este livro",
 		"wholeSeries": "Série inteira",
 		"addNoteOptional": "Nota (opcional)",
