@@ -1,6 +1,7 @@
 package app.moreader.selection
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.HideRequestDto
@@ -19,8 +20,10 @@ import app.moreader.ui.library.SelectionDialog
 import app.moreader.ui.library.SelectionSearch
 import app.moreader.ui.library.SelectionViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -51,7 +54,16 @@ class SelectionViewModelTest {
         a = AccountFixture(fake, folder.newFolder("files"))
     }
 
+    /** What the tests made: it listens to the database, so it ends before that closes. */
+    private val models = mutableListOf<SelectionViewModel>()
+
     @After fun tearDown() {
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+        }
         a.close()
         fake.stop()
         Dispatchers.resetMain()
@@ -68,7 +80,7 @@ class SelectionViewModelTest {
             a.folders,
             saved,
             serverSeriesLoads = seriesLoads,
-        )
+        ).also { models += it }
     }
 
     private fun <T> await(block: suspend () -> T): T = runBlocking { withTimeout(10_000) { block() } }
