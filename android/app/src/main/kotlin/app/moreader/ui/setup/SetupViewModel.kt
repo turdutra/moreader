@@ -45,6 +45,8 @@ data class SetupState(
     val saving: Boolean = false,
     /** The languages whose translation model has to be fetched (none without a translator; English is built in). */
     val modelLanguages: Set<String> = emptySet(),
+    /** False on a phone without Play services: "Translate sentences" is not offered. */
+    val canTranslate: Boolean = true,
 ) {
     /** "Continue" also downloads the translation model of [target]. */
     val downloadsModel get() = target in modelLanguages
@@ -69,7 +71,12 @@ class SetupViewModel(
 ) : ViewModel() {
     private val _state =
         MutableStateFlow(
-            SetupState(shownLanguage, appearanceStore.state.value, modelLanguages = translator.supported().toSet() - "en"),
+            SetupState(
+                shownLanguage,
+                appearanceStore.state.value,
+                modelLanguages = translator.supported().toSet() - "en",
+                canTranslate = translator.available,
+            ),
         )
     val state: StateFlow<SetupState> = _state.asStateFlow()
 
@@ -136,7 +143,7 @@ class SetupViewModel(
                     .map { it.language }
                     .toSet()
             for (language in checked - installed) downloads.dictionary(api, language, onUnauthorized)
-            if (chosen.downloadsModel) downloads.model(chosen.target)
+            if (chosen.canTranslate && chosen.downloadsModel) downloads.model(chosen.target)
             settings.save(
                 SettingsChange(
                     uiLanguage = chosen.language.tag,

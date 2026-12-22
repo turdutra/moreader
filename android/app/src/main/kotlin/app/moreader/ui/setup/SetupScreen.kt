@@ -93,11 +93,13 @@ fun SetupScreen(
                 }
             }
 
-            Heading(stringResource(R.string.language_translate_title))
-            Hint(stringResource(R.string.language_translate_hint))
-            Target(state, actions.onTarget)
-            if (state.downloadsModel) {
-                Hint(stringResource(R.string.setup_model_hint))
+            if (state.canTranslate) {
+                Heading(stringResource(R.string.language_translate_title))
+                Hint(stringResource(R.string.language_translate_hint))
+                Target(state, actions.onTarget)
+                if (state.downloadsModel) {
+                    Hint(stringResource(R.string.setup_model_hint))
+                }
             }
 
             Heading(stringResource(R.string.language_lookup_title))

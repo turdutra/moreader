@@ -11,6 +11,9 @@
     <string name="because_you_liked">Because you liked %1$s</string>
     <string name="not_in_library">Not in your library</string>
     <string name="see_on_hardcover">See on Hardcover</string>
+    <string name="see_on_anilist">See on AniList</string>
+    <string name="from_source">From %1$s</string>
+    <string name="identify_series_note">This changes all volumes of the series.</string>
     <plurals name="sel_books">
         <item quantity="one">%1$d book</item>
         <item quantity="other">%1$d books</item>
@@ -219,6 +222,7 @@
     <string name="action_listen">Listen</string>
     <string name="action_listen_continue">Continue at %1$s</string>
     <string name="player_loading">Loading…</string>
+    <string name="loading">Loading…</string>
     <string name="player_position_of">%1$s of %2$s</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
@@ -396,7 +400,6 @@
     <string name="languages_failed">The download failed. Try again.</string>
     <string name="languages_failed_reason">The download failed (%1$s). Try again.</string>
     <string name="languages_waiting_wifi">Not downloaded: “Wi-Fi only” is on (Menu › Downloads and storage).</string>
-    <string name="lookup_no_book_language">The book does not say its language, so there is no dictionary for it.</string>
     <string name="lookup_no_dictionary">No %1$s dictionary on this phone.</string>
     <string name="lookup_not_found">Not in the dictionary.</string>
     <string name="lookup_word_not_found">“%1$s” is not in the dictionary.</string>
