@@ -56,9 +56,11 @@ import app.moreader.data.journal.finishedBooks
 import app.moreader.data.journal.ofBook
 import app.moreader.data.journal.target
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.repo.SimilarBook
 import app.moreader.ui.clippings.ClippingPicture
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.similar.SimilarRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.format.TextStyle
@@ -91,6 +93,9 @@ fun JournalScreen(
     onBack: (() -> Unit)? = null,
     /** The book of an editor for a book that is not in the journal yet. */
     unlistedBook: app.moreader.data.journal.JournalBook? = null,
+    /** "For you" (ADR 0027), under "Reading now"; empty: no row. */
+    forYou: List<SimilarBook> = emptyList(),
+    onOpenForYou: (workId: Long) -> Unit = {},
 ) {
     // Followed once, not again after a rotation.
     var followed by rememberSaveable { mutableStateOf(false) }
@@ -99,7 +104,7 @@ fun JournalScreen(
         if (state.data == null) {
             CenteredProgress()
         } else {
-            Timeline(state, actions, target.takeUnless { followed }, loadImage, unlistedBook) { followed = true }
+            Timeline(state, actions, target.takeUnless { followed }, loadImage, unlistedBook, forYou, onOpenForYou) { followed = true }
         }
     }
     NoteDialog(state, actions)
@@ -247,6 +252,8 @@ private fun Timeline(
     target: JournalTarget?,
     loadImage: ClippingImageLoader,
     unlistedBook: app.moreader.data.journal.JournalBook?,
+    forYou: List<SimilarBook>,
+    onOpenForYou: (workId: Long) -> Unit,
     onFollowed: () -> Unit,
 ) {
     val data = state.data ?: return
@@ -254,6 +261,9 @@ private fun Timeline(
     val shown = data.journal.filtered(ui.filter)
     val rows = journalRows(shown)
     val list = rememberLazyListState()
+    // "For you" goes after "Reading now", before the months; not among search or filter results.
+    val suggestions = forYou.takeUnless { ui.filter.active }.orEmpty()
+    val split = rows.indexOfFirst { it is JournalRow.MonthHeader || it == JournalRow.Nothing }.takeIf { it >= 0 } ?: rows.size
     var highlighted by remember { mutableStateOf<String?>(null) }
     // The editor of a book with no entry on screen (never read, or filtered out) sits above everything.
     val pinned = ui.editing?.takeIf { rowIndexOf(rows, it.key) < 0 }
@@ -276,7 +286,8 @@ private fun Timeline(
             val index = rowIndexOf(journalRows(data.journal), entry.key)
             onFollowed()
             scope.launch {
-                if (index >= 0) list.scrollToItem(index)
+                val extra = if (suggestions.isNotEmpty() && index >= split) 1 else 0
+                if (index >= 0) list.scrollToItem(index + extra)
                 highlighted = entry.key
                 delay(HIGHLIGHT_MS)
                 highlighted = null
@@ -301,7 +312,7 @@ private fun Timeline(
                 }
             }
         }
-        items(rows, key = { it.key }) { row ->
+        val row: @Composable (JournalRow) -> Unit = { row ->
             when (row) {
                 JournalRow.Stats -> {
                     StatsStrip(
@@ -354,6 +365,11 @@ private fun Timeline(
                 }
             }
         }
+        items(rows.take(split), key = { it.key }) { row(it) }
+        if (suggestions.isNotEmpty()) {
+            item(key = "for-you") { SimilarRow(stringResource(R.string.for_you), suggestions, onOpenForYou) }
+        }
+        items(rows.drop(split), key = { it.key }) { row(it) }
     }
 }
 

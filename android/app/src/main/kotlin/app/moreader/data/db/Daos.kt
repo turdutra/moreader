@@ -1144,6 +1144,18 @@ abstract class JournalDao {
         key: String,
     )
 
+    /** Keeps the [keep] newest rows whose key is like [pattern]. */
+    @Query(
+        "DELETE FROM journal_cache WHERE serverId = :serverId AND `key` LIKE :pattern AND `key` NOT IN (" +
+            "SELECT `key` FROM journal_cache WHERE serverId = :serverId AND `key` LIKE :pattern " +
+            "ORDER BY fetchedAt DESC LIMIT :keep)",
+    )
+    abstract suspend fun trimCache(
+        serverId: Long,
+        pattern: String,
+        keep: Int,
+    )
+
     /** A resync: the series lists and pages are fetched again (the user may see less than before). */
     @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` LIKE 'series:%'")
     abstract suspend fun deleteSeriesCache(serverId: Long)

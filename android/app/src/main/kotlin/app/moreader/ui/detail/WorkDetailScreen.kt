@@ -1,5 +1,6 @@
 package app.moreader.ui.detail
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -49,6 +49,7 @@ import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.SimilarBook
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -61,6 +62,7 @@ import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.downloads.DownloadPromptDialog
 import app.moreader.ui.library.OfflineBanner
+import app.moreader.ui.similar.SimilarRow
 import java.text.DateFormat
 import java.util.Date
 
@@ -120,6 +122,9 @@ fun WorkDetailScreen(
     onClippings: () -> Unit = {},
     /** Filters the Library by a genre of the book; null: genres are only shown. */
     onGenre: ((slug: String) -> Unit)? = null,
+    /** Books like this one (ADR 0027), below everything else; empty: no row. */
+    similar: List<SimilarBook> = emptyList(),
+    onOpenSimilar: (workId: Long) -> Unit = {},
 ) {
     // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
     val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
@@ -175,8 +180,10 @@ fun WorkDetailScreen(
                     }
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val sideBySide = maxWidth >= 520.dp
+                        // Per book: a pane that shows another book starts at its top.
+                        val scroll = rememberSaveable(work.summary.id, saver = ScrollState.Saver) { ScrollState(0) }
                         Column(
-                            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                            Modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             Header(work, sideBySide, state.personal, onOpenSeries, onGenre)
@@ -198,6 +205,7 @@ fun WorkDetailScreen(
                                 )
                             }
                             work.description?.let { Description(it) }
+                            key(work.summary.id) { SimilarRow(stringResource(R.string.similar_books), similar, onOpenSimilar) }
                         }
                     }
                     if (state.personal != null && personalActions != null) {

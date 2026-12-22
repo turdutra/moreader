@@ -1,0 +1,42 @@
+package app.moreader.ui.similar
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.moreader.AccountServices
+import app.moreader.data.phone.PhoneIds
+import app.moreader.data.repo.SimilarBook
+import app.moreader.data.repo.SimilarRepository
+import app.moreader.ui.common.LocalOffline
+
+/**
+ * The books like [workId], or "For you" when it is null, loaded while the screen that asks is open. Empty until there
+ * is an answer; a book from the phone or no account has none.
+ */
+@Composable
+fun rememberSimilar(
+    account: AccountServices?,
+    workId: Long? = null,
+): List<SimilarBook> {
+    if (account == null || (workId != null && PhoneIds.isPhone(workId))) return emptyList()
+    val repository =
+        remember(account) {
+            SimilarRepository(
+                account.api,
+                account.db.journal(),
+                account.mappers,
+                account.session.serverId,
+                account.session.user.id,
+            )
+        }
+    // New state per account and book: a late answer has nowhere to show on another one.
+    var books by remember(repository, workId) { mutableStateOf(emptyList<SimilarBook>()) }
+    // Asked again when the server can be reached again.
+    LaunchedEffect(repository, workId, LocalOffline.current) {
+        repository.books(workId).collect { books = it }
+    }
+    return books
+}
