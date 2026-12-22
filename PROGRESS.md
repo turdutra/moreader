@@ -1,6 +1,13 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0027 web, on `t3/similar-books-web`: `BookRow` with "Similar books" at the bottom of the book
+  page and "For you" in the Journal (after "Reading now"), the dialog of a book that is not in the library. Needs
+  the server PR (`t3/similar-books-server`, merged into this branch) first.
+- 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
+  The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
+  storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version
+  not bumped.
 - 2026-12-22: v0.2.0 server, on `t3/similar-books-server` (PR #34): similar books and recommendations (ADR 0027):
   the two routes and the cover route, lists from Hardcover (`matcher::similar`: queue in the database, one
   fetch at a time, gives way to matching, 1000 requests a day), migration 0021, the library fallback and the
