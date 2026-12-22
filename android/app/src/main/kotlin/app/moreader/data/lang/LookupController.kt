@@ -3,25 +3,30 @@ package app.moreader.data.lang
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** The dictionary half of the popup. */
+/** The two things the popup over a selection does: what a word means, and the selection in the user's language. */
+enum class LookupKind { Dictionary, Translation }
+
+/** What "Look up" shows. */
 sealed interface DictionaryState {
     data object Loading : DictionaryState
 
-    /** No dictionary of this language is on the device (null: the book does not say its language). */
+    /**
+     * No dictionary of this language is on the device (null: the book does not say its language). [onServer] is
+     * whether the server has one to download, null when it could not be asked.
+     */
     data class NoDictionary(
         val language: String?,
+        val onServer: Boolean? = null,
     ) : DictionaryState
-
-    /** The selection is too long to be an entry; it is still translated. */
-    data object TooLong : DictionaryState
 
     data object NotFound : DictionaryState
 
@@ -30,12 +35,9 @@ sealed interface DictionaryState {
     ) : DictionaryState
 }
 
-/** The translation half of the popup. */
+/** What "Translate" shows. */
 sealed interface TranslationState {
     data object Loading : TranslationState
-
-    /** The book is in the language translated into (or does not say its language): nothing to translate. */
-    data object None : TranslationState
 
     data class Result(
         val translation: Translation,
@@ -43,6 +45,7 @@ sealed interface TranslationState {
 }
 
 data class LookupState(
+    val kind: LookupKind = LookupKind.Dictionary,
     /** The selection the rest is about. */
     val text: String = "",
     val source: String? = null,
@@ -52,9 +55,9 @@ data class LookupState(
 )
 
 /**
- * The popup over a selection (ADR 0007): the dictionary entry or entries and a translation of exactly the selection.
- * [show] is called each time the selection changes, also while the handles are dragged: it waits until the selection
- * rests for [debounceMs] and drops the work for an older one.
+ * The panel a button of the popup over a selection opens (ADR 0020): the dictionary entry or entries, or a
+ * translation of exactly the selection (ADR 0007). Nothing is asked before [show], and only what was asked for.
+ * When a dictionary or a model is missing, the answer is asked again once a download has [finished].
  */
 class LookupController(
     private val scope: CoroutineScope,
@@ -62,45 +65,59 @@ class LookupController(
     private val translator: Translator,
     /** The language to translate into, as the user chose it. */
     private val target: suspend () -> String,
-    private val debounceMs: Long = DEBOUNCE_MS,
+    /** Counts the downloads of dictionaries and models that have arrived. */
+    private val finished: StateFlow<Int> = MutableStateFlow(0),
+    /** The languages the server has a dictionary of; null when it cannot say. */
+    private val serverDictionaries: suspend () -> Set<String>? = { null },
 ) {
     private val _state = MutableStateFlow(LookupState())
     val state: StateFlow<LookupState> = _state.asStateFlow()
     private var job: Job? = null
-    private var asked: Pair<String, String?>? = null
+    private var asked: Triple<LookupKind, String, String?>? = null
 
     /** [language] is the book's (`en`, `en-GB`), or null when it does not say. */
     fun show(
+        kind: LookupKind,
         text: String,
         language: String?,
     ) {
-        val wanted = text.trim() to language
+        val wanted = Triple(kind, text.trim(), language)
         if (wanted == asked) return
         asked = wanted
         job?.cancel()
-        val (selection, tag) = wanted
-        _state.value = LookupState(text = selection, source = primaryLanguage(tag), target = _state.value.target)
+        val selection = wanted.second
+        val source = primaryLanguage(language)
+        _state.value = LookupState(kind, selection, source)
         job =
             scope.launch {
-                delay(debounceMs)
-                val source = primaryLanguage(tag)
                 val into = primaryLanguage(target()) ?: "en"
                 _state.update { it.copy(target = into) }
-                // Each half appears as soon as it is ready: the dictionary does not wait for the translation.
-                coroutineScope {
-                    launch {
-                        val found = lookUp(selection, source, into)
-                        _state.update { it.copy(dictionary = found) }
-                    }
-                    launch {
-                        val translated = translate(selection, source, into)
-                        _state.update { it.copy(translation = translated) }
-                    }
+                while (true) {
+                    val seen = finished.value
+                    val missing =
+                        when (kind) {
+                            LookupKind.Dictionary -> {
+                                val found = lookUp(selection, source, into)
+                                // A late answer is dropped, also from something that did not stop when cancelled.
+                                ensureActive()
+                                _state.update { it.copy(dictionary = found) }
+                                found is DictionaryState.NoDictionary && found.language != null && found.onServer != false
+                            }
+
+                            LookupKind.Translation -> {
+                                val translated = translate(selection, source, into)
+                                ensureActive()
+                                _state.update { it.copy(translation = TranslationState.Result(translated)) }
+                                translated is Translation.ModelMissing
+                            }
+                        }
+                    if (!missing) break
+                    finished.first { it != seen }
                 }
             }
     }
 
-    /** The popup closed: the next [show] asks again, even for the same words. */
+    /** The panel closed: the next [show] asks again, even for the same words. */
     fun forget() {
         job?.cancel()
         asked = null
@@ -112,11 +129,11 @@ class LookupController(
         into: String,
     ): DictionaryState {
         if (source == null) return DictionaryState.NoDictionary(null)
-        val query = LookupQuery.parse(text) ?: return DictionaryState.TooLong
+        val query = LookupQuery.parse(text) ?: return DictionaryState.NotFound
         return try {
             val answer = dictionary.lookup(source, query, into.takeIf { it != source })
             when {
-                answer == null -> DictionaryState.NoDictionary(source)
+                answer == null -> DictionaryState.NoDictionary(source, onServer(source))
                 answer.isEmpty -> DictionaryState.NotFound
                 else -> DictionaryState.Found(answer)
             }
@@ -127,18 +144,27 @@ class LookupController(
         }
     }
 
+    private suspend fun onServer(language: String): Boolean? =
+        try {
+            withTimeoutOrNull(SERVER_WAIT_MS) { serverDictionaries()?.contains(language) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
     private suspend fun translate(
         text: String,
         source: String?,
         into: String,
-    ): TranslationState =
+    ): Translation =
         when {
-            !translator.available -> TranslationState.Result(Translation.Unavailable)
-            source == null || source == into || text.isEmpty() -> TranslationState.None
-            else -> TranslationState.Result(translator.translate(text, source, into))
+            !translator.available -> Translation.Unavailable
+            source == null || source == into || text.isEmpty() -> Translation.Done(text)
+            else -> translator.translate(text, source, into)
         }
 
-    companion object {
-        const val DEBOUNCE_MS = 300L
+    private companion object {
+        const val SERVER_WAIT_MS = 5_000L
     }
 }

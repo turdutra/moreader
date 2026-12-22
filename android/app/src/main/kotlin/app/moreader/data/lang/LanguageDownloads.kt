@@ -48,6 +48,10 @@ class LanguageDownloads(
     private val _state = MutableStateFlow<Map<LanguagePack, PackDownload>>(emptyMap())
     val state: StateFlow<Map<LanguagePack, PackDownload>> = _state.asStateFlow()
     private val jobs = HashMap<LanguagePack, Job>()
+    private val _finished = MutableStateFlow(0)
+
+    /** Counts the downloads that have arrived, for whatever waits for one. */
+    val finished: StateFlow<Int> = _finished.asStateFlow()
 
     fun dictionary(
         api: MoreaderApi,
@@ -125,6 +129,7 @@ class LanguageDownloads(
                         }
                     // What the server refused or does not have would only fail again.
                     if (done || !later) pending.remove(pack)
+                    if (done) _finished.update { it + 1 }
                     _state.update { if (done) it - pack else it + (pack to PackDownload(failed = true, error = error)) }
                 }
         }

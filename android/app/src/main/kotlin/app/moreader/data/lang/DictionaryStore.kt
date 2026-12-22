@@ -172,4 +172,9 @@ private val ISO_639_2 =
         "rum" to "ro",
         "ukr" to "uk",
         "cat" to "ca",
+        "tha" to "th",
+        "lao" to "lo",
+        "khm" to "km",
+        "mya" to "my",
+        "bur" to "my",
     )

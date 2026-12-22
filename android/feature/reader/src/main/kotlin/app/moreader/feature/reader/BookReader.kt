@@ -165,7 +165,7 @@ fun BookReader(
     /** The question was waved away (back, a tap outside): no answer. */
     onNewerDismiss: () -> Unit = {},
     notes: ReaderNotes? = null,
-    lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
+    lookup: SelectionLookup? = null,
     readAloud: ReadAloud? = null,
     clips: ReaderClips? = null,
     spot: JsonObject? = null,

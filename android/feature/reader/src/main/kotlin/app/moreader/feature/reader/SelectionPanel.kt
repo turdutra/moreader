@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,20 +31,35 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.moreader.feature.reader.marks.HighlightColor
 import app.moreader.feature.reader.marks.ReaderSelection
+
+/**
+ * The app's side of the popup's two buttons (ADR 0020), "Look up" and "Translate": [panel] is what one of them opens,
+ * [canTranslate] whether there is a "Translate" for a book in this language, [canLookUp] whether the selection is
+ * short enough for "Look up".
+ */
+class SelectionLookup(
+    val canTranslate: @Composable (language: String?) -> Boolean = { true },
+    val canLookUp: (text: String, language: String?) -> Boolean = { _, _ -> true },
+    val panel: @Composable (translate: Boolean, text: String, language: String?) -> Unit,
+)
 
 object SelectionTags {
     const val PANEL = "reader-selection-panel"
@@ -49,6 +67,7 @@ object SelectionTags {
     const val NOTE = "reader-selection-note"
     const val CLIP = "reader-selection-clip"
     const val LOOKUP = "reader-selection-lookup"
+    const val TRANSLATE = "reader-selection-translate"
     const val CLOSE = "reader-selection-close"
 
     fun color(color: HighlightColor) = "reader-selection-${color.wire}"
@@ -102,10 +121,12 @@ internal fun ColorRow(
 }
 
 /**
- * What appears over the page while text is selected: highlight colours, note, copy and the dictionary and
- * translation of exactly the selection ([lookup], the app's). It is not a modal sheet: the selection handles stay
+ * What appears over the page while text is selected: highlight colours, note, copy, "Look up" and
+ * "Translate" ([lookup], the app's). Nothing is opened before a button is pressed, one of the two at a time, and
+ * another selection starts closed. It is not a modal sheet: the selection handles stay
  * usable and the content follows them.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SelectionPanel(
     selection: ReaderSelection,
@@ -114,12 +135,17 @@ internal fun SelectionPanel(
     onNote: (() -> Unit)?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
+    lookup: SelectionLookup? = null,
     /** "Save as clipping". */
     onClip: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    var showLookup by remember { mutableStateOf(true) }
+    // False: "Look up" is open; true: "Translate".
+    var open by remember(selection.text, selection.locator) { mutableStateOf<Boolean?>(null) }
+    val translatable = lookup?.canTranslate?.invoke(language) == true
+    val short = lookup?.canLookUp?.invoke(selection.text, language) == true
+    // Short enough on a small phone that the page and its selection stay in view.
+    val tallest = minOf(260, LocalConfiguration.current.screenHeightDp * 35 / 100).dp
     Surface(
         modifier.fillMaxWidth().testTag(SelectionTags.PANEL),
         color = MaterialTheme.colorScheme.surface,
@@ -144,7 +170,21 @@ internal fun SelectionPanel(
                     Text(stringResource(R.string.reader_clip))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val shown = open?.takeIf { if (it) translatable else short }
+            val result: @Composable () -> Unit = {
+                if (lookup != null && shown != null) {
+                    key(shown) {
+                        Column(Modifier.fillMaxWidth().heightIn(max = tallest).verticalScroll(rememberScrollState())) {
+                            lookup.panel(shown, selection.text, language)
+                        }
+                    }
+                }
+            }
+            // At the foot of the screen the popup grows upwards: the result opens above the buttons, so that the
+            // pressed one stays under the finger.
+            val upwards = !selection.lowerHalf
+            if (upwards) result()
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (onNote != null) {
                     TextButton(onClick = onNote, modifier = Modifier.testTag(SelectionTags.NOTE)) {
                         Text(stringResource(R.string.reader_select_note))
@@ -154,17 +194,40 @@ internal fun SelectionPanel(
                     Text(stringResource(R.string.reader_select_copy))
                 }
                 if (lookup != null) {
-                    TextButton(onClick = { showLookup = !showLookup }, modifier = Modifier.testTag(SelectionTags.LOOKUP)) {
-                        Text(stringResource(R.string.reader_select_lookup))
+                    if (short) {
+                        Toggle(R.string.reader_select_lookup, open == false, SelectionTags.LOOKUP) {
+                            open = if (open == false) null else false
+                        }
+                    }
+                    if (translatable) {
+                        Toggle(R.string.reader_select_translate, open == true, SelectionTags.TRANSLATE) {
+                            open = if (open == true) null else true
+                        }
                     }
                 }
             }
-            if (lookup != null && showLookup) {
-                Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                    lookup(selection.text, language)
-                }
-            }
+            if (!upwards) result()
         }
+    }
+}
+
+/** A button that opens its result, and says to TalkBack whether it is open. */
+@Composable
+private fun Toggle(
+    @StringRes label: Int,
+    open: Boolean,
+    tag: String,
+    onToggle: () -> Unit,
+) {
+    val toggle = {
+        onToggle()
+        true
+    }
+    val state = Modifier.testTag(tag).semantics { if (open) collapse(action = toggle) else expand(action = toggle) }
+    if (open) {
+        FilledTonalButton(onClick = onToggle, modifier = state) { Text(stringResource(label)) }
+    } else {
+        TextButton(onClick = onToggle, modifier = state) { Text(stringResource(label)) }
     }
 }
 

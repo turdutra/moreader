@@ -1,5 +1,8 @@
 package app.moreader.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -13,7 +16,10 @@ import androidx.compose.ui.test.performScrollToNode
 import app.moreader.data.lang.DictionaryAnswer
 import app.moreader.data.lang.DictionaryEntry
 import app.moreader.data.lang.DictionaryState
+import app.moreader.data.lang.LanguagePack
+import app.moreader.data.lang.LookupKind
 import app.moreader.data.lang.LookupState
+import app.moreader.data.lang.PackDownload
 import app.moreader.data.lang.Sense
 import app.moreader.data.lang.Translation
 import app.moreader.data.lang.TranslationState
@@ -24,6 +30,7 @@ import app.moreader.ui.lang.LanguagesScreen
 import app.moreader.ui.lang.LanguagesState
 import app.moreader.ui.lang.LanguagesTags
 import app.moreader.ui.lang.LookupContent
+import app.moreader.ui.lang.LookupTags
 import app.moreader.ui.lang.ModelRow
 import app.moreader.ui.theme.MoreaderTheme
 import org.junit.Assert.assertEquals
@@ -64,15 +71,19 @@ class LanguagesUiTest {
                 )
             }
         }
+        rule.onNodeWithText("Look up words").assertIsDisplayed()
+        rule.onNodeWithText("A dictionary: explains what a word means", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Delete").performClick() // the installed German dictionary
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(LanguagesTags.TARGET))
+        rule.onNodeWithText("Translate sentences").assertExists()
         rule.onNodeWithTag(LanguagesTags.TARGET).performClick()
         rule.onNodeWithText("Spanish").performClick()
-        rule.onNodeWithText("Delete").performClick() // the installed German dictionary
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(LanguagesTags.model("pt")))
         rule.onNode(hasText("Download") and hasAnyAncestor(hasTestTag(LanguagesTags.model("pt")))).performClick()
-        assertEquals(listOf("target es", "drop de", "model pt"), calls)
+        assertEquals(listOf("drop de", "target es", "model pt"), calls)
     }
 
-    @Test fun `the popup shows the expression's entry and the translation, and says what is missing`() {
+    @Test fun `look up shows the expression's entry`() {
         val entry = DictionaryEntry("kick the bucket", "verb", listOf(Sense(listOf("To die."), emptyList())), listOf("bater as botas"))
         val word = DictionaryEntry("bucket", "noun", listOf(Sense(listOf("A container."), emptyList())), emptyList())
         rule.setContent {
@@ -86,7 +97,6 @@ class LanguagesUiTest {
                             DictionaryState.Found(
                                 DictionaryAnswer(listOf(entry), listOf(WordEntries("bucket", listOf(word))), "Wiktionary, CC BY-SA"),
                             ),
-                        translation = TranslationState.Result(Translation.ModelMissing(listOf("pt"))),
                     ),
                 )
             }
@@ -94,8 +104,47 @@ class LanguagesUiTest {
         rule.onNodeWithText("kick the bucket  ·  verb").assertIsDisplayed()
         rule.onNodeWithText("bater as botas").assertIsDisplayed()
         rule.onNodeWithText("Wiktionary, CC BY-SA").assertIsDisplayed()
-        rule.onNodeWithText("Portuguese model", substring = true).assertIsDisplayed()
         // The words are not listed when the expression has an entry of its own.
         rule.onNodeWithText("A container.", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag(LookupTags.TRANSLATION).assertDoesNotExist()
+    }
+
+    @Test fun `what is missing is downloaded from the panel`() {
+        var state by mutableStateOf(
+            LookupState(LookupKind.Dictionary, source = "de", dictionary = DictionaryState.NoDictionary("de", onServer = true)),
+        )
+        var downloads by mutableStateOf(emptyMap<LanguagePack, PackDownload>())
+        val asked = mutableListOf<LanguagePack>()
+        rule.setContent { MoreaderTheme { LookupContent(state, downloads, { asked += it }) } }
+        rule.onNodeWithText("No German dictionary on this phone.").assertIsDisplayed()
+        rule.onNodeWithTag(LookupTags.DOWNLOAD).performClick()
+        val dictionary = LanguagePack(LanguagePack.Kind.Dictionary, "de")
+        assertEquals(listOf(dictionary), asked)
+
+        rule.runOnIdle { downloads = mapOf(dictionary to PackDownload(0.5f)) }
+        rule.onNodeWithTag(LookupTags.PROGRESS).assertIsDisplayed()
+        rule.onNodeWithTag(LookupTags.DOWNLOAD).assertDoesNotExist()
+        rule.runOnIdle { downloads = mapOf(dictionary to PackDownload(waitingForWifi = true)) }
+        rule.onNodeWithText("Wi-Fi only", substring = true).assertIsDisplayed()
+
+        rule.runOnIdle {
+            state =
+                LookupState(
+                    LookupKind.Translation,
+                    source = "de",
+                    target = "pt",
+                    translation = TranslationState.Result(Translation.ModelMissing(listOf("de", "pt"))),
+                )
+        }
+        asked.clear()
+        rule.onNodeWithTag(LookupTags.DOWNLOAD).performClick()
+        assertEquals(listOf("de", "pt").map { LanguagePack(LanguagePack.Kind.Model, it) }, asked)
+
+        // Nothing to download where the server has no dictionary of the language.
+        rule.runOnIdle {
+            state = LookupState(LookupKind.Dictionary, dictionary = DictionaryState.NoDictionary("de", onServer = false))
+        }
+        rule.onNodeWithText("on this server", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(LookupTags.DOWNLOAD).assertDoesNotExist()
     }
 }

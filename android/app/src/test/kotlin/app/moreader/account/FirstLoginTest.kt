@@ -275,6 +275,11 @@ class FirstLoginTest {
         }
         rule.await { rule.onAllNodesWithTag(SetupTags.dictionary("en")).fetchSemanticsNodes().isNotEmpty() }
 
+        // The two things, each with its line.
+        rule.onNodeWithText("Translate sentences").assertExists()
+        rule.onNodeWithText("Turns the text you select into your language.").assertExists()
+        rule.onNodeWithText("Look up words").assertExists()
+        rule.onNodeWithText("A dictionary: explains what a word means", substring = true).assertExists()
         // What "Continue" will fetch besides the dictionaries is said on the screen.
         rule.onNodeWithText("translation model", substring = true).assertExists()
         rule.onNodeWithText("Português (Brasil)").performClick()

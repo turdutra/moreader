@@ -81,6 +81,7 @@
     <string name="reader_select_copy">Copy</string>
     <string name="reader_select_note">Note</string>
     <string name="reader_select_lookup">Look up</string>
+    <string name="reader_select_translate">Translate</string>
     <string name="reader_select_close">Close</string>
     <string name="reader_select_highlight">Highlight in %1$s</string>
     <string name="reader_color_yellow">yellow</string>

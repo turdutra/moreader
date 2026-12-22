@@ -100,6 +100,8 @@ import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalNames
 import app.moreader.data.journal.PageRect
+import app.moreader.data.lang.LookupKind
+import app.moreader.data.lang.canLookUp
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
@@ -120,6 +122,7 @@ import app.moreader.data.sync.MarkRefusal
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.feature.comic.ComicClips
 import app.moreader.feature.comic.PageOutline
+import app.moreader.feature.reader.SelectionLookup
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
@@ -1729,7 +1732,10 @@ private fun BookReaderRoute(
         deps.languages?.let { languages ->
             viewModel(
                 key = "lookup-${session.serverId}-${session.signedInAt}-$itemId",
-                factory = viewModelFactory { initializer { LookupViewModel(languages) } },
+                factory =
+                    viewModelFactory {
+                        initializer { LookupViewModel(languages, deps.api, deps.onUnauthorized, account?.settings) }
+                    },
             )
         }
     val mine by
@@ -1770,7 +1776,16 @@ private fun BookReaderRoute(
         viewModel,
         onExit = onExit,
         notes = notes,
-        lookup = lookup?.let { model -> { text, language -> LookupPanel(model, text, language) } },
+        lookup =
+            lookup?.let { model ->
+                SelectionLookup(
+                    canTranslate = { model.canTranslate(it) },
+                    canLookUp = ::canLookUp,
+                ) { translate, text, language ->
+                    val kind = if (translate) LookupKind.Translation else LookupKind.Dictionary
+                    LookupPanel(model, kind, text, language)
+                }
+            },
         readAloud = deps.readAloud,
         clips = clips,
         spot = spot?.locator,

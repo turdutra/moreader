@@ -90,9 +90,9 @@ fun LanguagesScreen(
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item { AppLanguageRow(actions.onAppLanguage) }
-            item { HorizontalDivider() }
-            item { TargetRow(state, actions.onTarget) }
-            item { Heading(stringResource(R.string.languages_dictionaries)) }
+            // The dictionaries first: the list of translation models is long and would bury them.
+            item { Heading(stringResource(R.string.language_lookup_title)) }
+            item { Note(stringResource(R.string.language_lookup_hint)) }
             if (state.loading) {
                 item { Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator() } }
             }
@@ -124,7 +124,9 @@ fun LanguagesScreen(
                     modifier = Modifier.testTag(LanguagesTags.dictionary(row.language)),
                 )
             }
-            item { Heading(stringResource(R.string.languages_models)) }
+            item { Heading(stringResource(R.string.language_translate_title)) }
+            item { Note(stringResource(R.string.language_translate_hint)) }
+            item { TargetRow(state, actions.onTarget) }
             if (!state.translationAvailable) {
                 item { Note(stringResource(R.string.lookup_unavailable)) }
             } else {

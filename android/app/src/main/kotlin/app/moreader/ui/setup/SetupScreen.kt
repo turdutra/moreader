@@ -93,16 +93,15 @@ fun SetupScreen(
                 }
             }
 
+            Heading(stringResource(R.string.language_translate_title))
+            Hint(stringResource(R.string.language_translate_hint))
             Target(state, actions.onTarget)
             if (state.downloadsModel) {
-                Text(
-                    stringResource(R.string.setup_model_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Hint(stringResource(R.string.setup_model_hint))
             }
 
-            Heading(stringResource(R.string.setup_dictionaries))
+            Heading(stringResource(R.string.language_lookup_title))
+            Hint(stringResource(R.string.language_lookup_hint))
             Dictionaries(state, actions.onDictionary)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -125,6 +124,10 @@ fun AppAppearance.label(): String =
 
 @Composable
 private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun Hint(text: String) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** A radio button and its label as one row to tap. */
 @Composable
@@ -150,7 +153,7 @@ private fun Target(
 ) {
     var open by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.setup_translate_into), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.setup_translate_into), Modifier.weight(1f))
         Box {
             OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag(SetupTags.TARGET)) {
                 Text(if (state.target.isEmpty()) "…" else languageName(state.target))

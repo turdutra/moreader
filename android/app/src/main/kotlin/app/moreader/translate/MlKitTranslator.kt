@@ -41,6 +41,8 @@ class MlKitTranslator(
 
     override fun supported(): List<String> = if (available) TranslateLanguage.getAllLanguages() else emptyList()
 
+    override fun supports(language: String): Boolean = available && code(language) != null
+
     override suspend fun downloaded(): Set<String> {
         if (!available) return emptySet()
         return try {
