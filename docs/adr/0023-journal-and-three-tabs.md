@@ -274,7 +274,7 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
   value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
 
 
-## Amendment (2026-12-22, v0.1.9): Library, Journal, Menu
+## Amendment (2026-12-22, v0.2.0): Library, Journal, Menu
 App only (the web has no downloads and keeps its account menu). The bottom bar is **Library · Journal · Menu**.
 This replaces the Downloads tab and the account button.
 
