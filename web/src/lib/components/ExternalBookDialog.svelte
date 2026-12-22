@@ -62,5 +62,6 @@
 	.description {
 		flex-basis: 100%;
 		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 </style>

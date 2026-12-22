@@ -746,7 +746,10 @@
 		</section>
 	{/if}
 
-	<BookRow id="for-you" heading={t('common.forYou')} items={forYou} />
+	<!-- Not among search results, and not above an entry a link leads to: it comes late and would move it. -->
+	{#if !filtered && params.read === null && params.book === null}
+		<BookRow id="for-you" heading={t('common.forYou')} items={forYou} />
+	{/if}
 
 	{#if firstOffset > 0}
 		<p>
