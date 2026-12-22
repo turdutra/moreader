@@ -12,7 +12,7 @@ use crate::{Matcher, plan};
 /// Failed tries after which a book is left as it is.
 const MAX_ASKS: i64 = 3;
 /// How long a provider that refused the key is left alone by the fill.
-const REFUSED_SECS: i64 = 6 * 60 * 60;
+pub(crate) const REFUSED_SECS: i64 = 6 * 60 * 60;
 /// The first wait for a provider that cannot be reached or fails as a whole; it doubles each
 /// time, up to a day.
 const DOWN_SECS: i64 = 15 * 60;
@@ -298,7 +298,7 @@ impl Matcher {
         Ok(Asked::Later(work_id))
     }
 
-    fn fill_blocked(&self, provider: &str, now: i64) -> Option<i64> {
+    pub(crate) fn fill_blocked(&self, provider: &str, now: i64) -> Option<i64> {
         self.blocks
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -308,7 +308,12 @@ impl Matcher {
     }
 
     /// Leave `provider` alone; `wait` is told how often in a row this has happened before.
-    fn block_fill(&self, provider: &'static str, now: i64, wait: impl Fn(u32) -> i64) -> i64 {
+    pub(crate) fn block_fill(
+        &self,
+        provider: &'static str,
+        now: i64,
+        wait: impl Fn(u32) -> i64,
+    ) -> i64 {
         let mut blocks = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
         let before = blocks.get(provider).map_or(0, |(_, n)| *n);
         let until = now + wait(before);

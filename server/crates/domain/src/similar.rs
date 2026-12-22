@@ -64,7 +64,8 @@ pub fn is_next_volume(
     match (index, first_unread) {
         // A volume without a number: only of a series they have not started.
         (None, _) => at.is_none(),
-        (Some(i), Some(first)) => (i - first).abs() < 1e-9,
+        // A series not started begins at its first volume, whatever the library has.
+        (Some(i), Some(first)) => (i - first).abs() < 1e-9 && (at.is_some() || i <= 1.0),
         (Some(i), None) => match at {
             Some(at) => i > at && i <= at.floor() + 1.0,
             None => i <= 1.0,
@@ -215,6 +216,8 @@ mod tests {
         let mut read = ReadUpTo::new();
         assert!(is_next_volume(&read, "s", Some(1.0), None));
         assert!(!is_next_volume(&read, "s", Some(2.0), None));
+        assert!(!is_next_volume(&read, "s", Some(5.0), Some(5.0)));
+        assert!(is_next_volume(&read, "s", Some(1.0), Some(1.0)));
         read.insert("s".into(), 2.0);
         assert!(is_next_volume(&read, "s", Some(3.0), None));
         assert!(is_next_volume(&read, "s", Some(2.5), None));

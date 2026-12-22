@@ -13,6 +13,9 @@ const DAY_SECS: u64 = 24 * 60 * 60;
 /// How long a used or expired invite stays in the admin's list.
 const INVITE_KEPT: Duration = Duration::from_secs(30 * DAY_SECS);
 
+/// How long a list of similar books that no work leads to is kept.
+const SIMILAR_KEPT: Duration = Duration::from_secs(90 * DAY_SECS);
+
 #[derive(Debug, Clone, Copy)]
 pub struct Rules {
     /// The same timeout the server applies to each request.
@@ -45,6 +48,8 @@ pub async fn run_once(db: &Db, rules: &Rules, now: i64) -> db::Result<(u64, u64,
         None => 0,
     };
     let invites = invites::purge(db, cutoff(now, INVITE_KEPT)).await?;
+    // Similar books nothing refers to any more (ADR 0027).
+    db::similar::purge(db, cutoff(now, SIMILAR_KEPT)).await?;
     Ok((sessions, apps, invites))
 }
 

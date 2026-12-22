@@ -233,11 +233,13 @@ pub async fn enqueue(db: &Db, work_id: i64, priority: i64, now: i64) -> Result<(
     Ok(())
 }
 
-/// The work whose list is due next.
-pub async fn next_queued(db: &Db) -> Result<Option<i64>> {
+/// The work whose list is due next, of those at most this far down the queue.
+pub async fn next_queued(db: &Db, max_priority: i64) -> Result<Option<i64>> {
     Ok(sqlx::query_scalar(
-        "SELECT work_id FROM similar_queue ORDER BY priority, requested_at, work_id LIMIT 1",
+        "SELECT work_id FROM similar_queue WHERE priority <= ?
+         ORDER BY priority, requested_at, work_id LIMIT 1",
     )
+    .bind(max_priority)
     .fetch_optional(db.pool())
     .await?)
 }
@@ -248,6 +250,33 @@ pub async fn dequeue(db: &Db, work_id: i64) -> Result<()> {
         .execute(db.pool())
         .await?;
     Ok(())
+}
+
+/// Remove the lists fetched before `before` that are of no work's book, and the books no list
+/// names. Returns how many rows went.
+pub async fn purge(db: &Db, before: i64) -> Result<u64> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let lists = sqlx::query(
+        "DELETE FROM similar_lists WHERE fetched_at < ?
+           AND hardcover_id NOT IN
+               (SELECT hardcover_id FROM similar_work_ids WHERE hardcover_id IS NOT NULL)
+           AND hardcover_id NOT IN
+               (SELECT CAST(external_id AS INTEGER) FROM metadata_sources
+                WHERE provider = 'hardcover' AND applied_at IS NOT NULL)",
+    )
+    .bind(before)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let books = sqlx::query(
+        "DELETE FROM similar_books WHERE hardcover_id NOT IN
+             (SELECT j.value FROM similar_lists l, json_each(l.book_ids) j)",
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(lists + books)
 }
 
 pub async fn requests_on(db: &Db, day: i64) -> Result<i64> {

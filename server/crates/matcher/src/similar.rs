@@ -1,6 +1,6 @@
 //! Fetching the lists of similar books (ADR 0027): one work at a time, in its own task, from a
-//! queue in the database (so a restart carries on, and no list is fetched twice at once). It
-//! gives way to matching and keeps within its own daily budget. Only facts about books are
+//! queue in the database (so a restart carries on, and no list is fetched twice at once). The
+//! lists wanted for recommendations give way to matching; a book page does not. It keeps within its own daily budget. Only facts about books are
 //! sent: an id, or a work's ISBN, ASIN, title and authors.
 
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use db::works::WorkWithAuthors;
 use metadata::{MetadataProvider, SimilarList};
 use tokio::task::JoinHandle;
 
+use crate::fill::REFUSED_SECS;
 use crate::job::unix_now;
 use crate::{Downloaded, Matcher, cover, plan};
 
@@ -24,6 +25,8 @@ const FAILED_SECS: i64 = 60 * 60;
 pub const DAILY_BUDGET: i64 = 1000;
 /// The pause between two works.
 const PAUSE: Duration = Duration::from_secs(1);
+/// The queue priority of a book page somebody opened.
+const PAGE: i64 = 0;
 /// How long the fetcher waits while books wait to be matched.
 const GIVE_WAY: Duration = Duration::from_secs(20);
 /// The longest sleep without being asked.
@@ -195,7 +198,10 @@ impl Matcher {
                 Err(e) => return Err(Trouble::Provider(e)),
             }
         }
-        if query.title.trim().is_empty() {
+        // Comics are not searched by title (ADR 0012): the hit would be some novel.
+        let items = db::items::for_work(&self.db, work.work.id).await?;
+        let comic = !items.is_empty() && items.iter().all(|i| i.kind == db::ItemKind::Comic);
+        if comic || query.title.trim().is_empty() {
             return Ok(None);
         }
         self.spend(now).await?;
@@ -239,6 +245,11 @@ impl Matcher {
     /// What a failed call means: `Some(when)` to leave the queue as it is until then, `None`
     /// to remember the failure.
     fn similar_wait(&self, name: &'static str, error: &metadata::Error, now: i64) -> Option<i64> {
+        if matches!(error, metadata::Error::Auth { .. }) {
+            // As the genre fill does: the key is refused for every book alike.
+            tracing::warn!(provider = name, %error, "the provider refuses the key");
+            return Some(self.block_fill(name, now, |_| REFUSED_SECS));
+        }
         if let metadata::Error::RateLimited { retry_after, .. } = error {
             let wait = self.cooldowns.rate_limited(name, *retry_after, now);
             let wait = i64::try_from(wait.as_secs()).unwrap_or(FAILED_SECS);
@@ -251,18 +262,27 @@ impl Matcher {
     /// Fetch the list of the work at the head of the queue, finding its Hardcover id first if
     /// need be. A list that is still fresh costs nothing.
     pub async fn fetch_next_similar(&self, now: i64) -> db::Result<Fetched> {
+        self.fetch_queued(now, i64::MAX).await
+    }
+
+    /// [`Self::fetch_next_similar`] for the works at most this far down the queue.
+    async fn fetch_queued(&self, now: i64, max_priority: i64) -> db::Result<Fetched> {
         let Some(provider) = self.similar_provider().map(Arc::clone) else {
             return Ok(Fetched::Idle);
         };
         let name = provider.name();
-        let Some(work_id) = db::similar::next_queued(&self.db).await? else {
+        let Some(work_id) = db::similar::next_queued(&self.db, max_priority).await? else {
             return Ok(Fetched::Idle);
         };
         if !self.similar_known(work_id, now).await?.pending {
             db::similar::dequeue(&self.db, work_id).await?;
             return Ok(Fetched::Done(work_id));
         }
-        if let Some(until) = self.cooldowns.until(name, now) {
+        if let Some(until) = self
+            .cooldowns
+            .until(name, now)
+            .or_else(|| self.fill_blocked(name, now))
+        {
             return Ok(Fetched::Later(until));
         }
         let day = now.div_euclid(86_400);
@@ -353,7 +373,8 @@ impl Matcher {
     }
 }
 
-/// Start the fetcher. `give_way`: wait while books wait to be matched (the matching job runs).
+/// Start the fetcher. `give_way` (the matching job runs): while books wait to be matched, only
+/// the lists of book pages are fetched.
 pub fn spawn(matcher: Arc<Matcher>, give_way: bool) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -363,22 +384,20 @@ pub fn spawn(matcher: Arc<Matcher>, give_way: bool) -> JoinHandle<()> {
                     db::matching::pending_works(&matcher.db, now, 1).await,
                     Ok(ids) if !ids.is_empty()
                 );
-            let wait = if busy {
-                GIVE_WAY
-            } else {
-                match matcher.fetch_next_similar(now).await {
-                    Ok(Fetched::Done(_)) => {
-                        tokio::time::sleep(PAUSE).await;
-                        continue;
-                    }
-                    Ok(Fetched::Idle) => IDLE,
-                    Ok(Fetched::Later(at)) => {
-                        Duration::from_secs(u64::try_from(at - now).unwrap_or(1).max(1)).min(IDLE)
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "cannot fetch similar books");
-                        GIVE_WAY
-                    }
+            let most = if busy { PAGE } else { i64::MAX };
+            let wait = match matcher.fetch_queued(now, most).await {
+                Ok(Fetched::Done(_)) => {
+                    tokio::time::sleep(PAUSE).await;
+                    continue;
+                }
+                Ok(Fetched::Idle) if busy => GIVE_WAY,
+                Ok(Fetched::Idle) => IDLE,
+                Ok(Fetched::Later(at)) => {
+                    Duration::from_secs(u64::try_from(at - now).unwrap_or(1).max(1)).min(IDLE)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot fetch similar books");
+                    GIVE_WAY
                 }
             };
             tokio::select! {

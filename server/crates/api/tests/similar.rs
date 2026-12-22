@@ -27,6 +27,7 @@ struct Fake {
     by_isbn: Mutex<HashMap<String, i64>>,
     search: Mutex<Vec<Candidate>>,
     failing: Mutex<bool>,
+    refused: Mutex<bool>,
     /// Every request made, as it was asked.
     asked: Mutex<Vec<String>>,
 }
@@ -71,6 +72,12 @@ impl MetadataProvider for Fake {
             .lock()
             .unwrap()
             .push(format!("similar {book_id}"));
+        if *self.refused.lock().unwrap() {
+            return Err(metadata::Error::Auth {
+                provider: "hardcover",
+                message: "bad token".into(),
+            });
+        }
         if *self.failing.lock().unwrap() {
             return Err(metadata::Error::Http {
                 provider: "hardcover",
@@ -696,6 +703,216 @@ async fn covers_and_lists_stop_at_the_access_rules() {
     }
     let similar = format!("/api/v1/works/{secret}/similar");
     assert_eq!(t.lib.get(&similar).await.status, StatusCode::NOT_FOUND);
+}
+
+impl Rig {
+    /// A book in a library the reader will not be allowed to use.
+    async fn locked_book(&self, library: i64, title: &str, author: &str) -> i64 {
+        let work = self.lib.work(title, author).await;
+        let file = format!("{work}.epub");
+        let item = db::items::NewItem {
+            library_id: library,
+            work_id: work,
+            kind: ItemKind::Epub,
+            root_path: file.clone(),
+            duration_s: None,
+            pages: None,
+            files: vec![db::items::NewItemFile {
+                path: file.clone(),
+                fingerprint: file,
+                size: 1,
+                track_no: None,
+                duration_s: None,
+            }],
+        };
+        db::items::insert(self.db(), &item).await.unwrap();
+        work
+    }
+
+    async fn restrict(&self, patch: Value) {
+        let r = self
+            .lib
+            .app
+            .send(
+                Req::patch(&format!("/api/v1/users/{}", self.reader))
+                    .bearer(&self.lib.admin)
+                    .json(patch),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    }
+
+    async fn series(&self, work: i64, name: &str, index: f64) {
+        let series = db::works::series_get_or_create(self.db(), name)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE works SET series_id = ?, series_index = ? WHERE id = ?")
+            .bind(series)
+            .bind(index)
+            .bind(work)
+            .execute(self.db().pool())
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_age_limit_leaves_only_the_books_of_the_library() {
+    let server = MockServer::start().await;
+    let t = rig().await;
+    let this = t.book("Iliad", "Homer").await;
+    t.matched(this, 1).await;
+    let near = t.book("Odyssey", "Homer").await;
+    let listed = t.book("Aeneid", "Virgil").await;
+    t.matched(listed, 3).await;
+    for work in [this, near, listed] {
+        t.set(
+            "UPDATE works SET age_rating = ? WHERE id = ?",
+            "Everyone",
+            work,
+        )
+        .await;
+    }
+    t.rate(this, 10).await;
+    t.restrict(json!({"max_age_rating": "Teen", "allow_unrated": false}))
+        .await;
+    let mut outside = book(2, "Theogony", "Hesiod");
+    outside.image_url = Some(format!("{}/cover.png", server.uri()));
+
+    t.fake
+        .list(1, vec![outside.clone(), book(3, "Aeneid", "Virgil")]);
+    t.similar(this).await;
+    t.recommendations().await;
+    t.fetch().await;
+    let r = t.similar(this).await;
+    assert_eq!(r["source"], "hardcover");
+    assert_eq!(keys(&r), [format!("w{listed}")]);
+    assert_eq!(keys(&t.recommendations().await), [format!("w{listed}")]);
+    let cover = format!("/api/v1/works/{this}/similar/2/cover");
+    assert_eq!(t.lib.get(&cover).await.status, StatusCode::NOT_FOUND);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // A list with nothing of the library: the library's own books instead.
+    t.fake.list(1, vec![outside]);
+    sqlx::query("UPDATE similar_lists SET fetched_at = 0")
+        .execute(t.db().pool())
+        .await
+        .unwrap();
+    t.similar(this).await;
+    t.fetch().await;
+    let r = t.similar(this).await;
+    assert_eq!(r["source"], "library");
+    assert_eq!(keys(&r), [format!("w{near}")]);
+    assert_eq!(keys(&t.recommendations().await), [format!("w{near}")]);
+}
+
+#[tokio::test]
+async fn a_cover_is_asked_for_with_the_id_its_list_has() {
+    let t = rig().await;
+    let first = t.book("Liked one", "A").await;
+    t.matched(first, 1).await;
+    let second = t.book("Liked two", "B").await;
+    t.matched(second, 2).await;
+    t.rate(first, 8).await;
+    t.rate(second, 10).await;
+    // Two records of one book, one in each list; the stronger list has the higher id.
+    let mut low = book(30, "Outside", "Z");
+    low.image_url = Some("http://127.0.0.1:1/30.png".into());
+    let mut high = book(31, "Outside", "Z");
+    high.image_url = Some("http://127.0.0.1:1/31.png".into());
+    t.fake.list(1, vec![low]);
+    t.fake.list(2, vec![high]);
+    t.recommendations().await;
+    t.fetch().await;
+    let r = t.recommendations().await;
+    assert_eq!(keys(&r), ["x31"]);
+    assert_eq!(
+        r["items"][0]["external"]["cover_url"],
+        format!("/api/v1/works/{second}/similar/31/cover")
+    );
+}
+
+#[tokio::test]
+async fn a_locked_library_shows_in_neither_row() {
+    let t = rig().await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let locked = db::libraries::create(t.db(), "Locked", elsewhere.path().to_str().unwrap(), None)
+        .await
+        .unwrap();
+    let liked = t.book("Liked", "Homer").await;
+    let open = t.book("Open", "Homer").await;
+    let author = t.locked_book(locked.id, "Zorb author", "Homer").await;
+    let sequel = t.locked_book(locked.id, "Zorb sequel", "Other").await;
+    let hidden_like = t.locked_book(locked.id, "Zorb liked", "Homer").await;
+    t.series(liked, "Saga", 1.0).await;
+    t.series(sequel, "Saga", 2.0).await;
+    t.rate(liked, 8).await;
+    t.rate(hidden_like, 10).await;
+    t.restrict(json!({"library_access": "some", "library_ids": [t.lib.library_id]}))
+        .await;
+
+    for r in [t.similar(liked).await, t.recommendations().await] {
+        assert_eq!(keys(&r), [format!("w{open}")], "{r}");
+        assert!(!r.to_string().contains("Zorb"), "{r}");
+    }
+    let r = t.recommendations().await;
+    assert_eq!(
+        r["items"][0]["because"],
+        json!([{"work_id": liked, "title": "Liked"}])
+    );
+    for work in [author, sequel, hidden_like] {
+        assert!(!keys(&r).contains(&format!("w{work}")));
+    }
+}
+
+#[tokio::test]
+async fn a_refused_key_holds_the_queue_and_comics_are_not_searched() {
+    let t = rig().await;
+    let comic = t.lib.work("Saga of pictures", "A").await;
+    t.lib
+        .item(comic, ItemKind::Comic, "c.cbz", &[("c.cbz", 10)])
+        .await;
+    t.similar(comic).await;
+    t.fetch().await;
+    assert_eq!(t.fake.asked(), [""; 0]);
+
+    let one = t.book("Iliad", "Homer").await;
+    t.matched(one, 1).await;
+    let two = t.book("Emma", "Austen").await;
+    t.matched(two, 2).await;
+    *t.fake.refused.lock().unwrap() = true;
+    t.similar(one).await;
+    t.similar(two).await;
+    for _ in 0..3 {
+        assert!(matches!(
+            t.matcher.fetch_next_similar(now()).await.unwrap(),
+            Fetched::Later(_)
+        ));
+    }
+    assert_eq!(t.fake.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn lists_no_work_leads_to_are_removed_in_time() {
+    let t = rig().await;
+    let work = t.book("Iliad", "Homer").await;
+    t.matched(work, 1).await;
+    let one = |id| db::similar::Book {
+        hardcover_id: id,
+        title: "T".into(),
+        slug: "t".into(),
+        ..Default::default()
+    };
+    db::similar::store_list(t.db(), 1, &[10], &[one(10)], 0)
+        .await
+        .unwrap();
+    db::similar::store_list(t.db(), 2, &[20], &[one(20)], 0)
+        .await
+        .unwrap();
+    assert_eq!(db::similar::purge(t.db(), 0).await.unwrap(), 0);
+    assert_eq!(db::similar::purge(t.db(), 1).await.unwrap(), 2);
+    let left = db::similar::books(t.db(), &[10, 20]).await.unwrap();
+    assert_eq!(left.keys().collect::<Vec<_>>(), [&10]);
 }
 
 /// `cargo test -p api --test similar -- --ignored --nocapture`

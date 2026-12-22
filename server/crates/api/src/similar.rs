@@ -283,7 +283,20 @@ pub(crate) async fn similar(
     access::require_work(&state, access, id).await?;
     let known = known(&state, id, 0).await?;
 
-    if known.ids.is_empty() {
+    let mut listed = None;
+    if !known.ids.is_empty() {
+        let books = db::similar::books(&state.db, &known.ids).await?;
+        let found = classify(&state.db, access, &known.ids, &books).await?;
+        // With an age limit a list that names nothing of the library says nothing.
+        if !access.has_age_limit()
+            || found
+                .values()
+                .any(|f| matches!(f, Found::Library(work) if *work != id))
+        {
+            listed = Some((books, found));
+        }
+    }
+    let Some((books, found)) = listed else {
         let shelves = db::similar::shelves(&state.db, access).await?;
         // The book itself may be hidden, and so not among them.
         let catalog: Vec<Shelved> = shelves.iter().map(shelved).collect();
@@ -302,10 +315,8 @@ pub(crate) async fn similar(
                 .map(of_library)
                 .collect(),
         }));
-    }
+    };
 
-    let books = db::similar::books(&state.db, &known.ids).await?;
-    let found = classify(&state.db, access, &known.ids, &books).await?;
     let mut in_library = Vec::new();
     let mut others = Vec::new();
     // Another edition of a book already there.
@@ -317,7 +328,7 @@ pub(crate) async fn similar(
             {
                 in_library.push(work);
             }
-            Some(Found::External) => {
+            Some(Found::External) if !access.has_age_limit() => {
                 if let Some(book) = books.get(book_id)
                     && titles.insert((fold(&book.title), book.authors.first().map(|a| fold(a))))
                 {
@@ -479,30 +490,41 @@ pub(crate) async fn recommendations(
         in_series && !matches!(key, Key::Work(id) if done.contains(id))
     };
 
+    // By liked book and suggestion, the id its own list has: the cover is asked for with it.
+    let mut listed: HashMap<(i64, i64), i64> = HashMap::new();
     let seeds: Vec<Seed<Key>> = liked
         .iter()
         .zip(lists)
         .map(|(book, list)| {
-            let (trust, list): (f64, Vec<Key>) = if list.is_empty() {
-                let like = catalog
-                    .iter()
-                    .find(|s| s.id == book.work_id)
-                    .map(|this| neighbours(this, &catalog, MAX_ITEMS))
-                    .unwrap_or_default();
-                (LIBRARY_TRUST, like.into_iter().map(Key::Work).collect())
-            } else {
-                let list = list.iter().filter_map(|id| match found.get(id) {
-                    Some(&Found::Library(work)) => Some(Key::Work(work)),
-                    Some(Found::External) => Some(Key::External(*same.get(id).unwrap_or(id))),
-                    _ => None,
-                });
-                (1.0, list.collect())
-            };
+            let mut from_hardcover = Vec::new();
+            for id in &list {
+                match found.get(id) {
+                    Some(&Found::Library(work)) => from_hardcover.push(Key::Work(work)),
+                    Some(Found::External) if !access.has_age_limit() => {
+                        let one = *same.get(id).unwrap_or(id);
+                        listed.entry((book.work_id, one)).or_insert(*id);
+                        from_hardcover.push(Key::External(one));
+                    }
+                    _ => {}
+                }
+            }
+            // Without a list, or with an age limit and nothing of the library in it.
+            let (trust, list) =
+                if list.is_empty() || (access.has_age_limit() && from_hardcover.is_empty()) {
+                    let like = catalog
+                        .iter()
+                        .find(|s| s.id == book.work_id)
+                        .map(|this| neighbours(this, &catalog, MAX_ITEMS))
+                        .unwrap_or_default();
+                    (LIBRARY_TRUST, like.into_iter().map(Key::Work).collect())
+                } else {
+                    (1.0, from_hardcover)
+                };
             Seed {
                 work_id: book.work_id,
                 rating: book.rating,
                 trust,
-                list: list.into_iter().filter(|k| allowed(k)).collect(),
+                list: list.into_iter().filter(&allowed).collect(),
             }
         })
         .collect();
@@ -544,10 +566,11 @@ pub(crate) async fn recommendations(
             let (work, external) = match pick.key {
                 Key::Work(id) => (Some(works.remove(&id)?), None),
                 // Only lists of Hardcover name it, so the first liked book has it in its own.
-                Key::External(id) => (
-                    None,
-                    Some(external(*pick.because.first()?, books.get(&id)?)),
-                ),
+                Key::External(id) => {
+                    let work = *pick.because.first()?;
+                    let book = books.get(listed.get(&(work, id))?)?;
+                    (None, Some(external(work, book)))
+                }
             };
             Some(SimilarBook {
                 work,
@@ -583,6 +606,9 @@ pub(crate) async fn cover(
     ApiPath((id, book_id)): ApiPath<(i64, i64)>,
 ) -> Result<Response, ApiError> {
     access::require_work(&state, &user.access, id).await?;
+    if user.access.has_age_limit() {
+        return Err(no_cover());
+    }
     let matcher = state.matcher().ok_or_else(no_cover)?;
     if !matcher
         .similar_known(id, unix_now())
