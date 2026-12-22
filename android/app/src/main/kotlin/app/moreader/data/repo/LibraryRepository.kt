@@ -22,7 +22,6 @@ import app.moreader.data.library.LibrarySort
 import app.moreader.data.model.Candidate
 import app.moreader.data.model.CandidateSearch
 import app.moreader.data.model.ContinueItem
-import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
@@ -35,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -161,17 +161,21 @@ class LibraryRepository(
         }
     }
 
-    /**
-     * The books that can be opened without the server: downloaded ones, and ebooks still in the cache from reading
-     * them. Emits again when a download or the cache changes.
-     */
-    fun onThisPhone(): Flow<Set<Long>> =
-        combine(downloads?.observeAll() ?: flowOf(emptyList()), BookCache.changes) { rows, _ ->
-            val downloaded = rows.filter { it.state == DownloadState.COMPLETE }.map { it.workId }
-            val cached =
-                withContext(Dispatchers.IO) { booksDir?.let(BookCache::items).orEmpty().toList() }
-            downloaded.toSet() + if (cached.isEmpty()) emptyList() else dao.worksOfItems(session.serverId, cached)
-        }
+    /** What is on this phone of the server's books. Emits again when a download is done or gone, or the cache changes. */
+    fun copies(): Flow<PhoneCopies> =
+        combine(
+            (downloads?.observeAll() ?: flowOf(emptyList()))
+                .map { rows -> rows.filter { it.state == DownloadState.COMPLETE }.mapTo(HashSet()) { it.workId } }
+                .distinctUntilChanged(),
+            BookCache.changes,
+        ) { downloaded, _ ->
+            val cached = withContext(Dispatchers.IO) { booksDir?.let(BookCache::items).orEmpty().toList() }
+            val opened = if (cached.isEmpty()) emptyList() else dao.worksOfItems(session.serverId, cached)
+            PhoneCopies(downloaded, opened.toSet() - downloaded)
+        }.distinctUntilChanged()
+
+    /** The books that can be opened without the server: downloaded ones, and ebooks still in the cache from reading them. */
+    fun onThisPhone(): Flow<Set<Long>> = copies().map { it.downloaded + it.temporary }
 
     /**
      * A downloaded book whose details were never cached (a "download all" of books not opened) gets them from its
@@ -499,3 +503,11 @@ data class MatchingWorks(
             )
     }
 }
+
+/** The works of the server that are on this phone; one is in one of the sets only. */
+data class PhoneCopies(
+    /** With a complete download: here until removed. */
+    val downloaded: Set<Long> = emptySet(),
+    /** Only here since they were opened: gone when newer ones take their place. */
+    val temporary: Set<Long> = emptySet(),
+)

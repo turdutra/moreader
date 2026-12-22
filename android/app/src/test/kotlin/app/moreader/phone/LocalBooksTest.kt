@@ -17,6 +17,7 @@ import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.PhoneCopies
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
@@ -166,6 +167,18 @@ class LocalBooksTest {
 
             BookCache.clear(context.cacheDir)
             assertEquals(listOf("Dune", "Emma"), titles(withTimeout(5_000) { local.onThisPhone().first { it.size == 2 } }))
+        }
+
+    @Test fun `a book is marked as downloaded or as a temporary copy, never both`() =
+        runBlocking {
+            downloaded()
+            a.db.library().upsertItems(listOf(item(11, 1, "epub"), item(31, 3, "epub")))
+            val dir = folder.newFolder("books")
+            for (name in listOf("11-1-5.epub", "31-2-5.epub", "31-2-5.epub.part")) File(dir, name).writeText("x")
+            val library =
+                LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}, downloads = a.services(books).downloads, booksDir = dir)
+
+            assertEquals(PhoneCopies(downloaded = setOf(1, 2), temporary = setOf(3)), library.copies().first())
         }
 
     @Test fun `the series of the books on the phone, whatever is not known of them`() =

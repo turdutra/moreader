@@ -49,14 +49,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +81,7 @@ import app.moreader.ui.detail.Description
 import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.SelectionMark
 import app.moreader.ui.library.selectableCard
+import app.moreader.ui.phone.CopyBadge
 import app.moreader.ui.similar.SimilarRow
 
 object SeriesTags {
@@ -449,7 +447,10 @@ private fun VolumeRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoverImage(volume.coverUrl, volume.title, Modifier.width(48.dp).aspectRatio(CoverAspect))
+        Box {
+            CoverImage(volume.coverUrl, volume.title, Modifier.width(48.dp).aspectRatio(CoverAspect))
+            CopyBadge(volume.workId, Modifier.align(Alignment.TopEnd).padding(2.dp))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(number ?: volume.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val second = if (number != null) volume.subtitle ?: volume.title else volume.subtitle

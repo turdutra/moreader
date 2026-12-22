@@ -216,6 +216,7 @@ import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.phone.LocalPhoneCopies
 import app.moreader.ui.phone.PhoneBookRoute
 import app.moreader.ui.phone.PhoneImportHost
 import app.moreader.ui.phone.SignOutDialog
@@ -764,6 +765,7 @@ fun SignedInRoot(
 
     val offline by libraryViewModel.offline.collectAsStateWithLifecycle()
     val onPhoneOnly by libraryViewModel.onPhoneOnly.collectAsStateWithLifecycle()
+    val copies by libraryViewModel.copies.collectAsStateWithLifecycle()
     val seriesOnPhoneOnly by libraryViewModel.seriesOnPhoneOnly.collectAsStateWithLifecycle()
     // Tapping a book that is not stored here says why at once, with its page one tap further.
     var notHere by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -913,6 +915,7 @@ fun SignedInRoot(
         LocalOffline provides offline,
         LocalOnPhoneOnly provides onPhoneOnly,
         LocalSeriesOnPhoneOnly provides seriesOnPhoneOnly,
+        LocalPhoneCopies provides copies,
         LocalServerProblem provides serverProblem,
     ) {
         Column(Modifier.fillMaxSize()) {

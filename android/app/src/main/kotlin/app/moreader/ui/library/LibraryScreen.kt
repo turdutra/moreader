@@ -75,8 +75,8 @@ import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.journal.JournalIcons
+import app.moreader.ui.phone.CopyBadge
 import app.moreader.ui.phone.PhoneBadge
-import app.moreader.ui.phone.TemporaryBadge
 
 object LibraryTags {
     const val GRID = "library-grid"
@@ -418,6 +418,7 @@ private fun ContinueRow(
                 ) {
                     Box {
                         CoverImage(entry.coverUrl, entry.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+                        CopyBadge(entry.workId, Modifier.align(Alignment.TopEnd).padding(4.dp))
                         androidx.compose.material3.LinearProgressIndicator(
                             progress = { (entry.percent / 100.0).toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp),
@@ -471,7 +472,7 @@ internal fun WorkCard(
             CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
             SelectionMark(work.id, selection, Modifier.align(Alignment.TopStart))
             if (PhoneIds.isPhone(work.id)) PhoneBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
-            if (work.temporary) TemporaryBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+            CopyBadge(work.id, Modifier.align(Alignment.TopEnd).padding(4.dp))
         }
         Text(work.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         volumeChapterLabel(work.volumeNumber, work.chapterNumber)?.let {
@@ -495,11 +496,10 @@ internal fun WorkCard(
             work.kinds.map { it.label() }.joinToString(" · ") +
                 (if (work.missing) " · " + stringResource(R.string.work_missing) else "") +
                 (if (hidden) " · " + stringResource(R.string.work_hidden) else "") +
-                (if (work.temporary) " · " + stringResource(R.string.phone_temporary) else "") +
                 (if (away) " · " + stringResource(R.string.not_on_phone) else ""),
             style = MaterialTheme.typography.labelSmall,
             color = if (work.missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            maxLines = if (away || work.temporary) 2 else 1,
+            maxLines = if (away) 2 else 1,
             overflow = TextOverflow.Ellipsis,
         )
     }

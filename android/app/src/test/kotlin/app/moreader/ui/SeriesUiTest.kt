@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -28,11 +29,13 @@ import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.PhoneCopies
 import app.moreader.data.repo.SimilarBook
 import app.moreader.support.string
 import app.moreader.ui.common.LocalOnPhoneOnly
 import app.moreader.ui.common.LocalSeriesOnPhoneOnly
 import app.moreader.ui.common.TagChipTags
+import app.moreader.ui.phone.LocalPhoneCopies
 import app.moreader.ui.series.SeriesDetailScreen
 import app.moreader.ui.series.SeriesDetailState
 import app.moreader.ui.series.SeriesListScreen
@@ -164,6 +167,16 @@ class SeriesUiTest {
         rule.onNodeWithTag(TagChipTags.MORE).assertTextEquals("+3").performClick()
         rule.onNodeWithText("tag 9").assertExists()
         rule.onNodeWithTag(TagChipTags.MORE).assertDoesNotExist()
+    }
+
+    @Test fun `a volume on the phone has a mark that says how it is there`() {
+        rule.setContent {
+            CompositionLocalProvider(LocalPhoneCopies provides PhoneCopies(downloaded = setOf(1), temporary = setOf(2))) {
+                MoreaderTheme { SeriesDetailScreen(SeriesDetailState(detail, loading = false), {}, {}, {}) }
+            }
+        }
+        rule.onAllNodesWithContentDescription(string(R.string.download_action_done)).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription(string(R.string.phone_temporary)).assertCountEquals(1)
     }
 
     @Test fun `similar books come after the volumes and open`() {

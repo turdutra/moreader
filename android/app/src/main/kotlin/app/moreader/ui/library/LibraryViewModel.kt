@@ -18,6 +18,7 @@ import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.LocalBooks.Companion.matching
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.MatchingWorks
+import app.moreader.data.repo.PhoneCopies
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import kotlinx.coroutines.CancellationException
@@ -312,6 +313,9 @@ class LibraryViewModel(
                     else -> combine(repository.onThisPhone(), local.onThisPhone(true)) { a, b -> a + b.map { it.id } }
                 }
             }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** What the covers are marked with. */
+    val copies: StateFlow<PhoneCopies> = repository.copies().stateIn(viewModelScope, SharingStarted.Eagerly, PhoneCopies())
 
     /** While offline, the series with at least one book of [onPhoneOnly]; null when nothing needs marking. */
     @OptIn(ExperimentalCoroutinesApi::class)
