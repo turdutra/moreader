@@ -1,0 +1,309 @@
+package app.moreader.ui.library
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.moreader.R
+
+object SelectionTags {
+    const val MENU = "selection-menu"
+    const val SELECT = "selection-select"
+    const val SELECT_ALL = "selection-select-all"
+    const val ADD_TO_FOLDER = "selection-add-to-folder"
+    const val HIDE = "selection-hide"
+    const val UNHIDE = "selection-unhide"
+    const val CLEAR = "selection-clear"
+    const val LINE = "selection-line"
+    const val END = "selection-end"
+    const val CONFIRM = "selection-confirm"
+
+    fun folder(id: Long) = "selection-folder-$id"
+
+    fun mark(id: Long) = "selection-mark-$id"
+}
+
+/** What the cards of a grid need of the selection; null on a grid with no selecting. */
+class CardSelection(
+    val active: Boolean,
+    val ids: Set<Long>,
+    val onToggle: (Long) -> Unit,
+)
+
+/**
+ * A card that a long press selects and that, while selecting, a tap selects or deselects instead of opening. TalkBack
+ * gets "Select" as the long-press action and, while selecting, whether the card is selected.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.selectableCard(
+    id: Long,
+    selection: CardSelection?,
+    onOpen: () -> Unit,
+): Modifier {
+    if (selection == null) return clickable(onClick = onOpen)
+    val haptics = LocalHapticFeedback.current
+    val label = stringResource(R.string.sel_select)
+    val clicks =
+        combinedClickable(
+            onClick = { if (selection.active) selection.onToggle(id) else onOpen() },
+            onLongClickLabel = label,
+            onLongClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                selection.onToggle(id)
+            },
+        )
+    return if (selection.active) clicks.semantics { selected = id in selection.ids } else clicks
+}
+
+/** The circle at the top left of a cover while selecting: filled and ticked when selected. */
+@Composable
+internal fun SelectionMark(
+    id: Long,
+    selection: CardSelection?,
+    modifier: Modifier = Modifier,
+) {
+    if (selection == null || !selection.active) return
+    val on = id in selection.ids
+    val shape = CircleShape
+    Box(
+        modifier
+            .padding(6.dp)
+            .size(24.dp)
+            .background(if (on) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f), shape)
+            .border(2.dp, if (on) MaterialTheme.colorScheme.onPrimary else Color.White, shape)
+            .testTag(SelectionTags.mark(id)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+    }
+}
+
+/** The ⋮ at the end of the search row, in Books and in Series. */
+@Composable
+fun SelectionMenu(
+    selection: Selection,
+    matchCount: Int?,
+    canUnhide: Boolean,
+    busy: Boolean,
+    onOpen: () -> Unit,
+    onSelect: () -> Unit,
+    onSelectAll: () -> Unit,
+    onAddToFolder: () -> Unit,
+    onHide: () -> Unit,
+    onUnhide: () -> Unit,
+    onClear: () -> Unit,
+    /** "Add books from this phone"; null where books cannot be added. */
+    onAddBooks: (() -> Unit)? = null,
+) {
+    var open by remember { mutableStateOf(false) }
+
+    @Composable
+    fun entry(
+        text: String,
+        tag: String,
+        enabled: Boolean = true,
+        action: () -> Unit,
+    ) = DropdownMenuItem(
+        text = { Text(text) },
+        enabled = enabled,
+        onClick = {
+            open = false
+            action()
+        },
+        modifier = Modifier.testTag(tag),
+    )
+
+    Box {
+        IconButton(
+            onClick = {
+                open = true
+                onOpen()
+            },
+            modifier = Modifier.testTag(SelectionTags.MENU),
+        ) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.sel_more))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val any = selection.ids.isNotEmpty()
+            val all = matchCount?.let { stringResource(R.string.sel_all_count, it.toString()) } ?: stringResource(R.string.sel_all)
+            if (any) {
+                entry(stringResource(R.string.sel_add_to_folder), SelectionTags.ADD_TO_FOLDER, !busy, onAddToFolder)
+                entry(stringResource(R.string.sel_hide), SelectionTags.HIDE, !busy, onHide)
+                if (canUnhide) entry(stringResource(R.string.sel_unhide), SelectionTags.UNHIDE, !busy, onUnhide)
+                entry(all, SelectionTags.SELECT_ALL, action = onSelectAll)
+                entry(stringResource(R.string.sel_clear), SelectionTags.CLEAR, action = onClear)
+            } else {
+                entry(stringResource(R.string.sel_select), SelectionTags.SELECT, action = onSelect)
+                entry(all, SelectionTags.SELECT_ALL, action = onSelectAll)
+            }
+            if (onAddBooks != null) entry(stringResource(R.string.phone_add), LibraryTags.ADD_BOOKS, action = onAddBooks)
+        }
+    }
+}
+
+/** "12 selected" with ✕. */
+@Composable
+fun SelectionLine(
+    selection: Selection,
+    onEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!selection.active) return
+    val count = selection.ids.size
+    Row(
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).testTag(SelectionTags.LINE),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            if (selection.view == LibraryView.Series) {
+                pluralStringResource(R.plurals.sel_series_selected, count, count)
+            } else {
+                stringResource(R.string.sel_selected, count.toString())
+            },
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onEnd, modifier = Modifier.testTag(SelectionTags.END)) {
+            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.sel_clear))
+        }
+    }
+}
+
+/** The confirmation before hiding more than one book, and the folder to add to. */
+@Composable
+fun SelectionDialogs(
+    dialog: SelectionDialog?,
+    onConfirmHide: () -> Unit,
+    onFolder: (app.moreader.data.sync.Folder) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (dialog) {
+        null -> {}
+
+        is SelectionDialog.ConfirmHide -> {
+            val count = dialog.workIds.size
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text(pluralStringResource(R.plurals.sel_hide_title, count, count)) },
+                text = { Text(stringResource(R.string.sel_hide_body)) },
+                confirmButton = {
+                    TextButton(onClick = onConfirmHide, modifier = Modifier.testTag(SelectionTags.CONFIRM)) {
+                        Text(stringResource(R.string.sel_hide))
+                    }
+                },
+                dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+
+        is SelectionDialog.ChooseFolder -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text(stringResource(R.string.sel_add_to_folder)) },
+                text = {
+                    if (dialog.folders.isEmpty()) {
+                        Text(stringResource(R.string.personal_no_folders))
+                    } else {
+                        val byId = remember(dialog) { dialog.folders.associateBy { it.id } }
+                        LazyColumn {
+                            items(dialog.folders, key = { it.id }) { folder ->
+                                val depth = generateSequence(folder.parentId) { byId[it]?.parentId }.take(8).count()
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag(SelectionTags.folder(folder.id))
+                                        .clickable { onFolder(folder) }
+                                        .padding(start = (16 * depth).dp, top = 12.dp, bottom = 12.dp),
+                                ) {
+                                    Text(folder.name)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+    }
+}
+
+/** What an action did, at the bottom of the Library, with Undo after hiding. */
+@Composable
+fun SelectionSnackbar(
+    message: SelectionMessage?,
+    onUndo: (SelectionMessage) -> Unit,
+    onShown: (SelectionMessage) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val host = remember { SnackbarHostState() }
+    val resources = LocalContext.current.resources
+    val undo = stringResource(R.string.sel_undo)
+    LaunchedEffect(message) {
+        val shown = message ?: return@LaunchedEffect
+        val lines =
+            listOfNotNull(
+                resources.getQuantityString(R.plurals.sel_hidden, shown.hidden, shown.hidden).takeIf { shown.hidden > 0 },
+                resources.getQuantityString(R.plurals.sel_shown, shown.shown, shown.shown).takeIf { shown.shown > 0 },
+                shown.addedTo?.let { resources.getString(R.string.sel_added, it) },
+                resources.getQuantityString(R.plurals.sel_skipped, shown.skipped, shown.skipped).takeIf { shown.skipped > 0 },
+                resources.getString(R.string.sel_series_unknown).takeIf { shown.unknownSeries },
+            )
+        if (lines.isNotEmpty()) {
+            val result =
+                host.showSnackbar(
+                    lines.joinToString("\n"),
+                    actionLabel = undo.takeIf { shown.undo.isNotEmpty() },
+                    duration = if (shown.undo.isNotEmpty() || shown.unknownSeries) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed) onUndo(shown)
+        }
+        onShown(shown)
+    }
+    SnackbarHost(host, modifier)
+}

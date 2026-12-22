@@ -8,6 +8,7 @@ import android.net.Network
 import android.os.Build
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.room.withTransaction
 import app.moreader.audio.ListeningOutbox
 import app.moreader.audio.PlaybackManager
 import app.moreader.audio.PlaybackService
@@ -224,6 +225,7 @@ class AppContainer(
             session.user.id,
             unauthorizedHandler(session),
             onLibrariesSent = { libraries.onSent() },
+            onHiddenSent = hidden::onSent,
             journal = db.journal(),
         ).all()
 
@@ -375,8 +377,16 @@ class AppContainer(
                     onUnauthorized,
                 ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
-            hidden = HiddenRepository(database.personal(), writer),
-            folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
+            hidden = HiddenRepository(database.personal(), writer, transaction = { database.withTransaction { it() } }),
+            folders =
+                FolderRepository(
+                    database.personal(),
+                    database.library(),
+                    writer,
+                    api,
+                    mappers,
+                    transaction = { database.withTransaction { it() } },
+                ),
             bookmarks = BookmarkRepository(database.personal(), writer),
             downloads = downloads,
             finished = finished,

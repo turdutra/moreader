@@ -566,6 +566,60 @@ class MoreaderApi(
             body = json.encodeToString(HideRequestDto.serializer(), HideRequestDto(workIds)),
         )
 
+    /** Unhides many works at once; those not hidden are ignored (ADR 0028). */
+    suspend fun showWorks(workIds: List<Long>): ShownWorksDto =
+        send(
+            Endpoints.showWorks,
+            ShownWorksDto.serializer(),
+            body = json.encodeToString(HideRequestDto.serializer(), HideRequestDto(workIds)),
+        )
+
+    /** Every work the list of [listWorks] would give, in its order. */
+    suspend fun workIds(
+        query: String?,
+        filter: JsonObject?,
+        includeHidden: Boolean,
+        sort: String?,
+    ): IdPageDto =
+        get(
+            Endpoints.listWorkIds,
+            IdPageDto.serializer(),
+            query =
+                buildMap {
+                    if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (filter != null) put("filter", filter.toString())
+                    if (includeHidden) put("include_hidden", "true")
+                    if (sort != null) put("sort", sort)
+                },
+        )
+
+    suspend fun seriesIds(
+        query: String?,
+        includeHidden: Boolean,
+        sort: String?,
+    ): IdPageDto =
+        get(
+            Endpoints.listSeriesIds,
+            IdPageDto.serializer(),
+            query =
+                buildMap {
+                    if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (includeHidden) put("include_hidden", "true")
+                    if (sort != null) put("sort", sort)
+                },
+        )
+
+    /** The works of these series (at most 500), series by series in reading order. */
+    suspend fun seriesWorks(
+        seriesIds: List<Long>,
+        includeHidden: Boolean,
+    ): SeriesWorksDto =
+        send(
+            Endpoints.listSeriesWorks,
+            SeriesWorksDto.serializer(),
+            body = json.encodeToString(SeriesWorksRequestDto.serializer(), SeriesWorksRequestDto(seriesIds, includeHidden)),
+        )
+
     suspend fun unhideWork(workId: Long) = sendNoContent(Endpoints.unhideWork, pathArgs = mapOf("work_id" to workId.toString()))
 
     // ---- the libraries the user chose not to see ----

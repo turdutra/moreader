@@ -1,0 +1,194 @@
+package app.moreader.data.repo
+
+import app.moreader.data.api.ApiException
+import app.moreader.data.api.BadResponseException
+import app.moreader.data.api.MoreaderApi
+import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SeriesSort
+import app.moreader.data.phone.LocalBooks
+import app.moreader.data.phone.LocalBooks.Companion.matching
+import app.moreader.data.phone.PhoneIds
+import app.moreader.data.sync.HiddenRepository
+import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.data.sync.OutboxKinds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/**
+ * What "everything that matches" and "all volumes of these series" are (ADR 0028): asked of the server, else taken from
+ * what is stored on the device.
+ */
+class SelectionRepository(
+    private val api: MoreaderApi,
+    private val library: LibraryRepository,
+    private val series: SeriesRepository,
+    private val hidden: HiddenRepository,
+    private val visibility: LibraryVisibilityRepository? = null,
+    private val local: LocalBooks? = null,
+) {
+    /** The books of the Books view under this search and filter, in its order, phone books at the end. */
+    suspend fun bookIds(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+    ): List<Long> {
+        val words = query.orEmpty()
+        val source = local
+        if (filter.onPhone && source != null) {
+            return withContext(Dispatchers.Default) {
+                val order = sort.comparator
+                source
+                    .onThisPhone(filter.showHidden)
+                    .first()
+                    .matching(words, filter)
+                    .sortedWith { a, b -> order.compare(a.sorting, b.sorting) }
+                    .map { it.id }
+            }
+        }
+        val server =
+            orNull {
+                val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
+                api.workIds(query, filter.serverFilter(), filter.showHidden, wire).ids
+            } ?: library.cachedWorks(query, filter, sort).map { it.id }
+        return withContext(Dispatchers.Default) {
+            // What was hidden or unticked here may not have reached the server yet.
+            val out =
+                if (filter.showHidden) {
+                    emptySet()
+                } else {
+                    hidden.hiddenIds() + visibility?.observeExcludedWorkIds()?.first().orEmpty()
+                }
+            val phone =
+                source
+                    ?.phoneBooks()
+                    ?.first()
+                    ?.matching(words, filter)
+                    ?.map { it.id }
+                    .orEmpty()
+            server.filterNot { it in out } + phone
+        }
+    }
+
+    /** The series of the Series view; with a filter, those with a book it leaves. */
+    suspend fun seriesIds(
+        query: String?,
+        filter: LibraryFilter,
+        sort: SeriesSort,
+    ): List<Long> {
+        val asked =
+            if (filter.onPhone) {
+                null
+            } else {
+                orNull { api.seriesIds(query, filter.showHidden, sort.takeIf { it != SeriesSort() }?.wire).ids }
+            }
+        val all = asked ?: storedSeriesIds(query, filter, sort)
+        if (!filter.narrows) return all
+        val matching = matchingSeries(filter)
+        return all.filter { it in matching }
+    }
+
+    private suspend fun matchingSeries(filter: LibraryFilter): Set<Long> {
+        val source = local
+        return if (filter.onPhone && source != null) {
+            withContext(Dispatchers.Default) {
+                source
+                    .onThisPhone(filter.showHidden)
+                    .first()
+                    .matching("", filter)
+                    .mapNotNullTo(HashSet()) { it.series?.id }
+            }
+        } else {
+            library.matchingWorks(filter).perSeries.keys
+        }
+    }
+
+    private suspend fun storedSeriesIds(
+        query: String?,
+        filter: LibraryFilter,
+        sort: SeriesSort,
+    ): List<Long> {
+        series.cachedPage(query, filter.showHidden, sort)?.let { page -> return page.items.map { it.id } }
+        // The list was never opened: the series of the stored books, by name.
+        return library
+            .cachedWorks(null, LibraryFilter(showHidden = filter.showHidden))
+            .filter { it.seriesId != null && (query == null || it.seriesName.orEmpty().contains(query, ignoreCase = true)) }
+            .sortedBy { it.seriesName.orEmpty().lowercase() }
+            .mapNotNull { it.seriesId }
+            .distinct()
+    }
+
+    /**
+     * All volumes of the series, series by series in reading order. Null: the server cannot be asked and the volumes of
+     * at least one of them are not all stored here.
+     */
+    suspend fun volumes(
+        seriesIds: List<Long>,
+        includeHidden: Boolean,
+    ): List<Long>? {
+        val asked =
+            orNull {
+                seriesIds.chunked(OutboxKinds.BATCH_SIZE).flatMap { api.seriesWorks(it, includeHidden).ids }
+            }
+        val found = asked ?: storedVolumes(seriesIds, includeHidden) ?: return null
+        if (includeHidden) return found
+        val out = hidden.hiddenIds()
+        return found.filterNot { it in out }
+    }
+
+    private suspend fun storedVolumes(
+        seriesIds: List<Long>,
+        includeHidden: Boolean,
+    ): List<Long>? =
+        withContext(Dispatchers.Default) {
+            val details = series.cachedVolumes(seriesIds)
+            val counts =
+                series
+                    .cachedPage(null, includeHidden)
+                    ?.items
+                    ?.associate { it.id to it.workCount }
+                    .orEmpty()
+            val wanted = seriesIds.toHashSet()
+            val cached =
+                library
+                    .cachedWorks(null, LibraryFilter(showHidden = true))
+                    .filter { it.seriesId in wanted }
+                    .groupBy { it.seriesId!! }
+            val all = mutableListOf<Long>()
+            for (id in seriesIds) {
+                val here =
+                    cached[id].orEmpty().sortedWith(
+                        compareBy<app.moreader.data.db.WorkEntity> { it.seriesIndex ?: Double.MAX_VALUE }.thenBy { it.sortTitle },
+                    )
+                val listed = details[id]
+                if (listed != null) {
+                    // A stored page leaves hidden volumes out; the stored books still know them.
+                    all += listed
+                    if (includeHidden) all += here.map { it.id }.filterNot { it in listed }
+                } else {
+                    val expected = counts[id] ?: return@withContext null
+                    if (here.size < expected) return@withContext null
+                    all += here.map { it.id }
+                }
+            }
+            all.distinct()
+        }
+
+    /** Phone books cannot be hidden or put in a folder. */
+    fun serverBooks(ids: Collection<Long>): List<Long> = ids.filterNot(PhoneIds::isPhone)
+
+    /** Null when the server cannot answer this: away, failing, or older than these routes. */
+    private suspend fun <T> orNull(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (e: ApiException) {
+            if (e.status != 404 && e.status < 500) throw e
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: BadResponseException) {
+            null
+        }
+}

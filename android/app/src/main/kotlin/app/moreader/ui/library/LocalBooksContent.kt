@@ -33,6 +33,7 @@ fun LocalBooksContent(
     minCellWidth: Int = 128,
     hiddenIds: Set<Long> = emptySet(),
     onSearchWithoutFilters: (() -> Unit)? = null,
+    selection: CardSelection? = null,
 ) {
     if (books.isEmpty()) {
         if (filtering) {
@@ -55,7 +56,13 @@ fun LocalBooksContent(
         modifier = modifier.fillMaxSize().testTag(LibraryTags.ON_PHONE_GRID),
     ) {
         items(books, key = { it.id }) { work ->
-            WorkCard(work, selected = work.id == selectedWorkId, hidden = work.id in hiddenIds, onClick = { onOpenWork(work.id) })
+            WorkCard(
+                work,
+                selected = work.id == selectedWorkId,
+                hidden = work.id in hiddenIds,
+                onClick = { onOpenWork(work.id) },
+                selection = selection,
+            )
         }
     }
 }
