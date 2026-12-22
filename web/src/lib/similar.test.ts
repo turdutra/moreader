@@ -11,7 +11,13 @@ import {
 
 const item = (id: number): SimilarBook => ({
 	work: null,
-	external: { id, title: `Book ${id}`, authors: [], url: 'https://hardcover.app/books/x' },
+	external: {
+		id,
+		provider: 'hardcover',
+		title: `Book ${id}`,
+		authors: [],
+		url: 'https://hardcover.app/books/x'
+	},
 	because: []
 });
 const ready = (...ids: number[]) => ({ status: 'ready', items: ids.map(item) });
