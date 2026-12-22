@@ -995,7 +995,7 @@ test('search, select all, hide, undo', async () => {
 	await expect(selection.getByRole('status')).toHaveText(`${found.total} selected`);
 	await moreAction(page, 'Hide from my library');
 	const ask = page.getByRole('dialog', { name: `Hide ${found.total} books from your library?` });
-	await ask.getByRole('button', { name: 'Hide', exact: true }).click();
+	await ask.getByRole('button', { name: 'Hide from my library', exact: true }).click();
 	await expect(cards).toHaveCount(0);
 	await expect(selection).toHaveCount(0);
 

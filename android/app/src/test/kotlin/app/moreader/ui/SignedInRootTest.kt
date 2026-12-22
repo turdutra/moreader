@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -409,8 +410,9 @@ class SignedInRootTest {
         rule.onNodeWithTag(FilterTags.ON_PHONE).performScrollTo().performClick()
         rule.onNodeWithTag(FilterTags.APPLY).performClick()
         rule.onNodeWithTag(FilterTags.LINE).assertIsDisplayed()
-        rule.onNodeWithText("Dune").assertDoesNotExist()
-        rule.onNodeWithText("The Phone & the Book").assertIsDisplayed()
+        // The filter is applied in the background.
+        rule.await { rule.onAllNodesWithText("Dune").fetchSemanticsNodes().isEmpty() }
+        rule.waitForText("The Phone & the Book")
 
         rule.onNodeWithTag("work-${-added.id}").performClick()
         // The page reads its book from Room: it has a moment of loading before the Read button is there.

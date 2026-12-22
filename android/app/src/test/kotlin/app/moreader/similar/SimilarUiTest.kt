@@ -164,6 +164,7 @@ class SimilarUiTest {
                 frames.clear()
                 open = true
             }
+            rule.waitForIdle()
             rule.waitUntil(5_000) { frames.isNotEmpty() }
             assertEquals(1, frames.first())
         } finally {
