@@ -58,3 +58,10 @@ are never suggested.
 ## Rejected
 - Filling the lists for the whole library: thousands of requests for books nobody opens.
 - Suggestions from what other people on the server read: that would tell what they read.
+
+## Amendment (2026-12-22, after v0.2.0): the series page
+- `GET /api/v1/series/{id}/similar` -> `SimilarBooks`: the list of the series' first volume, without any volume of the
+  series (in the library or not) and with one book of any other series. The library's own guess compares the authors,
+  genres and tags of all its volumes together. 404 for a series the user may not see.
+- The same row "Similar books" at the very bottom of the series page, on the web and in the app. An older server has
+  no such route: no row.

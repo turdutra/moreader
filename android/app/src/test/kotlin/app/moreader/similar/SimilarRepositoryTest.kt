@@ -103,6 +103,16 @@ class SimilarRepositoryTest {
         assertEquals("Persuasion", load(null).single().single().because)
     }
 
+    @Test fun `a series has its own list, kept apart from the book with the same id`() {
+        similar(1, SimilarJson.answer(SimilarJson.work(2, "Emma")))
+        fake.json("GET", "/api/v1/series/1/similar", SimilarJson.answer(SimilarJson.work(3, "Vagabond")))
+        load(1)
+        assertEquals("Vagabond", runBlocking { repository().ofSeries(1).toList() }.single().single().title)
+        fake.broken = Broken.Closed
+        assertEquals("Vagabond", runBlocking { repository().ofSeries(1).toList() }.single().single().title)
+        assertEquals("Emma", load(1).single().single().title)
+    }
+
     @Test fun `a pending answer is asked for once more and no further`() {
         similar(1, SimilarJson.answer(SimilarJson.work(2, "Emma"), status = "pending"))
         assertEquals(2, load(1).size)

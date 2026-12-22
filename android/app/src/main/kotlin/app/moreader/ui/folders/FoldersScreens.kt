@@ -54,6 +54,7 @@ import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.notOnPhone
+import app.moreader.ui.phone.CopyBadge
 
 object FolderTags {
     const val LIST = "folders-list"
@@ -444,7 +445,10 @@ private fun WorkLine(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CoverImage(work.coverUrl, work.title, Modifier.width(44.dp).aspectRatio(CoverAspect))
+        Box {
+            CoverImage(work.coverUrl, work.title, Modifier.width(44.dp).aspectRatio(CoverAspect))
+            CopyBadge(work.id, Modifier.align(Alignment.TopEnd).padding(2.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(work.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
             Text(

@@ -1441,6 +1441,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/series/{id}/similar': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Books like a whole series: as for one of its books, without the series itself and with one
+		 *     book of any other series.
+		 */
+		get: operations['get_similar_to_series'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/setup': {
 		parameters: {
 			query?: never;
@@ -9915,6 +9935,46 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such series */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_similar_to_series: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Series id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SimilarBooks'];
 				};
 			};
 			/** @description Not signed in */

@@ -11,6 +11,7 @@
 		type SeriesWork
 	} from '../../../lib/api/comics';
 	import Chips from '../../../lib/components/Chips.svelte';
+	import BookRow from '../../../lib/components/BookRow.svelte';
 	import AppliedChips from '../../../lib/components/library/AppliedChips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import GearIcon from '../../../lib/components/GearIcon.svelte';
@@ -19,6 +20,8 @@
 	import SeriesAbout from '../../../lib/components/SeriesAbout.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
 	import { getWork, type WorkDetail } from '../../../lib/api/works';
+	import { getSimilarToSeries, type SimilarBook } from '../../../lib/api/similar';
+	import { loadBookRow } from '../../../lib/similar';
 	import { errorMessage } from '../../../lib/format';
 	import { session } from '../../../lib/session.svelte';
 	import { t } from '../../../lib/i18n/index.svelte';
@@ -78,6 +81,21 @@
 		return () => {
 			current = false;
 		};
+	});
+
+	// Asked for once the series is on screen, and again when it was identified as another.
+	const shownId = $derived(series?.id ?? null);
+	const shownSource = $derived(series?.source?.url ?? null);
+	let similar = $state.raw<{ id: number; items: SimilarBook[] } | null>(null);
+	$effect(() => {
+		const id = shownId;
+		void shownSource;
+		similar = null;
+		if (id === null) return;
+		return loadBookRow(
+			() => getSimilarToSeries(id),
+			(found) => (similar = { id, items: found })
+		);
 	});
 
 	// The Library's filters carry over: only the matching volumes are listed (ADR 0023).
@@ -285,6 +303,12 @@
 			</ul>
 		</section>
 	{/each}
+
+	{#if similar?.id === series.id}
+		{#key series.id}
+			<BookRow id="similar-books" heading={t('common.similarBooks')} items={similar.items} />
+		{/key}
+	{/if}
 {/if}
 
 <style>

@@ -145,6 +145,7 @@ import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.LocalOnPhoneOnly
+import app.moreader.ui.common.LocalSeriesOnPhoneOnly
 import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
@@ -196,7 +197,6 @@ import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
-import app.moreader.ui.library.OnPhoneToggle
 import app.moreader.ui.library.Selection
 import app.moreader.ui.library.SelectionDialogs
 import app.moreader.ui.library.SelectionLine
@@ -216,6 +216,7 @@ import app.moreader.ui.onboarding.InviteViewModel
 import app.moreader.ui.onboarding.OnboardingActions
 import app.moreader.ui.onboarding.OnboardingScreen
 import app.moreader.ui.onboarding.OnboardingViewModel
+import app.moreader.ui.phone.LocalPhoneCopies
 import app.moreader.ui.phone.PhoneBookRoute
 import app.moreader.ui.phone.PhoneImportHost
 import app.moreader.ui.phone.SignOutDialog
@@ -764,6 +765,8 @@ fun SignedInRoot(
 
     val offline by libraryViewModel.offline.collectAsStateWithLifecycle()
     val onPhoneOnly by libraryViewModel.onPhoneOnly.collectAsStateWithLifecycle()
+    val copies by libraryViewModel.copies.collectAsStateWithLifecycle()
+    val seriesOnPhoneOnly by libraryViewModel.seriesOnPhoneOnly.collectAsStateWithLifecycle()
     // Tapping a book that is not stored here says why at once, with its page one tap further.
     var notHere by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -911,6 +914,8 @@ fun SignedInRoot(
     CompositionLocalProvider(
         LocalOffline provides offline,
         LocalOnPhoneOnly provides onPhoneOnly,
+        LocalSeriesOnPhoneOnly provides seriesOnPhoneOnly,
+        LocalPhoneCopies provides copies,
         LocalServerProblem provides serverProblem,
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -1009,6 +1014,9 @@ fun SignedInRoot(
                             onBack = { navController.popBackStack() },
                             onRetry = viewModel::retry,
                             onOpenVolume = ::openVolume,
+                            onGenre = ::filterByGenre,
+                            similar = rememberSimilar(deps.account, seriesId = id),
+                            onOpenSimilar = ::openSimilar,
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onDownloadAll =
                                 if (viewModel.canDownload) {
@@ -2236,7 +2244,6 @@ private fun LibraryScaffold(
                     },
                     actions = {
                         // No title bar: they sit at the end of the search row, so the list gets that height.
-                        if (viewModel.hasLocal) OnPhoneToggle(onPhone, viewModel::toggleOnPhone)
                         if (selectionViewModel != null && view != LibraryView.Folders) {
                             LibrarySelectionMenu(selectionViewModel, selection, onAddBooks)
                         }

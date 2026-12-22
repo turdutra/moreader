@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,8 +23,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,9 +51,10 @@ import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.SmallChip
 import app.moreader.ui.common.SourceCredit
+import app.moreader.ui.common.TagChips
 import app.moreader.ui.common.formatNumber
-import app.moreader.ui.common.genreName
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
@@ -72,12 +69,8 @@ object DetailTags {
     const val DESCRIPTION = "detail-description"
     const val SERIES = "detail-series"
     const val VOLUME = "detail-volume"
-    const val DIRECTION = "detail-direction"
-    const val GENRES = "detail-genres"
+    const val ABOUT = "detail-about"
 
-    fun genre(slug: String) = "detail-genre-$slug"
-
-    const val TAGS = "detail-tags"
     const val CHOOSE = "detail-choose-format"
     const val PRIMARY_MISSING = "detail-missing"
     const val DOWNLOAD = "detail-download"
@@ -306,18 +299,35 @@ private fun Facts(
     volumeChapterLabel(summary.volumeNumber, summary.chapterNumber)?.let {
         Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag(DetailTags.VOLUME))
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (work.needsReview && work.canIdentify) {
-            Chip(stringResource(R.string.detail_needs_review), DetailTags.NEEDS_REVIEW, MaterialTheme.colorScheme.tertiaryContainer)
-        }
-        work.ageRating?.let { Chip(stringResource(R.string.detail_age_rating, it)) }
-        if (work.genres.isNotEmpty()) Genres(work.genres, onGenre)
-        if (work.tags.isNotEmpty()) Chips(work.tags, DetailTags.TAGS)
-        work.language?.let { Chip(it) }
-        work.publishedYear?.let { Chip(it.toString()) }
-        work.readingDirection?.takeIf { it != ReadingDirection.Unknown }?.let { Chip(it.label(), DetailTags.DIRECTION) }
-        if (hidden) Chip(stringResource(R.string.work_hidden), PersonalTags.HIDDEN_BADGE)
+    val about =
+        listOfNotNull(
+            work.ageRating?.let { stringResource(R.string.detail_age_rating, it) },
+            work.language,
+            work.publishedYear?.toString(),
+            work.readingDirection?.takeIf { it != ReadingDirection.Unknown }?.label(),
+        )
+    if (about.isNotEmpty()) {
+        Text(
+            about.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(DetailTags.ABOUT),
+        )
     }
+    val needsReview = work.needsReview && work.canIdentify
+    if (needsReview || hidden) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (needsReview) {
+                SmallChip(
+                    stringResource(R.string.detail_needs_review),
+                    Modifier.testTag(DetailTags.NEEDS_REVIEW),
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                )
+            }
+            if (hidden) SmallChip(stringResource(R.string.work_hidden), Modifier.testTag(PersonalTags.HIDDEN_BADGE))
+        }
+    }
+    TagChips(work.genres, work.tags, onGenre)
     // The server says who identified a book to admins only.
     work.identifiedAt?.let { at ->
         val day = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at * 1_000))
@@ -331,55 +341,6 @@ private fun Facts(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag(DetailTags.IDENTIFIED_BY),
         )
-    }
-}
-
-/** The book's genres (ADR 0026), in words; a tap filters the Library by one. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Genres(
-    genres: List<String>,
-    onGenre: ((String) -> Unit)?,
-) {
-    FlowRow(Modifier.testTag(DetailTags.GENRES), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        genres.forEach { slug ->
-            SuggestionChip(
-                onClick = { onGenre?.invoke(slug) },
-                enabled = onGenre != null,
-                label = { Text(genreName(slug)) },
-                modifier = Modifier.testTag(DetailTags.genre(slug)),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Chips(
-    items: List<String>,
-    tag: String,
-) {
-    FlowRow(
-        Modifier.testTag(tag),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items.forEach { Chip(it) }
-    }
-}
-
-@Composable
-private fun Chip(
-    text: String,
-    tag: String? = null,
-    color: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
-) {
-    Surface(
-        color = color,
-        shape = RoundedCornerShape(12.dp),
-        modifier = if (tag == null) Modifier else Modifier.testTag(tag),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
     }
 }
 

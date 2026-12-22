@@ -22,6 +22,7 @@ object Endpoints {
     val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "filter", "include_hidden", "sort"))
     val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
+    val similarToSeries = Endpoint("get_similar_to_series", "GET", "/api/v1/series/{id}/similar")
     val similarWorks = Endpoint("get_similar_books", "GET", "/api/v1/works/{id}/similar")
     val myRecommendations = Endpoint("get_recommendations", "GET", "/api/v1/me/recommendations")
     val getCover = Endpoint("get_cover", "GET", "/api/v1/works/{id}/cover", setOf("size"))
@@ -114,6 +115,7 @@ object Endpoints {
             listWorks,
             getFacets,
             similarWorks,
+            similarToSeries,
             myRecommendations,
             getWork,
             getCover,

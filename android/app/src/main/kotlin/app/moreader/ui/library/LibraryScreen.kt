@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,8 +75,8 @@ import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.journal.JournalIcons
+import app.moreader.ui.phone.CopyBadge
 import app.moreader.ui.phone.PhoneBadge
-import app.moreader.ui.phone.PhoneIcon
 
 object LibraryTags {
     const val GRID = "library-grid"
@@ -86,13 +85,12 @@ object LibraryTags {
     const val FILTER = "library-filter"
     const val ON_PHONE_GRID = "library-on-phone-grid"
     const val ADD_BOOKS = "library-add-books"
-    const val ON_PHONE_TOGGLE = "library-on-phone-toggle"
 
     fun view(view: LibraryView) = "library-view-${view.name}"
 }
 
 /**
- * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and "On this phone", then the
+ * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the ⋮ menu, then the
  * Books · Series · Folders switch with the Filter button, which says how many filters are on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,7 +105,7 @@ fun LibraryTop(
     modifier: Modifier = Modifier,
     /** The Sort button of the view; the folders keep their own order. */
     sortButton: @Composable () -> Unit = {},
-    /** After the search field: the "On this phone" toggle, then the ⋮ menu. */
+    /** After the search field: the ⋮ menu. */
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
@@ -171,18 +169,6 @@ fun LibraryTop(
                 }
             }
         }
-    }
-}
-
-/** Shows only what is on the phone, or everything again. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun OnPhoneToggle(
-    on: Boolean,
-    onToggle: () -> Unit,
-) {
-    FilledIconToggleButton(checked = on, onCheckedChange = { onToggle() }, modifier = Modifier.testTag(LibraryTags.ON_PHONE_TOGGLE)) {
-        Icon(PhoneIcon, contentDescription = stringResource(R.string.phone_chip))
     }
 }
 
@@ -432,6 +418,7 @@ private fun ContinueRow(
                 ) {
                     Box {
                         CoverImage(entry.coverUrl, entry.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
+                        CopyBadge(entry.workId, Modifier.align(Alignment.TopEnd).padding(4.dp))
                         androidx.compose.material3.LinearProgressIndicator(
                             progress = { (entry.percent / 100.0).toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp),
@@ -485,6 +472,7 @@ internal fun WorkCard(
             CoverImage(work.coverUrl, work.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
             SelectionMark(work.id, selection, Modifier.align(Alignment.TopStart))
             if (PhoneIds.isPhone(work.id)) PhoneBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+            CopyBadge(work.id, Modifier.align(Alignment.TopEnd).padding(4.dp))
         }
         Text(work.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         volumeChapterLabel(work.volumeNumber, work.chapterNumber)?.let {

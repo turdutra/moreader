@@ -95,3 +95,12 @@ Without a signed-in account a book can be added ("Open with moreader") but not l
 - **A phone book's page** (a tap in the Library or the chip): cover, title, author, format and size, Read or Listen, its
   clippings (kept on the phone, as the book's other marks), and a menu to mark it finished, look it up on the server
   and remove it. The page is also what the Library's detail pane shows on a tablet.
+
+## Amendment (2026-12-22, after v0.2.0): temporary copies in "On this phone"
+"On this phone" also lists the ebooks that are here only because they were opened (the reader's cache, the last six).
+They open without the server like the others, but go when newer ones take their place, so they are marked. A book with a complete download is never shown as temporary. Comics and audiobooks
+that were only streamed are not listed: the phone does not hold all of them.
+
+**Marks on covers** (Arthur, 2026-12-22): everywhere in the Library, in series and in folders, a book on the phone has a
+download arrow on its cover: green when downloaded, yellow (and with a broken line) when it is a temporary copy. No mark:
+not on the phone. A book that is only on the phone keeps its phone badge.

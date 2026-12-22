@@ -284,6 +284,7 @@ impl Modify for SecurityAddon {
         genres::list,
         genres::facets,
         similar::similar,
+        similar::similar_to_series,
         similar::recommendations,
         similar::cover,
         hidden::list,
@@ -559,6 +560,10 @@ pub fn routes() -> Router<AppState> {
                 .delete(clippings::delete),
         )
         .route("/api/v1/works/{id}/similar", get(similar::similar))
+        .route(
+            "/api/v1/series/{id}/similar",
+            get(similar::similar_to_series),
+        )
         .route(
             "/api/v1/works/{id}/similar/{book_id}/cover",
             get(similar::cover),

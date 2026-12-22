@@ -1017,6 +1017,15 @@ async fn similar_series_and_for_you() {
         format!("/api/v1/works/{liked}/similar/5/cover")
     );
 
+    // The page of the series shows the same.
+    let series: i64 = sqlx::query_scalar("SELECT series_id FROM works WHERE id = ?")
+        .bind(liked)
+        .fetch_one(t.db().pool())
+        .await
+        .unwrap();
+    let of_series = t.get(&format!("/api/v1/series/{series}/similar")).await;
+    assert_eq!(of_series, answer);
+
     // The first volume that is not read stands for the series.
     let finish = db::reads::NewRead::new(db::reads::ReadStatus::Finished);
     db::reads::insert(t.db(), t.reader, first, &finish, 1)

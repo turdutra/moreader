@@ -20,6 +20,8 @@ import app.moreader.ui.common.LocalOffline
 fun rememberSimilar(
     account: AccountServices?,
     workId: Long? = null,
+    /** Of a whole series, instead of a book. */
+    seriesId: Long? = null,
 ): List<SimilarBook> {
     if (account == null || (workId != null && PhoneIds.isPhone(workId))) return emptyList()
     val repository =
@@ -33,12 +35,13 @@ fun rememberSimilar(
             )
         }
     // New state per account and book: a late answer has nowhere to show on another one.
-    var books by remember(repository, workId) { mutableStateOf(account.similarShown[workId ?: 0].orEmpty()) }
+    val key = if (seriesId != null) "series-$seriesId" else "${workId ?: 0}"
+    var books by remember(repository, key) { mutableStateOf(account.similarShown[key].orEmpty()) }
     // Asked again when the server can be reached again.
-    LaunchedEffect(repository, workId, LocalOffline.current) {
-        repository.books(workId).collect {
+    LaunchedEffect(repository, key, LocalOffline.current) {
+        (if (seriesId != null) repository.ofSeries(seriesId) else repository.books(workId)).collect {
             books = it
-            account.similarShown[workId ?: 0] = it
+            account.similarShown[key] = it
         }
     }
     return books

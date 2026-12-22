@@ -711,8 +711,10 @@
     <string name="background_restricted">O Android restringe este app em segundo plano: os downloads esperam até você abri-lo.</string>
     <string name="background_app_settings">Abrir as configurações do app</string>
     <string name="phone_chip">Neste aparelho</string>
+    <string name="phone_temporary">Cópia temporária</string>
+    <string name="tags_more">+%1$d</string>
     <string name="phone_empty_title">Nada neste aparelho ainda</string>
-    <string name="phone_empty_body">Os livros que você baixa ou adiciona deste aparelho ficam aqui e abrem sem o servidor.</string>
+    <string name="phone_empty_body">Os livros que você baixa, abre ou adiciona deste aparelho ficam aqui e abrem sem o servidor.</string>
     <string name="phone_book_clippings">Recortes</string>
     <string name="phone_book_no_clippings">Nada recortado deste livro ainda.</string>
     <string name="phone_book_gone">Este livro não está mais no aparelho.</string>

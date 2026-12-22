@@ -11,6 +11,11 @@ export function getSimilarBooks(workId: number, client: Api = api): Promise<Simi
 	return call(client.GET('/api/v1/works/{id}/similar', { params: { path: { id: workId } } }));
 }
 
+/** Books like a whole series, without its own volumes. */
+export function getSimilarToSeries(seriesId: number, client: Api = api): Promise<SimilarBooks> {
+	return call(client.GET('/api/v1/series/{id}/similar', { params: { path: { id: seriesId } } }));
+}
+
 export function getRecommendations(client: Api = api): Promise<Recommendations> {
 	return call(client.GET('/api/v1/me/recommendations'));
 }

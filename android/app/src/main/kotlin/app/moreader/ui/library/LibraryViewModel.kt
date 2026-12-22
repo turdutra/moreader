@@ -18,6 +18,7 @@ import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.LocalBooks.Companion.matching
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.MatchingWorks
+import app.moreader.data.repo.PhoneCopies
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import kotlinx.coroutines.CancellationException
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -136,13 +138,6 @@ class LibraryViewModel(
 
     /** The offline line's "Show only books on this phone": turns that on, leaving the default as it is. */
     fun showOnPhone() = applyFilter(filter.value.copy(onPhone = true))
-
-    /** The button in the top row of the Library: the filter's "On this phone", the rest of the filter stays. */
-    fun toggleOnPhone() {
-        val next = filter.value.copy(onPhone = !filter.value.onPhone)
-        // Back at the default, follow it again: it may be changed on another device.
-        if (next == savedFilter.value) backToDefault() else applyFilter(next)
-    }
 
     private val defaultSortFlow: Flow<LibrarySort> = filters?.savedSort ?: flowOf(LibrarySort.DEFAULT)
 
@@ -318,6 +313,16 @@ class LibraryViewModel(
                     else -> combine(repository.onThisPhone(), local.onThisPhone(true)) { a, b -> a + b.map { it.id } }
                 }
             }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** What the covers are marked with. */
+    val copies: StateFlow<PhoneCopies> = repository.copies().stateIn(viewModelScope, SharingStarted.Eagerly, PhoneCopies())
+
+    /** While offline, the series with at least one book of [onPhoneOnly]; null when nothing needs marking. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val seriesOnPhoneOnly: StateFlow<Set<Long>?> =
+        onPhoneOnly
+            .mapLatest { here -> here?.let { repository.seriesOf(it) } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** What the server is asked to filter by: "On this phone" is not its question. */
     private val serverFilter: Flow<LibraryFilter> = active.filterNotNull().map { it.copy(onPhone = false) }.distinctUntilChanged()

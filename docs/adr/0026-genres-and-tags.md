@@ -75,3 +75,8 @@ The contract is `openapi.json`; this is what a client needs to know.
 - **Statistics:** `ScopeInfo.genres: [{slug, books}]`, most books first.
 - **Editing:** `PATCH /api/v1/works/{id}` takes `genres` (slugs, at most 5) and `tags` (at most
   15); both lock like other fields and `unlock` gives them back.
+
+## Amendment (2026-12-22, after v0.2.0): one kind of tag in the app
+Genres and tags are one row of equal chips, genres first, on the book page and the series page (`TagChips`). More than
+nine are folded behind "+7". A tag that repeats a genre's name is left out. Age rating, language, year and reading
+direction are a line of text. A tap on a genre filters the Library; the other tags do nothing in the app yet.

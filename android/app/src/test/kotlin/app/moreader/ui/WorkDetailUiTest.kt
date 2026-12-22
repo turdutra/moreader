@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,6 +29,7 @@ import app.moreader.data.repo.LoadError
 import app.moreader.support.detail
 import app.moreader.support.string
 import app.moreader.support.summary
+import app.moreader.ui.common.TagChipTags
 import app.moreader.ui.detail.DetailTags
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailState
@@ -281,20 +283,19 @@ class WorkDetailUiTest {
             }
         }
         rule.onNodeWithText("Vol. 2 Ch. 10").assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.direction_rtl)).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.detail_age_rating, "Mature")).assertIsDisplayed()
-        for (chip in listOf("Sci-Fi", "Action", "cyberpunk", "dystopia", "en", "1999")) rule.onNodeWithText(chip).assertIsDisplayed()
+        val about = listOf(string(R.string.detail_age_rating, "Mature"), "en", "1999", string(R.string.direction_rtl))
+        rule.onNodeWithTag(DetailTags.ABOUT).assertTextEquals(about.joinToString(" · "))
+        for (chip in listOf("Sci-Fi", "Action", "cyberpunk", "dystopia")) rule.onNodeWithText(chip).assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.SERIES).performClick()
         assertEquals(3L, openedSeries)
-        rule.onNodeWithTag(DetailTags.genre("Action")).performScrollTo().performClick()
+        rule.onNodeWithTag(TagChipTags.genre("Action")).performScrollTo().performClick()
         assertEquals(listOf("Action"), genres)
     }
 
     @Test fun `a book without comic metadata shows none of it`() {
         rule.setContent { MoreaderTheme { WorkDetailScreen(WorkDetailState(detail(book, items = items), false), {}, onBack = {}) } }
-        rule.onNodeWithTag(DetailTags.DIRECTION).assertDoesNotExist()
-        rule.onNodeWithTag(DetailTags.GENRES).assertDoesNotExist()
-        rule.onNodeWithTag(DetailTags.TAGS).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.direction_rtl), substring = true).assertDoesNotExist()
+        rule.onNodeWithTag(TagChipTags.ROW).assertDoesNotExist()
         rule.onNodeWithTag(DetailTags.VOLUME).assertDoesNotExist()
     }
 }

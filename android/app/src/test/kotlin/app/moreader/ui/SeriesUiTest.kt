@@ -6,11 +6,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import app.moreader.R
 import app.moreader.data.model.ItemKind
@@ -21,7 +29,13 @@ import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.repo.LoadError
+import app.moreader.data.repo.PhoneCopies
+import app.moreader.data.repo.SimilarBook
 import app.moreader.support.string
+import app.moreader.ui.common.LocalOnPhoneOnly
+import app.moreader.ui.common.LocalSeriesOnPhoneOnly
+import app.moreader.ui.common.TagChipTags
+import app.moreader.ui.phone.LocalPhoneCopies
 import app.moreader.ui.series.SeriesDetailScreen
 import app.moreader.ui.series.SeriesDetailState
 import app.moreader.ui.series.SeriesListScreen
@@ -124,7 +138,7 @@ class SeriesUiTest {
             MoreaderTheme { SeriesDetailScreen(SeriesDetailState(detail, loading = false), {}, {}, { opened += it.workId }) }
         }
         rule.onNodeWithText("Katsuhiro Otomo", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("Sci-Fi · Action").assertIsDisplayed()
+        for (chip in listOf("Sci-Fi", "Action", "cyberpunk")) rule.onNodeWithText(chip).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.detail_age_rating, "Mature")).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.direction_rtl), substring = true).assertIsDisplayed()
         rule.onNodeWithText("Vol. 1").assertIsDisplayed()
@@ -137,6 +151,75 @@ class SeriesUiTest {
         rule.onNodeWithTag(SeriesTags.CONTINUE).performClick()
         rule.onNodeWithTag(SeriesTags.volume(3)).performClick()
         assertEquals(listOf(2L, 3L), opened)
+    }
+
+    @Test fun `the tags of a series are the chips of a book, folded when there are many`() {
+        val genres = mutableListOf<String>()
+        val many = detail.copy(genres = listOf("fantasy", "horror"), tags = (1..9).map { "tag $it" } + "Fantasy")
+        rule.setContent {
+            MoreaderTheme { SeriesDetailScreen(SeriesDetailState(many, loading = false), {}, {}, {}, onGenre = { genres += it }) }
+        }
+        // The genre in words, once.
+        rule.onNodeWithText(string(R.string.genre_fantasy)).performClick()
+        assertEquals(listOf("fantasy"), genres)
+        rule.onNodeWithText("tag 6").assertExists()
+        rule.onNodeWithText("tag 7").assertDoesNotExist()
+        rule.onNodeWithTag(TagChipTags.MORE).assertTextEquals("+3").performClick()
+        rule.onNodeWithText("tag 9").assertExists()
+        rule.onNodeWithTag(TagChipTags.MORE).assertDoesNotExist()
+    }
+
+    @Test fun `a volume on the phone has a mark that says how it is there`() {
+        rule.setContent {
+            CompositionLocalProvider(LocalPhoneCopies provides PhoneCopies(downloaded = setOf(1), temporary = setOf(2))) {
+                MoreaderTheme { SeriesDetailScreen(SeriesDetailState(detail, loading = false), {}, {}, {}) }
+            }
+        }
+        rule.onAllNodesWithContentDescription(string(R.string.download_action_done)).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription(string(R.string.phone_temporary)).assertCountEquals(1)
+    }
+
+    @Test fun `similar books come after the volumes and open`() {
+        val opened = mutableListOf<Long>()
+        rule.setContent {
+            MoreaderTheme {
+                SeriesDetailScreen(
+                    SeriesDetailState(detail, loading = false),
+                    {},
+                    {},
+                    {},
+                    similar = listOf(SimilarBook(workId = 9, title = "Vagabond")),
+                    onOpenSimilar = { opened += it },
+                )
+            }
+        }
+        rule.onNodeWithTag(SeriesTags.VOLUMES).performScrollToNode(hasText("Vagabond"))
+        rule.onNodeWithText("Vagabond").performClick()
+        assertEquals(listOf(9L), opened)
+    }
+
+    @Test fun `offline, a series with nothing on the phone and a volume that is not there are marked`() {
+        val series = listOf(SeriesSummary(1, "Akira", 3, 1, null), SeriesSummary(2, "Berserk", 2, 0, null))
+        val away = string(R.string.not_on_phone)
+        var page by mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(LocalOnPhoneOnly provides setOf(2L), LocalSeriesOnPhoneOnly provides setOf(1L)) {
+                MoreaderTheme {
+                    if (page) {
+                        SeriesDetailScreen(SeriesDetailState(detail, loading = false), {}, {}, {})
+                    } else {
+                        SeriesListScreen(SeriesListState(items = series, loading = false, total = 2), {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag(SeriesTags.card(2)).assert(hasAnyDescendant(hasText(away, substring = true)) or hasText(away, substring = true))
+        rule.onAllNodesWithText(away, substring = true).assertCountEquals(1)
+
+        page = true
+        // Volumes 1 and 3 are not here, volume 2 is.
+        rule.onNodeWithText("40%").assertExists()
+        rule.onAllNodesWithText(away).assertCountEquals(2)
     }
 
     @Test fun `a series that was never opened says Start reading`() {

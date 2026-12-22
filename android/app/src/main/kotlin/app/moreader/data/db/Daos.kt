@@ -141,6 +141,27 @@ abstract class LibraryDao {
         workId: Long,
     ): Flow<WorkDetailEntity?>
 
+    /** Of [workIds], those that are cached, with their series. */
+    @Query("SELECT id AS workId, seriesId FROM works WHERE serverId = :serverId AND id IN (:workIds)")
+    abstract suspend fun seriesOfWorks(
+        serverId: Long,
+        workIds: List<Long>,
+    ): List<WorkSeriesRow>
+
+    @Query("SELECT * FROM items WHERE serverId = :serverId AND id IN (:itemIds)")
+    abstract fun observeItemsById(
+        serverId: Long,
+        itemIds: List<Long>,
+    ): Flow<List<ItemEntity>>
+
+    @Query(
+        "SELECT * FROM works WHERE serverId = :serverId AND id IN (SELECT workId FROM items WHERE serverId = :serverId AND id IN (:itemIds))",
+    )
+    abstract fun observeWorksOfItems(
+        serverId: Long,
+        itemIds: List<Long>,
+    ): Flow<List<WorkEntity>>
+
     @Query("SELECT DISTINCT workId FROM items WHERE serverId = :serverId AND id IN (:itemIds)")
     abstract suspend fun worksOfItems(
         serverId: Long,
@@ -1316,4 +1337,10 @@ data class SeriesDates(
     val seriesId: Long,
     val addedAt: Long?,
     val lastReadAt: Long?,
+)
+
+/** A cached work and the series it is in, if any. */
+data class WorkSeriesRow(
+    val workId: Long,
+    val seriesId: Long?,
 )

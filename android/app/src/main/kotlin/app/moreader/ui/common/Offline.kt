@@ -26,6 +26,13 @@ fun ServerProblem.message(): String =
 /** While offline, the books that can still be opened; null when nothing needs marking. */
 val LocalOnPhoneOnly = compositionLocalOf<Set<Long>?> { null }
 
+/** While offline, the series with at least one book that can still be opened; null when nothing needs marking. */
+val LocalSeriesOnPhoneOnly = compositionLocalOf<Set<Long>?> { null }
+
+@Composable
+@ReadOnlyComposable
+fun seriesNotOnPhone(seriesId: Long): Boolean = LocalSeriesOnPhoneOnly.current?.let { seriesId !in it } == true
+
 @Composable
 @ReadOnlyComposable
 fun notOnPhone(workId: Long): Boolean = missingHere(LocalOnPhoneOnly.current, workId)

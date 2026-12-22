@@ -35,6 +35,8 @@ data class WorkSummary(
     val facts: FilterFacts? = null,
     /** What the Library sorts by; null for a book that was built without them. */
     val sortValues: SortValues? = null,
+    /** Listed from the device, and only there since it was opened: the copy goes when newer ones take its place. */
+    val temporary: Boolean = false,
 ) {
     /** [sortValues], or at least the title. */
     val sorting: SortValues get() = sortValues ?: SortValues(id, title)

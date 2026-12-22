@@ -5,7 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.HiddenLibraryEntity
 import app.moreader.data.db.HiddenWorkEntity
-import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.ItemEntity
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.download.DownloadState
 import app.moreader.data.library.LibraryFilter
@@ -15,7 +15,9 @@ import app.moreader.data.phone.LocalBooks.Companion.matching
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
+import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.PhoneCopies
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.support.PhoneFixtures
@@ -41,6 +43,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -111,6 +114,12 @@ class LocalBooksTest {
         state: String = DownloadState.COMPLETE,
     ) = DownloadEntity(a.serverId, a.userId, item, work, kind, title, null, null, state, 10, 10, 0, null, 1, 1)
 
+    private fun item(
+        id: Long,
+        work: Long,
+        kind: String,
+    ) = ItemEntity(a.serverId, id, work, 1, kind, 1, false, 0, null, null)
+
     private fun phoneBook(file: String) = runBlocking { books.import(listOf(PhoneFixtures.source(file)), 0, 0, false).added.single() }
 
     private fun downloaded() =
@@ -140,6 +149,51 @@ class LocalBooksTest {
             // Phone books have their own (negative) ids and server books keep theirs.
             assertEquals(setOf(1L, 2L), all.map { it.id }.filter { it > 0 }.toSet())
             assertTrue(all.filter { it.id < 0 }.all { PhoneIds.isPhone(it.id) })
+        }
+
+    @Test fun `a book that was only opened is listed as a temporary copy until it leaves the cache`() =
+        runBlocking {
+            downloaded()
+            a.db.library().upsertItems(listOf(item(11, 1, "epub"), item(31, 3, "epub"), item(32, 3, "audio")))
+            val cache = BookCache.dirFor(context.cacheDir, a.serverId).also { it.mkdirs() }
+            // Dune is downloaded too; of Zeta only the ebook is here; 99 is a file of a book Room does not know.
+            for (name in listOf("11-1-5.epub", "31-2-5.epub", "31-2-5.epub.etag", "99-3-5.epub")) File(cache, name).writeText("x")
+            BookCache.changed()
+
+            val listed = withTimeout(5_000) { local.onThisPhone().first { it.size == 3 } }
+            assertEquals(listOf("Dune" to false, "Emma" to false, "Zeta" to true), listed.map { it.title to it.temporary })
+            assertEquals(listOf("Zeta"), titles(listed.matching("", LibraryFilter(onPhone = true, formats = setOf(ItemKind.Epub)))).drop(1))
+            assertEquals(listOf(ItemKind.Epub), listed.last().kinds)
+
+            BookCache.clear(context.cacheDir)
+            assertEquals(listOf("Dune", "Emma"), titles(withTimeout(5_000) { local.onThisPhone().first { it.size == 2 } }))
+        }
+
+    @Test fun `a book is marked as downloaded or as a temporary copy, never both`() =
+        runBlocking {
+            downloaded()
+            a.db.library().upsertItems(listOf(item(11, 1, "epub"), item(31, 3, "epub")))
+            val dir = folder.newFolder("books")
+            for (name in listOf("11-1-5.epub", "31-2-5.epub", "31-2-5.epub.part")) File(dir, name).writeText("x")
+            val library =
+                LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}, downloads = a.services(books).downloads, booksDir = dir)
+
+            assertEquals(PhoneCopies(downloaded = setOf(1, 2), temporary = setOf(3)), library.copies().first())
+        }
+
+    @Test fun `the series of the books on the phone, whatever is not known of them`() =
+        runBlocking {
+            a.db.library().upsertWorks(
+                listOf(
+                    work(1, "Akira 1", ",comic,").copy(seriesId = 4),
+                    work(2, "Berserk 1", ",comic,").copy(seriesId = 5),
+                    work(3, "Dune", ",epub,"),
+                ),
+            )
+            val library = LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {})
+
+            assertEquals(setOf(4L), library.seriesOf(setOf(1, 3, 77, -9)))
+            assertEquals(emptySet<Long>(), library.seriesOf(emptySet()))
         }
 
     @Test fun `a book is listed once when its link has made the server's download`() =
