@@ -302,6 +302,12 @@ pub struct SeriesDetail {
     pub cover_work_id: Option<i64>,
     pub cover_url: Option<String>,
     pub finished_count: i64,
+    /// What the series is about, plain text, or null (comics, ADR 0029).
+    pub description: Option<String>,
+    /// The year it started, or null.
+    pub published_year: Option<i64>,
+    /// Where `description` comes from, or null.
+    pub source: Option<crate::works::SourceInfo>,
     /// The people credited as authors of its works (each once).
     pub authors: Vec<ContributorInfo>,
     /// The genres of its works, each once, in the order of the works.
@@ -430,6 +436,9 @@ pub(crate) async fn get(
         cover_work_id: summary.cover_work_id,
         cover_url: summary.cover_url,
         finished_count: summary.finished_count,
+        description: None,
+        published_year: None,
+        source: None,
         authors: authors.into_iter().map(Into::into).collect(),
         genres,
         tags,
