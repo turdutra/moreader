@@ -46,10 +46,9 @@ are never suggested.
 
 ## Clients
 - Book page, at the very bottom, after everything else: one row "Similar books" of small covers.
-- Tapping any suggestion, here and in the Journal, opens a popup (sheet in the app, dialog on the web) with cover,
-  title, authors, year and the **description**. A book of the library has the button "Open book" (its description
-  comes from `GET /works/{id}`); an external one says "Not in your library" and has "See on Hardcover". (Arthur,
-  2026-12-22; before, a library book opened its page at once.)
+- Tapping a suggestion, here and in the Journal: a book of the library opens its book page at once. An external one
+  opens a popup (sheet in the app, dialog on the web) with cover, title, authors, year, the **description**, "Not in
+  your library" and "See on Hardcover". (Arthur, 2026-12-22)
 - Journal, under "Reading now": one row "For you", each with "Because you liked {title}".
 - A row without items is not shown at all: no empty state, spinner or error. The rows load after the page and never
   delay or move what is above them. In the app the last answer is kept for offline; phone-only books have no row.
