@@ -11,6 +11,7 @@ import {
 	type SettingsPatch
 } from './api/settings';
 import { safeStorage, saveTargetLanguage } from './dictionary/language';
+import { storeDefault, type StoredFilter } from './library/filters';
 import { isLocale } from './i18n/format';
 import { languageChoice, setLanguage, type Locale } from './i18n/index.svelte';
 import { setThemePreference, theme } from './theme.svelte';
@@ -60,6 +61,11 @@ function savePending(id: number, patch: SettingsPatch | null): void {
 	}
 }
 
+/** This browser's copy of the default Library filter, for when the server cannot be asked. */
+function keepLibraryFilter(s: AccountSettings): void {
+	if (userId !== null) storeDefault(safeStorage(), userId, s.library_filter);
+}
+
 /** Put what the account chose on this browser. A value never chosen leaves the browser's own. */
 export function applyAccountSettings(s: AccountSettings): void {
 	if (s.ui_language) setLanguage(isLocale(s.ui_language) ? s.ui_language : null);
@@ -77,6 +83,7 @@ export async function loadAccountSettings(id: number): Promise<void> {
 		// What could still not be sent is newer than what the server has.
 		account.settings = { ...settings, ...loadPending(id) } as AccountSettings;
 		applyAccountSettings(account.settings);
+		keepLibraryFilter(account.settings);
 	} catch {
 		account.settings = null;
 	}
@@ -137,6 +144,13 @@ export function chooseTranslationTarget(language: string): Promise<unknown> {
 
 export function chooseDictionaries(languages: string[]): Promise<unknown> {
 	return remember({ dictionaries: languages });
+}
+
+/** The default Library filter; null for none. */
+export function chooseLibraryFilter(filter: StoredFilter | null): Promise<unknown> {
+	const id = userId;
+	if (id !== null) storeDefault(safeStorage(), id, filter);
+	return remember({ library_filter: filter });
 }
 
 /**

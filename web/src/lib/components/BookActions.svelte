@@ -42,7 +42,8 @@
 	import { reviewState, sameReview } from '../journal/drafts';
 	import { draftOf, setDraft } from '../journal/drafts.svelte';
 	import { hasText, reviewReadId } from '../journal/timeline';
-	import { journalHref } from '../journal/url';
+	import { clippingsHref, journalHref } from '../journal/url';
+	import { listWorkClippings } from '../api/journal';
 	import { openAudio, player, togglePlay } from '../player/player.svelte';
 	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
@@ -127,7 +128,17 @@
 		quarantined = (await getWorkMatch(work.id).catch(() => null))?.quarantined ?? [];
 	}
 
+	/** For the line to the book's clippings (ADR 0023); a failure just leaves it out. */
+	let clippings = $state(0);
+
 	onMount(() => {
+		listWorkClippings(
+			untrack(() => work.id),
+			{ limit: 1 }
+		).then(
+			(page) => (clippings = page.total),
+			() => {}
+		);
 		void loadMine();
 		void loadQuarantined();
 	});
@@ -428,6 +439,15 @@
 	</p>
 {/if}
 
+{#if clippings > 0}
+	<p class="clippings">
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
+		<a href={clippingsHref(work.id)}>
+			{t('web.clippings.count', { count: clippings })} <span aria-hidden="true">→</span>
+		</a>
+	</p>
+{/if}
+
 {#if review && reads}
 	<section class="review" aria-label={t('common.yourReview')}>
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
@@ -505,6 +525,11 @@
 {/if}
 
 <style>
+	.clippings {
+		margin: 0 0 var(--space-3);
+		font-size: var(--text-sm);
+	}
+
 	.actions {
 		display: flex;
 		flex-wrap: wrap;

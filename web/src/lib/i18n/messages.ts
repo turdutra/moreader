@@ -317,6 +317,7 @@ export const en = {
 	'common.appLanguage': 'App language',
 	'common.appearance': 'Appearance',
 	'common.dictionaries': 'Dictionaries',
+	'common.clear': 'Clear',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -362,6 +363,14 @@ export const en = {
 	'web.library.seriesComic': '{count} of {total} as comic',
 	'web.library.seriesEbook': '{count} of {total} as ebook',
 	'web.library.seriesMatch': '{count} of {total} match',
+	'web.library.filter': 'Filter',
+	'web.library.filterCount': 'Filter ({count})',
+	'web.library.notStarted': 'Not started',
+	'web.library.moreConditions': 'More conditions',
+	'web.library.makeDefault': 'Make default',
+	'web.library.noFilters': 'No filters',
+	'web.library.backToDefault': 'Back to default',
+	'web.library.searchUnfiltered': 'Search without filters',
 	'web.badge.both': 'both',
 	'web.badge.audiobook': 'audiobook',
 	'web.badge.comic': 'comic',
@@ -1099,6 +1108,9 @@ export const en = {
 	'web.clippings.backToPlace': 'Back to where I was',
 	'web.clippings.discardNote': 'Discard your note?',
 	'web.clippings.noteChanged': 'The note changed somewhere else: “{note}”. Saving again replaces it.',
+	'web.clippings.backJournal': '← Journal',
+	'web.clippings.newest': 'Newest first',
+	'web.clippings.bookOrder': 'Book order',
 	'web.welcome.dictionariesHint': 'The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.',
 	'web.welcome.noDictionaries': 'The server has no dictionaries yet.',
 	'web.welcome.notInstalled': '{language} (not on the server)',
@@ -1469,6 +1481,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.appLanguage': 'Idioma do app',
 	'common.appearance': 'Aparência',
 	'common.dictionaries': 'Dicionários',
+	'common.clear': 'Limpar',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -1514,6 +1527,14 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.library.seriesComic': '{count} de {total} em quadrinhos',
 	'web.library.seriesEbook': '{count} de {total} em e-book',
 	'web.library.seriesMatch': '{count} de {total} correspondem',
+	'web.library.filter': 'Filtrar',
+	'web.library.filterCount': 'Filtrar ({count})',
+	'web.library.notStarted': 'Não iniciado',
+	'web.library.moreConditions': 'Mais condições',
+	'web.library.makeDefault': 'Tornar padrão',
+	'web.library.noFilters': 'Sem filtros',
+	'web.library.backToDefault': 'Voltar ao padrão',
+	'web.library.searchUnfiltered': 'Buscar sem filtros',
 	'web.badge.both': 'ambos',
 	'web.badge.audiobook': 'audiolivro',
 	'web.badge.comic': 'quadrinho',
@@ -2251,6 +2272,9 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.clippings.backToPlace': 'Voltar para onde eu estava',
 	'web.clippings.discardNote': 'Descartar sua nota?',
 	'web.clippings.noteChanged': 'A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui.',
+	'web.clippings.backJournal': '← Diário',
+	'web.clippings.newest': 'Mais recentes primeiro',
+	'web.clippings.bookOrder': 'Ordem do livro',
 	'web.welcome.dictionariesHint': 'Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.',
 	'web.welcome.noDictionaries': 'O servidor ainda não tem dicionários.',
 	'web.welcome.notInstalled': '{language} (não está no servidor)',
@@ -2352,6 +2376,7 @@ export interface MessageArgs {
 	'web.library.seriesComic': 'count' | 'total';
 	'web.library.seriesEbook': 'count' | 'total';
 	'web.library.seriesMatch': 'count' | 'total';
+	'web.library.filterCount': 'count';
 	'web.work.hiddenNote': 'title';
 	'web.work.unhiddenNote': 'title';
 	'web.work.select': 'title';

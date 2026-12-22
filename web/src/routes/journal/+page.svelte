@@ -26,7 +26,6 @@
 	import { reviewState, sameReview, type ReviewState } from '../../lib/journal/drafts';
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
-	import JournalTabs from '../../lib/components/journal/JournalTabs.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
 	import { errorMessage } from '../../lib/format';
@@ -404,8 +403,6 @@
 </svelte:head>
 
 <h1>{t('web.nav.journal')}</h1>
-
-<JournalTabs active="timeline" />
 
 <StatsStrip
 	year={stripYear}

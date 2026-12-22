@@ -9,7 +9,7 @@
 	import { listWorks } from '../lib/api/works';
 	import AddToFolderDialog from '../lib/components/AddToFolderDialog.svelte';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
-	import FilterBuilder, { type BuilderState } from '../lib/components/FilterBuilder.svelte';
+	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
 	import FolderDialog from '../lib/components/FolderDialog.svelte';
 	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
 	import FoldersView from '../lib/components/library/FoldersView.svelte';
@@ -18,28 +18,37 @@
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
 	import { t, type MessageKey } from '../lib/i18n/index.svelte';
-	import {
-		describeCondition,
-		kindName,
-		parseFilterText,
-		withNeedsReview
-	} from '../lib/organise/filter';
 	import { loadFolders, organisationOn } from '../lib/organise/folders.svelte';
 	import { afterHiddenChange } from '../lib/organise/hidden';
 	import { session } from '../lib/session.svelte';
 	import {
-		chipFilter,
+		applied,
+		currentFilters,
+		defaultFilters,
+		makeDefault
+	} from '../lib/library/applied.svelte';
+	import {
+		emptyFilters,
+		filterCount,
+		filtersJson,
+		filtersText,
+		isEmpty,
+		parseFilters,
+		sameFilters,
+		type LibraryFilters
+	} from '../lib/library/filters';
+	import { filterLabels } from '../lib/library/labels';
+	import {
 		loadLastView,
 		parseViewState,
 		saveLastView,
-		scrolled,
 		viewHref,
 		viewMemory,
 		VIEWS,
 		type LibraryView,
 		type ViewState
 	} from '../lib/library/view';
-	import type { ChipKind, LibraryFilter } from '../lib/url';
+	import { withNeedsReview } from '../lib/organise/filter';
 
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
@@ -54,10 +63,14 @@
 		{ value: 'last_read', label: 'web.library.sorts.lastRead' }
 	] as const satisfies readonly { value: string; label: MessageKey }[];
 
-	// The view and the filter live in the URL (?view=&q=&kind=&library=&filter=&sort=&hidden=) so
-	// they survive reloads and can be shared. Each view remembers its own while the app runs.
-	const filter = $derived(parseViewState(page.url.searchParams));
-	const view = $derived(filter.view);
+	// The view, the search and the filters live in the URL (?view=&q=&format=&genre=&...) so that
+	// they survive reloads and can be shared. Each view remembers its own search while the app
+	// runs; the filters are shared.
+	const here = $derived(parseViewState(page.url.searchParams));
+	const view = $derived(here.view);
+	/** What the address says, then what was applied, then the account's default. */
+	const filters = $derived(currentFilters(page.url.searchParams));
+	const fallback = $derived(defaultFilters());
 
 	function storage(): Storage | null {
 		try {
@@ -71,43 +84,45 @@
 	const startView =
 		viewMemory.last === null && page.url.search === '' ? loadLastView(storage()) : 'books';
 
+	/** An address of the library with these filters. */
+	function hrefOf(next: ViewState, chosen: LibraryFilters): string {
+		return viewHref(next, chosen, defaultFilters() !== null);
+	}
+
+	function replace(href: string) {
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
+		void goto(href, { replace: true, reset: false });
+	}
+
 	$effect(() => {
-		const current = filter;
+		const current = here;
+		const named = parseFilters(page.url.searchParams);
 		untrack(() => {
 			if (startView !== 'books' && viewMemory.last === null) {
-				viewMemory.remember({ view: startView, q: '', kind: null, library: null });
-				// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
-				void goto(viewMemory.href(startView), { replace: true, reset: false });
+				viewMemory.remember({ view: startView, q: '', sort: null });
+				replace(hrefOf(viewMemory.recall(startView), filters));
 				return;
 			}
 			viewMemory.remember(current);
 			saveLastView(storage(), current.view);
+			// An address that names filters is the choice from now on; one that does not is filled in,
+			// so that a link or a reload keeps what is on.
+			if (named) applied.filters = named;
+			else if (!isEmpty(filters) || (applied.filters && defaultFilters()))
+				replace(hrefOf(current, filters));
 		});
 	});
 
 	const hrefs = $derived(
 		Object.fromEntries(
-			VIEWS.map((v) => [v, v === filter.view ? viewHref(filter) : viewMemory.href(v)])
+			VIEWS.map((v) => [v, hrefOf(v === here.view ? here : viewMemory.recall(v), filters)])
 		) as Record<LibraryView, string>
 	);
 
-	// The chips row hides while scrolling down and returns when scrolling up.
-	let scroll = { y: 0, hidden: false };
-	let chipsHidden = $state(false);
-	function onScroll() {
-		scroll = scrolled(scroll, window.scrollY);
-		chipsHidden = scroll.hidden;
-	}
-
-	const CHIPS = [
-		{ kind: 'ebook', label: 'common.ebooks' },
-		{ kind: 'audio', label: 'common.audiobooks' },
-		{ kind: 'comic', label: 'common.comicsAndManga' }
-	] as const;
 	/** Folders, hiding and custom filters exist on this server (an older one has none of it). */
 	const organise = $derived(organisationOn());
 
-	let searchText = $state(untrack(() => filter.q));
+	let searchText = $state(untrack(() => here.q));
 	let searchInput: HTMLInputElement | undefined = $state();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
 
@@ -123,27 +138,16 @@
 	const hasMore = $derived(works.length < total);
 	const isAdmin = $derived(session.user?.role === 'admin');
 	const mayIdentify = $derived(session.user?.can_identify === true);
-	/** Those who may identify books: only the ones whose metadata needs a person. */
-	const reviewOnly = $derived(mayIdentify && organise && filter.review === true);
-	const filtered = $derived(
-		filter.q !== '' ||
-			filter.kind !== null ||
-			filter.library !== null ||
-			filter.filter !== null ||
-			reviewOnly
+	/** "Needs review" is only for those who may identify. */
+	const usable = $derived<LibraryFilters>(
+		mayIdentify ? filters : { ...filters, needsReview: false }
 	);
-
-	// How many books need review, for the switch (shown only when there are some). A
-	// failure just hides it.
-	let toReview = $state(0);
-	$effect(() => {
-		if (!mayIdentify || !organise) return;
-		void works.length; // after an action or a reload, count again
-		listWorks({ filter: withNeedsReview(null, true), limit: 1 }).then(
-			(page) => (toReview = page.total),
-			() => {}
-		);
-	});
+	const count = $derived(organise ? filterCount(usable) : 0);
+	const filtered = $derived(here.q !== '' || count > 0);
+	/** What the list depends on: another value means another list. */
+	const listKey = $derived(
+		JSON.stringify([here.q, here.sort, filtersText(usable), usable.showHidden])
+	);
 
 	// The library filter only makes sense with several libraries. A failure just hides it.
 	let libraries = $state<LibrarySummary[]>([]);
@@ -153,59 +157,40 @@
 			() => {}
 		);
 	});
+	/** The libraries I did not untick in Settings. */
+	const shownLibraries = $derived(libraries.filter((l) => !l.hidden));
+	const libraryName = (id: number) => libraries.find((l) => l.id === id)?.name ?? `#${id}`;
 
-	// The filter panel, selecting and the dialogs.
-	let panelOpen = $state(false);
-	let builder = $state<BuilderState>({ json: null, valid: true, matches: null });
+	const labels = $derived(filterLabels(usable, libraryName));
+	const defaultDiffers = $derived(fallback !== null && !sameFilters(fallback, filters));
+
+	// The filter dialog, selecting and the other dialogs.
+	let dialogOpen = $state(false);
+	/** How many books need review, for the choice in the dialog (null: not offered). */
+	let toReview = $state<number | null>(null);
 	let selectMode = $state(false);
 	const selected = new SvelteSet<number>();
 	let addingSelected = $state(false);
-	let savingSmart = $state(false);
+	/** The filter a new smart folder starts with. */
+	let smartFilter = $state.raw<unknown>(undefined);
 
-	/** The libraries I did not untick in Settings. */
-	const shownLibraries = $derived(libraries.filter((l) => !l.hidden));
-
-	const appliedFilter = $derived.by(() => {
-		if (!filter.filter) return null;
-		const parsed = parseFilterText(filter.filter);
-		return {
-			text: filter.filter,
-			parts: parsed.model
-				? parsed.model.conditions.map((c) =>
-						describeCondition(c, {
-							library: (id) => libraries.find((l) => l.id === id)?.name ?? `#${id}`
-						})
-					)
-				: [],
-			match: parsed.model ? parsed.model.match : 'all'
-		};
-	});
-	const appliedJson = $derived.by((): unknown | null => {
-		if (!filter.filter) return null;
-		try {
-			return JSON.parse(filter.filter);
-		} catch {
-			return null;
-		}
-	});
-
-	/** The chips and the custom filter as one filter (none on a server without filters). */
-	function booksFilter(f: LibraryFilter): string | undefined {
-		const custom = withNeedsReview(f.filter ?? null, mayIdentify && f.review === true);
-		const all = chipFilter({ kind: f.kind, filter: custom });
-		return all === null ? undefined : JSON.stringify(all);
+	function openDialog() {
+		dialogOpen = true;
+		if (!mayIdentify) return;
+		listWorks({ filter: withNeedsReview(null, true), limit: 1 }).then(
+			(found) => (toReview = found.total > 0 || usable.needsReview ? found.total : null),
+			() => {}
+		);
 	}
 
-	async function load(f: LibraryFilter, enabled: boolean, offset: number) {
+	async function load(chosen: LibraryFilters, q: string, sort: string | null, offset: number) {
 		const mine = generation;
 		try {
 			const result = await listWorks({
-				q: f.q,
-				kind: enabled || f.kind === 'ebook' ? undefined : (f.kind ?? undefined),
-				libraryId: f.library ?? undefined,
-				filter: enabled ? booksFilter(f) : undefined,
-				sort: enabled ? (f.sort ?? undefined) : undefined,
-				includeHidden: enabled && f.hidden === true,
+				q,
+				filter: organise ? filtersText(chosen) : undefined,
+				sort: organise ? (sort ?? undefined) : undefined,
+				includeHidden: organise && chosen.showHidden,
 				limit: PAGE_SIZE,
 				offset
 			});
@@ -230,22 +215,21 @@
 		total = 0;
 		loading = true;
 		loadingMore = false;
-		void load(filter, organise, 0);
+		void load(usable, here.q, here.sort, 0);
 	}
 
 	// A new filter starts a new list.
 	$effect(() => {
-		const { view: showing, q, kind, library, filter: custom, sort, hidden, review } = filter;
-		const enabled = organise; // all of them are dependencies
+		void [listKey, organise, view];
 		untrack(() => {
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
-			if (searchInput !== document.activeElement && searchText.trim() !== q) searchText = q;
-			void [kind, library, custom, sort, hidden, review, enabled];
+			if (searchInput !== document.activeElement && searchText.trim() !== here.q)
+				searchText = here.q;
 			selected.clear();
 			selectMode = false;
 			note = null;
 			actionError = null;
-			if (showing === 'books') reload();
+			if (view === 'books') reload();
 		});
 	});
 
@@ -257,12 +241,11 @@
 	function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
 		loadingMore = true;
-		void load(filter, organise, works.length);
+		void load(usable, here.q, here.sort, works.length);
 	}
 
 	function navigate(patch: Partial<ViewState>) {
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
-		void goto(viewHref({ ...filter, ...patch }), { replace: true, reset: false });
+		replace(hrefOf({ ...here, ...patch }, filters));
 	}
 
 	function onSearchInput() {
@@ -270,30 +253,37 @@
 		debounce = setTimeout(() => navigate({ q: searchText }), SEARCH_DELAY_MS);
 	}
 
-	function toggleKind(kind: ChipKind) {
-		navigate({ kind: filter.kind === kind ? null : kind });
+	/** Use these filters until the app is closed (or others are applied). */
+	function apply(chosen: LibraryFilters, patch: Partial<ViewState> = {}) {
+		applied.filters = chosen;
+		dialogOpen = false;
+		replace(hrefOf({ ...here, ...patch }, chosen));
+	}
+
+	function applyAsDefault(chosen: LibraryFilters) {
+		void makeDefault(chosen);
+		apply(chosen);
+	}
+
+	function clearSearch() {
+		searchText = '';
+		navigate({ q: '' });
+	}
+
+	function saveSmart(chosen: LibraryFilters) {
+		dialogOpen = false;
+		smartFilter = filtersJson(chosen) ?? undefined;
+	}
+
+	function onSortChange(event: Event) {
+		const value = (event.currentTarget as HTMLSelectElement).value;
+		navigate({ sort: value === '' ? null : value });
 	}
 
 	const optionSections = $derived([
 		{
 			id: 'options',
 			items: [
-				{
-					id: 'hidden',
-					label: t('common.showHidden'),
-					checked: filter.hidden === true,
-					toggle: true
-				},
-				...(mayIdentify && (toReview > 0 || filter.review)
-					? [
-							{
-								id: 'review',
-								label: t('web.library.needsReviewCount', { count: toReview }),
-								checked: filter.review === true,
-								toggle: true
-							}
-						]
-					: []),
 				{
 					id: 'select',
 					label: selectMode ? t('web.library.doneSelecting') : t('web.library.select')
@@ -302,32 +292,9 @@
 		}
 	]);
 
-	function chooseOption(id: string) {
-		if (id === 'hidden') navigate({ hidden: filter.hidden !== true });
-		else if (id === 'review') navigate({ review: filter.review !== true });
-		else if (selectMode) stopSelecting();
+	function chooseOption() {
+		if (selectMode) stopSelecting();
 		else selectMode = true;
-	}
-
-	function onLibraryChange(event: Event) {
-		const value = (event.currentTarget as HTMLSelectElement).value;
-		navigate({ library: value === '' ? null : Number(value) });
-	}
-
-	function onSortChange(event: Event) {
-		const value = (event.currentTarget as HTMLSelectElement).value;
-		navigate({ sort: value === '' ? null : value });
-	}
-
-	function clearFilter() {
-		searchText = '';
-		navigate({ q: '', kind: null, library: null, filter: null, review: false });
-	}
-
-	function applyBuilder() {
-		const json = builder.json;
-		navigate({ filter: json === null ? null : JSON.stringify(json) });
-		panelOpen = false;
 	}
 
 	// Infinite scroll: load the next page when the sentinel comes into view.
@@ -361,7 +328,7 @@
 		if (ids.length === 0) return;
 		try {
 			await hideWorks(ids);
-			({ works, total } = afterHiddenChange({ works, total }, ids, true, filter.hidden === true));
+			({ works, total } = afterHiddenChange({ works, total }, ids, true, usable.showHidden));
 			note = t('web.library.hiddenNote', { count: ids.length });
 			selected.clear();
 		} catch (e) {
@@ -369,8 +336,6 @@
 		}
 	}
 </script>
-
-<svelte:window onscroll={onScroll} />
 
 <svelte:head>
 	<title>{t('web.pageTitle.suffix', { page: t('common.library') })}</title>
@@ -406,126 +371,68 @@
 			{/if}
 		</form>
 
-		<LibraryTabs active={view} {hrefs} folders={organise} />
-	</div>
-
-	<div class={['chips', { away: chipsHidden && !panelOpen }]} data-testid="chips">
-		{#each CHIPS as chip (chip.kind)}
-			<button
-				class="chip-button"
-				type="button"
-				aria-pressed={filter.kind === chip.kind}
-				onclick={() => toggleKind(chip.kind)}
-			>
-				{t(chip.label)}
-			</button>
-		{/each}
-		{#if filter.kind && !CHIPS.some((c) => c.kind === filter.kind)}
-			<button
-				class="chip-button"
-				type="button"
-				aria-pressed="true"
-				onclick={() => toggleKind(filter.kind!)}
-			>
-				{kindName(filter.kind)}
-			</button>
-		{/if}
-		{#if shownLibraries.length > 1}
-			<label class="visually-hidden" for="library">{t('common.library')}</label>
-			<select id="library" value={filter.library ?? ''} onchange={onLibraryChange}>
-				<option value="">{t('common.allLibraries')}</option>
-				{#each shownLibraries as library (library.id)}
-					<option value={library.id}>{library.name} ({library.work_count})</option>
-				{/each}
-			</select>
-		{/if}
-		{#if organise}
-			{#if view === 'books'}
-				<label class="visually-hidden" for="sort">{t('common.sort')}</label>
-				<select id="sort" value={filter.sort ?? ''} onchange={onSortChange}>
-					{#each SORTS as s (s.value)}
-						<option value={s.value}>{t(s.label)}</option>
-					{/each}
-				</select>
-			{/if}
-			<button
-				class="btn secondary small"
-				type="button"
-				aria-expanded={panelOpen}
-				aria-controls="filter-panel"
-				onclick={() => (panelOpen = !panelOpen)}
-			>
-				{appliedFilter
-					? t('web.library.filtersCount', { count: appliedFilter.parts.length || 1 })
-					: t('common.filters')}
-			</button>
-			{#if view === 'books'}
-				<Menu
-					label={t('web.library.viewOptions')}
-					sections={optionSections}
-					onselect={chooseOption}
-					buttonClass="btn secondary small"
-					end
+		<div class="bar">
+			<LibraryTabs active={view} {hrefs} folders={organise} />
+			{#if organise}
+				<button
+					class="btn secondary small"
+					type="button"
+					aria-haspopup="dialog"
+					onclick={openDialog}
 				>
-					{#snippet icon()}<span aria-hidden="true">⋯</span>{/snippet}
-				</Menu>
+					{count > 0 ? t('web.library.filterCount', { count }) : t('web.library.filter')}
+				</button>
+				{#if view === 'books'}
+					<label class="visually-hidden" for="sort">{t('common.sort')}</label>
+					<select id="sort" value={here.sort ?? ''} onchange={onSortChange}>
+						{#each SORTS as s (s.value)}
+							<option value={s.value}>{t(s.label)}</option>
+						{/each}
+					</select>
+					<Menu
+						label={t('web.library.viewOptions')}
+						sections={optionSections}
+						onselect={chooseOption}
+						buttonClass="btn secondary small"
+						end
+					>
+						{#snippet icon()}<span aria-hidden="true">⋯</span>{/snippet}
+					</Menu>
+				{/if}
 			{/if}
-		{/if}
+		</div>
 	</div>
 </div>
 
-{#if view === 'books' && !filtered}<ContinueRow />{/if}
-
-{#if organise && panelOpen}
-	<section class="card panel" id="filter-panel" aria-label={t('common.filters')}>
-		<FilterBuilder
-			initial={appliedJson}
-			{libraries}
-			ageRatings={ageRatings(session.info)}
-			onstate={(s) => (builder = s)}
-		/>
-		<div class="row">
-			<button class="btn" type="button" disabled={!builder.valid} onclick={applyBuilder}>
-				{t('common.apply')}
+{#if organise && (count > 0 || defaultDiffers)}
+	<p class="applied" data-testid="active-filters">
+		<span class="names">{count > 0 ? labels.join(', ') : t('web.library.noFilters')}</span>
+		{#if count > 0}
+			<span aria-hidden="true">·</span>
+			<button class="link" type="button" onclick={() => apply(emptyFilters())}>
+				{t('common.clear')}
 			</button>
-			<button
-				class="btn secondary"
-				type="button"
-				disabled={!builder.valid || builder.json === null}
-				onclick={() => (savingSmart = true)}
-			>
-				{t('common.saveSmartFolder')}
+		{/if}
+		{#if defaultDiffers && fallback}
+			<span aria-hidden="true">·</span>
+			<button class="link" type="button" onclick={() => apply(fallback)}>
+				{t('web.library.backToDefault')}
 			</button>
-			<button class="btn secondary" type="button" onclick={() => (panelOpen = false)}>
-				{t('common.close')}
-			</button>
-		</div>
-	</section>
-{:else if organise && appliedFilter}
-	<p class="applied" data-testid="applied-filter">
-		<span class="muted">
-			{appliedFilter.match === 'any' ? t('web.library.matchingAny') : t('web.library.matchingAll')}
-		</span>
-		{#each appliedFilter.parts as part, i (i)}<span class="chip">{part}</span>{/each}
-		{#if appliedFilter.parts.length === 0}<span class="chip">
-				{t('web.library.customFilter')}
-			</span>{/if}
-		<button class="btn secondary small" type="button" onclick={() => (panelOpen = true)}>
-			{t('common.edit')}
-		</button>
-		<button class="btn secondary small" type="button" onclick={() => (savingSmart = true)}>
-			{t('common.saveSmartFolder')}
-		</button>
-		<button class="btn secondary small" type="button" onclick={() => navigate({ filter: null })}>
-			{t('common.clearFilter')}
-		</button>
+		{/if}
 	</p>
 {/if}
 
+{#if view === 'books' && !filtered}<ContinueRow />{/if}
+
 {#if view === 'series'}
-	<SeriesView {filter} onclear={clearFilter} />
+	<SeriesView
+		filter={here}
+		filters={usable}
+		onclearsearch={clearSearch}
+		onclearfilters={() => apply(emptyFilters())}
+	/>
 {:else if view === 'folders'}
-	{#if organise}<FoldersView {filter} {libraries} />{/if}
+	{#if organise}<FoldersView filter={here} filters={usable} {libraries} />{/if}
 {:else if error}
 	<p class="alert" role="alert">{error}</p>
 	<p><button class="btn secondary" onclick={reload}>{t('common.retry')}</button></p>
@@ -539,7 +446,13 @@
 			{#if filtered}
 				<h2>{t('web.library.noMatches')}</h2>
 				<p class="muted">{t('web.library.noMatchesBody')}</p>
-				<button class="btn secondary" onclick={clearFilter}>{t('common.clearSearch')}</button>
+				{#if count > 0}
+					<button class="btn secondary" onclick={() => apply(emptyFilters())}>
+						{here.q === '' ? t('common.clearFilter') : t('web.library.searchUnfiltered')}
+					</button>
+				{:else}
+					<button class="btn secondary" onclick={clearSearch}>{t('common.clearSearch')}</button>
+				{/if}
 			{:else if isAdmin}
 				<h2>{t('web.library.emptyAdminTitle')}</h2>
 				<p class="muted">{t('web.library.emptyAdminBody')}</p>
@@ -553,7 +466,7 @@
 		<WorkGrid
 			{works}
 			{total}
-			showHidden={filter.hidden === true}
+			showHidden={usable.showHidden}
 			menu={organise}
 			{selectMode}
 			{selected}
@@ -622,46 +535,44 @@
 	/>
 {/if}
 
-{#if savingSmart}
+{#if dialogOpen}
+	<FilterDialog
+		initial={usable}
+		libraries={shownLibraries}
+		genres={[]}
+		languages={[]}
+		ageRatings={ageRatings(session.info)}
+		{toReview}
+		onapply={(chosen) => apply(chosen)}
+		ondefault={applyAsDefault}
+		onsmart={saveSmart}
+		onclose={() => (dialogOpen = false)}
+	/>
+{/if}
+
+{#if smartFilter !== undefined}
 	<FolderDialog
 		presetKind="smart"
-		presetFilter={chipFilter({
-			kind: filter.kind,
-			filter: (panelOpen ? builder.json : appliedJson)
-				? JSON.stringify(panelOpen ? builder.json : appliedJson)
-				: null
-		})}
+		presetFilter={smartFilter}
 		{libraries}
 		ageRatings={ageRatings(session.info)}
-		onclose={() => (savingSmart = false)}
+		onclose={() => (smartFilter = undefined)}
 		onsaved={(saved) => (note = t('web.library.savedSmart', { name: saved.name }))}
 	/>
 {/if}
 
 <style>
-	/* Search, the view switch and the chips stay at the top; the chips slide away on the way
-	   down. */
+	/* Search, the view switch and the Filter button stay at the top. */
 	.head {
 		position: sticky;
 		top: var(--header-h, 0px);
 		z-index: 8;
 		margin-bottom: 1rem;
-		/* The space the chips leave when they are away lets the books through. */
-		pointer-events: none;
-	}
-
-	.top,
-	.chips {
-		position: relative;
 		background: var(--bg);
-		pointer-events: auto;
 	}
 
-	/* Above the chips, which slide away behind it. */
 	.top {
-		z-index: 1;
 		display: grid;
-		justify-items: start;
 		gap: 0.5rem;
 		padding-bottom: 0.5rem;
 	}
@@ -683,49 +594,16 @@
 		white-space: nowrap;
 	}
 
-	.chips {
+	.bar {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.4rem;
 		align-items: center;
-		width: 100%;
-		padding-bottom: 0.5rem;
-		transition:
-			transform var(--duration-fast) var(--ease),
-			opacity var(--duration-fast) var(--ease);
 	}
 
-	/* Out of sight, not out of reach: the keyboard still gets there, and that brings it back. */
-	.chips.away:not(:focus-within) {
-		transform: translateY(-100%);
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	.chips select {
+	.bar select {
 		max-width: 100%;
 		padding-block: 0.3rem;
-	}
-
-	.chip-button {
-		padding: 0.25rem 0.8rem;
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-pill);
-		background: var(--surface);
-		color: var(--text);
-		font-size: var(--text-sm);
-		cursor: pointer;
-	}
-
-	.chip-button[aria-pressed='true'] {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: var(--accent-text);
-	}
-
-	.panel {
-		display: grid;
-		gap: 1rem;
 	}
 
 	.applied {
@@ -734,14 +612,19 @@
 		gap: 0.4rem;
 		align-items: center;
 		margin: 0 0 1rem;
+		font-size: var(--text-sm);
 	}
 
-	.chip {
-		padding: 0.1rem 0.6rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-pill);
-		background: var(--surface);
-		font-size: 0.85rem;
+	.names {
+		overflow-wrap: anywhere;
+	}
+
+	.link {
+		border: 0;
+		background: none;
+		padding: 0;
+		color: var(--accent);
+		cursor: pointer;
 	}
 
 	.bulk {

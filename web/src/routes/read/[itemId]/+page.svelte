@@ -13,6 +13,7 @@
 	import { listAnnotations, reader2Supported } from '../../../lib/api/reader2';
 	import { getClipping } from '../../../lib/api/journal';
 	import { spotOf, type Spot } from '../../../lib/journal/clippings';
+	import { clippingsHref } from '../../../lib/journal/url';
 	import { session } from '../../../lib/session.svelte';
 	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
 	import ComicReader from '../../../lib/components/ComicReader.svelte';
@@ -125,8 +126,8 @@
 	const seriesHref = $derived(series ? resolve('/series/[id]', { id: String(series.id) }) : null);
 
 	const backHref = $derived(
-		spot
-			? resolve('/journal/clippings/[id]', { id: spot.id })
+		spot && item
+			? clippingsHref(item.work_id, { clipping: spot.id })
 			: item
 				? resolve('/works/[id]', { id: String(item.work_id) })
 				: resolve('/')

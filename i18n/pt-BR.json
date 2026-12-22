@@ -326,7 +326,8 @@
 		},
 		"appLanguage": "Idioma do app",
 		"appearance": "Aparência",
-		"dictionaries": "Dicionários"
+		"dictionaries": "Dicionários",
+		"clear": "Limpar"
 	},
 	"web": {
 		"language": {
@@ -384,7 +385,15 @@
 			"seriesAudio": "{count} de {total} em audiolivro",
 			"seriesComic": "{count} de {total} em quadrinhos",
 			"seriesEbook": "{count} de {total} em e-book",
-			"seriesMatch": "{count} de {total} correspondem"
+			"seriesMatch": "{count} de {total} correspondem",
+			"filter": "Filtrar",
+			"filterCount": "Filtrar ({count})",
+			"notStarted": "Não iniciado",
+			"moreConditions": "Mais condições",
+			"makeDefault": "Tornar padrão",
+			"noFilters": "Sem filtros",
+			"backToDefault": "Voltar ao padrão",
+			"searchUnfiltered": "Buscar sem filtros"
 		},
 		"badge": {
 			"both": "ambos",
@@ -1233,7 +1242,10 @@
 			"continueHere": "Continuar daqui",
 			"backToPlace": "Voltar para onde eu estava",
 			"discardNote": "Descartar sua nota?",
-			"noteChanged": "A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui."
+			"noteChanged": "A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui.",
+			"backJournal": "← Diário",
+			"newest": "Mais recentes primeiro",
+			"bookOrder": "Ordem do livro"
 		},
 		"welcome": {
 			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",

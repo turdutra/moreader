@@ -1,13 +1,13 @@
 <script lang="ts">
 	// "N clippings in this book" in a reader or the player: a list that goes to each one.
 	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { listWorkClippings, type ClippingEntry } from '../api/journal';
 	import { t } from '../i18n/index.svelte';
 	import { clippingPlace } from '../journal/clippings';
 	import { openClipping } from '../journal/open';
 	import { saved } from '../journal/saved.svelte';
+	import { clippingsHref } from '../journal/url';
 	import Menu from './Menu.svelte';
 
 	interface Props {
@@ -65,8 +65,8 @@
 
 	function choose(id: string) {
 		if (id === 'journal') {
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus a query
-			void goto(`${resolve('/journal/clippings')}?work=${workId}`);
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path
+			void goto(clippingsHref(workId));
 			return;
 		}
 		const clipping = list.find((c) => c.id === id);

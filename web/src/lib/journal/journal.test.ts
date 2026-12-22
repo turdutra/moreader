@@ -70,17 +70,21 @@ describe('journal URLs', () => {
 		);
 	});
 
-	it('addresses the clippings and one clipping', () => {
-		expect(clippingsHref()).toBe('/journal/clippings');
-		expect(clippingsHref({ kind: 'quote', work: 4 }, 'abc-1')).toBe(
-			'/journal/clippings/abc-1?kind=quote&work=4'
+	it('addresses the clippings of a book and one of them', () => {
+		expect(clippingsHref(4)).toBe('/journal/works/4/clippings');
+		expect(clippingsHref(4, { kind: 'quote', order: 'book', clipping: 'abc-1' })).toBe(
+			'/journal/works/4/clippings?kind=quote&order=book&clipping=abc-1'
 		);
-		expect(parseClippingUrl(new URLSearchParams('kind=moment&work=4&q=a'))).toEqual({
+		expect(parseClippingUrl(new URLSearchParams('kind=moment&order=book&clipping=x'))).toEqual({
 			kind: 'moment',
-			work: 4,
-			q: 'a'
+			order: 'book',
+			clipping: 'x'
 		});
-		expect(parseClippingUrl(new URLSearchParams('kind=highlight')).kind).toBeNull();
+		expect(parseClippingUrl(new URLSearchParams('kind=highlight'))).toEqual({
+			kind: null,
+			order: 'newest',
+			clipping: null
+		});
 	});
 });
 

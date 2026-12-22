@@ -326,7 +326,8 @@
 		},
 		"appLanguage": "App language",
 		"appearance": "Appearance",
-		"dictionaries": "Dictionaries"
+		"dictionaries": "Dictionaries",
+		"clear": "Clear"
 	},
 	"web": {
 		"language": {
@@ -384,7 +385,15 @@
 			"seriesAudio": "{count} of {total} as audiobook",
 			"seriesComic": "{count} of {total} as comic",
 			"seriesEbook": "{count} of {total} as ebook",
-			"seriesMatch": "{count} of {total} match"
+			"seriesMatch": "{count} of {total} match",
+			"filter": "Filter",
+			"filterCount": "Filter ({count})",
+			"notStarted": "Not started",
+			"moreConditions": "More conditions",
+			"makeDefault": "Make default",
+			"noFilters": "No filters",
+			"backToDefault": "Back to default",
+			"searchUnfiltered": "Search without filters"
 		},
 		"badge": {
 			"both": "both",
@@ -1233,7 +1242,10 @@
 			"continueHere": "Continue from here",
 			"backToPlace": "Back to where I was",
 			"discardNote": "Discard your note?",
-			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it."
+			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it.",
+			"backJournal": "← Journal",
+			"newest": "Newest first",
+			"bookOrder": "Book order"
 		},
 		"welcome": {
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
