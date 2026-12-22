@@ -1,6 +1,6 @@
 # 0028: Selecting many books and series
 
-Status: accepted (2026-12-22, v0.1.9)
+Status: accepted (2026-12-22, v0.2.0)
 
 ## Context
 Arthur wants to search, select everything found, and hide it or put it in a folder, for books and for whole series.
