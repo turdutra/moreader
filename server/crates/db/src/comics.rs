@@ -69,6 +69,10 @@ impl ComicMatch {
     }
 }
 
+/// SQL: the work `w` is a comic, on disk or not.
+const IS_COMIC: &str = "EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind = 'comic')
+     AND NOT EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind <> 'comic')";
+
 /// SQL: the work `w` is a comic with a file on disk.
 const COMIC: &str = "w.gone_at IS NULL
      AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind = 'comic'
@@ -177,7 +181,11 @@ pub struct Files {
 }
 
 pub async fn files(db: &Db, target: Target) -> Result<Files> {
-    let works = format!("SELECT w.id FROM works w WHERE {}", target.works());
+    // A light novel may share the series: only its comics count.
+    let works = format!(
+        "SELECT w.id FROM works w WHERE {} AND {IS_COMIC}",
+        target.works()
+    );
     let (max_volume, max_chapter): (Option<f64>, Option<f64>) =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT MAX(volume_number), MAX(chapter_number) FROM works
@@ -286,6 +294,40 @@ pub async fn decide(
     Ok(())
 }
 
+/// Replace the candidates of a target and leave its decision, and what that filled, alone.
+pub async fn replace_candidates(db: &Db, target: Target, candidates: &[Candidate]) -> Result<()> {
+    let (series, work) = target.ids();
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let id: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM comic_match WHERE series_id IS ?1 AND work_id IS ?2")
+            .bind(series)
+            .bind(work)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    sqlx::query("DELETE FROM comic_candidates WHERE match_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for c in candidates {
+        sqlx::query(
+            "INSERT OR IGNORE INTO comic_candidates
+                 (match_id, provider, external_id, score, candidate_json) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(&c.provider)
+        .bind(&c.external_id)
+        .bind(c.score)
+        .bind(&c.candidate_json)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// A lookup failed: try again at `next_attempt_at`. `counted`: AniList was asked.
 pub async fn postpone(
     db: &Db,
@@ -366,16 +408,23 @@ pub async fn next_refresh(db: &Db) -> Result<Option<ComicMatch>> {
     .await?)
 }
 
-/// The new answer of a match (`None`: none came; the old one is kept a while longer). The works
-/// are not filled again.
-pub async fn refreshed(db: &Db, match_id: i64, json: Option<&str>, at: i64) -> Result<()> {
+/// The new answer of a match (`None`: none came; the old one is kept a while longer). With
+/// `refill` the works are filled again from it.
+pub async fn refreshed(
+    db: &Db,
+    match_id: i64,
+    json: Option<&str>,
+    at: i64,
+    refill: bool,
+) -> Result<()> {
     sqlx::query(
         "UPDATE comic_match SET candidate_json = COALESCE(?1, candidate_json), fetched_at = ?2,
-             refresh_wanted = 0 WHERE id = ?3",
+             refresh_wanted = 0, revision = revision + ?4 WHERE id = ?3",
     )
     .bind(json)
     .bind(at)
     .bind(match_id)
+    .bind(i64::from(refill))
     .execute(db.pool())
     .await?;
     Ok(())
@@ -456,6 +505,10 @@ async fn apply_tx(
 
     let mut changed = false;
     let mut filled_description = None;
+    // Locked as it was filled: it is still AniList's text, and credited as such.
+    if !free("description") && description == was_description && description == fill.description {
+        filled_description = description.clone();
+    }
     if free("description") && (description.is_none() || description == was_description) {
         filled_description = fill.description.clone();
         if description != filled_description {
@@ -495,6 +548,10 @@ async fn apply_tx(
         .bind(work_id)
         .fetch_all(&mut **tx)
         .await?;
+    }
+    // Locked authors that a match filled are still not the files' (see [`files`]).
+    if !free("authors") && same(&authors, &was_authors) {
+        filled_authors = authors.clone();
     }
     let mut filled_rating = None;
     if age_rating.is_none() || age_rating == was_rating {
@@ -573,6 +630,32 @@ pub async fn works(db: &Db, target: Target) -> Result<Vec<i64>> {
     )))
     .fetch_all(db.pool())
     .await?)
+}
+
+/// Does an age limit hide a comic of this target from the viewer?
+pub async fn hidden_by_age(db: &Db, access: &Access, target: Target) -> Result<bool> {
+    let Some(allowed) = access.age_cond("w.age_rating") else {
+        return Ok(false);
+    };
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM works w WHERE {} AND {IS_COMIC} AND NOT ({allowed}))",
+        target.works()
+    )))
+    .fetch_one(db.pool())
+    .await?)
+}
+
+/// The works whose description is that of an adult entry: not for those with an age limit, also
+/// where the files' own rating lets them see the work.
+pub async fn adult_descriptions(db: &Db) -> Result<std::collections::HashSet<i64>> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT w.id FROM comic_fill f JOIN comic_match m ON m.id = f.match_id
+         JOIN works w ON w.id = f.work_id
+         WHERE w.description = f.description AND json_extract(m.candidate_json, '$.raw.isAdult')",
+    )
+    .fetch_all(db.pool())
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// The match that filled the description a work shows, if one did.

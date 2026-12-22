@@ -555,6 +555,11 @@ pub(crate) async fn merge_works_tx(
         outcome.user_data.reviews_dropped += counts.reviews_dropped;
         outcome.user_data.reads_moved += counts.reads_moved;
         outcome.user_data.reads_dropped += counts.reads_dropped;
+        // What a match filled was that work's: `into` has its own match, or none.
+        sqlx::query("DELETE FROM work_genre_sources WHERE work_id = ? AND source = 'anilist'")
+            .bind(old)
+            .execute(&mut **tx)
+            .await?;
         genres::move_sources(tx, old, into).await?;
         genres::recompute(tx, into, now).await?;
         sqlx::query("DELETE FROM works WHERE id = ?")
@@ -702,6 +707,29 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     .execute(&mut *tx)
     .await?;
     genres::move_sources(&mut tx, old, new).await?;
+    // Of a comic without a series the match is its own: the copy needs one too.
+    sqlx::query(
+        "INSERT INTO comic_match (work_id, provider, state, external_id, score, candidate_json,
+             title, fetched_at, attempts, next_attempt_at, revision)
+         SELECT ?, provider, state, external_id, score, candidate_json, title, fetched_at,
+             attempts, next_attempt_at, revision
+         FROM comic_match WHERE work_id = ?",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?;
+    // So that what a match filled is not taken for the files' own in the copy.
+    sqlx::query(
+        "INSERT INTO comic_fill (work_id, match_id, revision, description, authors, age_rating)
+         SELECT ?1, COALESCE((SELECT id FROM comic_match WHERE work_id = ?1), match_id), revision,
+             description, authors, age_rating
+         FROM comic_fill WHERE work_id = ?2",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE items SET work_id = ?, updated_at = ? WHERE id = ?")
         .bind(new)
         .bind(now)

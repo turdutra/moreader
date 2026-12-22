@@ -23,6 +23,11 @@ use crate::{
 /// The longest the job sleeps without being asked.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
+/// How long the job leaves AniList alone after it could not be reached or failed as a whole.
+const OUTAGE_PAUSE: Duration = Duration::from_secs(60);
+/// How long the series that met it waits.
+const OUTAGE_RETRY_SECS: i64 = 15 * 60;
+
 /// What one lookup did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LookedUp {
@@ -93,11 +98,9 @@ impl Matcher {
         self.anilist.is_some()
     }
 
-    /// The match a work belongs to, if it is a comic and AniList is on.
+    /// The match a work belongs to, if it is a comic. Also with AniList off: what was stored is
+    /// still filled in and can be decided about; only asking needs it.
     pub async fn comic_target(&self, work_id: i64) -> db::Result<Option<Target>> {
-        if self.anilist.is_none() {
-            return Ok(None);
-        }
         comics::target_of(&self.db, work_id).await
     }
 
@@ -162,11 +165,15 @@ impl Matcher {
             Ok(found) => found,
             Err(metadata::Error::InvalidInput(_)) => Vec::new(),
             Err(e) => {
+                // AniList being told to wait for, or out of reach, is not the series' fault:
+                // no attempt is counted.
+                let told = matches!(e, metadata::Error::RateLimited { .. });
+                let outage = !told && e.is_retryable();
                 let wait = match &e {
                     metadata::Error::RateLimited { retry_after, .. } => {
-                        Some(retry_after.unwrap_or(Duration::from_secs(60)))
+                        Some(retry_after.unwrap_or(OUTAGE_PAUSE))
                     }
-                    _ => None,
+                    _ => outage.then_some(OUTAGE_PAUSE),
                 };
                 if force {
                     return Ok(LookedUp::Failed {
@@ -178,10 +185,10 @@ impl Matcher {
                     .await?
                     .map_or(0, |m| m.attempts);
                 let secs = match wait {
+                    _ if outage => OUTAGE_RETRY_SECS,
                     Some(wait) => i64::try_from(wait.as_secs()).unwrap_or(3600).max(1),
                     None => plan::backoff_secs(before + 1, None),
                 };
-                // Being told to wait is not the series' fault: no attempt is counted.
                 let attempts =
                     comics::postpone(&self.db, target, &title, now + secs, wait.is_none()).await?;
                 if attempts >= plan::MAX_ATTEMPTS {
@@ -219,7 +226,15 @@ impl Matcher {
                 Ok(LookedUp::Matched(candidate.external_id))
             }
             None => {
-                self.decide_unsure(target, title, &kept, now).await?;
+                // "Match again" that is not sure leaves an earlier decision as it was.
+                let decided = comics::get(&self.db, target)
+                    .await?
+                    .is_some_and(|m| m.is_matched() || m.state == MatchState::NoMatch);
+                if force && decided {
+                    comics::replace_candidates(&self.db, target, &self.stored(&kept)).await?;
+                } else {
+                    self.decide_unsure(target, title, &kept, now).await?;
+                }
                 Ok(LookedUp::Unsure)
             }
         }
@@ -269,7 +284,14 @@ impl Matcher {
     ) -> Result<SearchResult> {
         self.require_lookups(work_id).await?;
         let Some(provider) = &self.anilist else {
-            return Ok(SearchResult::default());
+            return Ok(SearchResult {
+                candidates: Vec::new(),
+                errors: vec![format!(
+                    "{}: turned off ({})",
+                    anilist::NAME,
+                    anilist::SWITCH_ENV
+                )],
+            });
         };
         let own = comics::title_of(&self.db, target)
             .await?
@@ -397,9 +419,10 @@ impl Matcher {
             .candidate_json
             .as_deref()
             .and_then(|json| serde_json::from_str::<Candidate>(json).ok());
-        let pending = found
-            .fetched_at
-            .is_none_or(|at| now >= at + comics::KEEP_SECS)
+        let pending = self.anilist.is_some()
+            && found
+                .fetched_at
+                .is_none_or(|at| now >= at + comics::KEEP_SECS)
             && comics::lookups_allowed(&self.db, target).await?;
         if pending {
             comics::want_refresh(&self.db, found.id).await?;
@@ -421,13 +444,23 @@ impl Matcher {
             return Ok(None);
         };
         let Some(id) = found.external_id.as_deref().and_then(|id| id.parse().ok()) else {
-            comics::refreshed(&self.db, found.id, None, now).await?;
+            comics::refreshed(&self.db, found.id, None, now, false).await?;
             return Ok(Some(LookedUp::Skipped));
         };
         match provider.entry(id).await {
             Ok(fresh) => {
+                // Adult now, or no longer: the ratings that were filled follow.
+                let was = found
+                    .candidate_json
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<Candidate>(json).ok())
+                    .is_some_and(|c| anilist::is_adult(&c));
+                let refill = fresh.as_ref().is_some_and(|c| anilist::is_adult(c) != was);
                 let json = fresh.as_ref().map(candidate_json);
-                comics::refreshed(&self.db, found.id, json.as_deref(), now).await?;
+                comics::refreshed(&self.db, found.id, json.as_deref(), now, refill).await?;
+                if refill {
+                    self.fill_comics(now).await?;
+                }
                 Ok(Some(LookedUp::Matched(id.to_string())))
             }
             Err(e @ metadata::Error::RateLimited { retry_after, .. }) => {
@@ -438,7 +471,8 @@ impl Matcher {
             }
             Err(e) => {
                 // Try again in an hour, if somebody still looks.
-                comics::refreshed(&self.db, found.id, None, now - comics::KEEP_SECS + 3600).await?;
+                let at = now - comics::KEEP_SECS + 3600;
+                comics::refreshed(&self.db, found.id, None, at, false).await?;
                 Ok(Some(LookedUp::Failed {
                     error: e.to_string(),
                     wait: None,
@@ -451,10 +485,10 @@ impl Matcher {
 /// One round: fill what is behind, then look up (with `auto`) every series that is due, each at
 /// most once. Returns how long AniList asked to be left alone, if it did.
 pub async fn run_pending(matcher: &Matcher, auto: bool) -> db::Result<Option<Duration>> {
+    matcher.fill_comics(unix_now()).await?;
     if !matcher.has_anilist() {
         return Ok(None);
     }
-    matcher.fill_comics(unix_now()).await?;
     let mut done = std::collections::HashSet::new();
     loop {
         // A page somebody looks at goes first.
@@ -483,7 +517,7 @@ pub async fn run_pending(matcher: &Matcher, auto: bool) -> db::Result<Option<Dur
                 error,
                 wait: Some(wait),
             }) => {
-                tracing::info!(%error, "AniList asks to wait");
+                tracing::info!(%error, "AniList is left alone for a while");
                 return Ok(Some(wait));
             }
             Ok(outcome) => tracing::debug!(?target, ?outcome, "comic looked up"),
@@ -512,9 +546,20 @@ pub fn spawn(matcher: Arc<Matcher>, trigger: &MatchTrigger, auto: bool) -> JoinH
                 tracing::warn!(error = %e, "cannot match comics");
                 None
             });
-            // Not woken early while AniList wants quiet.
+            // Nothing is asked while AniList wants quiet; new volumes are still filled.
             if let Some(wait) = held {
-                tokio::time::sleep(wait.min(Duration::from_secs(3600))).await;
+                let quiet = tokio::time::sleep(wait.min(Duration::from_secs(3600)));
+                tokio::pin!(quiet);
+                loop {
+                    tokio::select! {
+                        () = &mut quiet => break,
+                        () = notify.notified() => {
+                            if let Err(e) = matcher.fill_comics(unix_now()).await {
+                                tracing::warn!(error = %e, "cannot fill comics");
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let wait = match comics::next_retry_at(&matcher.db).await {

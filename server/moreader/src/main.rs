@@ -297,14 +297,13 @@ async fn serve() -> anyhow::Result<()> {
     } else {
         tracing::info!("automatic metadata matching is off (MOREADER_AUTO_MATCH)");
     }
-    // Manga (ADR 0029): also with automatic matching off, for new volumes of identified series.
-    if matcher.has_anilist() {
-        background.push(matcher::comics::spawn(
-            matcher.clone(),
-            &match_trigger,
-            auto_match,
-        ));
-    }
+    // Manga (ADR 0029): always, also with AniList or automatic matching off, so that new volumes
+    // of matched series are filled (and rated) from the stored answers.
+    background.push(matcher::comics::spawn(
+        matcher.clone(),
+        &match_trigger,
+        auto_match,
+    ));
     // Similar books (ADR 0027): fetched when somebody waits for them. Only with Hardcover.
     if matcher.has_similar() {
         background.push(matcher::similar::spawn(matcher.clone(), auto_match));
