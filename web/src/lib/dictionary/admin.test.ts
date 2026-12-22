@@ -15,12 +15,12 @@ import {
 } from '../api/dictionaries';
 import DictionariesAdmin from '../components/DictionariesAdmin.svelte';
 import {
-	defaultTargets,
 	downloadFraction,
 	installedActions,
 	isActive,
 	jobText,
-	targetNames
+	targetNames,
+	targetsFor
 } from './admin';
 
 type Call = { method: string; path: string; body: unknown; headers: Headers };
@@ -148,9 +148,10 @@ describe('dictionary job texts', () => {
 		);
 	});
 
-	it('defaults to Portuguese for English only', () => {
-		expect(defaultTargets('en')).toEqual(['pt']);
-		expect(defaultTargets('pt')).toEqual([]);
+	it('adds only the languages that were ticked, and only to English', () => {
+		expect(targetsFor('en', [])).toEqual([]);
+		expect(targetsFor('en', ['es', 'pt'])).toEqual(['es', 'pt']);
+		expect(targetsFor('pt', ['es'])).toEqual([]);
 		expect(targetNames(setup(), ['pt', 'es', 'xx'])).toBe('Portuguese, Spanish, xx');
 	});
 
@@ -162,6 +163,7 @@ describe('dictionary job texts', () => {
 			).map((i) => [i.id, !!i.disabled]);
 		expect(ids('en')).toEqual([
 			['rebuild', false],
+			['languages', false],
 			['remove', false]
 		]);
 		expect(ids('sv', true)).toEqual([
@@ -172,12 +174,18 @@ describe('dictionary job texts', () => {
 });
 
 describe('DictionariesAdmin', () => {
-	it('offers to add English with Portuguese translations when nothing is installed', () => {
+	it('offers to add English, with no language ticked, when nothing is installed', () => {
 		const html = show(setup());
 		expect(html).toContain('No dictionary installed.');
 		expect(html).toContain('Add a dictionary');
 		expect(html).toContain('<option value="en"');
-		expect(html).toContain('Translations: Portuguese');
+		// Only the language of the books is asked; other languages are optional and closed.
+		expect(html).toMatch(/<details class="targets[^"]*">/);
+		expect(html).toContain('Add languages (optional)');
+		expect(html).toContain('Also show each English word in');
+		expect(html).toContain('Spanish');
+		expect(html.split('Also show each English word in')[1]).toContain('Portuguese');
+		expect(html).not.toMatch(/<input type="checkbox"[^>]*checked/);
 		expect(html).not.toContain('file already on the server');
 		expect(html).not.toContain('<progress');
 	});

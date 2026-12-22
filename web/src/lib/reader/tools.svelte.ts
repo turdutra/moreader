@@ -24,7 +24,13 @@ import type { CreateClipping } from '../api/journal';
 import { clippingId } from '../journal/dialogs';
 import { saved, saveClipping } from '../journal/saved.svelte';
 import { baseLanguage, loadTargetLanguage, safeStorage } from '../dictionary/language';
-import { EMPTY_LOOKUP, createLookup, type LookupState } from '../dictionary/lookup';
+import {
+	EMPTY_LOOKUP,
+	canDefine,
+	createLookup,
+	lookupText,
+	type LookupState
+} from '../dictionary/lookup';
 import { copyText } from './clipboard';
 import { parseLocator, type Locator } from './locator';
 import type { Box } from './popover';
@@ -35,7 +41,8 @@ export interface Selected {
 	locator: Locator;
 }
 
-const DICTIONARY_KEY = 'moreader.reader.dictionary';
+/** Where older versions remembered that the look-up was open; it is not remembered any more. */
+const OLD_DICTIONARY_KEY = 'moreader.reader.dictionary';
 
 export interface ReaderToolsOptions {
 	itemId: number;
@@ -55,8 +62,8 @@ export class ReaderTools {
 	/** The highlight whose editor is open. */
 	editing = $state.raw<{ id: string; rect: Box; focusNote: boolean } | null>(null);
 	lookup = $state.raw<LookupState>(EMPTY_LOOKUP);
-	/** Is the dictionary part of the popup unfolded? Remembered. */
-	dictionaryOpen = $state(true);
+	/** Which of "Look up" and "Translate" is open under the buttons; a new selection has none. */
+	panel = $state<'lookup' | 'translate' | null>(null);
 	/** A short message for the reader: "Copied.", or why something did not work. */
 	message = $state<string | null>(null);
 	/** The quote whose note is being asked for (ADR 0023): captured at the press of the button. */
@@ -81,9 +88,9 @@ export class ReaderTools {
 			onChange: (state) => (this.lookup = state)
 		});
 		try {
-			this.dictionaryOpen = safeStorage()?.getItem(DICTIONARY_KEY) !== 'closed';
+			safeStorage()?.removeItem(OLD_DICTIONARY_KEY);
 		} catch {
-			// storage refused: unfolded
+			// storage refused: it stays, unread
 		}
 	}
 
@@ -109,33 +116,62 @@ export class ReaderTools {
 	}
 
 	select(selected: Selected | null): void {
+		// The readers report a selection again when the page scrolls: that is not a new one.
+		const same =
+			selected !== null &&
+			this.selection !== null &&
+			selected.text === this.selection.text &&
+			JSON.stringify(selected.locator) === JSON.stringify(this.selection.locator);
 		this.selection = selected;
 		if (selected) {
 			this.editing = null;
 			this.message = null;
-			this.ask(selected.text);
+			if (!same) this.forget();
 		} else if (!this.editing) {
-			this.lookups.clear();
+			this.forget();
 		}
 	}
 
-	private ask(text: string): void {
-		if (!this.dictionaryOpen) return this.lookups.clear();
-		this.lookups.select(
-			text,
-			baseLanguage(this.options.language()) ?? 'en',
-			loadTargetLanguage(safeStorage(), navigator.languages)
-		);
+	private forget(): void {
+		this.panel = null;
+		this.lookups.clear();
 	}
 
-	toggleDictionary(): void {
-		this.dictionaryOpen = !this.dictionaryOpen;
-		try {
-			safeStorage()?.setItem(DICTIONARY_KEY, this.dictionaryOpen ? 'open' : 'closed');
-		} catch {
-			// not remembered
+	private languages(): { source: string; target: string } {
+		return {
+			source: baseLanguage(this.options.language()) ?? 'en',
+			target: loadTargetLanguage(safeStorage(), navigator.languages)
+		};
+	}
+
+	/** The selection is a word or a short expression. */
+	get canLookUp(): boolean {
+		return this.enabled && canDefine(this.selection?.text ?? '', this.languages().source);
+	}
+
+	/** A translator, and a book that is not in the user's language already. */
+	get canTranslate(): boolean {
+		if (!this.enabled || !translateEnabled(this.options.info)) return false;
+		if (lookupText(this.selection?.text ?? '') === '') return false;
+		// A book that does not say its language may be in any: the translator finds out.
+		if (baseLanguage(this.options.language()) === null) return true;
+		const { source, target } = this.languages();
+		return source !== target;
+	}
+
+	/** "Look up" or "Translate": open it, asking the server only now, or close it. */
+	toggle(panel: 'lookup' | 'translate'): void {
+		const selected = this.selection;
+		if (!selected) return;
+		this.panel = this.panel === panel ? null : panel;
+		if (!this.panel) return;
+		const { source, target } = this.languages();
+		if (panel === 'lookup') {
+			this.lookups.ask('dictionary', selected.text, source, target);
+		} else {
+			const known = baseLanguage(this.options.language()) !== null;
+			this.lookups.ask('translation', selected.text, known ? source : 'auto', target);
 		}
-		if (this.selection) this.ask(this.selection.text);
 	}
 
 	openMark(id: string, rect: Box): void {
@@ -150,7 +186,7 @@ export class ReaderTools {
 		this.selection = null;
 		this.editing = null;
 		this.message = null;
-		this.lookups.clear();
+		this.forget();
 		return was;
 	}
 

@@ -621,10 +621,46 @@ test('a quote saved in the EPUB reader is in the book’s clippings and opens th
 		return selection.toString().replace(/\s+/g, ' ').trim();
 	});
 	expect(words.length).toBeGreaterThan(10);
-	await page
-		.getByTestId('selection-popup')
-		.getByRole('button', { name: 'Save as clipping' })
-		.click();
+	const popup = page.getByTestId('selection-popup');
+	const lookUp = popup.getByRole('button', { name: 'Look up' });
+	// A paragraph is not looked up; this server has no translator.
+	await expect(popup).toBeVisible();
+	await expect(lookUp).toHaveCount(0);
+	await expect(popup.getByRole('button', { name: 'Translate' })).toHaveCount(0);
+	// One word: the button, closed until pressed.
+	const select = (first: boolean) =>
+		chapter()!.evaluate(
+			([start, oneWord]) => {
+				const paragraph = [...document.querySelectorAll('p')].find((p) =>
+					(p.textContent ?? '').replace(/\s+/g, ' ').trim().startsWith(start)
+				)!;
+				const range = document.createRange();
+				range.selectNodeContents(paragraph);
+				if (oneWord) {
+					const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+					let node = texts.nextNode() as Text;
+					while (!/\p{L}{2}/u.test(node.data)) node = texts.nextNode() as Text;
+					const word = /\p{L}{2,}/u.exec(node.data)!;
+					range.setStart(node, word.index);
+					range.setEnd(node, word.index + word[0].length);
+				}
+				const selection = document.defaultView!.getSelection()!;
+				selection.removeAllRanges();
+				selection.addRange(range);
+			},
+			[words.slice(0, 30), first] as const
+		);
+	await select(true);
+	await expect(lookUp).toHaveAttribute('aria-expanded', 'false');
+	await expect(popup.getByRole('region', { name: 'Dictionary' })).toHaveCount(0);
+	await lookUp.click();
+	await expect(lookUp).toHaveAttribute('aria-expanded', 'true');
+	await expect(popup.getByRole('region', { name: 'Dictionary' })).toBeVisible();
+	await lookUp.click();
+	await expect(popup.getByRole('region', { name: 'Dictionary' })).toHaveCount(0);
+	await select(false);
+	await expect(lookUp).toHaveCount(0);
+	await popup.getByRole('button', { name: 'Save as clipping' }).click();
 	// What is being saved, and an optional note.
 	const asked = page.getByRole('dialog', { name: 'Save as clipping' });
 	await expect(asked).toContainText(words.slice(0, 20));
@@ -2136,9 +2172,15 @@ test('admin: install a dictionary from the web page, then remove it', async () =
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Dictionaries' })).toBeVisible();
 	await expect(page.getByText('No dictionary installed.')).toBeVisible();
-	await expect(page.getByText('Translations: Portuguese')).toBeVisible();
+	// No language is added unless it is ticked.
+	await expect(page.getByText('Also show each English word in')).toBeHidden();
+	await page.getByText('Add languages (optional)').click();
+	const portuguese = page.getByRole('checkbox', { name: 'Portuguese', exact: true });
+	await expect(portuguese).not.toBeChecked();
+	await portuguese.check();
 	await page.getByRole('button', { name: 'Add dictionary' }).click();
 	await expect(page.getByTestId('dictionary-job')).toContainText('English: installed');
+	await expect(page.getByText('Translations: Portuguese')).toBeVisible();
 	await page.getByRole('button', { name: 'Manage English' }).click();
 	await expect(page.getByRole('menuitem', { name: 'Rebuild' })).toBeVisible();
 	await page.getByRole('menuitem', { name: 'Remove' }).click();

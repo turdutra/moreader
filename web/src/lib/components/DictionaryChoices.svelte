@@ -33,8 +33,8 @@
 </script>
 
 <fieldset>
-	<legend>{t('common.dictionaries')}</legend>
-	<p class="muted hint">{t('web.welcome.dictionariesHint')}</p>
+	<legend>{t('common.setup.lookUpTitle')}</legend>
+	<p class="muted hint">{t('common.setup.lookUpHint')}</p>
 	{#if installed !== null && rows.length === 0}
 		<p class="muted">{t('web.welcome.noDictionaries')}</p>
 	{/if}

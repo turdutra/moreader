@@ -13,14 +13,14 @@
 		type InstalledDictionary
 	} from '../api/dictionaries';
 	import {
-		defaultTargets,
 		downloadFraction,
 		hasTranslations,
 		installedActions,
 		isActive,
 		jobText,
 		languageName,
-		targetNames
+		targetNames,
+		targetsFor
 	} from '../dictionary/admin';
 	import { errorMessage, formatBytes, formatTimestamp } from '../format';
 	import { t } from '../i18n/index.svelte';
@@ -44,9 +44,12 @@
 	let inflight: Promise<void> | null = null;
 
 	let picked = $state('');
-	let targets = $state<string[] | null>(null);
+	/** Ticked for the dictionary that is added. */
+	let more = $state<string[]>([]);
 	let fromFile = $state(false);
 	let confirming = $state<string | null>(null);
+	/** The installed dictionary whose languages are being changed. */
+	let editing = $state.raw<{ lang: string; targets: string[] } | null>(null);
 
 	const job = $derived<DictionaryJob | null>(setup?.job ?? null);
 	const active = $derived(isActive(job));
@@ -56,7 +59,6 @@
 		(setup?.languages ?? []).filter((l) => !installed.some((d) => d.lang === l.code))
 	);
 	const choice = $derived(choices.find((l) => l.code === picked) ?? choices[0]);
-	const chosenTargets = $derived(targets ?? defaultTargets(choice?.code ?? ''));
 	const hasFile = $derived(typeof choice?.server_file_bytes === 'number');
 	const useFile = $derived(hasFile && (fromFile || !choice?.downloadable));
 
@@ -109,9 +111,9 @@
 		const lang = choice.code;
 		const source = useFile ? 'server_file' : 'download';
 		void act(async () => {
-			await startDictionaryJob({ lang, targets: chosenTargets, source });
+			await startDictionaryJob({ lang, targets: targetsFor(lang, more), source });
 			picked = '';
-			targets = null;
+			more = [];
 			fromFile = false;
 		});
 	}
@@ -119,6 +121,10 @@
 	function choose(dictionary: InstalledDictionary, action: string) {
 		if (action === 'remove') {
 			confirming = dictionary.lang;
+			return;
+		}
+		if (action === 'languages') {
+			editing = { lang: dictionary.lang, targets: [...dictionary.targets] };
 			return;
 		}
 		const source = action === 'rebuild-file' ? 'server_file' : 'download';
@@ -132,11 +138,40 @@
 		void act(() => deleteDictionary(lang));
 	}
 
-	function toggle(code: string, on: boolean) {
-		const rest = chosenTargets.filter((t) => t !== code);
-		targets = on ? [...rest, code] : rest;
+	const toggled = (list: string[], code: string, on: boolean) =>
+		on ? [...list.filter((t) => t !== code), code] : list.filter((t) => t !== code);
+
+	/** Build it again with the languages now ticked, from where a new one would come. */
+	function changeLanguages() {
+		if (!editing) return;
+		const { lang, targets } = editing;
+		const known = setup?.languages.find((l) => l.code === lang);
+		editing = null;
+		void act(() =>
+			startDictionaryJob({
+				lang,
+				targets,
+				source: known?.downloadable ? 'download' : 'server_file'
+			})
+		);
 	}
 </script>
+
+{#snippet languages(ticked: string[], onchange: (next: string[]) => void)}
+	<fieldset>
+		<legend>{t('web.dictionaries.alsoShow')}</legend>
+		{#each setup?.targets ?? [] as target (target.code)}
+			<label class="check">
+				<input
+					type="checkbox"
+					checked={ticked.includes(target.code)}
+					onchange={(e) => onchange(toggled(ticked, target.code, e.currentTarget.checked))}
+				/>
+				{languageName(setup, target.code)}
+			</label>
+		{/each}
+	</fieldset>
+{/snippet}
 
 <section class="card" aria-labelledby="dictionaries-h">
 	<h2 id="dictionaries-h">{t('web.dictionaries.heading')}</h2>
@@ -215,6 +250,20 @@
 								{t('common.cancel')}
 							</button>
 						</div>
+					{:else if editing?.lang === dictionary.lang}
+						<div class="targets edit">
+							{@render languages(editing.targets, (targets) => {
+								if (editing) editing = { ...editing, targets };
+							})}
+							<div class="row">
+								<button class="btn small" disabled={busy || active} onclick={changeLanguages}>
+									{t('web.dictionaries.rebuild')}
+								</button>
+								<button class="btn secondary small" onclick={() => (editing = null)}>
+									{t('common.cancel')}
+								</button>
+							</div>
+						</div>
 					{:else}
 						<Menu
 							label={t('web.dictionaries.manage', { name: languageName(setup, dictionary.lang) })}
@@ -246,7 +295,7 @@
 						value={choice.code}
 						onchange={(e) => {
 							picked = e.currentTarget.value;
-							targets = null;
+							more = [];
 							fromFile = false;
 						}}
 					>
@@ -257,24 +306,8 @@
 				</label>
 				{#if hasTranslations(choice.code)}
 					<details class="targets">
-						<summary class="btn secondary">
-							{t('web.dictionaries.translations', {
-								languages: targetNames(setup, chosenTargets) || t('web.dictionaries.noneTargets')
-							})}
-						</summary>
-						<fieldset>
-							<legend class="visually-hidden">{t('common.translateInto')}</legend>
-							{#each setup.targets as target (target.code)}
-								<label class="check">
-									<input
-										type="checkbox"
-										checked={chosenTargets.includes(target.code)}
-										onchange={(e) => toggle(target.code, e.currentTarget.checked)}
-									/>
-									{languageName(setup, target.code)}
-								</label>
-							{/each}
-						</fieldset>
+						<summary class="btn secondary">{t('web.dictionaries.moreLanguages')}</summary>
+						{@render languages(more, (next) => (more = next))}
 					</details>
 				{/if}
 				<button class="btn" type="submit" disabled={busy || active}>
@@ -374,5 +407,11 @@
 		gap: 0.5rem;
 		align-items: baseline;
 		font-size: 0.9rem;
+	}
+
+	.edit {
+		flex-basis: 100%;
+		display: grid;
+		gap: 0.5rem;
 	}
 </style>

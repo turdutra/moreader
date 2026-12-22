@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The popup at a selection (colours, note, copy, dictionary and translation; ADR 0007) and at a
+	// The popup at a selection (colours, note, copy, "Look up" and "Translate"; ADR 0020) and at a
 	// highlight that was tapped (colour, note, delete).
 	import NoteDialog from './NoteDialog.svelte';
 	import { HIGHLIGHT_COLORS } from '../api/reader2';
@@ -25,9 +25,6 @@
 		box ? placePopover(box, { width, height }, Math.min(POPUP_WIDTH, width - 16)) : null
 	);
 	const lookup = $derived(tools.lookup);
-	const hasLookup = $derived(
-		lookup.text !== '' && (lookup.dictionary !== 'hidden' || lookup.translation !== 'hidden')
-	);
 	let confirming = $state(false);
 
 	$effect(() => {
@@ -75,7 +72,7 @@
 
 {#if place && (tools.selection || edited)}
 	<div
-		class="popup"
+		class={['popup', { above: place.bottom !== undefined && !edited }]}
 		role="dialog"
 		tabindex="-1"
 		aria-label={edited ? t('common.highlight') : t('reader.selection')}
@@ -140,85 +137,96 @@
 				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
 					{t('reader.copy')}
 				</button>
-				{#if tools.enabled}
+				{#if tools.canLookUp}
 					<button
 						type="button"
 						class="btn small secondary"
-						aria-expanded={tools.dictionaryOpen}
-						onclick={() => tools.toggleDictionary()}
+						aria-expanded={tools.panel === 'lookup'}
+						onclick={() => tools.toggle('lookup')}
 					>
 						{t('reader.lookUp')}
 					</button>
 				{/if}
+				{#if tools.canTranslate}
+					<button
+						type="button"
+						class="btn small secondary"
+						aria-expanded={tools.panel === 'translate'}
+						onclick={() => tools.toggle('translate')}
+					>
+						{t('reader.translate')}
+					</button>
+				{/if}
 			</div>
 
-			{#if tools.dictionaryOpen && hasLookup}
-				<div class="lookup" aria-live="polite">
-					{#if lookup.translation !== 'hidden'}
-						<section aria-label={t('reader.translation')}>
-							<h2>{t('reader.translationOf', { language: languageName(lookup.target) })}</h2>
-							{#if lookup.translation === 'loading'}
-								<p class="muted">{t('reader.translating')}</p>
-							{:else if lookup.translation === 'too-long'}
-								<p class="muted">{t('reader.tooLongTranslate')}</p>
-							{:else if lookup.translation === 'error'}
-								<p class="muted">{t('reader.couldNotTranslate', { why: lookup.problem ?? '' })}</p>
-							{:else}
-								<p class="translated" lang={lookup.target}>{lookup.translated}</p>
-							{/if}
-						</section>
-					{/if}
-					{#if lookup.dictionary !== 'hidden'}
-						<section aria-label={t('reader.dictionary')}>
-							<h2>{t('reader.dictionaryOf', { language: languageName(lookup.source) })}</h2>
-							{#if lookup.dictionary === 'loading'}
-								<p class="muted">{t('reader.lookingUp')}</p>
-							{:else if lookup.dictionary === 'too-long'}
-								<p class="muted">{t('reader.tooLongLookup')}</p>
-							{:else if lookup.dictionary === 'error'}
-								<p class="muted">{t('reader.couldNotLookUp', { why: lookup.problem ?? '' })}</p>
-							{:else if lookup.dictionary === 'no-dictionary'}
-								<p class="muted">
-									{t('reader.noDictionary', { language: languageName(lookup.source) })}
-								</p>
-							{:else if lookup.entries.length === 0}
-								<p class="muted">{t('reader.noEntry', { word: lookup.text })}</p>
-							{:else}
-								{#each lookup.entries as entry, i (i)}
-									<article>
-										<h3>
-											<span lang={lookup.source}>{entry.word}</span>
-											{#if entry.pos}<span class="pos">{entry.pos}</span>{/if}
-										</h3>
-										<ol>
-											{#each entry.senses.slice(0, 5) as sense, j (j)}
-												<li>
-													{sense.gloss}
-													{#each sense.examples.slice(0, 2) as example, k (k)}
-														<div class="example" lang={lookup.source}>{example}</div>
-													{/each}
-												</li>
-											{/each}
-										</ol>
-										{#if entry.translations.length > 0}
-											<p class="translations">
-												{languageName(lookup.target)}:
-												<span lang={lookup.target}>{entry.translations.join(', ')}</span>
-											</p>
-										{/if}
-									</article>
-								{/each}
-								<p class="attribution">
-									{t('reader.from')}
-									<a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">
-										Wiktionary
-									</a>, CC BY-SA.
-								</p>
-							{/if}
-						</section>
-					{/if}
-				</div>
-			{/if}
+			<!-- Always there, so that a screen reader hears what comes into it. -->
+			<div class="lookup" aria-live="polite">
+				{#if tools.panel === 'translate' && lookup.translation !== 'hidden'}
+					<section aria-label={t('reader.translation')}>
+						<h2>{t('reader.translationOf', { language: languageName(lookup.target) })}</h2>
+						{#if lookup.translation === 'loading'}
+							<p class="muted">{t('reader.translating')}</p>
+						{:else if lookup.translation === 'too-long'}
+							<p class="muted">{t('reader.tooLongTranslate')}</p>
+						{:else if lookup.translation === 'error'}
+							<p class="muted">
+								{t('reader.couldNotTranslate', { why: lookup.translationProblem ?? '' })}
+							</p>
+						{:else}
+							<p class="translated" lang={lookup.target}>{lookup.translated}</p>
+						{/if}
+					</section>
+				{/if}
+				{#if tools.panel === 'lookup' && lookup.dictionary !== 'hidden'}
+					<section aria-label={t('reader.dictionary')}>
+						<h2>{t('reader.dictionaryOf', { language: languageName(lookup.source) })}</h2>
+						{#if lookup.dictionary === 'loading'}
+							<p class="muted">{t('reader.lookingUp')}</p>
+						{:else if lookup.dictionary === 'error'}
+							<p class="muted">
+								{t('reader.couldNotLookUp', { why: lookup.dictionaryProblem ?? '' })}
+							</p>
+						{:else if lookup.dictionary === 'no-dictionary'}
+							<p class="muted">
+								{t('reader.noDictionary', { language: languageName(lookup.source) })}
+							</p>
+						{:else if lookup.entries.length === 0}
+							<p class="muted">{t('reader.noEntry', { word: lookup.text })}</p>
+						{:else}
+							{#each lookup.entries as entry, i (i)}
+								<article>
+									<h3>
+										<span lang={lookup.source}>{entry.word}</span>
+										{#if entry.pos}<span class="pos">{entry.pos}</span>{/if}
+									</h3>
+									<ol>
+										{#each entry.senses.slice(0, 5) as sense, j (j)}
+											<li>
+												{sense.gloss}
+												{#each sense.examples.slice(0, 2) as example, k (k)}
+													<div class="example" lang={lookup.source}>{example}</div>
+												{/each}
+											</li>
+										{/each}
+									</ol>
+									{#if entry.translations.length > 0}
+										<p class="translations">
+											{languageName(lookup.target)}:
+											<span lang={lookup.target}>{entry.translations.join(', ')}</span>
+										</p>
+									{/if}
+								</article>
+							{/each}
+							<p class="attribution">
+								{t('reader.from')}
+								<a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">
+									Wiktionary
+								</a>, CC BY-SA.
+							</p>
+						{/if}
+					</section>
+				{/if}
+			</div>
 		{/if}
 		{#if tools.message}<p class="message" role="status">{tools.message}</p>{/if}
 	</div>
@@ -254,6 +262,19 @@
 
 	.popup > * {
 		flex: 0 0 auto;
+	}
+
+	/* Over the selection it grows upwards: the buttons stay at its foot, where they were pressed,
+	   and the answer opens above them. */
+	.popup.above {
+		overflow: hidden;
+	}
+
+	.popup.above .lookup {
+		order: -1;
+		flex: 0 1 auto;
+		min-height: 0;
+		overflow-y: auto;
 	}
 
 	.tools {
@@ -313,16 +334,6 @@
 	.note textarea {
 		width: 100%;
 		resize: vertical;
-	}
-
-	section + section {
-		border-top: 1px solid var(--border);
-		padding-top: var(--space-2);
-	}
-
-	.lookup {
-		display: grid;
-		gap: var(--space-2);
 	}
 
 	h2 {

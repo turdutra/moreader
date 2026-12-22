@@ -14,12 +14,12 @@ vi.mock('../journal/saved.svelte', () => ({ saved: {}, saveClipping: vi.fn() }))
 
 const nothing = () => undefined;
 
-function tools(features: object) {
+function tools(features: object, language = 'fi') {
 	const calls: string[] = [];
 	const made = new ReaderTools({
 		itemId: 1,
 		info: { features } as unknown as ServerInfo,
-		language: () => 'fi',
+		language: () => language,
 		clearSelection: nothing,
 		client: createApi({
 			baseUrl: 'http://test',
@@ -61,6 +61,7 @@ describe('selection popup', () => {
 	it('offers colours, note and look up, and tells when no dictionary is built', () => {
 		const { made } = tools({ translate: false });
 		made.selection = selected;
+		made.panel = 'lookup';
 		made.lookup = {
 			...EMPTY_LOOKUP,
 			text: 'sana',
@@ -76,9 +77,10 @@ describe('selection popup', () => {
 		expect(html).not.toContain('Translation ·');
 	});
 
-	it('shows the phrase entry, the translation and the attribution', () => {
+	it('shows the phrase entry and the attribution, or the translation: one at a time', () => {
 		const { made } = tools({ translate: true });
 		made.selection = selected;
+		made.panel = 'lookup';
 		made.lookup = {
 			...EMPTY_LOOKUP,
 			text: 'sana',
@@ -99,9 +101,78 @@ describe('selection popup', () => {
 		};
 		const html = popup(made);
 		expect(html).toContain('yksi sana');
-		expect(html).toContain('&lt;word>');
+		expect(html).not.toContain('&lt;word>');
 		expect(html).toContain('Wiktionary');
 		expect(html).toContain('CC BY-SA');
+		made.panel = 'translate';
+		const translated = popup(made);
+		expect(translated).toContain('&lt;word>');
+		expect(translated).not.toContain('yksi sana');
+	});
+
+	it('opens and asks nothing until a button is pressed, and closes at the next selection', async () => {
+		const { made, calls } = tools({ translate: true });
+		await new Promise((resolve) => setTimeout(resolve));
+		const before = calls.length; // the annotations of the book
+		made.select(selected);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(calls.length).toBe(before);
+		let html = popup(made);
+		expect(html.match(/aria-expanded="false"/g)).toHaveLength(2);
+		expect(html).not.toContain('Looking up');
+
+		made.toggle('lookup');
+		expect(popup(made)).toContain('Looking up');
+		made.toggle('translate');
+		html = popup(made);
+		expect(html).toContain('Translating');
+		expect(html).not.toContain('Looking up');
+		expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
+		made.toggle('translate');
+		expect(made.panel).toBeNull();
+
+		made.toggle('lookup');
+		// The page scrolled: the same selection again.
+		made.select({ ...selected, rect: { ...selected.rect, top: 99 } });
+		expect(made.panel).toBe('lookup');
+		made.select({ ...selected, text: 'toinen' });
+		expect(made.panel).toBeNull();
+		expect(made.lookup).toEqual(EMPTY_LOOKUP);
+	});
+
+	it('has no Translate button without a translator or for a book in the user’s language', () => {
+		const off = tools({ translate: false }).made;
+		off.select(selected);
+		expect(popup(off)).not.toContain('Translate');
+
+		const own = tools({ translate: true }, navigator.language).made;
+		own.select(selected);
+		expect(popup(own)).toContain('Look up');
+		expect(popup(own)).not.toContain('Translate');
+	});
+
+	it('offers Look up for up to three words, and only Translate for more', () => {
+		const { made } = tools({ translate: true });
+		for (const [text, lookUp] of [
+			['yksi', true],
+			['yksi kaksi kolme', true],
+			['yksi kaksi kolme neljä', false]
+		] as const) {
+			made.select({ ...selected, text });
+			const html = popup(made);
+			expect(html.includes('Look up')).toBe(lookUp);
+			expect(html).toContain('Translate');
+			expect(html).not.toContain('too long');
+		}
+	});
+
+	it('removes what an older version remembered about the open look-up', () => {
+		const removeItem = vi.fn();
+		vi.stubGlobal('localStorage', { getItem: () => 'open', setItem: nothing, removeItem });
+		const { made } = tools({ translate: true });
+		vi.unstubAllGlobals();
+		expect(removeItem).toHaveBeenCalledWith('moreader.reader.dictionary');
+		expect(made.panel).toBeNull();
 	});
 
 	it('highlights the selection with its locator', async () => {

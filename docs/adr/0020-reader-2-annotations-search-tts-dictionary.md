@@ -220,5 +220,8 @@ itself. On web and app:
 - **First login** explains both in one line each and offers both: "Translate" with the language (the app downloads its
   model) and "Look up words" with the dictionaries to tick. The Languages screen and the web settings use the same
   names and lines.
-- **Adding a dictionary** (Admin) asks only for the language of the books. For English, word equivalents in Portuguese
-  are included without asking; other languages are behind "More languages", explained as "also show each word in".
+- **Look up is for 1 to 3 words** (8 characters in languages written without spaces): with more selected there is only
+  "Translate", without a message.
+- **Adding a dictionary** (Admin) asks only for the language of the books. English words can also be shown in other
+  languages; that is optional, behind "Add languages (optional)", and **none is ticked, Portuguese neither** (Arthur:
+  "If I want to add a language I add it"). They can be changed later on the installed dictionary ("Change languages…").

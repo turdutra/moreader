@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0020 (v0.2.0) web, on `t3/lookup-translate-web`: "Look up" and "Translate" are two buttons, closed
+  until pressed; "Look up" only for 1 to 3 words (8 characters in Japanese, Chinese and other unspaced languages);
+  the two groups on first login and in Settings; "More languages" on the Admin page. Needs PR #35 first. Not run in
+  a browser (e2e updated, left to CI).
 - 2026-12-22: ADR 0023 (v0.2.0) server and web, on `t3/clipping-notes-web`: `GET /api/v1/series/{id}/clippings`; every
   way of saving a clipping on the web asks for an optional note first (`NoteDialog`); "This book · Whole series" and a
   search box on a book's clippings page. Needs PR #30 first. Not run in a browser (the e2e smoke test is updated, not

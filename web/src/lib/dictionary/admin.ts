@@ -17,8 +17,9 @@ export function hasTranslations(lang: string): boolean {
 	return lang === 'en';
 }
 
-export function defaultTargets(lang: string): string[] {
-	return hasTranslations(lang) ? ['pt'] : [];
+/** The languages a new dictionary shows its words in: only those the admin ticked (ADR 0020). */
+export function targetsFor(lang: string, ticked: string[]): string[] {
+	return hasTranslations(lang) ? [...ticked] : [];
 }
 
 /**
@@ -81,6 +82,8 @@ export function installedActions(choice: DictionaryChoice | undefined, busy: boo
 	const items: MenuItem[] = [];
 	if (choice?.downloadable)
 		items.push({ id: 'rebuild', label: t('web.dictionaries.rebuild'), disabled: busy });
+	if (choice && hasTranslations(choice.code))
+		items.push({ id: 'languages', label: t('web.dictionaries.changeLanguages'), disabled: busy });
 	if (typeof choice?.server_file_bytes === 'number') {
 		items.push({
 			id: 'rebuild-file',
