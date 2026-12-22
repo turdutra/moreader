@@ -189,6 +189,8 @@ impl World {
                     title: title.clone(),
                     series_id: Some(series_id),
                     series_index: Some(1.0),
+                    genres: vec![genre_of(label).to_owned()],
+                    language: Some(language_of(label).to_owned()),
                     age_rating: Some(age.to_owned()),
                     authors: vec![works::NewContributor::new(
                         &author,
@@ -438,6 +440,8 @@ impl World {
                 ("title", title),
                 ("author_name", author),
                 ("series_name", series),
+                ("genre", genre_of(label).to_owned()),
+                ("lang", language_of(label).to_owned()),
                 ("md5", format!("md5-{label}")),
                 ("shared_folder", shared.id.to_string()),
             ] {
@@ -655,6 +659,23 @@ const fn opds_listing(
     }
 }
 
+/// A genre and a language of its own for each set, so that a count of them shows a leak.
+fn genre_of(label: &str) -> &'static str {
+    match label {
+        "allowed" => "fantasy",
+        "forbidden_lib" => "horror",
+        _ => "poetry",
+    }
+}
+
+fn language_of(label: &str) -> &'static str {
+    match label {
+        "allowed" => "en",
+        "forbidden_lib" => "fr",
+        _ => "de",
+    }
+}
+
 const TITLE: &str = "{title}";
 const WORK_ID: &str = "\"work_id\":{work}";
 const ID_TITLE: &str = "\"id\":{work},\"title\"";
@@ -781,6 +802,27 @@ const PROBES: &[Probe] = &[
         "/api/v1/files/{file}/send",
         Some("{\"ereader_id\": {ereader}}"),
         &[200],
+    ),
+    listing(
+        "GET",
+        "/api/v1/genres",
+        "/api/v1/genres",
+        &["{\"slug\":\"{genre}\",\"count\":1}"],
+        &["{genre}", "\"count\":2"],
+    ),
+    listing(
+        "GET",
+        "/api/v1/genres",
+        "/api/v1/genres?include_hidden=true",
+        &["{genre}"],
+        &["{genre}", "\"count\":2"],
+    ),
+    listing(
+        "GET",
+        "/api/v1/facets",
+        "/api/v1/facets",
+        &["{genre}", "\"code\":\"{lang}\""],
+        &["{genre}", "\"code\":\"{lang}\"", "\"count\":2"],
     ),
     listing(
         "GET",
@@ -1229,6 +1271,13 @@ const PROBES: &[Probe] = &[
         "/api/v1/me/journal?read={read}",
         None,
         &[200],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/journal",
+        "/api/v1/me/journal?include_clipped=true&q=note",
+        &[],
+        &[TITLE, ID_TITLE, "{author_name}", "{clipping}"],
     ),
     listing(
         "GET",

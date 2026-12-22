@@ -110,6 +110,11 @@ pub struct WorkSummary {
     /// Everyone credited (authors, narrators, translators), in credit order.
     pub authors: Vec<ContributorInfo>,
     pub series: Option<SeriesRef>,
+    /// Genre slugs (ADR 0026), as `genre` filters them.
+    #[schema(required = false)]
+    pub genres: Vec<String>,
+    /// Language code, e.g. `en` or `pt-br`.
+    pub language: Option<String>,
     /// Comics: the volume this work is, if it is one.
     pub volume_number: Option<f64>,
     /// Comics: the chapter this work is, if it is one.
@@ -358,6 +363,8 @@ pub(crate) async fn summaries_for(
     Ok(list
         .into_iter()
         .map(|s| WorkSummary {
+            genres: s.work.genre_list(),
+            language: s.work.language.clone(),
             my_rating_half_stars: marks.get(&s.work.id).and_then(|m| m.rating_half_stars),
             my_read_status: marks
                 .get(&s.work.id)

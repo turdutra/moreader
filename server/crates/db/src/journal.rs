@@ -28,6 +28,9 @@ pub struct JournalWork {
     pub has_cover: bool,
     /// Its files were purged: no book page, nothing to open (ADR 0023).
     pub gone: bool,
+    /// Genre slugs and language of the book (ADR 0026).
+    pub genres: Vec<String>,
+    pub language: Option<String>,
     /// All credits, in credit order.
     pub authors: Vec<Contributor>,
 }
@@ -127,15 +130,16 @@ pub struct Timeline {
 /// The books of these ids that the viewer may see in their Journal, with their credits.
 pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64, JournalWork>> {
     let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
-    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT w.id, w.title, EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id),
-                w.gone_at IS NOT NULL
+    let rows: Vec<(i64, String, bool, bool, String, Option<String>)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT w.id, w.title, EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id),
+                w.gone_at IS NOT NULL, w.genres, w.language
          FROM works w WHERE w.id IN (SELECT value FROM json_each(?)) AND {}",
-        access.own_work_cond("w")
-    )))
-    .bind(&json)
-    .fetch_all(db.pool())
-    .await?;
+            access.own_work_cond("w")
+        )))
+        .bind(&json)
+        .fetch_all(db.pool())
+        .await?;
     #[derive(FromRow)]
     struct Credit {
         work_id: i64,
@@ -153,12 +157,14 @@ pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64,
     .await?;
     let mut map: HashMap<i64, JournalWork> = rows
         .into_iter()
-        .map(|(id, title, has_cover, gone)| {
+        .map(|(id, title, has_cover, gone, genres, language)| {
             let work = JournalWork {
                 id,
                 title,
                 has_cover,
                 gone,
+                genres: crate::works::parse_string_array(&genres),
+                language,
                 authors: Vec::new(),
             };
             (id, work)
