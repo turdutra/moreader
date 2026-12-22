@@ -1029,6 +1029,35 @@ const PROBES: &[Probe] = &[
         &["md5-"],
         &[ITEM_ID, WORK_ID],
     ),
+    // --- selecting many (ADR 0028) ----------------------------------------------------------
+    listing(
+        "GET",
+        "/api/v1/works/ids",
+        "/api/v1/works/ids?include_hidden=true",
+        &["\"total\":1,\"ids\":[{work}]"],
+        &[],
+    ),
+    listing(
+        "GET",
+        "/api/v1/series/ids",
+        "/api/v1/series/ids?include_hidden=true",
+        &["\"total\":1,\"ids\":[{series}]"],
+        &[],
+    ),
+    direct(
+        "POST",
+        "/api/v1/series/works",
+        "/api/v1/series/works",
+        Some("{\"series_ids\": [{series}], \"include_hidden\": true}"),
+        &[200],
+    ),
+    direct(
+        "POST",
+        "/api/v1/me/hidden/remove",
+        "/api/v1/me/hidden/remove",
+        Some("{\"work_ids\": [{work}]}"),
+        &[200],
+    ),
     // --- hiding, folders, bookmarks ---------------------------------------------------------
     listing(
         "GET",

@@ -1078,6 +1078,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/hidden/remove': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Show works again. Every id must be a work you can see, or nothing changes (404); works that
+		 *     are not hidden are ignored.
+		 */
+		post: operations['unhide_works'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/hidden/{work_id}': {
 		parameters: {
 			query?: never;
@@ -1330,6 +1350,40 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/series/ids': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The ids of all the series that match, in the order of the list (at most 10,000). */
+		get: operations['list_series_ids'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/series/works': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** The works of several series, to hide them or put them in a folder. */
+		post: operations['list_series_work_ids'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/series/{id}': {
 		parameters: {
 			query?: never;
@@ -1473,6 +1527,23 @@ export interface paths {
 		};
 		/** The works, ordered by title. */
 		get: operations['list_works'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/ids': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The ids of all the works that match, in the order of the list (at most 10,000). */
+		get: operations['list_work_ids'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -2817,7 +2888,7 @@ export interface components {
 			/** Format: int64 */
 			work_id: number;
 		};
-		/** @description What `POST /api/v1/me/hidden` takes. */
+		/** @description What `POST /api/v1/me/hidden` and `POST /api/v1/me/hidden/remove` take. */
 		HideRequest: {
 			/** @description The works to hide, at most 500. */
 			work_ids: number[];
@@ -2829,6 +2900,18 @@ export interface components {
 			 * @description How many were newly hidden (works you had already hidden do not count).
 			 */
 			hidden: number;
+			/** @description The newly hidden ones: what undoing this request would show again. */
+			work_ids: number[];
+		};
+		/** @description The ids of everything a list matches, in its order (for selecting all, ADR 0028). */
+		IdList: {
+			/** @description At most 10,000 of them. */
+			ids: number[];
+			/**
+			 * Format: int64
+			 * @description How many match in all.
+			 */
+			total: number;
 		};
 		/** @description The code can be used. */
 		InviteCheckResponse: {
@@ -3894,6 +3977,18 @@ export interface components {
 			/** Format: double */
 			volume_number?: number | null;
 		};
+		/** @description The answer of `POST /api/v1/series/works`. */
+		SeriesWorkIds: {
+			/** @description Series by series in the order asked, each in reading order. */
+			ids: number[];
+		};
+		/** @description What `POST /api/v1/series/works` takes. */
+		SeriesWorksRequest: {
+			/** @description Also the works you hid. Default false. */
+			include_hidden?: boolean;
+			/** @description The series, at most 500. */
+			series_ids: number[];
+		};
 		/** @description Basic facts about the running server. */
 		ServerInfo: {
 			/**
@@ -3922,6 +4017,14 @@ export interface components {
 			setup_code: string;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. */
 			username: string;
+		};
+		/** @description The answer of `POST /api/v1/me/hidden/remove`. */
+		ShowResponse: {
+			/**
+			 * Format: int64
+			 * @description How many are shown again (works that were not hidden do not count).
+			 */
+			shown: number;
 		};
 		/** @description What `POST /api/v1/users/{id}/sign-out` takes. */
 		SignOutRequest: {
@@ -8510,6 +8613,65 @@ export interface operations {
 			};
 		};
 	};
+	unhide_works: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['HideRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ShowResponse'];
+				};
+			};
+			/** @description Too many works (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A work does not exist or you cannot see it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	unhide_work: {
 		parameters: {
 			query?: never;
@@ -9372,6 +9534,115 @@ export interface operations {
 			};
 		};
 	};
+	list_series_ids: {
+		parameters: {
+			query?: {
+				/** @description As on `GET /api/v1/series`. */
+				q?: string;
+				/** @description As on `GET /api/v1/series`. */
+				library_id?: number;
+				/** @description As on `GET /api/v1/series`. */
+				include_hidden?: boolean;
+				/** @description As on `GET /api/v1/series`. */
+				kind?: components['schemas']['ItemKind'];
+				/** @description As on `GET /api/v1/series`. */
+				filter?: string;
+				/** @description As on `GET /api/v1/series`. */
+				sort?: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['IdList'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) or filter (`invalid_filter`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_series_work_ids: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['SeriesWorksRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SeriesWorkIds'];
+				};
+			};
+			/** @description Too many series (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A series does not exist or you cannot see it */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_series: {
 		parameters: {
 			query?: {
@@ -10011,6 +10282,56 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['WorkPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_work_ids: {
+		parameters: {
+			query?: {
+				/** @description As on `GET /api/v1/works`. */
+				q?: string;
+				/** @description As on `GET /api/v1/works`. */
+				library_id?: number;
+				/** @description As on `GET /api/v1/works`. */
+				kind?: components['schemas']['ItemKind'];
+				/** @description As on `GET /api/v1/works`. */
+				filter?: string;
+				/** @description As on `GET /api/v1/works`. */
+				sort?: string;
+				/** @description As on `GET /api/v1/works`. */
+				include_hidden?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['IdList'];
 				};
 			};
 			/** @description Bad query parameter (`invalid_request`) */
