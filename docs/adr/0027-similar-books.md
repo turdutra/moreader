@@ -1,6 +1,6 @@
 # 0027: Similar books and recommendations
 
-Status: accepted (2026-12-22, v0.1.9)
+Status: accepted (2026-12-22, v0.2.0)
 
 ## Context
 Arthur wants "books like this one" and suggestions from the books a person liked. Of the providers in use only

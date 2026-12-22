@@ -11,7 +11,7 @@ import androidx.compose.ui.res.stringResource
 import app.moreader.R
 import app.moreader.ui.theme.AppAppearance
 
-/** System, light or dark, from the account menu; a tap applies at once. */
+/** System, light or dark, from the Menu tab; a tap applies at once. */
 @Composable
 fun AppearanceDialog(
     current: AppAppearance,

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +78,7 @@ import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.journal.JournalIcons
 import app.moreader.ui.phone.PhoneBadge
+import app.moreader.ui.phone.PhoneIcon
 
 object LibraryTags {
     const val GRID = "library-grid"
@@ -85,12 +87,13 @@ object LibraryTags {
     const val FILTER = "library-filter"
     const val ON_PHONE_GRID = "library-on-phone-grid"
     const val ADD_BOOKS = "library-add-books"
+    const val ON_PHONE_TOGGLE = "library-on-phone-toggle"
 
     fun view(view: LibraryView) = "library-view-${view.name}"
 }
 
 /**
- * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the account button, then the
+ * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and "On this phone", then the
  * Books · Series · Folders switch with the Filter button, which says how many filters are on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,7 +108,7 @@ fun LibraryTop(
     modifier: Modifier = Modifier,
     /** The Sort button of the view; the folders keep their own order. */
     sortButton: @Composable () -> Unit = {},
-    /** After the search field: the account button (a "+" for adding books goes before it). */
+    /** After the search field: the "On this phone" toggle (a "+" for adding books goes before it). */
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
@@ -177,6 +180,18 @@ fun LibraryTop(
 fun AddBooksButton(onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.testTag(LibraryTags.ADD_BOOKS)) {
         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.phone_add))
+    }
+}
+
+/** Shows only what is on the phone, or everything again. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OnPhoneToggle(
+    on: Boolean,
+    onToggle: () -> Unit,
+) {
+    FilledIconToggleButton(checked = on, onCheckedChange = { onToggle() }, modifier = Modifier.testTag(LibraryTags.ON_PHONE_TOGGLE)) {
+        Icon(PhoneIcon, contentDescription = stringResource(R.string.phone_chip))
     }
 }
 

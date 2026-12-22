@@ -1,9 +1,15 @@
 package app.moreader.ui
 
 import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,14 +20,21 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
 import app.moreader.R
+import app.moreader.account.FirstLoginTest
 import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadSettingsStore
+import app.moreader.data.download.DownloadState
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.lang.LanguageDownloads
+import app.moreader.data.lang.LanguagePrefs
+import app.moreader.data.lang.LocalDictionaries
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.phone.Media3AudioTags
@@ -43,21 +56,28 @@ import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.detail.DetailTags
 import app.moreader.ui.detail.PersonalTags
-import app.moreader.ui.downloads.DownloadSettingsTags
 import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.journal.JournalTags
+import app.moreader.ui.lang.LanguageServices
+import app.moreader.ui.lang.LanguagesTags
 import app.moreader.ui.library.FilterTags
+import app.moreader.ui.library.LibrarySettingsTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.VolatileViewStore
+import app.moreader.ui.menu.MenuTags
 import app.moreader.ui.phone.PhoneBadgeTags
 import app.moreader.ui.phone.PhoneBookTags
 import app.moreader.ui.player.PlayerTags
+import app.moreader.ui.settings.LibrariesTags
+import app.moreader.ui.theme.AppearanceStore
 import app.moreader.ui.theme.MoreaderTheme
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,7 +96,7 @@ class SignedInRootTest {
     // The v2 rule queues coroutine work instead of running it at once; these tests rely on the v1 behaviour.
     @Suppress("DEPRECATION")
     @get:Rule
-    val rule = createComposeRule()
+    val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val fake = FakeServer()
     private lateinit var db: MoreaderDatabase
@@ -111,12 +131,16 @@ class SignedInRootTest {
     private fun show(
         withDownloads: Boolean = false,
         phone: PhoneBooks? = null,
+        languages: Boolean = false,
+        appearance: Boolean = false,
+        checkForUpdates: (() -> Unit)? = null,
+        updateWaiting: Flow<String?> = flowOf(null),
     ) {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // With an account there is a Downloads tab (and its settings).
+        // With an account there are the Journal tab and "Downloads and storage".
         val account = if (withDownloads) fixture().services(phone) else null
         val libraryDb = fixture?.db ?: db
         val downloadSettings =
@@ -147,6 +171,10 @@ class SignedInRootTest {
                 phoneImporter = phone?.let { PhoneImporter(scope, it, { DownloadSettings() }, { 0 }, { null }, { null }) },
                 viewStore = views,
                 downloadSettings = downloadSettings.takeIf { withDownloads },
+                languages = if (languages) languageServices(scope) else null,
+                appearance = if (appearance) AppearanceStore(context) else null,
+                checkForUpdates = checkForUpdates,
+                updateWaiting = updateWaiting,
             )
         rule.setContent {
             MoreaderTheme {
@@ -160,6 +188,37 @@ class SignedInRootTest {
                 )
             }
         }
+    }
+
+    private fun languageServices(scope: CoroutineScope): LanguageServices {
+        val dictionaries = LocalDictionaries(folder.newFolder("dictionaries"))
+        return LanguageServices(
+            dictionaries,
+            LanguageDownloads(scope, dictionaries, FirstLoginTest.NoTranslator) { true },
+            FirstLoginTest.NoTranslator,
+            LanguagePrefs(
+                PreferenceDataStoreFactory.create(scope = scope) {
+                    File.createTempFile("languages", ".preferences_pb").also { it.delete() }
+                },
+            ),
+        )
+    }
+
+    private fun openTab(label: Int) = rule.onNodeWithTag("tab-$label").performClick()
+
+    private fun back() = rule.onNodeWithContentDescription(string(R.string.back)).performClick()
+
+    private fun row(label: Int) = rule.onNodeWithTag("menu-$label").performScrollTo()
+
+    private fun put(
+        item: Long,
+        state: String,
+        bytes: Long = 1_000_000,
+        error: String? = null,
+    ) = runBlocking {
+        fixture().db.downloads().upsert(
+            DownloadEntity(1, 7, item, item, "epub", "Stored $item", null, null, state, bytes, bytes, 0, error, item, item),
+        )
     }
 
     @Test
@@ -202,24 +261,129 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun `the gear of the Downloads tab and the account menu open the download settings`() {
+    fun `every row of the Menu opens its page, and back returns to the Menu`() {
+        fake.json("GET", "/api/v1/facets", """{"genres":[],"formats":[],"languages":[]}""")
+        fake.json("GET", "/api/v1/me/libraries", "[]")
+        var checks = 0
+        show(withDownloads = true, languages = true, appearance = true, checkForUpdates = { checks++ })
+        rule.waitForText("Dune")
+        runBlocking { account().filters!!.refresh() }
+        openTab(R.string.tab_menu)
+        rule.onNodeWithText("arthur").assertIsDisplayed()
+
+        rule.onNodeWithTag(MenuTags.DOWNLOADS).performClick()
+        rule.onNodeWithTag(DownloadsTags.STORAGE).assertIsDisplayed()
+        rule.onNodeWithTag("tab-${R.string.tab_menu}").assertDoesNotExist()
+        rule.onNodeWithTag(DownloadsTags.BOOKS).performClick()
+        rule.waitForText(string(R.string.downloads_empty))
+        rule.onNodeWithTag(DownloadsTags.BOOKS_BACK).performClick()
+        rule.onNodeWithTag(DownloadsTags.STORAGE_BACK).performClick()
+        rule.onNodeWithTag(MenuTags.SCREEN).assertIsDisplayed()
+
+        rule.await { rule.onAllNodesWithTag("menu-${R.string.library_settings}").fetchSemanticsNodes().isNotEmpty() }
+        row(R.string.library_settings).performClick()
+        rule.onNodeWithTag(LibrarySettingsTags.SCREEN).assertIsDisplayed()
+        back()
+        row(R.string.menu_languages).performClick()
+        rule.onNodeWithTag(LanguagesTags.SCREEN).assertIsDisplayed()
+        back()
+        row(R.string.menu_libraries).performClick()
+        rule.onNodeWithTag(LibrariesTags.SCREEN).assertIsDisplayed()
+        back()
+        row(R.string.menu_appearance).performClick()
+        rule.onNodeWithText(string(R.string.appearance_close)).assertIsDisplayed().performClick()
+        row(R.string.menu_check_updates).performClick()
+        rule.await { checks == 1 }
+        rule.onNodeWithTag(MenuTags.SCREEN).assertIsDisplayed()
+
+        // The system's Back on a tab goes to the Library.
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForText("Dune")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `Downloads and storage shows what runs and failed, and the Menu says so with a dot`() {
+        put(1, DownloadState.COMPLETE, bytes = 2_000_000)
         show(withDownloads = true)
         rule.waitForText("Dune")
+        rule.onNodeWithTag(MenuTags.DOT, useUnmergedTree = true).assertDoesNotExist()
+        openTab(R.string.tab_menu)
+        rule.waitForText(string(R.string.downloads_status_used, "2.0 MB"))
 
-        rule.onNodeWithTag("tab-${R.string.tab_downloads}").performClick()
-        rule.waitForText(string(R.string.downloads_empty))
-        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertDoesNotExist()
-        rule.onNodeWithTag(DownloadsTags.GEAR).performClick()
-        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
-        rule.onNodeWithTag(DownloadsTags.WIFI).assertIsDisplayed()
-        rule.onNodeWithTag(DownloadSettingsTags.BACK).performClick()
-        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertDoesNotExist()
+        put(3, DownloadState.QUEUED)
+        rule.waitForText(string(R.string.downloads_status_waiting, 1))
+        rule.onNodeWithTag(MenuTags.DOT, useUnmergedTree = true).assertDoesNotExist()
+        put(4, DownloadState.FAILED, error = "no room")
+        rule.waitForText(
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .resources
+                .getQuantityString(R.plurals.downloads_status_failed, 1, 1),
+        )
+        rule.onNodeWithTag(MenuTags.DOT, useUnmergedTree = true).assertExists()
 
-        rule.onNodeWithTag("tab-${R.string.tab_library}").performClick()
+        rule.onNodeWithTag(MenuTags.DOWNLOADS).performClick()
+        rule.await { rule.onAllNodesWithTag(DownloadsTags.row(4)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(DownloadsTags.row(3)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.download_failed, "no room")).assertIsDisplayed()
+        rule.onNodeWithTag(DownloadsTags.row(1)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.downloads_books, 1)).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a waiting app update puts the dot on the Menu tab`() {
+        show(updateWaiting = flowOf("0.3.0"), checkForUpdates = {})
         rule.waitForText("Dune")
-        rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).performClick()
-        rule.onNodeWithText(string(R.string.downloads_settings)).performClick()
-        rule.onNodeWithTag(DownloadSettingsTags.SCREEN).assertIsDisplayed()
+        rule.onNodeWithTag(MenuTags.DOT, useUnmergedTree = true).assertExists()
+        // TalkBack reads it on the tab, and the Menu says what it is about.
+        rule
+            .onNodeWithTag("tab-${R.string.tab_menu}")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(R.string.menu_attention)))
+        openTab(R.string.tab_menu)
+        rule.waitForText(string(R.string.menu_update_available, "0.3.0"))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the Menu and the downloads work without the server`() {
+        put(1, DownloadState.COMPLETE)
+        show(withDownloads = true)
+        rule.waitForText("Dune")
+        fake.stop()
+
+        openTab(R.string.tab_menu)
+        rule.onNodeWithTag(MenuTags.DOWNLOADS).performClick()
+        rule.onNodeWithTag(DownloadsTags.USED).assertIsDisplayed()
+        rule.onNodeWithTag(DownloadsTags.WIFI).assertExists()
+        rule.onNodeWithTag(DownloadsTags.BOOKS).performClick()
+        rule.await { rule.onAllNodesWithTag(DownloadsTags.row(1)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `On this phone shows only what is here, and keeps the other filters`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val phone = PhoneBooks(fixture().filesDir, fixture().db, Media3AudioTags(context), pdfCover = { null })
+        runBlocking { phone.import(listOf(PhoneFixtures.source("book.epub")), 0, 0, false) }
+        show(withDownloads = true, phone = phone)
+        rule.waitForText("Dune")
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+        rule.onNodeWithTag(FilterTags.format(ItemKind.Epub)).performScrollTo().performClick()
+        rule.onNodeWithTag(FilterTags.APPLY).performClick()
+
+        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).assertIsOff().performClick()
+        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).assertIsOn()
+        rule.waitForText("The Phone & the Book")
+        rule.onNodeWithText("Dune").assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.phone_chip), substring = true).assertExists()
+
+        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).performClick()
+        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).assertIsOff()
+        rule.onNodeWithTag(FilterTags.LINE).assertIsDisplayed()
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+        rule.onNodeWithTag(FilterTags.format(ItemKind.Epub)).performScrollTo().assertIsSelected()
     }
 
     @Test
@@ -269,13 +433,13 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun `the account menu signs out`() {
+    fun `the Menu signs out, also without an account`() {
         show()
         rule.waitForText("Dune")
-        // The account button is the user's initial; the menu names the user once, as a label.
-        rule.onNodeWithContentDescription(string(R.string.menu_account_of, "arthur")).assertTextEquals("A").performClick()
+        rule.onNodeWithTag("tab-${R.string.tab_journal}").assertDoesNotExist()
+        openTab(R.string.tab_menu)
         rule.onNodeWithText("arthur").assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.menu_sign_out)).performClick()
+        row(R.string.menu_sign_out).performClick()
         rule.await { signOuts == 1 }
     }
 
@@ -394,7 +558,7 @@ class SignedInRootTest {
         fake.json("GET", "/api/v1/series", """{"total":0,"limit":50,"offset":0,"items":[]}""")
         show(withDownloads = true)
         rule.waitForText("Dune")
-        for (tab in listOf(R.string.tab_library, R.string.tab_journal, R.string.tab_downloads)) {
+        for (tab in listOf(R.string.tab_library, R.string.tab_journal, R.string.tab_menu)) {
             rule.onNodeWithTag("tab-$tab").assertIsDisplayed()
         }
         rule.onNodeWithTag("tab-${R.string.tab_series}").assertDoesNotExist()

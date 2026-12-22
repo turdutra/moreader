@@ -7,6 +7,10 @@
   ranking in `domain::similar`. With 10,000 books (debug build): similar 0.35 to 0.47 s, recommendations
   0.43 to 0.46 s (`cargo test -p api --test similar -- --ignored --nocapture`). Not tried against the real
   Hardcover API (no token here). Next: web and Android use it.
+- 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
+  The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
+  storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version
+  not bumped.
 - 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
   page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
   stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading
@@ -281,12 +285,17 @@
 - Idea for v0.1.8, not decided: app tabs become Library, Journal and Menu. Downloads becomes an "On this
   phone" filter in Library (only after local-first has been tried on a real phone); the account button
   becomes the Menu tab (downloads and storage, language, appearance, libraries, updates, sign out).
-- 2026-12-22 03:10 UTC: v0.1.9 started (Arthur: as quickly as possible): app tabs Library, Journal, Menu
+- 2026-12-22 03:10 UTC: v0.2.0 started (Arthur: as quickly as possible): app tabs Library, Journal, Menu
   (last amendment of ADR 0023), branch `t3/android-menu-tab`. App only, no server or web change.
-- 2026-12-22, also in v0.1.9 (Arthur): similar books and "For you" (ADR 0027), branches `t3/similar-books-server`,
-  `t3/similar-books-web`, `t3/similar-books-android`. So v0.1.9 needs a server update too.
-- 2026-12-22, also in v0.1.9 (Arthur): select many books or series, select all that match, hide or add to a folder
+- 2026-12-22, also in v0.2.0 (Arthur): similar books and "For you" (ADR 0027), branches `t3/similar-books-server`,
+  `t3/similar-books-web`, `t3/similar-books-android`. So v0.2.0 needs a server update too.
+- 2026-12-22, also in v0.2.0 (Arthur): select many books or series, select all that match, hide or add to a folder
   (ADR 0028), branches `t3/bulk-select-web` (with the server part) and `t3/bulk-select-android` (after the Menu tab).
+- Versions (Arthur, 2026-12-22): the release after v0.1.8 is v0.2.0. What was planned as v0.1.9 (tabs, similar books,
+  selecting many) is v0.2.0; there is no v0.1.9.
+  Ideas Arthur gives while v0.2.0 is being built go into v0.2.0 too.
+- 2026-12-22, also in v0.2.0 (Arthur): a note for every kind of clipping, and clippings of a whole series (last
+  amendment of ADR 0023), branches `t3/clipping-notes-web` (with the server part) and `t3/clipping-notes-android`.
 - 2026-12-22 03:05 UTC: v0.1.8 released from 7c3b065 (image, signed APKs, release notes): Filter button and
   sorting with defaults, genres and tags, clippings inside the book's Journal card, finish dates, gear at the
   top right. All CI green on main and on the tag. The 0.1.7 to 0.1.8 server update was rehearsed on real
