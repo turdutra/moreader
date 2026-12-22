@@ -45,6 +45,12 @@ data class DownloadsState(
     /** What looking a phone book up on the server said, until it is dismissed. */
     val linkResult: LinkResult? = null,
 ) {
+    /** What is on the device: the finished downloads and the phone's books. */
+    val onPhone: List<DownloadEntity> get() = items.filter { it.state == DownloadState.COMPLETE }
+
+    /** What is running, waiting or failed. */
+    val unfinished: List<DownloadEntity> get() = items.filter { it.state != DownloadState.COMPLETE }
+
     /** What "Remove finished books" takes. */
     val finished: List<DownloadEntity>
         get() = items.filter { it.workId in finishedWorks && it.state == DownloadState.COMPLETE }

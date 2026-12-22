@@ -3,7 +3,6 @@ package app.moreader.ui.downloads
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -21,22 +20,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.moreader.R
-import app.moreader.data.phone.PhoneImporter
 import app.moreader.ui.common.formatBytes
-import app.moreader.ui.phone.PhoneTags
-import app.moreader.ui.phone.rememberBookPicker
 
-/**
- * The top bar of the Downloads tab: the gear (download settings) and one menu of actions: add books from the phone,
- * check for changes, remove the finished books, remove all downloads.
- *
- * @param importer null in tests that add no books
- */
+/** The menu of the "Books on this phone" page: check for changes, remove the finished books, remove all downloads. */
 @Composable
 fun DownloadsTopActions(
     state: DownloadsState,
-    importer: PhoneImporter?,
-    onSettings: () -> Unit,
     onCheck: () -> Unit,
     onRemoveFinished: () -> Unit,
     onRemoveAll: () -> Unit,
@@ -44,11 +33,6 @@ fun DownloadsTopActions(
     var open by remember { mutableStateOf(false) }
     var confirmAll by remember { mutableStateOf(false) }
     var confirmFinished by remember { mutableStateOf(false) }
-    // Remembered outside the menu: the menu is gone while the system's file picker is open.
-    val pick = importer?.let { rememberBookPicker(it) }
-    IconButton(onClick = onSettings, modifier = Modifier.testTag(DownloadsTags.GEAR)) {
-        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.downloads_settings))
-    }
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.testTag(DownloadsTags.MORE)) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
@@ -69,7 +53,6 @@ fun DownloadsTopActions(
                     action()
                 },
             )
-            if (pick != null) item(R.string.phone_add, true, PhoneTags.ADD, pick)
             item(R.string.downloads_check, !state.checking, DownloadsTags.CHECK, onCheck)
             item(R.string.downloads_remove_finished, state.finished.isNotEmpty(), DownloadsTags.REMOVE_FINISHED) {
                 confirmFinished = true
