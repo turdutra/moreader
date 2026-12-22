@@ -64,13 +64,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          # Caches ~/.gradle (wrapper and dependencies) with GitHub's own cache. Not Gradle's setup action:
-          # from its v6 the caching is closed source under Gradle's terms of use.
-          cache: gradle
-          cache-dependency-path: |
-            android/gradle/libs.versions.toml
-            android/gradle/wrapper/gradle-wrapper.properties
-            android/**/*.gradle.kts
+      # One cache per part: each needs other dependencies, and with a shared key the first part to finish saved its
+      # own and the others downloaded the rest every time, until Maven Central answered 429. Not Gradle's setup
+      # action: from its v6 the caching is closed source under Gradle's terms of use.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ matrix.part }}-${{ hashFiles('android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ matrix.part }}-
       # android/gradle.properties is sized for a small shared machine; the runner has 4 cores and 16 GB. The user's
       # file wins over the project's.
       - name: Use the runner's memory and cores
