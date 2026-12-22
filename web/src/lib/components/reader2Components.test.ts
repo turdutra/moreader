@@ -10,7 +10,7 @@ import { ReaderTools } from '../reader/tools.svelte';
 import AnnotationsPanel from './AnnotationsPanel.svelte';
 import SelectionPopup from './SelectionPopup.svelte';
 
-vi.mock('../journal/saved.svelte', () => ({ saveClipping: vi.fn() }));
+vi.mock('../journal/saved.svelte', () => ({ saved: {}, saveClipping: vi.fn() }));
 
 const nothing = () => undefined;
 
@@ -196,7 +196,7 @@ describe('save as clipping', () => {
 		// The dialog takes the focus and the selection goes.
 		made.select(null);
 		expect(made.clip).toEqual({
-			body: { kind: 'quote', locator: selected.locator },
+			body: { id: expect.any(String), kind: 'quote', locator: selected.locator },
 			text: 'sana'
 		});
 		vi.mocked(saveClipping).mockImplementationOnce(async (_item, _body, onerror) => {
@@ -206,7 +206,7 @@ describe('save as clipping', () => {
 		await made.saveClip('  a word  ');
 		expect(saveClipping).toHaveBeenLastCalledWith(
 			1,
-			{ kind: 'quote', locator: selected.locator, note: 'a word' },
+			{ id: made.clip!.body.id, kind: 'quote', locator: selected.locator, note: 'a word' },
 			expect.any(Function)
 		);
 		// Refused: the dialog stays, with the reason, and nothing is lost.
@@ -214,14 +214,21 @@ describe('save as clipping', () => {
 		expect(made.clipError).toBe('no');
 	});
 
-	it('adds the note to the clipping a highlight already had', async () => {
-		const { made, calls } = tools({ translate: false });
+	it('does not close or tell a newer dialog when an older answer comes late', async () => {
+		const { made } = tools({ translate: false });
 		made.select(selected);
 		made.saveAsClipping();
-		vi.mocked(saveClipping).mockResolvedValueOnce({ id: 'first', note: 'old' } as never);
-		await made.saveClip('new');
-		expect(calls).toContain('PATCH');
-		expect(made.clip).toBeNull();
+		let answer: (value: unknown) => void = () => {};
+		vi.mocked(saveClipping).mockImplementationOnce(
+			() => new Promise((resolve) => (answer = resolve as typeof answer))
+		);
+		const sent = made.saveClip('old');
+		made.select(selected);
+		made.saveAsClipping();
+		const newer = made.clip;
+		answer({ id: 'first' });
+		await sent;
+		expect(made.clip).toBe(newer);
 	});
 
 	it('shows the dialog with the words and a note field', () => {

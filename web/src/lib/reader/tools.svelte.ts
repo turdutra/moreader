@@ -20,9 +20,9 @@ import {
 	textOf
 } from '../annotations/list';
 import { AnnotationStore } from '../annotations/store.svelte';
-import { updateClipping, type CreateClipping } from '../api/journal';
-import { errorMessage } from '../format';
-import { saveClipping } from '../journal/saved.svelte';
+import type { CreateClipping } from '../api/journal';
+import { clippingId } from '../journal/dialogs';
+import { saved, saveClipping } from '../journal/saved.svelte';
 import { baseLanguage, loadTargetLanguage, safeStorage } from '../dictionary/language';
 import {
 	EMPTY_LOOKUP,
@@ -227,11 +227,15 @@ export class ReaderTools {
 		this.clipError = null;
 		this.clip = selected
 			? {
-					body: { kind: 'quote', locator: selected.locator as unknown as Record<string, never> },
+					body: {
+						id: clippingId(),
+						kind: 'quote',
+						locator: selected.locator as unknown as Record<string, never>
+					},
 					text: selected.text
 				}
 			: {
-					body: { kind: 'quote', source_highlight_id: edited!.id },
+					body: { id: clippingId(), kind: 'quote', source_highlight_id: edited!.id },
 					text: textOf(edited!).highlight ?? ''
 				};
 	}
@@ -246,21 +250,14 @@ export class ReaderTools {
 		const made = await saveClipping(
 			this.options.itemId,
 			{ ...clip.body, ...(typed ? { note: typed } : {}) },
-			(message) => (this.clipError = message)
-		);
-		// A highlight saved before gives its first clipping back: add the note to that one.
-		if (made && typed && made.note !== typed) {
-			try {
-				const both = [made.note, typed].filter(Boolean).join('\n');
-				await updateClipping(made.id, { note: both }, this.options.client);
-			} catch (e) {
-				this.clipError = errorMessage(e);
-				this.clipBusy = false;
-				return;
+			(message) => {
+				// The dialog is gone (the reader was left): the toast says it.
+				if (this.clip === clip) this.clipError = message;
+				else saved.error = message;
 			}
-		}
+		);
 		this.clipBusy = false;
-		if (!made) return;
+		if (!made || this.clip !== clip) return;
 		this.clip = null;
 		this.close();
 	}

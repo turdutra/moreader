@@ -14,8 +14,9 @@ use sqlx::sqlite::SqliteRow;
 pub use domain::{ReadFormat, ReadStatus};
 
 use crate::access::Access;
+use crate::journal::{InSeries, shelves};
 use crate::works::Contributor;
-use crate::{Db, Error, Result, dates};
+use crate::{Db, Error, ItemKind, Result, dates};
 
 /// SQL: the date a read sorts by (and is filed under in a year): the day it ended, else the day
 /// it started, else the day the row was made. A read of unknown date sorts before every date
@@ -436,6 +437,9 @@ pub struct ReadWithWork {
     pub language: Option<String>,
     /// All credits, in credit order.
     pub authors: Vec<Contributor>,
+    pub series: Option<InSeries>,
+    /// The formats of the book, those of its purged files for a gone one.
+    pub kinds: Vec<ItemKind>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -530,9 +534,18 @@ pub async fn list(
             .or_default()
             .push(credit.contributor);
     }
+    let work_ids: Vec<i64> = rows.iter().map(|r| r.read.work_id).collect();
+    let shelves = shelves(db, access, &work_ids).await?;
     let reads = rows
         .into_iter()
         .map(|row| ReadWithWork {
+            series: shelves
+                .get(&row.read.work_id)
+                .and_then(|s| s.series.clone()),
+            kinds: shelves
+                .get(&row.read.work_id)
+                .map(|s| s.kinds.clone())
+                .unwrap_or_default(),
             authors: by_work.get(&row.read.work_id).cloned().unwrap_or_default(),
             title: row.title,
             has_cover: row.has_cover,

@@ -1260,3 +1260,42 @@ async fn the_journal_search_finds_the_note_of_every_kind_and_names_it() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_journal_says_the_series_and_formats_of_a_book_also_when_gone() {
+    let Saga { b, series, volumes } = saga().await;
+    let (work, item) = volumes[1];
+    b.read(
+        work,
+        json!({"status": "finished", "finished_on": "2025-01-02"}),
+    )
+    .await;
+    let expected = json!({"id": series, "name": "Berserk", "index": null});
+    let check = async || {
+        let journal = b.get("/api/v1/me/journal?include_clipped=true").await;
+        let history = b.get("/api/v1/me/reads").await;
+        let clippings = b.get(&format!("/api/v1/works/{work}/clippings")).await;
+        for found in [
+            &journal["items"][0]["work"],
+            &history["items"][0]["work"],
+            &clippings["items"][0]["work"],
+        ] {
+            assert_eq!(found["series"], expected, "{found}");
+            assert_eq!(found["kinds"], json!(["comic"]), "{found}");
+        }
+        // A book without a series.
+        assert_eq!(journal["total"], 3);
+    };
+    check().await;
+    purge(&b, &[item]).await;
+    check().await;
+    let other = b.clip(b.epub, quote("plain")).await;
+    let found = b
+        .get(&format!(
+            "/api/v1/clippings/{}",
+            other["id"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(found["work"]["series"], Value::Null);
+    assert_eq!(found["work"]["kinds"], json!(["audio", "comic", "epub"]));
+}

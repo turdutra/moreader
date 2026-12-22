@@ -3627,7 +3627,13 @@ export interface components {
 			gone?: boolean;
 			/** Format: int64 */
 			id: number;
+			/**
+			 * @description The formats of the book, as in the book list (`comic` among them: comics and manga); for
+			 *     a gone book those its files were, if recorded.
+			 */
+			kinds?: components['schemas']['ItemKind'][];
 			language?: string | null;
+			series?: components['schemas']['SeriesRef'] | null;
 			title: string;
 		};
 		/**
