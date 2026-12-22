@@ -423,7 +423,7 @@ pub async fn timeline(
     // One timeline of both, newest first; on the same day the clipped book comes first.
     enum Line<'a> {
         Read(&'a Read),
-        Clipped(Clipped),
+        Clipped(Box<Clipped>),
     }
     let total = matching.len() + clipped.len();
     let mut lines: Vec<Line<'_>> = Vec::with_capacity(total);
@@ -431,11 +431,11 @@ pub async fn timeline(
     for read in matching {
         let date = date_of(read).unwrap_or_default();
         while let Some(c) = clipped.next_if(|c| c.date >= date) {
-            lines.push(Line::Clipped(c));
+            lines.push(Line::Clipped(Box::new(c)));
         }
         lines.push(Line::Read(read));
     }
-    lines.extend(clipped.map(Line::Clipped));
+    lines.extend(clipped.map(|c| Line::Clipped(Box::new(c))));
 
     let size = usize::try_from(limit).unwrap_or(usize::MAX).max(1);
     let mut start = usize::try_from(offset).unwrap_or(0);
@@ -451,7 +451,7 @@ pub async fn timeline(
     for (position, line) in (0_i64..).zip(lines).skip(start).take(size) {
         match line {
             Line::Read(read) => entries.extend(entry(read).map(|e| Entry { position, ..e })),
-            Line::Clipped(c) => clipped.push(Clipped { position, ..c }),
+            Line::Clipped(c) => clipped.push(Clipped { position, ..*c }),
         }
     }
 

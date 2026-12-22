@@ -81,12 +81,17 @@ pub(crate) async fn add_file_terms(
     work_id: i64,
     terms: &[String],
 ) -> Result<()> {
+    let terms: Vec<String> = terms
+        .iter()
+        .filter(|t| !t.trim().is_empty())
+        .cloned()
+        .collect();
     if !terms.is_empty() {
         sqlx::query(
             "INSERT OR IGNORE INTO work_genre_sources (work_id, source, terms) VALUES (?, 'file', ?)",
         )
         .bind(work_id)
-        .bind(string_array_json(terms))
+        .bind(string_array_json(&terms))
         .execute(conn)
         .await?;
     }

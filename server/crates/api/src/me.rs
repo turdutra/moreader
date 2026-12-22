@@ -487,7 +487,8 @@ pub(crate) async fn changes(
     let annotation_rows = annotations::changed_since(&state.db, access, since).await?;
     let clipping_rows = clippings::changed_since(&state.db, access, since).await?;
     let hidden_libraries = hidden_libraries::list(&state.db, access).await?;
-    let settings = AccountSettings::of(settings::get(&state.db, user.id).await?, &user.access);
+    let stored = settings::get(&state.db, user.id).await?;
+    let settings = AccountSettings::of(&state.db, stored, &user.access).await?;
     Ok(Json(ChangesInfo {
         server_time,
         resync,
