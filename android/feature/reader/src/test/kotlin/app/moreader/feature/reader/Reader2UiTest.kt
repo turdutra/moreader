@@ -1,13 +1,18 @@
 package app.moreader.feature.reader
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -210,6 +215,31 @@ class Reader2UiTest {
         rule.onNodeWithTag(SelectionTags.LOOKUP).assertDoesNotExist()
         rule.onNodeWithTag(SelectionTags.TRANSLATE).assertIsDisplayed()
         rule.onNodeWithTag(SelectionTags.COPY).assertIsDisplayed()
+    }
+
+    @Test fun `the pressed button stays where it is when its result opens`() {
+        var lowerHalf by mutableStateOf(false)
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                SelectionPanel(
+                    selection("bucket").copy(lowerHalf = lowerHalf),
+                    "en",
+                    onHighlight = null,
+                    onNote = null,
+                    onClose = {},
+                    modifier = Modifier.align(if (lowerHalf) Alignment.TopCenter else Alignment.BottomCenter),
+                    lookup = lookup(),
+                )
+            }
+        }
+        for (low in listOf(false, true)) {
+            rule.runOnIdle { lowerHalf = low }
+            val before = rule.onNodeWithTag(SelectionTags.LOOKUP).getBoundsInRoot().top
+            rule.onNodeWithTag(SelectionTags.LOOKUP).performClick()
+            rule.onNodeWithText("look up bucket in en").assertIsDisplayed()
+            assertEquals(before, rule.onNodeWithTag(SelectionTags.LOOKUP).getBoundsInRoot().top)
+            rule.onNodeWithTag(SelectionTags.LOOKUP).performClick()
+        }
     }
 
     @Test fun `translate is left out where it cannot work`() {

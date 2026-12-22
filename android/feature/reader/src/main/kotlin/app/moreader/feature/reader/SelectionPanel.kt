@@ -170,6 +170,20 @@ internal fun SelectionPanel(
                     Text(stringResource(R.string.reader_clip))
                 }
             }
+            val shown = open?.takeIf { if (it) translatable else short }
+            val result: @Composable () -> Unit = {
+                if (lookup != null && shown != null) {
+                    key(shown) {
+                        Column(Modifier.fillMaxWidth().heightIn(max = tallest).verticalScroll(rememberScrollState())) {
+                            lookup.panel(shown, selection.text, language)
+                        }
+                    }
+                }
+            }
+            // At the foot of the screen the popup grows upwards: the result opens above the buttons, so that the
+            // pressed one stays under the finger.
+            val upwards = !selection.lowerHalf
+            if (upwards) result()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (onNote != null) {
                     TextButton(onClick = onNote, modifier = Modifier.testTag(SelectionTags.NOTE)) {
@@ -192,19 +206,12 @@ internal fun SelectionPanel(
                     }
                 }
             }
-            val shown = open?.takeIf { if (it) translatable else short }
-            if (lookup != null && shown != null) {
-                key(shown) {
-                    Column(Modifier.fillMaxWidth().heightIn(max = tallest).verticalScroll(rememberScrollState())) {
-                        lookup.panel(shown, selection.text, language)
-                    }
-                }
-            }
+            if (!upwards) result()
         }
     }
 }
 
-/** A button that opens its result below, and says to TalkBack whether it is open. */
+/** A button that opens its result, and says to TalkBack whether it is open. */
 @Composable
 private fun Toggle(
     @StringRes label: Int,

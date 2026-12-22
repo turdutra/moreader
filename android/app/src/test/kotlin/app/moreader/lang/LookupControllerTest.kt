@@ -152,6 +152,11 @@ class LookupControllerTest {
         assertTrue(canLookUp("kick the bucket", null))
         assertTrue(canLookUp("一二三四五六七八。", "ja"))
         assertFalse(canLookUp("一二三四五六七八九", "zh-TW"))
+        for (language in listOf("yue", "th", "tha", "lo", "km", "my")) assertFalse(canLookUp("abcdefghi", language))
+        // By the letters themselves, when the book says another language or none.
+        assertFalse(canLookUp("一二三四五六七八九", "en"))
+        assertFalse(canLookUp("กขคงจฉชซฌ", null))
+        assertTrue("mostly Latin letters: words count", canLookUp("internationalisation 一二", "en"))
     }
 
     @Test fun `translate can only work into another language the engine knows`() {
