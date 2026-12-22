@@ -810,10 +810,42 @@ async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) 
     };
     // The two are visible to the same users: everything may move.
     absorb_tx(&mut tx, into, &donor, true, now).await?;
+    carry_edited_lists(&mut tx, from, into).await?;
     edit::merge_works_tx(&mut tx, into, &[from], now).await?;
     tx.commit().await?;
     remove_merged_covers(db, config_dir, from).await?;
     Ok(Merge::Done)
+}
+
+/// Genres and tags a person set on the donor move with their lock, unless the other work has its
+/// own locked (ADR 0026).
+async fn carry_edited_lists(tx: &mut Transaction<'_, Sqlite>, from: i64, into: i64) -> Result<()> {
+    for (field, statement) in [
+        (
+            "genres",
+            "UPDATE works SET genres = (SELECT genres FROM works WHERE id = ?1),
+                 locked_fields = json_insert(locked_fields, '$[#]', 'genres') WHERE id = ?2
+             AND EXISTS (SELECT 1 FROM works d, json_each(d.locked_fields) l
+                         WHERE d.id = ?1 AND l.value = ?3)
+             AND NOT EXISTS (SELECT 1 FROM json_each(works.locked_fields) WHERE value = ?3)",
+        ),
+        (
+            "tags",
+            "UPDATE works SET tags = (SELECT tags FROM works WHERE id = ?1),
+                 locked_fields = json_insert(locked_fields, '$[#]', 'tags') WHERE id = ?2
+             AND EXISTS (SELECT 1 FROM works d, json_each(d.locked_fields) l
+                         WHERE d.id = ?1 AND l.value = ?3)
+             AND NOT EXISTS (SELECT 1 FROM json_each(works.locked_fields) WHERE value = ?3)",
+        ),
+    ] {
+        sqlx::query(statement)
+            .bind(from)
+            .bind(into)
+            .bind(field)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Delete the cover files of the merged work `id`. Ids can be given out again, so this holds the

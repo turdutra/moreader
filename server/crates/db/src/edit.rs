@@ -394,7 +394,9 @@ async fn write_patch(
         replace_credits_tx(tx, work_id, ContributorRole::Narrator, names).await?;
     }
     // Handed back: the sources fill the list again.
-    if unlock.iter().any(|f| matches!(*f, "genres" | "tags")) {
+    // The mapping also depends on the language.
+    let remap = patch.language.is_some() && patch.genres.is_none() && patch.tags.is_none();
+    if remap || unlock.iter().any(|f| matches!(*f, "genres" | "tags")) {
         genres::recompute(tx, work_id, now).await?;
     }
     Ok(Some(patch.clone()))
@@ -461,15 +463,7 @@ pub(crate) async fn replace_credits_tx(
                 .await?;
         let author_id = match existing.as_slice() {
             [id] => *id,
-            _ => {
-                sqlx::query_scalar(
-                    "INSERT INTO authors (name, name_key) VALUES (?, ?) RETURNING id",
-                )
-                .bind(name)
-                .bind(&key)
-                .fetch_one(&mut **tx)
-                .await?
-            }
+            _ => crate::authors::insert(tx, name, &key, None).await?,
         };
         sqlx::query(
             "INSERT INTO work_authors (work_id, author_id, role, position) VALUES (?, ?, ?, ?)",

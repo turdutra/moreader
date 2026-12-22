@@ -1,6 +1,7 @@
 //! Domain types and rules for moreader. No IO in this crate (see AGENTS.md).
 
 pub mod age;
+pub mod author;
 pub mod genre;
 pub mod link;
 

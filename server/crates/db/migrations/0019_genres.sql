@@ -24,7 +24,9 @@ CREATE TABLE genre_backfill (
     work_id         INTEGER PRIMARY KEY REFERENCES works (id) ON DELETE CASCADE,
     stage           TEXT    NOT NULL CHECK (stage IN ('local', 'ask')),
     attempts        INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at INTEGER
+    next_attempt_at INTEGER,
+    -- The providers that have answered about this book; it waits for the others.
+    answered        TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(answered))
 );
 INSERT INTO genre_backfill (work_id, stage)
 SELECT w.id, 'local' FROM works w
@@ -37,3 +39,21 @@ ALTER TABLE user_settings ADD COLUMN library_filter TEXT
 
 -- How the Library is sorted by default on every device (ADR 0023); NULL: by title.
 ALTER TABLE user_settings ADD COLUMN library_sort TEXT;
+
+-- The version of the mapping (`domain::genre::rules_version`) the stored lists were made with.
+CREATE TABLE genre_rules (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL
+);
+
+-- The fill's own requests: how many per provider today (days since 1970, UTC), and when it asked
+-- last. Kept here so that restarts do not reset the daily budget.
+CREATE TABLE genre_fill_usage (
+    provider TEXT    PRIMARY KEY,
+    day      INTEGER NOT NULL,
+    requests INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE genre_fill_pace (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    last_ask INTEGER NOT NULL
+);

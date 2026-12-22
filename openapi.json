@@ -15799,6 +15799,13 @@
             "format": "int64",
             "description": "When it was added to the library, unix seconds (the `added` sort)."
           },
+          "author_sort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first author's name as the `author` sort files it (\"Miller, Madeline\"); null without\nan author."
+          },
           "authors": {
             "type": "array",
             "items": {

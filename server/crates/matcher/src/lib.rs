@@ -263,6 +263,8 @@ pub struct Matcher {
     providers: Vec<Arc<dyn MetadataProvider>>,
     /// Rate-limited providers that are left alone for a while (not kept over a restart).
     cooldowns: Cooldowns,
+    /// Providers that refused the key, left alone by the genre fill until then.
+    refused: Mutex<HashMap<&'static str, i64>>,
     http: reqwest::Client,
     guard: CoverGuard,
     config: MatcherConfig,
@@ -297,6 +299,7 @@ impl Matcher {
             config_dir: config_dir.into(),
             providers,
             cooldowns: Cooldowns::default(),
+            refused: Mutex::default(),
             http: cover::client(guard)?,
             guard,
             config,

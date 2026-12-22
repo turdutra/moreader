@@ -114,7 +114,8 @@ pub fn spawn(
             if let Err(e) = crate::fill::from_records(&matcher.db, unix_now()).await {
                 tracing::warn!(error = %e, "cannot fill genres from the stored records");
             }
-            let filling = match matcher.ask_next_genres(unix_now()).await {
+            let pace = i64::try_from(settings.fill_pause.as_secs()).unwrap_or(i64::MAX);
+            let filling = match matcher.ask_next_genres(unix_now(), pace).await {
                 Ok(asked) => asked != crate::fill::Asked::Idle,
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot ask for genres");

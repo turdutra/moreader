@@ -1392,24 +1392,179 @@ async fn older_books_are_filled_from_records_and_then_by_asking() {
     assert_eq!(genres(with_record).await, ["science-fiction"]);
     assert!(genres(without).await.is_empty());
 
+    // Books still waiting to be matched go first.
     let mut fresh = dune("openlibrary", None);
     fresh.genres = vec!["Fantasy fiction".into()];
     let matcher = rig.matcher(vec![Arc::new(
         Fake::new("openlibrary").with_isbn(isbn, fresh),
     )]);
     assert_eq!(
-        matcher.ask_next_genres(200).await.unwrap(),
+        matcher.ask_next_genres(200, 0).await.unwrap(),
+        matcher::fill::Asked::Waiting
+    );
+    settle(&rig.db, &[with_record, without]).await;
+    assert_eq!(
+        matcher.ask_next_genres(200, 0).await.unwrap(),
         matcher::fill::Asked::Done(without)
     );
     assert_eq!(genres(without).await, ["fantasy"]);
     assert_eq!(
-        matcher.ask_next_genres(200).await.unwrap(),
+        matcher.ask_next_genres(200, 0).await.unwrap(),
         matcher::fill::Asked::Idle
     );
-    assert!(
-        matching::get_match(&rig.db, without)
+}
+
+/// Matched works that wait for the fill, with nothing left to match.
+async fn settle(db: &Db, works: &[i64]) {
+    for id in works {
+        matching::set_match(db, *id, MatchState::Confirmed, None, 1)
             .await
-            .unwrap()
-            .is_none()
+            .unwrap();
+    }
+}
+
+/// Matched books whose records have no genres, waiting to be asked about.
+async fn waiting_books(rig: &Rig, count: usize) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for n in 0..count {
+        let id = rig
+            .work(&format!("Book {n}"), "Someone", Some("9780441172719"))
+            .await;
+        sqlx::query("INSERT INTO genre_backfill (work_id, stage) VALUES (?, 'ask')")
+            .bind(id)
+            .execute(rig.db.pool())
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    settle(&rig.db, &ids).await;
+    ids
+}
+
+async fn backfill_rows(db: &Db) -> Vec<(i64, i64, String, Option<i64>)> {
+    sqlx::query_as(
+        "SELECT work_id, attempts, answered, next_attempt_at FROM genre_backfill ORDER BY work_id",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
+/// A 429 from one provider: the books move on, keep waiting for it and use no try; the others'
+/// answers are kept.
+#[tokio::test]
+async fn a_cooling_provider_does_not_hold_the_fill_up_or_use_a_try() {
+    let rig = Rig::new().await;
+    let books = waiting_books(&rig, 2).await;
+    let mut found = dune("openlibrary", None);
+    found.genres = vec!["Fantasy fiction".into()];
+    let google = Arc::new(Fake::new("googlebooks"));
+    google.fail(Some(Failure::RateLimited(600)));
+    let matcher = rig.matcher(vec![
+        google.clone(),
+        Arc::new(Fake::new("openlibrary").with_isbn("9780441172719", found)),
+    ]);
+    let at = 1_000_000;
+    assert_eq!(
+        matcher.ask_next_genres(at, 0).await.unwrap(),
+        matcher::fill::Asked::Later(books[0])
     );
+    // The same book is not asked again: the next one is.
+    assert_eq!(
+        matcher.ask_next_genres(at + 30, 60).await.unwrap(),
+        matcher::fill::Asked::Waiting,
+        "paced by the last request"
+    );
+    assert_eq!(
+        matcher.ask_next_genres(at + 90, 60).await.unwrap(),
+        matcher::fill::Asked::Later(books[1])
+    );
+    assert_eq!(
+        matcher.ask_next_genres(at + 200, 60).await.unwrap(),
+        matcher::fill::Asked::Idle
+    );
+    assert_eq!(google.lookups.load(Ordering::SeqCst), 1);
+    for (_, attempts, answered, next) in backfill_rows(&rig.db).await {
+        assert_eq!((attempts, &*answered), (0, "[\"openlibrary\"]"));
+        assert!(next.unwrap() >= at + 600);
+    }
+    let work = works::get(&rig.db, books[0]).await.unwrap().unwrap().work;
+    assert_eq!(work.genre_list(), ["fantasy"]);
+}
+
+/// A refused key and a spent budget leave the books in the fill.
+#[tokio::test]
+async fn a_bad_key_or_a_spent_budget_loses_no_book() {
+    let rig = Rig::new().await;
+    let books = waiting_books(&rig, 1).await;
+    let google = Arc::new(Fake::new("googlebooks"));
+    google.fail(Some(Failure::Auth));
+    let matcher = rig.matcher(vec![google.clone()]);
+    let mut at = 1_000_000;
+    for _ in 0..5 {
+        assert_eq!(
+            matcher.ask_next_genres(at, 0).await.unwrap(),
+            matcher::fill::Asked::Later(books[0])
+        );
+        at += 7 * 60 * 60;
+    }
+    assert_eq!(backfill_rows(&rig.db).await.len(), 1);
+
+    // Today's budget is spent: nothing is asked until tomorrow.
+    let day: i64 = at / 86_400;
+    sqlx::query(
+        "INSERT OR REPLACE INTO genre_fill_usage (provider, day, requests)
+         VALUES ('googlebooks', ?, ?)",
+    )
+    .bind(day)
+    .bind(matcher::fill::daily_budget("googlebooks"))
+    .execute(rig.db.pool())
+    .await
+    .unwrap();
+    google.fail(None);
+    let before = google.lookups.load(Ordering::SeqCst);
+    assert_eq!(
+        matcher.ask_next_genres(at, 0).await.unwrap(),
+        matcher::fill::Asked::Later(books[0])
+    );
+    assert_eq!(google.lookups.load(Ordering::SeqCst), before);
+    assert_eq!(backfill_rows(&rig.db).await[0].3, Some((day + 1) * 86_400));
+}
+
+/// An earlier, wrong match does not come back through the fill.
+#[tokio::test]
+async fn only_records_of_the_book_last_applied_are_used() {
+    let rig = Rig::new().await;
+    let id = rig.work("Dune", "Frank Herbert", None).await;
+    for (provider, title, author, category, applied_at) in [
+        ("googlebooks", "Cooking with Sand", "A Cook", "Cooking", 1),
+        ("openlibrary", "Dune", "Frank Herbert", "Science fiction", 2),
+    ] {
+        let raw = match provider {
+            "googlebooks" => serde_json::json!({"volumeInfo": {"categories": [category]}}),
+            _ => serde_json::json!({"subject": [category]}),
+        };
+        let record = serde_json::json!({"provider": provider, "external_id": title,
+            "title": title, "authors": [author], "narrators": [], "cover_urls": [], "raw": raw});
+        sqlx::query(
+            "INSERT INTO metadata_sources (work_id, provider, external_id, raw_json, fetched_at,
+                 applied_at) VALUES (?, ?, ?, ?, 1, ?)",
+        )
+        .bind(id)
+        .bind(provider)
+        .bind(title)
+        .bind(record.to_string())
+        .bind(applied_at)
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+    }
+    sqlx::query("INSERT INTO genre_backfill (work_id, stage) VALUES (?, 'local')")
+        .bind(id)
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+    matcher::fill::from_records(&rig.db, 100).await.unwrap();
+    let work = works::get(&rig.db, id).await.unwrap().unwrap().work;
+    assert_eq!(work.genre_list(), ["science-fiction"]);
 }

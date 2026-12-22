@@ -168,6 +168,8 @@ pub struct Person {
     pub name: String,
     /// MARC relator code or free text (`aut`, `ill`, `trl`, `nrt`) when the file says it.
     pub role: Option<String>,
+    /// How the file says the name is filed (EPUB `file-as`).
+    pub sort_name: Option<String>,
 }
 
 impl Person {
@@ -175,6 +177,7 @@ impl Person {
         Self {
             name: name.into(),
             role: None,
+            sort_name: None,
         }
     }
 }
@@ -378,7 +381,7 @@ fn metadata_bytes(m: &Metadata) -> usize {
     texts.into_iter().map(text_bytes).sum::<usize>()
         + m.authors
             .iter()
-            .map(|p| p.name.len() + text_bytes(&p.role))
+            .map(|p| p.name.len() + text_bytes(&p.role) + text_bytes(&p.sort_name))
             .sum::<usize>()
         + m.narrators
             .iter()

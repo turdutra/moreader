@@ -4363,6 +4363,11 @@ export interface components {
 			 * @description When it was added to the library, unix seconds (the `added` sort).
 			 */
 			added_at?: number;
+			/**
+			 * @description The first author's name as the `author` sort files it ("Miller, Madeline"); null without
+			 *     an author.
+			 */
+			author_sort?: string | null;
 			/** @description Everyone credited (authors, narrators, translators), in credit order. */
 			authors: components['schemas']['ContributorInfo'][];
 			/**

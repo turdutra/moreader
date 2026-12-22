@@ -68,6 +68,7 @@ fn read_inner(path: &Path) -> Result<EpubInfo, String> {
             m.authors.push(Person {
                 name,
                 role: c.main_role().map(|r| r.code().to_string()),
+                sort_name: c.file_as().and_then(non_empty),
             });
         }
     }

@@ -245,8 +245,6 @@ const EXACT: &[(&str, &[&str])] = &[
     ("humorous stories", &["humor"]),
     ("humorous", &["humor"]),
     ("comedy", &["humor"]),
-    ("satire", &["humor"]),
-    ("satira", &["humor"]),
     ("comedia", &["humor"]),
     ("short stories", &["short-stories"]),
     ("short story", &["short-stories"]),
@@ -262,6 +260,30 @@ const EXACT: &[(&str, &[&str])] = &[
     ("theater", &["drama"]),
     ("theatre", &["drama"]),
     ("teatro", &["drama"]),
+    ("apocalyptic fiction", &["dystopian"]),
+    ("psychological", &["literary-fiction"]),
+    ("novela psicologica", &["literary-fiction"]),
+    ("novela policiaca", &["mystery", "crime"]),
+    ("novela de misterio", &["mystery"]),
+    ("novela historica", &["historical-fiction"]),
+    ("ethics", &["philosophy"]),
+    ("stoicism", &["philosophy"]),
+    ("stoics", &["philosophy"]),
+    ("cosmology", &["science"]),
+    ("quantum theory", &["science"]),
+    ("bandes dessinees", &["comics"]),
+    ("superhero graphic novels", &["comics"]),
+    ("mangas", &["comics"]),
+    ("brazilian fiction", &["literary-fiction"]),
+    ("portuguese fiction", &["literary-fiction"]),
+    ("brazilian literature", &["literary-fiction"]),
+    ("portuguese literature", &["literary-fiction"]),
+    ("ficcao brasileira", &["literary-fiction"]),
+    ("ficcao portuguesa", &["literary-fiction"]),
+    ("literatura brasileira", &["literary-fiction"]),
+    ("literatura portuguesa", &["literary-fiction"]),
+    ("romance brasileiro", &["literary-fiction"]),
+    ("romance portugues", &["literary-fiction"]),
     ("mythology", &["mythology"]),
     ("greek mythology", &["mythology"]),
     ("norse mythology", &["mythology"]),
@@ -276,6 +298,7 @@ const EXACT: &[(&str, &[&str])] = &[
     // Audiences and forms.
     ("young adult", &["young-adult"]),
     ("young adult fiction", &["young-adult"]),
+    ("young adult works", &["young-adult"]),
     ("ya", &["young-adult"]),
     ("teen", &["young-adult"]),
     ("teen and young adult", &["young-adult"]),
@@ -540,10 +563,17 @@ const SUFFIXES: &[(&str, &str)] = &[
     (" poetry", "poetry"),
     (" short stories", "short-stories"),
     (" mythology", "mythology"),
+    (" philosophy", "philosophy"),
+    (" psychology", "psychology"),
 ];
 
 /// Words that say nothing: dropped, neither genre nor tag.
 const NOISE: &[&str] = &[
+    "romance literature",
+    "ficcion",
+    "novela",
+    "roman",
+    "illustrations",
     "fiction",
     "general",
     "literature",
@@ -629,35 +659,65 @@ fn key(text: &str) -> String {
     fold(&text.replace('&', " and "))
 }
 
-/// Genres a heading of a work of fiction can give: its subdivisions about the subject
-/// ("Physicists -- Fiction") say nothing about the genre.
-fn fits_fiction(genre: &str) -> bool {
-    matches!(
-        genre,
-        "fantasy"
-            | "science-fiction"
-            | "dystopian"
-            | "horror"
-            | "mystery"
-            | "thriller"
-            | "crime"
-            | "romance"
-            | "historical-fiction"
-            | "literary-fiction"
-            | "classics"
-            | "adventure"
-            | "war"
-            | "western"
-            | "humor"
-            | "short-stories"
-            | "poetry"
-            | "drama"
-            | "mythology"
-            | "young-adult"
-            | "children"
-            | "comics"
-    )
-}
+/// Genres that only a work of fiction has. A source that says nonfiction loses them.
+const OF_FICTION: [&str; 12] = [
+    "fantasy",
+    "science-fiction",
+    "dystopian",
+    "horror",
+    "mystery",
+    "thriller",
+    "crime",
+    "romance",
+    "historical-fiction",
+    "literary-fiction",
+    "adventure",
+    "western",
+];
+
+/// Genres that only a work of nonfiction has. A source that says fiction loses them.
+const OF_NONFICTION: [&str; 22] = [
+    "biography",
+    "history",
+    "true-crime",
+    "politics",
+    "society",
+    "philosophy",
+    "psychology",
+    "religion",
+    "science",
+    "mathematics",
+    "technology",
+    "business",
+    "self-help",
+    "health",
+    "art",
+    "music",
+    "travel",
+    "cooking",
+    "nature",
+    "sports",
+    "essays",
+    "education",
+];
+
+/// Genres that say little about a book: they rank behind the others.
+const BROAD: [&str; 9] = [
+    "literary-fiction",
+    "classics",
+    "adventure",
+    "young-adult",
+    "children",
+    "drama",
+    "humor",
+    "war",
+    "short-stories",
+];
+
+/// The most genres taken from a long list of subjects.
+const MAX_FROM_SUBJECTS: usize = 3;
+/// A list this long has odd subjects in it: a genre needs more than one of them.
+const LONG_LIST: usize = 10;
 
 /// Cut off what library catalogues append ("fast (OCoLC)fst01157294", "lcsh", dates).
 fn strip_codes(term: &str) -> String {
@@ -676,14 +736,71 @@ fn strip_codes(term: &str) -> String {
     t
 }
 
-/// Shelf marks, list names and codes that are not words ("nyt:series_books=2010-01-01").
+/// The prefixes of list names and shelf marks ("nyt:...", "series:...").
+const CODE_PREFIXES: [&str; 12] = [
+    "nyt",
+    "award",
+    "collectionid",
+    "series",
+    "serie",
+    "franchise",
+    "universe",
+    "intended public",
+    "place",
+    "person",
+    "time",
+    "open_syllabus",
+];
+
+/// A Library of Congress call number ("Qa76.889 .n54 2000") or a numbered code.
+fn is_call_number(term: &str) -> bool {
+    let mut words = term.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let letters = first.chars().take_while(char::is_ascii_alphabetic).count();
+    if !(1..=3).contains(&letters) {
+        return false;
+    }
+    let rest = first.get(letters..).unwrap_or_default();
+    if rest.is_empty() {
+        return words
+            .next()
+            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    }
+    rest.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Shelf marks, list names and codes that are not words.
 fn is_code(term: &str) -> bool {
     term.contains('=')
         || term.contains("://")
-        || term
-            .split_once(':')
-            .is_some_and(|(prefix, _)| !prefix.contains(' '))
+        || term.split_once(':').is_some_and(|(prefix, _)| {
+            CODE_PREFIXES.contains(&prefix.trim().to_ascii_lowercase().as_str())
+        })
         || !term.chars().any(char::is_alphabetic)
+        || is_call_number(term)
+}
+
+/// Words that say nothing, by table or by pattern (`folded` is in the form of [`key`]).
+fn is_noise(folded: &str) -> bool {
+    NOISE.contains(&folded)
+        || [
+            "translations into ",
+            "translations from ",
+            "new list ",
+            "reading level",
+        ]
+        .iter()
+        .any(|p| folded.starts_with(p))
+        || [
+            " language",
+            " language edition",
+            " language materials",
+            " language books",
+        ]
+        .iter()
+        .any(|p| folded.ends_with(p))
 }
 
 fn tag_text(text: &str) -> Option<String> {
@@ -708,89 +825,307 @@ fn push_tag(out: &mut Vec<String>, tag: String) {
     }
 }
 
-/// One part of a heading (between `--` or `/`).
-fn classify_part(part: &str, in_fiction: bool, out: &mut Classified) {
-    let whole = key(part);
-    if whole.is_empty() || NOISE.contains(&whole.as_str()) {
-        return;
+/// What a term is cut into: BISAC ("Fiction / Fantasy / Epic", "COMPUTERS/History/") and Library
+/// of Congress ("Rome -- Fiction"). Other slashes belong to the words ("Fate/stay night").
+fn parts(term: &str) -> Vec<String> {
+    let mut text = term
+        .replace("--", "\n")
+        .replace('—', "\n")
+        .replace(" / ", "\n");
+    if text
+        .split_once('/')
+        .is_some_and(|(head, _)| head.len() > 3 && !head.chars().any(char::is_lowercase))
+    {
+        text = text.replace('/', "\n");
     }
-    let keep = |g: &[&'static str]| -> Vec<&'static str> {
-        g.iter()
-            .copied()
-            .filter(|g| !in_fiction || fits_fiction(g))
-            .collect()
-    };
-    // In a heading of fiction, "History" means a historical novel.
-    let of_fiction = |k: &str| -> Option<Vec<&'static str>> {
-        (in_fiction && matches!(k, "history" | "historia")).then(|| vec!["historical-fiction"])
-    };
-    if let Some(found) = of_fiction(&whole) {
-        push_genres(&mut out.genres, &found);
-        return;
-    }
-    let direct = phrase(&whole);
-    if !direct.is_empty() {
-        push_genres(&mut out.genres, &keep(&direct));
-        return;
-    }
-    // "Fiction, historical, general", "Mystery, Thriller & Suspense".
-    let segments: Vec<String> = part.split(',').map(key).filter(|s| !s.is_empty()).collect();
-    let mut mapped = false;
-    if segments.len() > 1 {
-        let fiction = in_fiction || segments.iter().any(|s| s == "fiction" || s == "ficcao");
-        for segment in &segments {
-            let found = if fiction && matches!(segment.as_str(), "history" | "historia") {
-                vec!["historical-fiction"]
-            } else {
-                phrase(segment)
-            };
-            if !found.is_empty() {
-                mapped = true;
-                let found: Vec<_> = found
-                    .into_iter()
-                    .filter(|g| !fiction || fits_fiction(g))
-                    .collect();
-                push_genres(&mut out.genres, &found);
+    text.split('\n')
+        .map(strip_codes)
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// One term of a source, cleaned: its parts and their comma segments, folded.
+struct Term {
+    parts: Vec<(String, String, Vec<String>)>,
+}
+
+impl Term {
+    fn new(raw: &str) -> Option<Self> {
+        let mut term = strip_codes(raw);
+        // Some lists write "genre:adventure", "form:manga".
+        for prefix in ["genre:", "form:"] {
+            if let Some(rest) = term.strip_prefix(prefix) {
+                term = rest.to_owned();
             }
         }
-        // "Fiction, general" has nothing to keep either.
-        mapped |= segments.iter().all(|s| NOISE.contains(&s.as_str())) || fiction;
+        if term.is_empty() || is_code(&term) {
+            return None;
+        }
+        let parts = parts(&term)
+            .into_iter()
+            .filter(|p| !is_call_number(p))
+            .map(|part| {
+                let whole = key(&part);
+                let segments = part.split(',').map(key).filter(|s| !s.is_empty()).collect();
+                (part, whole, segments)
+            })
+            .collect();
+        Some(Self { parts })
     }
-    if !mapped && let Some(tag) = tag_text(part) {
-        push_tag(&mut out.tags, tag);
+
+    fn phrases(&self) -> impl Iterator<Item = &String> {
+        self.parts
+            .iter()
+            .flat_map(|(_, whole, segments)| std::iter::once(whole).chain(segments))
+    }
+
+    fn says_nonfiction(&self) -> bool {
+        self.phrases().any(|p| {
+            let p = format!(" {p} ");
+            [
+                " nonfiction ",
+                " non fiction ",
+                " nao ficcao ",
+                " no ficcion ",
+                " biography ",
+                " autobiography ",
+                " biografia ",
+                " diaries ",
+            ]
+            .iter()
+            .any(|w| p.contains(w))
+        })
+    }
+
+    fn says_fiction(&self) -> bool {
+        self.phrases().any(|p| {
+            let p = format!(" {p} ")
+                .replace(" non fiction ", " ")
+                .replace(" nao ficcao ", " ")
+                .replace(" no ficcion ", " ")
+                // Also the heading of comics about anything.
+                .replace(" graphic novels ", " ");
+            [
+                " fiction ",
+                " ficcao ",
+                " ficcion ",
+                " stories ",
+                " novels ",
+            ]
+            .iter()
+            .any(|w| p.contains(w))
+        })
+    }
+
+    fn says_portuguese(&self) -> bool {
+        self.phrases().any(|p| {
+            [
+                "brasileir",
+                "brazilian fiction",
+                "brazilian literature",
+                "portugu",
+                "ficcao",
+            ]
+            .iter()
+            .any(|w| p.contains(w))
+        })
     }
 }
 
-/// Map the raw terms of one source. A term that is not a genre becomes a tag, unless it is a
-/// shelf word or a code.
-pub fn classify<S: AsRef<str>>(terms: &[S]) -> Classified {
-    let mut out = Classified::default();
-    for term in terms {
-        let term = strip_codes(term.as_ref());
-        if term.is_empty() || is_code(&term) {
-            continue;
-        }
-        // BISAC ("Fiction / Fantasy / Epic") and Library of Congress ("Rome -- Fiction").
-        let parts: Vec<String> = term
-            .replace("--", "/")
-            .replace('—', "/")
-            .split('/')
-            .map(strip_codes)
-            .filter(|p| !p.is_empty())
-            .collect();
-        let has = |word: &str| parts.iter().any(|p| p.split(',').any(|s| key(s) == word));
-        if has("juvenile fiction") || has("juvenile literature") {
-            push_genres(&mut out.genres, &["children"]);
-        }
-        let in_fiction = has("fiction")
-            || has("juvenile fiction")
-            || has("young adult fiction")
-            || has("ficcao");
-        for part in &parts {
-            classify_part(part, in_fiction, &mut out);
+/// What is known about a book while its terms are mapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Context {
+    /// The book's language is Portuguese.
+    pub portuguese: bool,
+    /// It is a comic, or nothing says it is not: only then can it have `comics`.
+    pub comic: bool,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self {
+            portuguese: false,
+            comic: true,
         }
     }
-    out
+}
+
+/// The genres of one part of a term, and its tag if it is none.
+fn map_part(
+    (part, whole, segments): &(String, String, Vec<String>),
+    fiction: bool,
+    heading_of_fiction: bool,
+    portuguese: bool,
+) -> (Vec<&'static str>, Option<String>) {
+    let mut found = Vec::new();
+    if whole.is_empty() || is_noise(whole) {
+        return (found, None);
+    }
+    let thriller = whole.contains("thriller");
+    // `None`: not a genre at all; `Some([])`: a known phrase that says nothing here.
+    let map = |p: &str| -> Option<Vec<&'static str>> {
+        // "Rome -- History -- Fiction" is a historical novel; a lone "History" is not.
+        if fiction && matches!(p, "history" | "historia") {
+            return Some(if heading_of_fiction {
+                vec!["historical-fiction"]
+            } else {
+                Vec::new()
+            });
+        }
+        // In Portuguese "romance" is a novel.
+        if portuguese && matches!(p, "romance" | "romance fiction") {
+            return Some(Vec::new());
+        }
+        if matches!(p, "historical" | "psychological") && !fiction {
+            return Some(Vec::new());
+        }
+        if p == "psychological" && thriller {
+            return Some(Vec::new());
+        }
+        let found = phrase(p);
+        (!found.is_empty()).then_some(found)
+    };
+    if let Some(genres) = map(whole) {
+        push_genres(&mut found, &genres);
+        return (found, None);
+    }
+    // "Fiction, historical, general", "Mystery, Thriller & Suspense".
+    let mut mapped = false;
+    if segments.len() > 1 {
+        for segment in segments {
+            if let Some(genres) = map(segment) {
+                mapped = true;
+                push_genres(&mut found, &genres);
+            }
+        }
+        // "Fiction, general" and "Fiction, women" have nothing to keep either.
+        mapped |= segments.iter().all(|s| is_noise(s))
+            || segments.iter().any(|s| s == "fiction" || s == "ficcao");
+    }
+    let tag = (!mapped).then(|| tag_text(part)).flatten();
+    (found, tag)
+}
+
+/// Map the raw terms of one source. A term that is not a genre becomes a tag, unless it is a
+/// shelf word or a code. Rather no genre than a wrong one: a source that says fiction loses its
+/// nonfiction genres and the other way round, and Open Library's long subject lists are ranked
+/// by how many subjects say a genre.
+pub fn classify_source<S: AsRef<str>>(source: Source, terms: &[S], context: Context) -> Classified {
+    let terms: Vec<Term> = terms.iter().filter_map(|t| Term::new(t.as_ref())).collect();
+    let portuguese = context.portuguese || terms.iter().any(Term::says_portuguese);
+    let said_fiction = terms.iter().filter(|t| t.says_fiction()).count();
+    let said_nonfiction = terms.iter().filter(|t| t.says_nonfiction()).count();
+    let true_crime = terms
+        .iter()
+        .any(|t| t.phrases().any(|p| p == "true crime" || p == "crime real"));
+    // With both, the true crime label wins, else the majority.
+    let fiction = said_fiction > 0 && !true_crime && said_fiction >= said_nonfiction;
+    let nonfiction = !fiction && (said_nonfiction > 0 || true_crime);
+
+    let mut tags = Vec::new();
+    // Genre and how many different terms say it, in the order first said.
+    let mut support: Vec<(&'static str, usize)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for term in &terms {
+        let name = term
+            .parts
+            .iter()
+            .map(|p| p.1.as_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name);
+        let mut genres = Vec::new();
+        if term
+            .phrases()
+            .any(|p| p == "juvenile fiction" || p == "juvenile literature")
+        {
+            genres.push("children");
+        }
+        for part in &term.parts {
+            let (found, tag) = map_part(part, fiction, term.says_fiction(), portuguese);
+            push_genres(&mut genres, &found);
+            if let Some(tag) = tag {
+                push_tag(&mut tags, tag);
+            }
+        }
+        for genre in genres {
+            match support.iter_mut().find(|(g, _)| *g == genre) {
+                Some((_, n)) => *n += 1,
+                None => support.push((genre, 1)),
+            }
+        }
+    }
+    support.retain(|(g, _)| {
+        !(fiction && OF_NONFICTION.contains(g))
+            && !(nonfiction && OF_FICTION.contains(g))
+            && !(true_crime && matches!(*g, "humor" | "romance" | "mystery"))
+            && (context.comic || *g != "comics")
+    });
+    if source == Source::OpenLibrary {
+        rank(&mut support, seen.len(), nonfiction);
+    }
+    Classified {
+        genres: support.into_iter().map(|(g, _)| g).collect(),
+        tags,
+    }
+}
+
+/// Rank the genres of a list of subjects and keep the best.
+fn rank(support: &mut Vec<(&'static str, usize)>, subjects: usize, nonfiction: bool) {
+    // A dystopia is not a fantasy, and a book for young adults is not one for children.
+    let has = |support: &[(&str, usize)], genre: &str, least: usize| {
+        support.iter().any(|(g, n)| *g == genre && *n >= least)
+    };
+    if has(support, "dystopian", 1) {
+        support.retain(|(g, _)| *g != "fantasy");
+    }
+    if has(support, "young-adult", 2) {
+        support.retain(|(g, _)| *g != "children");
+    }
+    // "Drama" on a list is mostly an adaptation, and poetry is not a novel.
+    let count = |support: &[(&str, usize)], genre: &str| {
+        support
+            .iter()
+            .find(|(g, _)| *g == genre)
+            .map_or(0, |(_, n)| *n)
+    };
+    let most = support.iter().map(|(_, n)| *n).max().unwrap_or(0);
+    if count(support, "drama") < most {
+        support.retain(|(g, _)| *g != "drama");
+    }
+    if count(support, "poetry") >= count(support, "literary-fiction").max(1) {
+        support.retain(|(g, _)| *g != "literary-fiction");
+    }
+    // A life or a history "for juvenile readers" is not thereby a children's book.
+    if nonfiction && (count(support, "biography") > 0 || count(support, "history") > 0) {
+        support.retain(|(g, _)| *g != "children");
+    }
+    if subjects >= LONG_LIST {
+        let most = support.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        let least = most.div_ceil(3).max(2);
+        // These two are never said of a book by accident.
+        support.retain(|(g, n)| *n >= least || matches!(*g, "dystopian" | "true-crime"));
+    }
+    let weight = |(g, n): &(&str, usize)| {
+        if BROAD.contains(g) {
+            *n
+        } else if matches!(*g, "dystopian" | "comics") {
+            n * 4
+        } else {
+            n * 2
+        }
+    };
+    // Stable: ties stay in the order the source said them, specific genres first.
+    support.sort_by_key(|s| (std::cmp::Reverse(weight(s)), BROAD.contains(&s.0)));
+    support.truncate(MAX_FROM_SUBJECTS);
+}
+
+/// [`classify_source`] for the words of a file, or of a filter.
+pub fn classify<S: AsRef<str>>(terms: &[S]) -> Classified {
+    classify_source(Source::File, terms, Context::default())
 }
 
 /// Join the sources of a work: the better source first ([`Source`] order), at most
@@ -808,6 +1143,20 @@ pub fn merge(sources: &[(Source, Classified)]) -> Classified {
     out.genres.truncate(MAX_GENRES);
     out.tags.truncate(MAX_TAGS);
     out
+}
+
+/// Raised when the code of the mapping changes; the tables are part of [`rules_version`] anyway.
+const RULES_REVISION: u32 = 2;
+
+/// A number that changes with the tables or the rules, so that stored genres are computed again.
+pub fn rules_version() -> i64 {
+    let mut text = format!("{RULES_REVISION}{GENRES:?}{EXACT:?}{SUFFIXES:?}{NOISE:?}");
+    text.push_str(&format!("{OF_FICTION:?}{OF_NONFICTION:?}{BROAD:?}"));
+    // FNV-1a: the same on every build.
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    i64::from_ne_bytes(hash.to_ne_bytes())
 }
 
 /// The slugs a filter's `genre` value means: itself when it is a slug, else what the mapping
