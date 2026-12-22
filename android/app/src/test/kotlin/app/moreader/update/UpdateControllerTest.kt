@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -172,6 +173,26 @@ class UpdateControllerTest {
         time += 25 * HOUR
         next.auto()
         assertEquals("0.2.1", (next.state.value as UpdateState.Available).update.version.toString())
+    }
+
+    @Test fun `a known newer version is waiting, also after Later and after a restart, until it is installed`() {
+        available()
+        val first = controller()
+        assertNull(first.waiting.value)
+        first.manual()
+        assertEquals("0.2.0", first.waiting.value)
+        first.later()
+        assertEquals("0.2.0", first.waiting.value)
+
+        // Within a day of the check: nothing is asked, what was found is remembered.
+        val again = controller()
+        again.auto()
+        assertEquals("0.2.0", again.waiting.value)
+
+        // The new version is the one running now.
+        val updated = controller(current = "99.0.0")
+        updated.auto()
+        assertNull(updated.waiting.value)
     }
 
     @Test fun `Update downloads, verifies, installs and cleans up`() {

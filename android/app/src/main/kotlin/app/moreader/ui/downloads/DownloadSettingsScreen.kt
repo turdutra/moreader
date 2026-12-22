@@ -37,21 +37,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import app.moreader.AccountServices
 import app.moreader.R
 import app.moreader.data.download.AfterFinish
 import app.moreader.data.download.DownloadSettings
-import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.ui.common.formatBytes
-
-object DownloadSettingsTags {
-    const val SCREEN = "download-settings"
-    const val BACK = "download-settings-back"
-}
 
 class DownloadSettingsActions(
     val onWifiOnly: (Boolean) -> Unit,
@@ -62,70 +51,9 @@ class DownloadSettingsActions(
     val onCheckPhoneBooks: (Boolean) -> Unit,
 )
 
-/** The download settings over whatever is on screen: opened by the gear of the Downloads tab and the account menu. */
+/** The download settings, a card of the "Downloads and storage" page. */
 @Composable
-fun DownloadSettingsDialog(
-    account: AccountServices,
-    store: DownloadSettingsStore,
-    onDismiss: () -> Unit,
-) {
-    val viewModel: DownloadsViewModel =
-        viewModel(
-            key = "download-settings-${account.session.serverId}-${account.session.user.id}-${account.session.signedInAt}",
-            factory = viewModelFactory { initializer { DownloadsViewModel(account.downloads, store) } },
-        )
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        DownloadSettingsScreen(
-            settings = state.settings,
-            actions =
-                DownloadSettingsActions(
-                    onWifiOnly = viewModel::setWifiOnly,
-                    onLimitGb = viewModel::setLimitGb,
-                    onComicWidth = viewModel::setComicWidth,
-                    onAfterFinish = viewModel::setAfterFinish,
-                    onCheckPhoneBooks = viewModel::setCheckPhoneBooks,
-                ),
-            onBack = onDismiss,
-            modifier = Modifier.fillMaxSize(),
-            background = { BackgroundDownloadsSection() },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun DownloadSettingsScreen(
-    settings: DownloadSettings,
-    actions: DownloadSettingsActions,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** The "Background downloads" section (it reads system state, so the caller gives it). */
-    background: @Composable () -> Unit = {},
-) {
-    Scaffold(
-        modifier = modifier.testTag(DownloadSettingsTags.SCREEN),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.downloads_settings)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag(DownloadSettingsTags.BACK)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
-            SettingsCard(settings, actions)
-            background()
-        }
-    }
-}
-
-@Composable
-private fun SettingsCard(
+fun DownloadSettingsCard(
     settings: DownloadSettings,
     actions: DownloadSettingsActions,
 ) {
