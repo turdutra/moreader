@@ -352,11 +352,8 @@
 			"searchLabel": "Search title, author or series",
 			"searchPlaceholder": "Search title or author…",
 			"needsReviewCount": "Needs review ({count})",
-			"filtersCount": "Filters ({count})",
 			"select": "Select",
 			"doneSelecting": "Done selecting",
-			"matchingAll": "Showing books matching all of:",
-			"matchingAny": "Showing books matching any of:",
 			"customFilter": "a custom filter",
 			"noMatches": "No matches",
 			"noMatchesBody": "No book fits this search.",
@@ -900,7 +897,8 @@
 			"ratingsChart": "Ratings given, {scope}, by number of stars",
 			"topAuthors": "Most read authors, {scope}",
 			"formatUnknown": "Format not known",
-			"ratingsSeries": "Ratings"
+			"ratingsSeries": "Ratings",
+			"topGenres": "Books per genre · {scope}"
 		},
 		"history": {
 			"allYears": "All years",
@@ -942,7 +940,9 @@
 			"coverLabel": "Cover image (JPEG, PNG, WebP or GIF, up to 8 MB)",
 			"coverNote": "An uploaded cover is locked: matching will not replace it.",
 			"upload": "Upload cover",
-			"unlock": "Unlock the cover"
+			"unlock": "Unlock the cover",
+			"genres": "Genres (up to {max})",
+			"tagsLines": "Tags, one per line"
 		},
 		"identify": {
 			"applied": "Metadata applied. Fields you locked were left alone.",
@@ -1169,13 +1169,10 @@
 			"monthYear": "Month and year",
 			"month": "Month",
 			"dontRemember": "I don't remember",
-			"clippings": "Clippings ({count})",
 			"writeReview": "Write a review",
 			"addDate": "When did you read it?",
-			"viewLabel": "Journal view",
-			"timeline": "Timeline",
 			"searchLabel": "Search your journal",
-			"searchPlaceholder": "Search title, author or review…",
+			"searchPlaceholder": "Search title, author, review or clipping…",
 			"anyStatus": "Finished and abandoned",
 			"withReview": "With review only",
 			"noMatches": "Nothing in your journal matches",
@@ -1191,7 +1188,8 @@
 			"discard": "Discard",
 			"keepWriting": "Keep writing",
 			"unsavedDraft": "You have an unsaved draft.",
-			"continueWriting": "Continue writing"
+			"continueWriting": "Continue writing",
+			"clippedOn": "Clipped {date}"
 		},
 		"clippings": {
 			"title": "Clippings",
@@ -1210,12 +1208,8 @@
 			"actions": "Clipping actions",
 			"editNote": "Edit note",
 			"confirmDelete": "Delete this clipping?",
-			"searchLabel": "Search clippings",
-			"searchPlaceholder": "Search quotes and notes…",
 			"kindLabel": "Kind",
 			"allKinds": "All kinds",
-			"bookLabel": "Book",
-			"allBooks": "All books",
 			"count": "{count, plural, one {# clipping} other {# clippings}}",
 			"noMatches": "No clippings match",
 			"emptyTitle": "No clippings yet",
@@ -1245,7 +1239,8 @@
 			"noteChanged": "The note changed somewhere else: “{note}”. Saving again replaces it.",
 			"backJournal": "← Journal",
 			"newest": "Newest first",
-			"bookOrder": "Book order"
+			"bookOrder": "Book order",
+			"openInBook": "Open in book"
 		},
 		"welcome": {
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",

@@ -352,11 +352,8 @@
 			"searchLabel": "Buscar por título, autor ou série",
 			"searchPlaceholder": "Buscar título ou autor…",
 			"needsReviewCount": "Precisam de revisão ({count})",
-			"filtersCount": "Filtros ({count})",
 			"select": "Selecionar",
 			"doneSelecting": "Concluir seleção",
-			"matchingAll": "Mostrando livros que atendem a todas:",
-			"matchingAny": "Mostrando livros que atendem a qualquer uma:",
 			"customFilter": "um filtro personalizado",
 			"noMatches": "Nada encontrado",
 			"noMatchesBody": "Nenhum livro corresponde a esta busca.",
@@ -900,7 +897,8 @@
 			"ratingsChart": "Avaliações dadas, {scope}, por número de estrelas",
 			"topAuthors": "Autores mais lidos, {scope}",
 			"formatUnknown": "Formato desconhecido",
-			"ratingsSeries": "Avaliações"
+			"ratingsSeries": "Avaliações",
+			"topGenres": "Livros por gênero · {scope}"
 		},
 		"history": {
 			"allYears": "Todos os anos",
@@ -942,7 +940,9 @@
 			"coverLabel": "Imagem de capa (JPEG, PNG, WebP ou GIF, até 8 MB)",
 			"coverNote": "Uma capa enviada fica travada: a identificação não a substitui.",
 			"upload": "Enviar capa",
-			"unlock": "Destravar a capa"
+			"unlock": "Destravar a capa",
+			"genres": "Gêneros (até {max})",
+			"tagsLines": "Etiquetas, uma por linha"
 		},
 		"identify": {
 			"applied": "Metadados aplicados. Os campos que você travou não foram alterados.",
@@ -1169,13 +1169,10 @@
 			"monthYear": "Mês e ano",
 			"month": "Mês",
 			"dontRemember": "Não lembro",
-			"clippings": "Recortes ({count})",
 			"writeReview": "Escrever uma resenha",
 			"addDate": "Quando você leu?",
-			"viewLabel": "Visão do diário",
-			"timeline": "Linha do tempo",
 			"searchLabel": "Buscar no seu diário",
-			"searchPlaceholder": "Buscar título, autor ou resenha…",
+			"searchPlaceholder": "Buscar título, autor, resenha ou recorte…",
 			"anyStatus": "Terminados e abandonados",
 			"withReview": "Só com resenha",
 			"noMatches": "Nada no seu diário corresponde",
@@ -1191,7 +1188,8 @@
 			"discard": "Descartar",
 			"keepWriting": "Continuar escrevendo",
 			"unsavedDraft": "Você tem um rascunho não salvo.",
-			"continueWriting": "Continuar escrevendo"
+			"continueWriting": "Continuar escrevendo",
+			"clippedOn": "Recorte em {date}"
 		},
 		"clippings": {
 			"title": "Recortes",
@@ -1210,12 +1208,8 @@
 			"actions": "Ações do recorte",
 			"editNote": "Editar nota",
 			"confirmDelete": "Excluir este recorte?",
-			"searchLabel": "Buscar recortes",
-			"searchPlaceholder": "Buscar citações e notas…",
 			"kindLabel": "Tipo",
 			"allKinds": "Todos os tipos",
-			"bookLabel": "Livro",
-			"allBooks": "Todos os livros",
 			"count": "{count, plural, one {# recorte} other {# recortes}}",
 			"noMatches": "Nenhum recorte corresponde",
 			"emptyTitle": "Ainda não há recortes",
@@ -1245,7 +1239,8 @@
 			"noteChanged": "A nota foi alterada em outro lugar: “{note}”. Salvar de novo a substitui.",
 			"backJournal": "← Diário",
 			"newest": "Mais recentes primeiro",
-			"bookOrder": "Ordem do livro"
+			"bookOrder": "Ordem do livro",
+			"openInBook": "Abrir no livro"
 		},
 		"welcome": {
 			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",

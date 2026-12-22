@@ -2,7 +2,7 @@
 // link to an entry `?read=<id>` (`&edit=1` opens the editor), `?book=<work id>` for a book that has
 // no read yet, and the clippings of one book. Pure.
 import { buildQuery } from '../url';
-import type { ClippingKind } from '../api/journal';
+import type { ClippingKind, ClippingOrder } from '../api/journal';
 
 export interface JournalParams {
 	year: number | null;
@@ -62,8 +62,6 @@ export function redirectOld(page: 'history' | 'stats', search: Search): string {
 }
 
 export const CLIPPING_KINDS: readonly ClippingKind[] = ['quote', 'region', 'page', 'moment'];
-
-export type ClippingOrder = 'newest' | 'book';
 
 /** One book's clippings: `/journal/works/<id>/clippings?kind=&order=book&clipping=<id>`. */
 export interface ClippingParams {

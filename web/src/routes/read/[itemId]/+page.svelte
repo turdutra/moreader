@@ -154,6 +154,7 @@
 	<div class="card">
 		<h1>{item.work_title}</h1>
 		<p class="muted">{t('web.reader.fileGone')}</p>
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, or an in-app path -->
 		<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 	</div>
 {:else if item && file}
@@ -204,6 +205,7 @@
 		<div class="card">
 			<h1>{item.work_title}</h1>
 			<p class="muted">{t('web.reader.unsupported')}</p>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, or an in-app path -->
 			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	{:else}
@@ -213,6 +215,7 @@
 			<button class="btn" onclick={() => item && openAudio(item.id, { autoplay: true })}>
 				{t('common.listen')}
 			</button>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, or an in-app path -->
 			<a class="btn secondary" href={backHref}>{t('web.reader.backToBook')}</a>
 		</div>
 	{/if}

@@ -16,7 +16,6 @@
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
 	import { openClipping } from '../../journal/open';
-	import { orderClippings } from '../../journal/order';
 	import { releasePdfPages } from '../../journal/pdfPage';
 	import { saved } from '../../journal/saved.svelte';
 	import {
@@ -27,7 +26,7 @@
 	} from '../../journal/url';
 	import ClippingCard from './ClippingCard.svelte';
 
-	/** Both orders need every clipping of the book. */
+	/** The whole book is read, a few hundred at a time. */
 	const PAGE_SIZE = 500;
 
 	let { workId }: { workId: number } = $props();
@@ -46,12 +45,8 @@
 	// The PDF documents and page pictures are only for this view.
 	onDestroy(releasePdfPages);
 
-	const shown = $derived(
-		orderClippings(
-			params.kind === null ? all : all.filter((c) => c.kind === params.kind),
-			params.order
-		)
-	);
+	/** What the server filters and orders by: another value means another list. */
+	const listKey = $derived(JSON.stringify([workId, params.kind, params.order]));
 
 	/** Cards stay mounted while the list is read again: an open note editor keeps its text. */
 	async function load(id: number) {
@@ -61,7 +56,12 @@
 		try {
 			const found: ClippingEntry[] = [];
 			for (;;) {
-				const result = await listWorkClippings(id, { limit: PAGE_SIZE, offset: found.length });
+				const result = await listWorkClippings(id, {
+					kind: params.kind ?? undefined,
+					sort: params.order,
+					limit: PAGE_SIZE,
+					offset: found.length
+				});
 				if (mine !== generation) return;
 				found.push(...result.items);
 				if (result.items.length === 0 || found.length >= result.total) break;
@@ -82,9 +82,8 @@
 	}
 
 	$effect(() => {
-		const id = workId;
-		void saved.version;
-		untrack(() => void load(id));
+		void [listKey, saved.version];
+		untrack(() => void load(workId));
 	});
 
 	function address(patch: Partial<ClippingParams>) {
@@ -164,7 +163,7 @@
 	</select>
 	{#if !loading && !error}
 		<span class="count muted" role="status">
-			{t('web.clippings.count', { count: shown.length })}
+			{t('web.clippings.count', { count: all.length })}
 		</span>
 	{/if}
 </div>
@@ -173,9 +172,9 @@
 
 {#if loading && all.length === 0}
 	<p class="muted" role="status">{t('common.loading')}</p>
-{:else if shown.length === 0 && !error}
+{:else if all.length === 0 && !error}
 	<div class="card empty">
-		{#if params.kind !== null && all.length > 0}
+		{#if params.kind !== null}
 			<h2>{t('web.clippings.noMatches')}</h2>
 			<button class="btn secondary" type="button" onclick={() => address({ kind: null })}>
 				{t('common.clearFilter')}
@@ -187,7 +186,7 @@
 	</div>
 {:else}
 	<div class="wall" aria-busy={loading}>
-		{#each shown as entry (entry.id)}
+		{#each all as entry (entry.id)}
 			<ClippingCard
 				{entry}
 				target={entry.id === focus}

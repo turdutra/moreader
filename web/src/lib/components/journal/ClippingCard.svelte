@@ -148,6 +148,11 @@
 			<span class="muted">{kindName}{entry.kind === 'moment' ? '' : ` · ${place}`}</span>
 			{#if gone && !entry.work.gone}<span class="muted">{t('web.clippings.fileGone')}</span>{/if}
 		</span>
+		{#if !gone}
+			<button class="btn small secondary open-book" type="button" onclick={onopen}>
+				{t('web.clippings.openInBook')}
+			</button>
+		{/if}
 		<Menu
 			label={t('web.clippings.actions')}
 			sections={[
@@ -265,6 +270,11 @@
 		justify-content: space-between;
 		gap: 0.75rem;
 		align-items: center;
+	}
+
+	.open-book {
+		margin-left: auto;
+		white-space: nowrap;
 	}
 
 	.source {

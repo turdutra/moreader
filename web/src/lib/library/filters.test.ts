@@ -112,6 +112,12 @@ describe('the default', () => {
 		expect(fromStored({ formats: ['docx'] })).toBeNull();
 	});
 
+	it('writes "not started" as both statuses of the server', () => {
+		const stored = toStored(some({ statuses: ['unread'] }));
+		expect(stored?.statuses).toEqual(['unread', 'want']);
+		expect(fromStored(stored)?.statuses).toEqual(['unread']);
+	});
+
 	it('has a copy in the browser for offline', () => {
 		const data = new Map<string, string>();
 		const storage = {

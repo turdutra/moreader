@@ -1,6 +1,7 @@
 // The Library's Filter button (ADR 0023, amendment): what is chosen, how it is written in the URL,
 // what it means to the server and which one applies. Within a group any choice matches, between
 // groups all must. Pure.
+import type { components } from '../api/schema';
 import type { ItemKind } from '../api/works';
 import { withNeedsReview } from '../organise/filter';
 
@@ -219,22 +220,15 @@ export function filtersText(f: LibraryFilters, first: unknown[] = []): string | 
 // --- the default ---
 
 /** The account's `library_filter` (ADR 0026). */
-export interface StoredFilter {
-	formats?: string[] | null;
-	genres?: string[] | null;
-	statuses?: string[] | null;
-	libraries?: number[] | null;
-	languages?: string[] | null;
-	show_hidden?: boolean | null;
-	needs_review?: boolean | null;
-}
+export type StoredFilter = components['schemas']['LibraryFilter'];
 
 /** Null (no default) for nothing chosen. Tags and builder conditions are not kept. */
 export function toStored(f: LibraryFilters): StoredFilter | null {
-	const stored = {
+	const stored: StoredFilter = {
 		formats: f.formats,
 		genres: f.genres,
-		statuses: f.statuses,
+		// "Not started" is both on the server.
+		statuses: f.statuses.flatMap((s) => (s === 'unread' ? ['unread', 'want'] : [s])),
 		libraries: f.libraries,
 		languages: f.languages,
 		show_hidden: f.showHidden,
@@ -254,8 +248,8 @@ export function fromStored(stored: unknown): LibraryFilters | null {
 			(FORMATS as readonly string[]).includes(v)
 		),
 		genres: strings(s.genres),
-		statuses: strings(s.statuses).filter((v): v is StatusChoice =>
-			(STATUSES as readonly string[]).includes(v)
+		statuses: [...new Set(strings(s.statuses).map((v) => (v === 'want' ? 'unread' : v)))].filter(
+			(v): v is StatusChoice => (STATUSES as readonly string[]).includes(v)
 		),
 		libraries: Array.isArray(s.libraries)
 			? s.libraries.filter((x) => Number.isInteger(x) && x > 0)

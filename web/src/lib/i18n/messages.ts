@@ -331,11 +331,8 @@ export const en = {
 	'web.library.searchLabel': 'Search title, author or series',
 	'web.library.searchPlaceholder': 'Search title or author…',
 	'web.library.needsReviewCount': 'Needs review ({count})',
-	'web.library.filtersCount': 'Filters ({count})',
 	'web.library.select': 'Select',
 	'web.library.doneSelecting': 'Done selecting',
-	'web.library.matchingAll': 'Showing books matching all of:',
-	'web.library.matchingAny': 'Showing books matching any of:',
 	'web.library.customFilter': 'a custom filter',
 	'web.library.noMatches': 'No matches',
 	'web.library.noMatchesBody': 'No book fits this search.',
@@ -812,6 +809,7 @@ export const en = {
 	'web.stats.topAuthors': 'Most read authors, {scope}',
 	'web.stats.formatUnknown': 'Format not known',
 	'web.stats.ratingsSeries': 'Ratings',
+	'web.stats.topGenres': 'Books per genre · {scope}',
 	'web.history.allYears': 'All years',
 	'web.history.nothing': 'Nothing here yet',
 	'web.history.badStart': 'The start date is not a real date.',
@@ -846,6 +844,8 @@ export const en = {
 	'web.edit.coverNote': 'An uploaded cover is locked: matching will not replace it.',
 	'web.edit.upload': 'Upload cover',
 	'web.edit.unlock': 'Unlock the cover',
+	'web.edit.genres': 'Genres (up to {max})',
+	'web.edit.tagsLines': 'Tags, one per line',
 	'web.identify.applied': 'Metadata applied. Fields you locked were left alone.',
 	'web.identify.markedNoMatch': 'Marked as having no match.',
 	'web.identify.title': 'Identify “{title}”',
@@ -1038,13 +1038,10 @@ export const en = {
 	'web.journal.monthYear': 'Month and year',
 	'web.journal.month': 'Month',
 	'web.journal.dontRemember': 'I don\'t remember',
-	'web.journal.clippings': 'Clippings ({count})',
 	'web.journal.writeReview': 'Write a review',
 	'web.journal.addDate': 'When did you read it?',
-	'web.journal.viewLabel': 'Journal view',
-	'web.journal.timeline': 'Timeline',
 	'web.journal.searchLabel': 'Search your journal',
-	'web.journal.searchPlaceholder': 'Search title, author or review…',
+	'web.journal.searchPlaceholder': 'Search title, author, review or clipping…',
 	'web.journal.anyStatus': 'Finished and abandoned',
 	'web.journal.withReview': 'With review only',
 	'web.journal.noMatches': 'Nothing in your journal matches',
@@ -1061,6 +1058,7 @@ export const en = {
 	'web.journal.keepWriting': 'Keep writing',
 	'web.journal.unsavedDraft': 'You have an unsaved draft.',
 	'web.journal.continueWriting': 'Continue writing',
+	'web.journal.clippedOn': 'Clipped {date}',
 	'web.clippings.title': 'Clippings',
 	'web.clippings.saved': 'Saved to your Journal',
 	'web.clippings.view': 'View',
@@ -1075,12 +1073,8 @@ export const en = {
 	'web.clippings.actions': 'Clipping actions',
 	'web.clippings.editNote': 'Edit note',
 	'web.clippings.confirmDelete': 'Delete this clipping?',
-	'web.clippings.searchLabel': 'Search clippings',
-	'web.clippings.searchPlaceholder': 'Search quotes and notes…',
 	'web.clippings.kindLabel': 'Kind',
 	'web.clippings.allKinds': 'All kinds',
-	'web.clippings.bookLabel': 'Book',
-	'web.clippings.allBooks': 'All books',
 	'web.clippings.count': '{count, plural, one {# clipping} other {# clippings}}',
 	'web.clippings.noMatches': 'No clippings match',
 	'web.clippings.emptyTitle': 'No clippings yet',
@@ -1111,6 +1105,7 @@ export const en = {
 	'web.clippings.backJournal': '← Journal',
 	'web.clippings.newest': 'Newest first',
 	'web.clippings.bookOrder': 'Book order',
+	'web.clippings.openInBook': 'Open in book',
 	'web.welcome.dictionariesHint': 'The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.',
 	'web.welcome.noDictionaries': 'The server has no dictionaries yet.',
 	'web.welcome.notInstalled': '{language} (not on the server)',
@@ -1539,11 +1534,8 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.library.searchLabel': 'Buscar por título, autor ou série',
 	'web.library.searchPlaceholder': 'Buscar título ou autor…',
 	'web.library.needsReviewCount': 'Precisam de revisão ({count})',
-	'web.library.filtersCount': 'Filtros ({count})',
 	'web.library.select': 'Selecionar',
 	'web.library.doneSelecting': 'Concluir seleção',
-	'web.library.matchingAll': 'Mostrando livros que atendem a todas:',
-	'web.library.matchingAny': 'Mostrando livros que atendem a qualquer uma:',
 	'web.library.customFilter': 'um filtro personalizado',
 	'web.library.noMatches': 'Nada encontrado',
 	'web.library.noMatchesBody': 'Nenhum livro corresponde a esta busca.',
@@ -2020,6 +2012,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.stats.topAuthors': 'Autores mais lidos, {scope}',
 	'web.stats.formatUnknown': 'Formato desconhecido',
 	'web.stats.ratingsSeries': 'Avaliações',
+	'web.stats.topGenres': 'Livros por gênero · {scope}',
 	'web.history.allYears': 'Todos os anos',
 	'web.history.nothing': 'Ainda não há nada aqui',
 	'web.history.badStart': 'A data de início não é uma data válida.',
@@ -2054,6 +2047,8 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.edit.coverNote': 'Uma capa enviada fica travada: a identificação não a substitui.',
 	'web.edit.upload': 'Enviar capa',
 	'web.edit.unlock': 'Destravar a capa',
+	'web.edit.genres': 'Gêneros (até {max})',
+	'web.edit.tagsLines': 'Etiquetas, uma por linha',
 	'web.identify.applied': 'Metadados aplicados. Os campos que você travou não foram alterados.',
 	'web.identify.markedNoMatch': 'Marcado como sem correspondência.',
 	'web.identify.title': 'Identificar “{title}”',
@@ -2246,13 +2241,10 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.journal.monthYear': 'Mês e ano',
 	'web.journal.month': 'Mês',
 	'web.journal.dontRemember': 'Não lembro',
-	'web.journal.clippings': 'Recortes ({count})',
 	'web.journal.writeReview': 'Escrever uma resenha',
 	'web.journal.addDate': 'Quando você leu?',
-	'web.journal.viewLabel': 'Visão do diário',
-	'web.journal.timeline': 'Linha do tempo',
 	'web.journal.searchLabel': 'Buscar no seu diário',
-	'web.journal.searchPlaceholder': 'Buscar título, autor ou resenha…',
+	'web.journal.searchPlaceholder': 'Buscar título, autor, resenha ou recorte…',
 	'web.journal.anyStatus': 'Terminados e abandonados',
 	'web.journal.withReview': 'Só com resenha',
 	'web.journal.noMatches': 'Nada no seu diário corresponde',
@@ -2269,6 +2261,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.journal.keepWriting': 'Continuar escrevendo',
 	'web.journal.unsavedDraft': 'Você tem um rascunho não salvo.',
 	'web.journal.continueWriting': 'Continuar escrevendo',
+	'web.journal.clippedOn': 'Recorte em {date}',
 	'web.clippings.title': 'Recortes',
 	'web.clippings.saved': 'Salvo no seu diário',
 	'web.clippings.view': 'Ver',
@@ -2283,12 +2276,8 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.clippings.actions': 'Ações do recorte',
 	'web.clippings.editNote': 'Editar nota',
 	'web.clippings.confirmDelete': 'Excluir este recorte?',
-	'web.clippings.searchLabel': 'Buscar recortes',
-	'web.clippings.searchPlaceholder': 'Buscar citações e notas…',
 	'web.clippings.kindLabel': 'Tipo',
 	'web.clippings.allKinds': 'Todos os tipos',
-	'web.clippings.bookLabel': 'Livro',
-	'web.clippings.allBooks': 'Todos os livros',
 	'web.clippings.count': '{count, plural, one {# recorte} other {# recortes}}',
 	'web.clippings.noMatches': 'Nenhum recorte corresponde',
 	'web.clippings.emptyTitle': 'Ainda não há recortes',
@@ -2319,6 +2308,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.clippings.backJournal': '← Diário',
 	'web.clippings.newest': 'Mais recentes primeiro',
 	'web.clippings.bookOrder': 'Ordem do livro',
+	'web.clippings.openInBook': 'Abrir no livro',
 	'web.welcome.dictionariesHint': 'Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.',
 	'web.welcome.noDictionaries': 'O servidor ainda não tem dicionários.',
 	'web.welcome.notInstalled': '{language} (não está no servidor)',
@@ -2457,7 +2447,6 @@ export interface MessageArgs {
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';
-	'web.library.filtersCount': 'count';
 	'web.library.hiddenNote': 'count';
 	'web.library.savedSmart': 'name';
 	'web.library.seriesAudio': 'count' | 'total';
@@ -2566,8 +2555,10 @@ export interface MessageArgs {
 	'web.stats.ratingsScope': 'scope';
 	'web.stats.ratingsChart': 'scope';
 	'web.stats.topAuthors': 'scope';
+	'web.stats.topGenres': 'scope';
 	'web.history.added': 'date';
 	'web.files.hours': 'time';
+	'web.edit.genres': 'max';
 	'web.identify.title': 'title';
 	'web.identify.filesExample': 'count' | 'examples';
 	'web.merge.merged': 'from' | 'into';
@@ -2629,7 +2620,7 @@ export interface MessageArgs {
 	'web.journal.goalLabel': 'year';
 	'web.journal.goalProgress': 'done' | 'goal';
 	'web.journal.editorFor': 'title';
-	'web.journal.clippings': 'count';
+	'web.journal.clippedOn': 'date';
 	'web.clippings.openAt': 'what';
 	'web.clippings.count': 'count';
 	'web.clippings.cropTitle': 'page';

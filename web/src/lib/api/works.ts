@@ -65,3 +65,18 @@ export function coverUrl(
 export function fileContentUrl(fileId: number, download = false): string {
 	return `/api/v1/files/${fileId}/content${download ? buildQuery({ download: 1 }) : ''}`;
 }
+
+export type Facets = components['schemas']['Facets'];
+
+/** The genres, formats and languages of the books a search and filter leave, with counts. */
+export function getFacets(
+	query: Pick<WorkQuery, 'q' | 'filter' | 'includeHidden' | 'signal'>,
+	client: Api = api
+): Promise<Facets> {
+	const params = {
+		q: query.q || undefined,
+		filter: query.filter || undefined,
+		include_hidden: query.includeHidden ? true : undefined
+	};
+	return call(client.GET('/api/v1/facets', { params: { query: params }, signal: query.signal }));
+}

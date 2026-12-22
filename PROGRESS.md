@@ -265,6 +265,12 @@
 - v0.1.8 (Arthur, 2026-12-22): clippings inside the book's Journal card, no Clippings view; one Filter button in
   Library with Apply and Make default (ADR 0023 amendment); genres and tags from the providers (ADR 0026).
   Still an idea: tabs Library, Journal, Menu, after offline mode has been tried on a real phone.
+- 2026-12-22, v0.1.8 web (branch `t3/journal-clippings-library-filters`, on the server's `t3/v018-server`):
+  the Journal is one list with books that only have clippings and a clippings row per card; a page per book at
+  `/journal/works/<id>/clippings` (old addresses redirect); one Filter button with Apply, Make default (account,
+  copy in localStorage) and Clear; genres and tags on book and series pages and in the editor; books per genre
+  in the statistics. Web choices: filter-builder conditions stay as "More conditions" in the dialog (not part of
+  a default, nor are tags); the active-filters line also shows "Back to default" when nothing is on.
 - 2026-12-21 22:05 UTC, v0.1.7: in main: #13/#18 Journal server, #16/#21 web Journal and Library, #17 phone
   books and the new Downloads tab, #20 test helper. Still open and stacked, landing together through #22
   (local-first offline, release candidate): #19 app Journal incl. #15 first-login setup, #23 "On this

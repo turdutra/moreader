@@ -56,6 +56,10 @@ export interface EditForm {
 	publishedYear: string;
 	authors: string;
 	narrators: string;
+	/** Slugs, one per line. */
+	genres: string;
+	/** One per line. */
+	tags: string;
 }
 
 /** The form filled with what the work has now. */
@@ -78,7 +82,9 @@ export function formFromWork(work: WorkDetail): EditForm {
 				? ''
 				: String(work.published_year),
 		authors: namesText(groups.authors.map((c) => c.name)),
-		narrators: namesText(groups.narrators.map((c) => c.name))
+		narrators: namesText(groups.narrators.map((c) => c.name)),
+		genres: namesText(work.genres ?? []),
+		tags: namesText(work.tags ?? [])
 	};
 }
 
@@ -140,6 +146,17 @@ export function buildEdit(work: WorkDetail, form: EditForm, unlock: string[] = [
 	const narrators = splitNames(form.narrators);
 	if (!sameNames(narrators, splitNames(before.narrators))) edit.narrators = narrators;
 
+	const genres = splitNames(form.genres);
+	if (!sameNames(genres, splitNames(before.genres))) edit.genres = genres;
+	// A tag may hold a `;`: only lines split them.
+	const lines = (text: string) =>
+		text
+			.split('\n')
+			.map((line) => line.trim())
+			.filter((line) => line !== '');
+	const tags = lines(form.tags);
+	if (!sameNames(tags, lines(before.tags))) edit.tags = tags;
+
 	if (unlock.length > 0) edit.unlock = unlock;
 	return { edit, errors };
 }
@@ -166,7 +183,9 @@ export const FIELD_LOCKS: Record<keyof EditForm, string> = {
 	asin: 'asin',
 	publishedYear: 'published_year',
 	authors: 'authors',
-	narrators: 'narrators'
+	narrators: 'narrators',
+	genres: 'genres',
+	tags: 'tags'
 };
 
 /** `1965 · Hardcover · en`: the small print under a candidate. */

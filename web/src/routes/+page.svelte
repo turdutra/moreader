@@ -6,7 +6,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
 	import { ageRatings, hideWorks, type OrganisedWork } from '../lib/api/organise';
-	import { listWorks } from '../lib/api/works';
+	import { getFacets, listWorks } from '../lib/api/works';
 	import AddToFolderDialog from '../lib/components/AddToFolderDialog.svelte';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
@@ -173,6 +173,33 @@
 	let addingSelected = $state(false);
 	/** The filter a new smart folder starts with. */
 	let smartFilter = $state.raw<unknown>(undefined);
+
+	// The choices of the dialog. A group is counted without its own condition, so that another of
+	// its choices can still be added.
+	let genres = $state<{ slug: string; count: number }[]>([]);
+	let languages = $state<string[]>([]);
+	let asked = 0;
+
+	async function countFacets(chosen: LibraryFilters) {
+		const mine = ++asked;
+		const count = (without: LibraryFilters) =>
+			getFacets({
+				q: here.q,
+				filter: filtersText(without),
+				includeHidden: chosen.showHidden
+			});
+		try {
+			const [g, l] = await Promise.all([
+				count({ ...chosen, genres: [] }),
+				count({ ...chosen, languages: [] })
+			]);
+			if (mine !== asked) return;
+			genres = g.genres;
+			languages = l.languages.map((row) => row.code);
+		} catch {
+			// The dialog still has what is chosen.
+		}
+	}
 
 	function openDialog() {
 		dialogOpen = true;
@@ -539,8 +566,9 @@
 	<FilterDialog
 		initial={usable}
 		libraries={shownLibraries}
-		genres={[]}
-		languages={[]}
+		{genres}
+		{languages}
+		onchange={(chosen) => void countFacets(chosen)}
 		ageRatings={ageRatings(session.info)}
 		{toReview}
 		onapply={(chosen) => apply(chosen)}
