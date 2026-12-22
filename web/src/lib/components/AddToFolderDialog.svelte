@@ -87,7 +87,7 @@
 				return;
 			}
 			const added = sum(result.results);
-			const already = workIds.length - added;
+			const already = workIds.length - result.gone.length - added;
 			ondone(addedMessage(added, already, target.name), target);
 			onclose();
 		} catch (e) {

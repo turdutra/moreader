@@ -22,8 +22,10 @@ export async function selectAll(
 	client: Api = api
 ): Promise<'ok' | 'limit' | 'stale'> {
 	const list = view === 'books' ? listWorkIds : listSeriesIds;
+	const asked = selection.epoch;
 	const page = await list(query, client);
-	if (!current()) return 'stale';
+	// Also dropped when the selection was ended or cleared meanwhile.
+	if (!current() || asked !== selection.epoch) return 'stale';
 	selection.started = true;
 	const fitted = selection.add(page.ids);
 	return fitted && page.total <= page.ids.length ? 'ok' : 'limit';

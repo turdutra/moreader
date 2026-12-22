@@ -53,4 +53,13 @@ describe('Selection', () => {
 		s.add([2]);
 		expect(s.mayHaveHidden(false)).toBe(true);
 	});
+
+	it('voids what was asked for before it ended', () => {
+		const s = new Selection();
+		const asked = s.epoch;
+		s.pick(1, true);
+		expect(s.epoch).toBe(asked);
+		s.stop();
+		expect(s.epoch).not.toBe(asked);
+	});
 });

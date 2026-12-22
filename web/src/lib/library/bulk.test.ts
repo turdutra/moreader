@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
 import { CHUNK, inChunks } from './bulk';
 
 const ids = Array.from({ length: CHUNK * 2 + 1 }, (_, i) => i + 1);
@@ -32,5 +33,30 @@ describe('inChunks', () => {
 		expect(done.done).toEqual(ids.slice(0, CHUNK));
 		expect(done.results).toEqual([ids.slice(0, CHUNK)]);
 		expect(done.error).toBe(boom);
+	});
+
+	it('leaves out ids the server does not have any more', async () => {
+		const unknown = [3, 700];
+		const sent: number[] = [];
+		const done = await inChunks(ids, async (chunk) => {
+			if (chunk.some((id) => unknown.includes(id))) throw new ApiError(404, 'not_found', 'No');
+			sent.push(...chunk);
+			return chunk.length;
+		});
+		expect(done.error).toBeUndefined();
+		expect(done.gone).toEqual(unknown);
+		expect(done.done).toEqual(ids);
+		expect(sent).toEqual(ids.filter((id) => !unknown.includes(id)));
+	});
+
+	it('gives up when everything is unknown, as with a folder that is gone', async () => {
+		const send = vi.fn(async () => {
+			throw new ApiError(404, 'not_found', 'No such folder');
+		});
+		const done = await inChunks(ids, send);
+		expect(done.error).toBeInstanceOf(ApiError);
+		expect(send.mock.calls.length).toBeLessThan(80);
+		expect((await inChunks([1, 2], send)).error).toBeInstanceOf(ApiError);
+		expect((await inChunks([1], send)).error).toBeInstanceOf(ApiError);
 	});
 });

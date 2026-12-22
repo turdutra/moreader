@@ -30,6 +30,8 @@
 	let busy = $state(false);
 	let confirming = $state.raw<number[] | null>(null);
 	let adding = $state.raw<number[] | null>(null);
+	/** Hidden by a try that stopped halfway: Undo after the next try covers them too. */
+	let earlier: { epoch: number; ids: number[] } | null = null;
 
 	const showHidden = $derived(query.includeHidden === true);
 	const selected = $derived(selection.ids.size);
@@ -87,7 +89,9 @@
 
 	async function hide(ids: number[]) {
 		const done = await hideMany(ids);
-		const newly = done.results.flat();
+		const before = earlier?.epoch === selection.epoch ? earlier.ids : [];
+		const newly = [...before, ...done.results.flat()];
+		earlier = done.error === undefined ? null : { epoch: selection.epoch, ids: newly };
 		if (done.done.length > 0) onchanged();
 		if (done.error === undefined) selection.stop();
 		else if (view === 'books') selection.remove(done.done);
@@ -112,6 +116,8 @@
 	}
 
 	async function choose(id: string) {
+		// The button stays enabled while something runs, so that it keeps the keyboard focus.
+		if (busy) return;
 		if (id === 'select') selection.started = true;
 		else if (id === 'clear') selection.clear();
 		else if (id === 'all')
@@ -146,7 +152,6 @@
 	label={t('common.moreActions')}
 	{sections}
 	onselect={(id) => void choose(id)}
-	disabled={busy}
 	buttonClass="btn secondary small"
 	end
 >
@@ -167,8 +172,8 @@
 		what={t('common.books', { count: adding.length })}
 		onclose={() => (adding = null)}
 		ondone={(message) => {
+			// The dialog reads the folders again; the list itself did not change.
 			selection.stop();
-			onchanged();
 			onnote(message);
 		}}
 		onpartial={(done, message) => {

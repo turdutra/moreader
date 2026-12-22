@@ -374,7 +374,8 @@
 
 <div class="head">
 	<div class="top">
-		<form class="search" role="search" onsubmit={(e) => e.preventDefault()}>
+		<!-- Not a form: the ⋮ menu in it opens dialogs that have one. -->
+		<div class="search" role="search">
 			<label class="visually-hidden" for="search">
 				{view === 'series'
 					? t('common.searchSeries')
@@ -410,7 +411,7 @@
 					onchanged={changed}
 				/>
 			{/if}
-		</form>
+		</div>
 
 		<div class="bar">
 			<LibraryTabs active={view} {hrefs} folders={organise} />

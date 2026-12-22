@@ -14,6 +14,8 @@ export class Selection {
 	readonly #hidden = new SvelteMap<number, boolean>();
 	/** The last one ticked, where a shift-click range starts. */
 	#anchor: number | null = null;
+	/** Another number after every `clear` and `stop`: what was asked for before is void. */
+	epoch = 0;
 
 	get active(): boolean {
 		return this.started || this.ids.size > 0;
@@ -51,12 +53,14 @@ export class Selection {
 
 	/** Empty it, and stay in "Select". */
 	clear(): void {
+		this.epoch += 1;
 		this.started = true;
 		this.ids.clear();
 		this.#anchor = null;
 	}
 
 	stop(): void {
+		this.epoch += 1;
 		this.started = false;
 		this.ids.clear();
 		this.#anchor = null;

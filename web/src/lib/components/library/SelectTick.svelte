@@ -17,7 +17,12 @@
 	<input
 		type="checkbox"
 		checked={selected}
-		onclick={(e) => onpick(e.currentTarget.checked, e.shiftKey)}
+		onclick={(e) => {
+			const box = e.currentTarget;
+			onpick(box.checked, e.shiftKey);
+			// A full selection does not take it: the box must not say it did.
+			queueMicrotask(() => (box.checked = selected));
+		}}
 	/>
 	<span class="visually-hidden">{label}</span>
 </label>
