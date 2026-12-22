@@ -36,7 +36,7 @@ class RetryAfterFailure(
         job?.cancel()
         job =
             scope.launch {
-                reachability.awaitRetry(seen, attempt++)
+                if (reachability.awaitRetry(seen, attempt)) attempt = 0 else attempt++
                 if (reachability.online.value && reachability.recoveries.value == seen) load()
             }
     }

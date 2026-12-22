@@ -230,7 +230,8 @@ class ProgressStore(
             } catch (_: BadResponseException) {
                 // likewise
             }
-            (reachability ?: return null).awaitRetry(seen, attempt++)
+            val back = (reachability ?: return null).awaitRetry(seen, attempt)
+            attempt = if (back) 0 else attempt + 1
         }
     }
 

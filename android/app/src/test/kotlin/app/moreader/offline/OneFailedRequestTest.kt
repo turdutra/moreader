@@ -5,6 +5,7 @@ import androidx.paging.testing.asSnapshot
 import app.moreader.data.net.Reachability
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.support.AccountFixture
+import app.moreader.support.Broken
 import app.moreader.support.FakeServer
 import app.moreader.support.Json
 import app.moreader.support.PlainTestApplication
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -34,6 +36,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** One failed request with a healthy server: nothing announces a recovery, so the app asks again by itself. */
@@ -113,6 +116,36 @@ class OneFailedRequestTest {
 
             // At 0, 200 and 600 ms; the next would be 5 s later.
             assertTrue("asked ${asked.get()} times", asked.get() in 2..3)
+        }
+
+    @Test fun `on a network that comes and goes the pauses do not grow with every return`() =
+        runBlocking {
+            val works = AtomicBoolean()
+            fake.on("GET", "/api/v1/items/10/progress") {
+                if (works.get()) {
+                    FakeServer.jsonResponse(
+                        """{"item_id":10,"locator":{"page":9},"percent":90.0,"updated_at":5000,"changed_at":5000,"device_id":2}""",
+                    )
+                } else {
+                    failing()
+                }
+            }
+            val asking = scope.async { a.progress.movedElsewhere(10, null) }
+            repeat(4) {
+                val seen = reachability.recoveries.value
+                fake.broken = Broken.Closed
+                runCatching { a.api.info() }
+                withTimeout(5_000) { reachability.online.first { !it } }
+                fake.broken = null
+                reachability.retryNow()
+                withTimeout(5_000) { reachability.recoveries.first { it != seen } }
+                // It asks at once, and is refused once more.
+                delay(100)
+            }
+            works.set(true)
+
+            // The short pause; counted on, it would be the one of 5 s.
+            assertEquals(90.0, withTimeout(2_500) { asking.await() }!!.percent, 0.0)
         }
 
     @Test fun `one failed list request clears the offline line by itself`() =

@@ -73,13 +73,15 @@ class Reachability(
      * After a request failed: returns when the server comes back (a [recoveries] count other than [seen], read before
      * the request) or after a pause that grows with [attempt]. A return is only counted after the server was known to be
      * away: when just that one request failed, or the server was back before `/info` was asked, nothing announces it.
+     *
+     * True when the server came back: then count the attempts from 0 again. On a network that comes and goes the pauses
+     * would grow with every return, and the last one, after which nothing is announced, would be the longest.
      */
     suspend fun awaitRetry(
         seen: Int,
         attempt: Int,
-    ) {
-        withTimeoutOrNull(retryPausesMs[minOf(attempt, retryPausesMs.lastIndex)]) { recoveries.first { it != seen } }
-    }
+    ): Boolean =
+        withTimeoutOrNull(retryPausesMs[minOf(attempt, retryPausesMs.lastIndex)]) { recoveries.first { it != seen } } != null
 
     /** A request should not even try: the server was unreachable a moment ago. */
     fun failsFast(): Boolean = !_online.value && clock() < failFastUntil
@@ -174,12 +176,22 @@ class Reachability(
         _online.value = true
     }
 
+    /**
+     * Whether the probing may end. Decided together with [failed]: a failure while the loop is ending would otherwise
+     * find it still active, start none, and nothing would ask the server any more.
+     */
+    @Synchronized
+    private fun isBack(): Boolean {
+        if (_online.value) loop = null
+        return _online.value
+    }
+
     private suspend fun probeUntilBack() {
         var attempt = 0
         explain()
-        while (!_online.value) {
+        while (!isBack()) {
             val woken = withTimeoutOrNull(delaysMs[minOf(attempt, delaysMs.lastIndex)]) { wake.receive() } != null
-            if (_online.value) break
+            if (isBack()) return
             attempt = if (woken) 0 else attempt + 1
             if (ask()) reached() else explain()
         }
