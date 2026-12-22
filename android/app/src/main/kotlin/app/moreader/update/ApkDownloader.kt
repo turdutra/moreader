@@ -2,6 +2,8 @@ package app.moreader.update
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -76,6 +78,8 @@ class ApkDownloader(
                 } catch (e: UpdateException) {
                     throw e
                 } catch (e: IOException) {
+                    // A cancelled transfer fails with an IOException too: that is the cancellation, not an error.
+                    currentCoroutineContext().ensureActive()
                     throw UpdateException(UpdateError.Offline, e)
                 }
             if (!done && ++restarts > 1) throw UpdateException(UpdateError.Server)

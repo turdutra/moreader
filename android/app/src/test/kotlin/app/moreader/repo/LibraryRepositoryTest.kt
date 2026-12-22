@@ -21,6 +21,7 @@ import app.moreader.support.TestHttp
 import app.moreader.support.expectThrows
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -129,8 +130,15 @@ class LibraryRepositoryTest {
 
             val all = repo.works(null).asSnapshot()
             assertEquals(listOf("Dune", "Emma", "Ulysses"), all.map { it.title })
-            // "Offline" is declared once /info confirms it, which can be a moment after the page.
-            withContext(Dispatchers.Default) { withTimeout(5_000) { repo.offline.first { it } } }
+            // "Offline" is declared when the server's answer fails, which can be after the page: a snapshot stops
+            // collecting then and the request with it, so keep collecting as a screen does.
+            withContext(Dispatchers.Default) {
+                withTimeout(10_000) {
+                    val screen = launch { repo.works(null).collect {} }
+                    repo.offline.first { it }
+                    screen.cancel()
+                }
+            }
             assertEquals(listOf("Emma"), repo.works("austen").asSnapshot().map { it.title })
             assertEquals(listOf("Dune"), repo.works("HERBERT frank").asSnapshot().map { it.title })
             assertEquals(listOf("Emma"), repo.works(null, LibraryFilter(formats = setOf(ItemKind.Audio))).asSnapshot().map { it.title })
