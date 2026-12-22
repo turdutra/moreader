@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { CollectionInfo, OrganisedWork } from '../api/organise';
 import FilterBuilder from './FilterBuilder.svelte';
 import FolderTree from './FolderTree.svelte';
+import ConfirmHideDialog from './library/ConfirmHideDialog.svelte';
 import WorkCard from './WorkCard.svelte';
 
 const work = (extra: Partial<OrganisedWork> = {}): OrganisedWork =>
@@ -38,10 +39,12 @@ describe('WorkCard', () => {
 		expect(html).toContain('aria-label="Actions for Dune"');
 	});
 
-	it('has a labelled checkbox while selecting', () => {
+	it('has a labelled tick box, outside the link, that shows while selecting', () => {
 		const html = render(WorkCard, {
-			props: { work: work(), selectable: true, selected: true }
+			props: { work: work(), selecting: true, selected: true, onpick: () => {} }
 		}).body;
+		expect(html.indexOf('type="checkbox"')).toBeGreaterThan(html.indexOf('</a>'));
+		expect(html).toContain('always');
 		expect(html).toContain('type="checkbox"');
 		expect(html).toContain('checked');
 		expect(html).toContain('Select Dune');
@@ -61,6 +64,16 @@ const folder = (id: number, name: string, extra: Partial<CollectionInfo> = {}): 
 	created_at: 0,
 	updated_at: 0,
 	...extra
+});
+
+describe('ConfirmHideDialog', () => {
+	it('asks with the number of books', () => {
+		const html = render(ConfirmHideDialog, {
+			props: { count: 37, onconfirm: () => {}, onclose: () => {} }
+		}).body;
+		expect(html).toContain('Hide 37 books from your library?');
+		expect(html).toContain('Show hidden');
+	});
 });
 
 describe('FolderTree', () => {

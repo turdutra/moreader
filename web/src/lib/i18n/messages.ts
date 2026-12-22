@@ -180,7 +180,6 @@ export const en = {
 	'common.clearSearch': 'Clear search',
 	'common.loadMore': 'Load more',
 	'common.loadingMore': 'Loading more…',
-	'common.selectAll': 'Select all shown',
 	'common.selected': '{count} selected',
 	'common.allLibraries': 'All libraries',
 	'common.allFormats': 'All formats',
@@ -380,9 +379,6 @@ export const en = {
 	'web.library.addLibrary': 'Add a library',
 	'web.library.emptyTitle': 'No books yet',
 	'web.library.emptyBody': 'Ask an administrator to add a library.',
-	'web.library.selectedBooks': 'Selected books',
-	'web.library.hide': 'Hide',
-	'web.library.hiddenNote': '{count, plural, one {# book is hidden from your library.} other {# books are hidden from your library.}}',
 	'web.library.savedSmart': 'Saved the smart folder “{name}”.',
 	'web.library.sorts.titleAz': 'Title A to Z',
 	'web.library.sorts.titleZa': 'Title Z to A',
@@ -393,7 +389,6 @@ export const en = {
 	'web.library.sorts.series': 'Series order',
 	'web.library.searchFolders': 'Search folders',
 	'web.library.searchFoldersPlaceholder': 'Search folders…',
-	'web.library.viewOptions': 'View options',
 	'web.library.lockedRule': 'A rule of this smart folder',
 	'web.library.seriesAudio': '{count} of {total} as audiobook',
 	'web.library.seriesComic': '{count} of {total} as comic',
@@ -410,6 +405,10 @@ export const en = {
 	'web.library.helpClear': 'Clear empties the choices here; nothing changes until you apply.',
 	'web.library.helpDefault': 'Make default: the Library opens like this on all your devices.',
 	'web.library.notInDefault': 'Tags and extra conditions aren’t kept in the default.',
+	'web.library.selection': 'Selection',
+	'web.library.selectionLimit': 'A selection holds at most {count} books.',
+	'web.library.partly': '{done} of {total} books done. {error}',
+	'web.library.viewOptions': 'View options',
 	'web.badge.both': 'both',
 	'web.badge.audiobook': 'audiobook',
 	'web.badge.comic': 'comic',
@@ -1445,7 +1444,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.clearSearch': 'Limpar busca',
 	'common.loadMore': 'Carregar mais',
 	'common.loadingMore': 'Carregando mais…',
-	'common.selectAll': 'Selecionar todos os exibidos',
 	'common.selected': '{count} selecionado(s)',
 	'common.allLibraries': 'Todas as bibliotecas',
 	'common.allFormats': 'Todos os formatos',
@@ -1645,9 +1643,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.library.addLibrary': 'Adicionar biblioteca',
 	'web.library.emptyTitle': 'Ainda não há livros',
 	'web.library.emptyBody': 'Peça a um administrador para adicionar uma biblioteca.',
-	'web.library.selectedBooks': 'Livros selecionados',
-	'web.library.hide': 'Ocultar',
-	'web.library.hiddenNote': '{count, plural, one {# livro foi ocultado da sua biblioteca.} other {# livros foram ocultados da sua biblioteca.}}',
 	'web.library.savedSmart': 'Pasta inteligente “{name}” salva.',
 	'web.library.sorts.titleAz': 'Título de A a Z',
 	'web.library.sorts.titleZa': 'Título de Z a A',
@@ -1658,7 +1653,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.library.sorts.series': 'Ordem na série',
 	'web.library.searchFolders': 'Buscar pastas',
 	'web.library.searchFoldersPlaceholder': 'Buscar pastas…',
-	'web.library.viewOptions': 'Opções de exibição',
 	'web.library.lockedRule': 'Uma regra desta pasta inteligente',
 	'web.library.seriesAudio': '{count} de {total} em audiolivro',
 	'web.library.seriesComic': '{count} de {total} em quadrinhos',
@@ -1675,6 +1669,10 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.library.helpClear': 'Limpar esvazia as escolhas aqui; nada muda até você aplicar.',
 	'web.library.helpDefault': 'Tornar padrão: a Biblioteca abre assim em todos os seus aparelhos.',
 	'web.library.notInDefault': 'Etiquetas e condições extras não ficam no padrão.',
+	'web.library.selection': 'Seleção',
+	'web.library.selectionLimit': 'Uma seleção tem no máximo {count} livros.',
+	'web.library.partly': '{done} de {total} livros concluídos. {error}',
+	'web.library.viewOptions': 'Opções de exibição',
 	'web.badge.both': 'ambos',
 	'web.badge.audiobook': 'audiolivro',
 	'web.badge.comic': 'quadrinho',
@@ -2587,13 +2585,14 @@ export interface MessageArgs {
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';
-	'web.library.hiddenNote': 'count';
 	'web.library.savedSmart': 'name';
 	'web.library.seriesAudio': 'count' | 'total';
 	'web.library.seriesComic': 'count' | 'total';
 	'web.library.seriesEbook': 'count' | 'total';
 	'web.library.seriesMatch': 'count' | 'total';
 	'web.library.filterCount': 'count';
+	'web.library.selectionLimit': 'count';
+	'web.library.partly': 'done' | 'total' | 'error';
 	'web.work.hiddenNote': 'title';
 	'web.work.unhiddenNote': 'title';
 	'web.work.select': 'title';

@@ -39,11 +39,11 @@ async fn hiding_removes_a_work_from_every_list_of_the_user_only() {
         hidden::hide(&w.db, &a, &[w.teen, w.teen, w.unrated], 10)
             .await
             .unwrap(),
-        2
+        [w.teen, w.unrated]
     );
     assert_eq!(
         hidden::hide(&w.db, &a, &[w.teen], 11).await.unwrap(),
-        0,
+        Vec::<i64>::new(),
         "already hidden"
     );
     assert!(hidden::is_hidden(&w.db, w.alice, w.teen).await.unwrap());

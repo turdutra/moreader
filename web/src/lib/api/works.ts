@@ -41,6 +41,22 @@ export function listWorks(query: WorkQuery = {}, client: Api = api): Promise<Wor
 	return call(client.GET('/api/v1/works', { params: { query: params }, signal: query.signal }));
 }
 
+export type IdList = components['schemas']['IdList'];
+
+/** The ids of everything `listWorks` would list, in its order (at most 10,000). */
+export function listWorkIds(
+	query: Pick<WorkQuery, 'q' | 'filter' | 'sort' | 'includeHidden'>,
+	client: Api = api
+): Promise<IdList> {
+	const params = {
+		q: query.q || undefined,
+		filter: query.filter || undefined,
+		sort: query.sort || undefined,
+		include_hidden: query.includeHidden ? true : undefined
+	};
+	return call(client.GET('/api/v1/works/ids', { params: { query: params } }));
+}
+
 export function getWork(id: number, client: Api = api): Promise<WorkDetail> {
 	return call(client.GET('/api/v1/works/{id}', { params: { path: { id } } }));
 }

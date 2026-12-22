@@ -54,10 +54,19 @@ export const SORT_KEYS: readonly SortKey[] = ['title', 'added', 'series', 'ratin
 
 // --- hiding ---
 
-/** Hide works from my library (never touches the files). Resolves with how many were new. */
-export async function hideWorks(workIds: number[], client: Api = api): Promise<number> {
+/**
+ * Hide works from my library (never touches the files), at most 500. Resolves with those that
+ * were not hidden before.
+ */
+export async function hideWorks(workIds: number[], client: Api = api): Promise<number[]> {
 	const done = await call(client.POST('/api/v1/me/hidden', { body: { work_ids: workIds } }));
-	return done?.hidden ?? 0;
+	return done?.work_ids ?? [];
+}
+
+/** Show works again, at most 500; those that are not hidden are ignored. Resolves with how many. */
+export async function unhideWorks(workIds: number[], client: Api = api): Promise<number> {
+	const done = await call(client.POST('/api/v1/me/hidden/remove', { body: { work_ids: workIds } }));
+	return done?.shown ?? 0;
 }
 
 export async function unhideWork(workId: number, client: Api = api): Promise<void> {

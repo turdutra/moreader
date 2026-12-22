@@ -16,8 +16,8 @@ pub const MAX_PER_REQUEST: usize = 500;
 
 /// Hide these works for the viewer. Every id must be a work they may see: otherwise nothing is
 /// hidden and [`Error::Invalid`] says so (the API turns that into a 404, like any inaccessible
-/// id). Hiding a work that is already hidden is fine. Returns how many were newly hidden.
-pub async fn hide(db: &Db, access: &Access, work_ids: &[i64], now: i64) -> Result<u64> {
+/// id). Hiding a work that is already hidden is fine. Returns the works that were newly hidden.
+pub async fn hide(db: &Db, access: &Access, work_ids: &[i64], now: i64) -> Result<Vec<i64>> {
     if work_ids.len() > MAX_PER_REQUEST {
         return Err(Error::Invalid(format!(
             "At most {MAX_PER_REQUEST} works at a time."
@@ -28,7 +28,7 @@ pub async fn hide(db: &Db, access: &Access, work_ids: &[i64], now: i64) -> Resul
         return Err(Error::Invalid("No such work.".to_owned()));
     }
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let mut added = 0;
+    let mut added = Vec::new();
     for work_id in visible {
         // New row, or a tombstone coming back to life. An already hidden work is left alone.
         let done = sqlx::query(
@@ -43,7 +43,9 @@ pub async fn hide(db: &Db, access: &Access, work_ids: &[i64], now: i64) -> Resul
         .bind(now)
         .execute(&mut *tx)
         .await?;
-        added += done.rows_affected();
+        if done.rows_affected() > 0 {
+            added.push(work_id);
+        }
     }
     tx.commit().await?;
     Ok(added)
@@ -65,6 +67,32 @@ pub async fn unhide(db: &Db, user_id: i64, work_id: i64, now: i64) -> Result<boo
     .execute(db.pool())
     .await?;
     Ok(done.rows_affected() > 0)
+}
+
+/// Show these works again. Every id must be a work the viewer may see, as for [`hide`]; works
+/// that are not hidden are ignored. Returns how many are shown again.
+pub async fn unhide_many(db: &Db, access: &Access, work_ids: &[i64], now: i64) -> Result<u64> {
+    if work_ids.len() > MAX_PER_REQUEST {
+        return Err(Error::Invalid(format!(
+            "At most {MAX_PER_REQUEST} works at a time."
+        )));
+    }
+    let visible = access.visible_work_ids(db, work_ids).await?;
+    if visible.len() != unique(work_ids).len() {
+        return Err(Error::Invalid("No such work.".to_owned()));
+    }
+    let json = serde_json::to_string(&visible).unwrap_or_else(|_| "[]".to_owned());
+    let done = sqlx::query(
+        "UPDATE hidden_works SET deleted_at = ?1, updated_at = ?1
+         WHERE user_id = ?2 AND work_id IN (SELECT value FROM json_each(?3))
+           AND deleted_at IS NULL",
+    )
+    .bind(now)
+    .bind(access.user_id)
+    .bind(json)
+    .execute(db.pool())
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// Has the user hidden the work?

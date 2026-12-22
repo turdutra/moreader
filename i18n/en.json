@@ -186,7 +186,6 @@
 		"clearSearch": "Clear search",
 		"loadMore": "Load more",
 		"loadingMore": "Loading more…",
-		"selectAll": "Select all shown",
 		"selected": "{count} selected",
 		"allLibraries": "All libraries",
 		"allFormats": "All formats",
@@ -401,9 +400,6 @@
 			"addLibrary": "Add a library",
 			"emptyTitle": "No books yet",
 			"emptyBody": "Ask an administrator to add a library.",
-			"selectedBooks": "Selected books",
-			"hide": "Hide",
-			"hiddenNote": "{count, plural, one {# book is hidden from your library.} other {# books are hidden from your library.}}",
 			"savedSmart": "Saved the smart folder “{name}”.",
 			"sorts": {
 				"titleAz": "Title A to Z",
@@ -416,7 +412,6 @@
 			},
 			"searchFolders": "Search folders",
 			"searchFoldersPlaceholder": "Search folders…",
-			"viewOptions": "View options",
 			"lockedRule": "A rule of this smart folder",
 			"seriesAudio": "{count} of {total} as audiobook",
 			"seriesComic": "{count} of {total} as comic",
@@ -432,7 +427,11 @@
 			"searchUnfiltered": "Search without filters",
 			"helpClear": "Clear empties the choices here; nothing changes until you apply.",
 			"helpDefault": "Make default: the Library opens like this on all your devices.",
-			"notInDefault": "Tags and extra conditions aren’t kept in the default."
+			"notInDefault": "Tags and extra conditions aren’t kept in the default.",
+			"selection": "Selection",
+			"selectionLimit": "A selection holds at most {count} books.",
+			"partly": "{done} of {total} books done. {error}",
+			"viewOptions": "View options"
 		},
 		"badge": {
 			"both": "both",

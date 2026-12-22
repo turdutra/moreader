@@ -276,6 +276,91 @@ pub struct ListWorksQuery {
     include_hidden: Option<bool>,
 }
 
+/// What `GET /api/v1/works/ids` takes: the parameters of the list, without paging.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct WorkIdsQuery {
+    /// As on `GET /api/v1/works`.
+    q: Option<String>,
+    /// As on `GET /api/v1/works`.
+    library_id: Option<i64>,
+    /// As on `GET /api/v1/works`.
+    kind: Option<ItemKind>,
+    /// As on `GET /api/v1/works`.
+    filter: Option<String>,
+    /// As on `GET /api/v1/works`.
+    sort: Option<String>,
+    /// As on `GET /api/v1/works`.
+    include_hidden: Option<bool>,
+}
+
+/// The ids of everything a list matches, in its order (for selecting all, ADR 0028).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IdList {
+    /// How many match in all.
+    pub total: i64,
+    /// At most 10,000 of them.
+    pub ids: Vec<i64>,
+}
+
+impl From<works::IdPage> for IdList {
+    fn from(page: works::IdPage) -> Self {
+        Self {
+            total: page.total,
+            ids: page.ids,
+        }
+    }
+}
+
+/// The filter of a list of works, from its parameters.
+async fn work_filter(
+    state: &AppState,
+    user: &AuthUser,
+    query: WorkIdsQuery,
+) -> Result<WorkFilter, ApiError> {
+    if query
+        .q
+        .as_deref()
+        .is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS)
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("q can have at most {MAX_QUERY_CHARS} characters."),
+        ));
+    }
+    Ok(WorkFilter {
+        q: query.q,
+        library_id: query.library_id,
+        kind: query.kind.map(Into::into),
+        expr: parse_expr(state, &user.access, query.filter.as_deref()).await?,
+        include_hidden: query.include_hidden.unwrap_or(false),
+        sort: parse_sort(query.sort.as_deref())?,
+        ..WorkFilter::default()
+    })
+}
+
+/// The ids of all the works that match, in the order of the list (at most 10,000).
+#[utoipa::path(
+    get, path = "/api/v1/works/ids", operation_id = "list_work_ids", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    params(WorkIdsQuery),
+    responses(
+        (status = 200, body = IdList),
+        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn ids(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<WorkIdsQuery>,
+) -> Result<Json<IdList>, ApiError> {
+    let filter = work_filter(&state, &user, query).await?;
+    Ok(Json(
+        works::ids(&state.db, &user.access, &filter).await?.into(),
+    ))
+}
+
 /// Parse the `filter` and `sort` parameters; a problem is a 400 that says what.
 pub(crate) async fn parse_expr(
     state: &AppState,
@@ -326,26 +411,20 @@ pub(crate) async fn list(
             "limit must be at least 1 and offset at least 0.",
         ));
     }
-    if query
-        .q
-        .as_deref()
-        .is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS)
-    {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            format!("q can have at most {MAX_QUERY_CHARS} characters."),
-        ));
-    }
     let limit = limit.min(MAX_LIMIT);
-    let filter = WorkFilter {
-        q: query.q,
-        library_id: query.library_id,
-        kind: query.kind.map(Into::into),
-        expr: parse_expr(&state, &user.access, query.filter.as_deref()).await?,
-        include_hidden: query.include_hidden.unwrap_or(false),
-        sort: parse_sort(query.sort.as_deref())?,
-        ..WorkFilter::default()
-    };
+    let filter = work_filter(
+        &state,
+        &user,
+        WorkIdsQuery {
+            q: query.q,
+            library_id: query.library_id,
+            kind: query.kind,
+            filter: query.filter,
+            sort: query.sort,
+            include_hidden: query.include_hidden,
+        },
+    )
+    .await?;
     let page = works::search(&state.db, &user.access, &filter, limit, offset).await?;
     let items = summaries(&state, &user, page.works).await?;
     Ok(Json(WorkPage {

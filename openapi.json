@@ -5785,6 +5785,84 @@
         ]
       }
     },
+    "/api/v1/me/hidden/remove": {
+      "post": {
+        "tags": [
+          "works"
+        ],
+        "summary": "Show works again. Every id must be a work you can see, or nothing changes (404); works that\nare not hidden are ignored.",
+        "operationId": "unhide_works",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShowResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many works (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A work does not exist or you cannot see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/hidden/{work_id}": {
       "delete": {
         "tags": [
@@ -7138,6 +7216,189 @@
         ]
       }
     },
+    "/api/v1/series/ids": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The ids of all the series that match, in the order of the list (at most 10,000).",
+        "operationId": "list_series_ids",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "As on `GET /api/v1/series`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "As on `GET /api/v1/series`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "As on `GET /api/v1/series`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "As on `GET /api/v1/series`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "As on `GET /api/v1/series`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "As on `GET /api/v1/series`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/works": {
+      "post": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The works of several series, to hide them or put them in a folder.",
+        "operationId": "list_series_work_ids",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesWorksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesWorkIds"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many series (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A series does not exist or you cannot see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/series/{id}": {
       "get": {
         "tags": [
@@ -8025,6 +8286,111 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query parameter (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/ids": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The ids of all the works that match, in the order of the list (at most 10,000).",
+        "operationId": "list_work_ids",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "As on `GET /api/v1/works`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdList"
                 }
               }
             }
@@ -12404,7 +12770,7 @@
       },
       "HideRequest": {
         "type": "object",
-        "description": "What `POST /api/v1/me/hidden` takes.",
+        "description": "What `POST /api/v1/me/hidden` and `POST /api/v1/me/hidden/remove` take.",
         "required": [
           "work_ids"
         ],
@@ -12423,7 +12789,8 @@
         "type": "object",
         "description": "The answer of `POST /api/v1/me/hidden`.",
         "required": [
-          "hidden"
+          "hidden",
+          "work_ids"
         ],
         "properties": {
           "hidden": {
@@ -12431,6 +12798,37 @@
             "format": "int64",
             "description": "How many were newly hidden (works you had already hidden do not count).",
             "minimum": 0
+          },
+          "work_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The newly hidden ones: what undoing this request would show again."
+          }
+        }
+      },
+      "IdList": {
+        "type": "object",
+        "description": "The ids of everything a list matches, in its order (for selecting all, ADR 0028).",
+        "required": [
+          "total",
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "At most 10,000 of them."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match in all."
           }
         }
       },
@@ -14780,6 +15178,44 @@
           }
         }
       },
+      "SeriesWorkIds": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/series/works`.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Series by series in the order asked, each in reading order."
+          }
+        }
+      },
+      "SeriesWorksRequest": {
+        "type": "object",
+        "description": "What `POST /api/v1/series/works` takes.",
+        "required": [
+          "series_ids"
+        ],
+        "properties": {
+          "include_hidden": {
+            "type": "boolean",
+            "description": "Also the works you hid. Default false."
+          },
+          "series_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The series, at most 500."
+          }
+        }
+      },
       "ServerInfo": {
         "type": "object",
         "description": "Basic facts about the running server.",
@@ -14839,6 +15275,21 @@
           "username": {
             "type": "string",
             "description": "Letters, digits and `. _ - @ +`, 1 to 64 characters."
+          }
+        }
+      },
+      "ShowResponse": {
+        "type": "object",
+        "description": "The answer of `POST /api/v1/me/hidden/remove`.",
+        "required": [
+          "shown"
+        ],
+        "properties": {
+          "shown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are shown again (works that were not hidden do not count).",
+            "minimum": 0
           }
         }
       },

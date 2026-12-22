@@ -17,6 +17,10 @@
   ranking in `domain::similar`. With 10,000 books (debug build): similar 0.35 to 0.47 s, recommendations
   0.43 to 0.46 s (`cargo test -p api --test similar -- --ignored --nocapture`). Not tried against the real
   Hardcover API (no token here). Next: web and Android use it.
+- 2026-12-22: v0.1.9 server and web, on `t3/bulk-select-web`: selecting many books and series (ADR 0028):
+  `works/ids`, `series/ids`, `series/works`, `me/hidden/remove`, the newly hidden ids from `me/hidden`;
+  the ⋮ menu of the search row, tick boxes, select all, hide with Undo, add to folder. `ids` of
+  10,000 books: 1.3 to 1.6 s in a debug test build. The e2e was adapted and extended, not run locally.
 - 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
   The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
   storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version

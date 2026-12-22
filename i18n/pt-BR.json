@@ -186,7 +186,6 @@
 		"clearSearch": "Limpar busca",
 		"loadMore": "Carregar mais",
 		"loadingMore": "Carregando mais…",
-		"selectAll": "Selecionar todos os exibidos",
 		"selected": "{count} selecionado(s)",
 		"allLibraries": "Todas as bibliotecas",
 		"allFormats": "Todos os formatos",
@@ -401,9 +400,6 @@
 			"addLibrary": "Adicionar biblioteca",
 			"emptyTitle": "Ainda não há livros",
 			"emptyBody": "Peça a um administrador para adicionar uma biblioteca.",
-			"selectedBooks": "Livros selecionados",
-			"hide": "Ocultar",
-			"hiddenNote": "{count, plural, one {# livro foi ocultado da sua biblioteca.} other {# livros foram ocultados da sua biblioteca.}}",
 			"savedSmart": "Pasta inteligente “{name}” salva.",
 			"sorts": {
 				"titleAz": "Título de A a Z",
@@ -416,7 +412,6 @@
 			},
 			"searchFolders": "Buscar pastas",
 			"searchFoldersPlaceholder": "Buscar pastas…",
-			"viewOptions": "Opções de exibição",
 			"lockedRule": "Uma regra desta pasta inteligente",
 			"seriesAudio": "{count} de {total} em audiolivro",
 			"seriesComic": "{count} de {total} em quadrinhos",
@@ -432,7 +427,11 @@
 			"searchUnfiltered": "Buscar sem filtros",
 			"helpClear": "Limpar esvazia as escolhas aqui; nada muda até você aplicar.",
 			"helpDefault": "Tornar padrão: a Biblioteca abre assim em todos os seus aparelhos.",
-			"notInDefault": "Etiquetas e condições extras não ficam no padrão."
+			"notInDefault": "Etiquetas e condições extras não ficam no padrão.",
+			"selection": "Seleção",
+			"selectionLimit": "Uma seleção tem no máximo {count} livros.",
+			"partly": "{done} de {total} livros concluídos. {error}",
+			"viewOptions": "Opções de exibição"
 		},
 		"badge": {
 			"both": "ambos",

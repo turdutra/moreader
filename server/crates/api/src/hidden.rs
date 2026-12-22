@@ -62,7 +62,7 @@ pub(crate) async fn list(
     }))
 }
 
-/// What `POST /api/v1/me/hidden` takes.
+/// What `POST /api/v1/me/hidden` and `POST /api/v1/me/hidden/remove` take.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct HideRequest {
     /// The works to hide, at most 500.
@@ -74,6 +74,15 @@ pub struct HideRequest {
 pub struct HideResponse {
     /// How many were newly hidden (works you had already hidden do not count).
     pub hidden: u64,
+    /// The newly hidden ones: what undoing this request would show again.
+    pub work_ids: Vec<i64>,
+}
+
+/// The answer of `POST /api/v1/me/hidden/remove`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShowResponse {
+    /// How many are shown again (works that were not hidden do not count).
+    pub shown: u64,
 }
 
 /// Hide works for you. Every id must be a work you can see, or nothing is hidden (404).
@@ -103,7 +112,42 @@ pub(crate) async fn hide(
     // `db::hidden::hide` checks that every id is a visible work; the text distinguishes that
     // from a plain bad request.
     match hidden::hide(&state.db, &user.access, &req.work_ids, unix_now()).await {
-        Ok(n) => Ok(Json(HideResponse { hidden: n })),
+        Ok(added) => Ok(Json(HideResponse {
+            hidden: added.len() as u64,
+            work_ids: added,
+        })),
+        Err(db::Error::Invalid(_)) => Err(crate::access::no_such_work()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Show works again. Every id must be a work you can see, or nothing changes (404); works that
+/// are not hidden are ignored.
+#[utoipa::path(
+    post, path = "/api/v1/me/hidden/remove", operation_id = "unhide_works", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    request_body = HideRequest,
+    responses(
+        (status = 200, body = ShowResponse),
+        (status = 400, description = "Too many works (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "A work does not exist or you cannot see it", body = ErrorBody),
+    )
+)]
+pub(crate) async fn unhide_many(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(req): ApiJson<HideRequest>,
+) -> Result<Json<ShowResponse>, ApiError> {
+    if req.work_ids.len() > hidden::MAX_PER_REQUEST {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("At most {} works at a time.", hidden::MAX_PER_REQUEST),
+        ));
+    }
+    match hidden::unhide_many(&state.db, &user.access, &req.work_ids, unix_now()).await {
+        Ok(shown) => Ok(Json(ShowResponse { shown })),
         Err(db::Error::Invalid(_)) => Err(crate::access::no_such_work()),
         Err(e) => Err(e.into()),
     }

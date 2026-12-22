@@ -1,10 +1,11 @@
 <script lang="ts">
-	// A grid of books with what ADR 0014 adds to each: selecting, hide / unhide and "Add to
+	// A grid of books with what ADR 0014 and 0028 add to each: selecting, hide / unhide and "Add to
 	// folder" in the card menu. The page owns the list; this changes it (through `onchange`) and
 	// says what happened (through `onnote` / `onerror`).
 	import { hideWorks, unhideWork, type OrganisedWork } from '../api/organise';
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
+	import type { Selection } from '../library/selection.svelte';
 	import { afterHiddenChange } from '../organise/hidden';
 	import AddToFolderDialog from './AddToFolderDialog.svelte';
 	import WorkCard from './WorkCard.svelte';
@@ -16,9 +17,8 @@
 		showHidden: boolean;
 		/** Show the card menus (the server has folders and hiding). */
 		menu: boolean;
-		selectMode?: boolean;
-		selected?: ReadonlySet<number>;
-		onselect?: (work: OrganisedWork, selected: boolean) => void;
+		/** Gives the cards tick boxes. */
+		selection?: Selection;
 		/** In a folder: take a work out of it. */
 		onremove?: (work: OrganisedWork) => void;
 		onchange: (list: { works: OrganisedWork[]; total: number }) => void;
@@ -26,19 +26,8 @@
 		onerror: (text: string) => void;
 	}
 
-	let {
-		works,
-		total,
-		showHidden,
-		menu,
-		selectMode = false,
-		selected = new Set<number>(),
-		onselect,
-		onremove,
-		onchange,
-		onnote,
-		onerror
-	}: Props = $props();
+	let { works, total, showHidden, menu, selection, onremove, onchange, onnote, onerror }: Props =
+		$props();
 
 	let adding = $state<OrganisedWork | null>(null);
 
@@ -46,6 +35,7 @@
 		try {
 			await hideWorks([work.id]);
 			onchange(afterHiddenChange({ works, total }, [work.id], true, showHidden));
+			if (!showHidden) selection?.remove([work.id]);
 			onnote(t('web.work.hiddenNote', { title: work.title }));
 		} catch (e) {
 			onerror(errorMessage(e));
@@ -62,6 +52,10 @@
 		}
 	}
 
+	function pick(work: OrganisedWork, on: boolean, range: boolean) {
+		selection?.pick(work.id, on, range ? works.map((w) => w.id) : undefined);
+	}
+
 	function added(message: string) {
 		onnote(message);
 	}
@@ -73,9 +67,9 @@
 			<WorkCard
 				{work}
 				{menu}
-				selectable={selectMode}
-				selected={selected.has(work.id)}
-				{onselect}
+				selecting={selection?.active}
+				selected={selection?.ids.has(work.id)}
+				onpick={selection ? pick : undefined}
 				onhide={hide}
 				onunhide={unhide}
 				onadd={(w) => (adding = w)}
