@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-22: review of PR #44 fixed on `t3/manga-server`: an age limit cannot lift a series' 18 rating; "Match again"
+  keeps a decision when unsure; with `MOREADER_ANILIST=0` stored answers still fill and rate; split, merge, refresh,
+  outages and locked values handled. The job spawned with AniList off (`main.rs`) has no test of its own.
 - 2026-12-22: ADR 0029 server, on `t3/manga-server`: AniList provider (`MOREADER_ANILIST`), one match per comic series
   (migration 0022, job in `matcher::comics`), title rules with 65 real titles (`domain/tests/manga_quality.rs`),
   Identify for the whole series, `source`, series description and year, similar and "For you" for comics. Known limit:
