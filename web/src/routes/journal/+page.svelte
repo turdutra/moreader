@@ -26,11 +26,13 @@
 		type ReadInfo,
 		type ReviewInfo
 	} from '../../lib/api/reviews';
+	import { getRecommendations, type SimilarBook } from '../../lib/api/similar';
 	import { getWork } from '../../lib/api/works';
 	import { reviewWrite } from '../../lib/bookPage';
 	import { abandonedLine, finishPatch, pastRead, type FinishForm } from '../../lib/journal/finish';
 	import { reviewState, sameReview, type ReviewState } from '../../lib/journal/drafts';
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
+	import BookRow from '../../lib/components/BookRow.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
@@ -47,6 +49,7 @@
 		withReview,
 		withUnreadReview
 	} from '../../lib/journal/timeline';
+	import { loadBookRow } from '../../lib/similar';
 	import { journalHref, parseJournalUrl, type JournalParams } from '../../lib/journal/url';
 
 	// The pictures of the previews are only for this view.
@@ -98,6 +101,14 @@
 	} | null>(null);
 	/** A linked book with no read that no loaded row shows. */
 	let linked = $state<ClippedBook | null>(null);
+
+	/** "For you" (ADR 0027): asked for once, after the Journal itself is there. */
+	let forYou = $state.raw<SimilarBook[]>([]);
+	let shown = $state(false);
+	$effect(() => {
+		if (!shown) return;
+		return loadBookRow(getRecommendations, (found) => (forYou = found));
+	});
 
 	let searchText = $state(untrack(() => params.q));
 	let searchInput: HTMLInputElement | undefined = $state();
@@ -166,6 +177,7 @@
 			unread = result.reviews_without_read;
 			years = result.years;
 			loading = false;
+			shown = true;
 			await land();
 		} catch (e) {
 			if (mine !== generation) return;
@@ -732,6 +744,11 @@
 				{/each}
 			</div>
 		</section>
+	{/if}
+
+	<!-- Not among search results, and not above an entry a link leads to: it comes late and would move it. -->
+	{#if !filtered && params.read === null && params.book === null}
+		<BookRow id="for-you" heading={t('common.forYou')} items={forYou} />
 	{/if}
 
 	{#if firstOffset > 0}

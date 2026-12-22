@@ -310,6 +310,7 @@ impl Modify for SecurityAddon {
         export::export,
         clippings::create,
         clippings::of_work,
+        clippings::of_series,
         clippings::mine,
         clippings::get,
         clippings::update,
@@ -647,6 +648,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
         .route("/api/v1/series", get(series::list))
         .route("/api/v1/series/{id}", get(series::get))
+        .route("/api/v1/series/{id}/clippings", get(clippings::of_series))
         .route("/api/v1/progress", get(progress::list))
         .route("/api/v1/continue", get(progress::continue_list))
         .merge(protocol_routes())

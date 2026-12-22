@@ -13,6 +13,7 @@ use domain::link::fold;
 use sqlx::FromRow;
 
 use crate::access::Access;
+use crate::series::READING_ORDER;
 use crate::{Db, Error, Result};
 
 /// The most live clippings one user may keep of one item.
@@ -227,14 +228,17 @@ pub async fn get(db: &Db, access: &Access, id: &str) -> Result<Option<Clipping>>
 pub struct ClippingFilter<'a> {
     pub kind: Option<&'a str>,
     pub work_id: Option<i64>,
+    /// Every work of this series, the volumes in reading order and in a volume in the order of
+    /// the book (`book_order` is then implied).
+    pub series_id: Option<i64>,
     /// Words of the quote or the note, without regard to case, accents and punctuation.
     pub q: Option<&'a str>,
     /// The order of the book (item, then place) instead of newest first.
     pub book_order: bool,
 }
 
-/// The order of the book: item, then place in it.
-const BOOK_ORDER: &str = "c.work_id, c.item_id,
+/// The order of one book: item, then place in it.
+const PLACE_ORDER: &str = "c.item_id,
      COALESCE(c.page_index, c.position_s,
               json_extract(c.locator_json, '$.locations.totalProgression'),
               json_extract(c.locator_json, '$.locations.position')),
@@ -261,6 +265,7 @@ pub async fn page(
         "{FROM} WHERE c.user_id = ?1 AND c.deleted_at IS NULL
              AND (?2 IS NULL OR c.kind = ?2)
              AND (?3 IS NULL OR c.work_id = ?3)
+             AND (?5 IS NULL OR w.series_id = ?5)
              AND (?4 IS NULL OR instr(c.search_text, ?4) > 0)
              AND {}",
         visible(access)
@@ -270,12 +275,15 @@ pub async fn page(
         .bind(filter.kind)
         .bind(filter.work_id)
         .bind(&q)
+        .bind(filter.series_id)
         .fetch_one(db.pool())
         .await?;
-    let order = if filter.book_order {
-        BOOK_ORDER
+    let order = if filter.series_id.is_some() {
+        format!("{READING_ORDER}, {PLACE_ORDER}")
+    } else if filter.book_order {
+        format!("c.work_id, {PLACE_ORDER}")
     } else {
-        NEWEST_FIRST
+        NEWEST_FIRST.to_owned()
     };
     let mut offset = offset;
     if let Some(around) = around {
@@ -286,6 +294,7 @@ pub async fn page(
         .bind(filter.kind)
         .bind(filter.work_id)
         .bind(&q)
+        .bind(filter.series_id)
         .fetch_all(db.pool())
         .await?;
         if let Some(at) = ids.iter().position(|id| id == around) {
@@ -294,12 +303,13 @@ pub async fn page(
         }
     }
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} {from} ORDER BY {order} LIMIT ?5 OFFSET ?6"
+        "SELECT {COLUMNS} {from} ORDER BY {order} LIMIT ?6 OFFSET ?7"
     )))
     .bind(access.user_id)
     .bind(filter.kind)
     .bind(filter.work_id)
     .bind(&q)
+    .bind(filter.series_id)
     .bind(limit)
     .bind(offset)
     .fetch_all(db.pool())
@@ -312,7 +322,7 @@ pub async fn all(db: &Db, access: &Access) -> Result<Vec<Clipping>> {
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} {FROM}
          WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}
-         ORDER BY {BOOK_ORDER}",
+         ORDER BY c.work_id, {PLACE_ORDER}",
         visible(access)
     )))
     .bind(access.user_id)

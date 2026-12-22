@@ -99,4 +99,11 @@ class ClippingSeriesTest {
         assertTrue("Lighthouse" in excerpt(text, listOf("lighthouse")))
         assertEquals("short note", excerpt("short note", listOf("note")))
     }
+
+    @Test fun `an excerpt finds its place where folding changes the length`() {
+        // Decomposed accents: folding drops one character for each.
+        val text = "e\u0301".repeat(200) + " the lighthouse stands"
+        assertTrue("lighthouse" in excerpt(text, listOf("lighthouse"), before = 10))
+        assertTrue(excerpt(text, listOf("lighthouse"), before = 10).length < 40)
+    }
 }

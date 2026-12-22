@@ -4,6 +4,7 @@
     <string name="this_book">Este livro</string>
     <string name="whole_series">Série inteira</string>
     <string name="add_note_optional">Nota (opcional)</string>
+    <string name="book_gone">Não está mais na biblioteca</string>
     <string name="search">Buscar</string>
     <string name="similar_books">Livros parecidos</string>
     <string name="for_you">Para você</string>

@@ -55,7 +55,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         JournalWorkEntity::class,
         JournalCacheEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -251,6 +251,21 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** The series of the books the Journal names (ADR 0023). They are filled when the Journal is next fetched. */
+        val MIGRATION_12_13 =
+            object : Migration(12, 13) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    listOf(
+                        "`seriesId` INTEGER",
+                        "`seriesName` TEXT",
+                        "`seriesIndex` REAL",
+                        "`volumeNumber` REAL",
+                        "`chapterNumber` REAL",
+                        "`comic` INTEGER",
+                    ).forEach { db.execSQL("ALTER TABLE `journal_works` ADD COLUMN $it") }
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -266,6 +281,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
+                    MIGRATION_12_13,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

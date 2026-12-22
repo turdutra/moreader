@@ -1127,6 +1127,7 @@ fun SignedInRoot(
                             clippingId = args.getString("clip").orEmpty().ifEmpty { null },
                             onBack = { navController.popBackStack() },
                             onOpenClipping = ::openClipping,
+                            onOpenBook = { navController.navigate("book/$it") },
                         )
                     }
                     composable(ROUTE_MENU) {
@@ -1527,6 +1528,7 @@ private fun BookClippingsRoute(
     clippingId: String?,
     onBack: () -> Unit,
     onOpenClipping: (Clipping, title: String) -> Unit,
+    onOpenBook: (workId: Long) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val pictures = rememberClippingPictures(deps, account)
@@ -1541,7 +1543,7 @@ private fun BookClippingsRoute(
             OfflineLine()
             BookClippingsScreen(
                 state = state,
-                actions = journalActions(viewModel, state, onOpenClipping),
+                actions = journalActions(viewModel, state, onOpenClipping).copy(onOpenBook = onOpenBook),
                 workId = workId,
                 clippingId = clippingId,
                 volumes = volumes,
@@ -1594,7 +1596,7 @@ private fun ComicClipping(
     val context = LocalContext.current.applicationContext
     val images =
         remember(account) { PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local) }
-    val ask = rememberSaveSheet(account.clippings)
+    val ask = rememberSaveSheet(account.clippings, deps.saveScope)
     val spot = mine.firstOrNull { it.id == openedAt }
     reader(
         ComicClips(
@@ -1684,7 +1686,7 @@ private fun BookReaderRoute(
             .collectAsStateWithLifecycle(emptyList())
     var cropping by rememberSaveable { mutableStateOf<Int?>(null) }
     var shownRegion by rememberSaveable { mutableStateOf(false) }
-    val ask = account?.let { rememberSaveSheet(it.clippings) }
+    val ask = account?.let { rememberSaveSheet(it.clippings, deps.saveScope) }
     val context = LocalContext.current.applicationContext
     val refusals =
         mapOf(
@@ -1700,16 +1702,7 @@ private fun BookReaderRoute(
                     count = a.clippings.observeItem(itemId).map { it.size },
                     quote = { locator, highlightId ->
                         val refusal = a.clippings.quoteRefusal(locator)
-                        when {
-                            // Saved before: it says so again, with nothing to ask.
-                            highlightId != null && a.clippings.hasClippingOf(itemId, highlightId) -> {
-                                a.clippings.saveQuote(itemId, locator, highlightId)
-                            }
-
-                            refusal == null -> {
-                                ask?.invoke(PendingClip.Quote(itemId, locator, highlightId))
-                            }
-                        }
+                        if (refusal == null) ask?.invoke(PendingClip.Quote(itemId, locator, highlightId))
                         refusal?.let { refusals[it] }
                     },
                     showList = { onShowClippings(latestMine.firstOrNull()?.workId) },
@@ -1818,7 +1811,7 @@ private fun PlayerRoute(
         remember(account, itemId) {
             if (account != null && itemId != null) account.clippings.observeItem(itemId) else flowOf(emptyList())
         }.collectAsStateWithLifecycle(emptyList())
-    val ask = account?.let { rememberSaveSheet(it.clippings) }
+    val ask = account?.let { rememberSaveSheet(it.clippings, deps.saveScope) }
     val moments =
         if (account == null || itemId == null) {
             null

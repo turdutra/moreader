@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -39,11 +41,14 @@ import app.moreader.data.journal.ClipResult
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.ui.common.formatClock
 import app.moreader.ui.journal.DiscardDialog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.util.UUID
 
 object SaveSheetTags {
     const val ROOT = "save-clip-sheet"
@@ -57,11 +62,15 @@ object SaveSheetTags {
 sealed interface PendingClip {
     val itemId: Long
 
+    /** The id the clipping gets: Save pressed again after a restart stores it once. */
+    val id: String
+
     @Serializable
     data class Quote(
         override val itemId: Long,
         val locator: JsonObject,
         val highlightId: String? = null,
+        override val id: String = newClipId(),
     ) : PendingClip
 
     /** [page] is 0 for the first. */
@@ -69,6 +78,7 @@ sealed interface PendingClip {
     data class Page(
         override val itemId: Long,
         val page: Int,
+        override val id: String = newClipId(),
     ) : PendingClip
 
     @Serializable
@@ -76,17 +86,20 @@ sealed interface PendingClip {
         override val itemId: Long,
         val startS: Double,
         val spanS: Double,
+        override val id: String = newClipId(),
     ) : PendingClip
 }
+
+private fun newClipId() = UUID.randomUUID().toString()
 
 suspend fun ClippingRepository.save(
     clip: PendingClip,
     note: String,
 ): ClipResult =
     when (clip) {
-        is PendingClip.Quote -> saveQuote(clip.itemId, clip.locator, clip.highlightId, note)
-        is PendingClip.Page -> savePage(clip.itemId, clip.page, note)
-        is PendingClip.Moment -> saveMoment(clip.itemId, clip.startS, clip.spanS, note)
+        is PendingClip.Quote -> saveQuote(clip.itemId, clip.locator, clip.highlightId, note, clip.id)
+        is PendingClip.Page -> savePage(clip.itemId, clip.page, note, clip.id)
+        is PendingClip.Moment -> saveMoment(clip.itemId, clip.startS, clip.spanS, note, clip.id)
     }
 
 /** The words for a refused save. */
@@ -96,7 +109,7 @@ fun refusalText(reason: ClipRefusal): String =
         when (reason) {
             ClipRefusal.TextTooLong -> R.string.clipping_failed_too_long
             ClipRefusal.TooMany -> R.string.clipping_failed_too_many
-            ClipRefusal.UnknownBook -> R.string.clipping_failed
+            ClipRefusal.UnknownBook, ClipRefusal.Failed -> R.string.clipping_failed
         },
     )
 
@@ -111,66 +124,109 @@ private val PendingSaver =
  * after a rotation, with what was typed.
  */
 @Composable
-fun rememberSaveSheet(clippings: ClippingRepository): (PendingClip) -> Unit {
+fun rememberSaveSheet(
+    clippings: ClippingRepository,
+    /** Where a save runs: it goes on when the screen does not. */
+    saveScope: CoroutineScope,
+): (PendingClip) -> Unit {
     var pending by rememberSaveable(stateSaver = PendingSaver) { mutableStateOf<PendingClip?>(null) }
-    pending?.let { clip -> SaveClipSheet(clip, { note -> clippings.save(clip, note) }, onDone = { pending = null }) }
+    pending?.let { clip ->
+        SaveClipSheet(
+            clip,
+            save = { note -> clippings.start(clip.id, saveScope) { clippings.save(clip, note) } },
+            running = { clippings.running(clip.id) },
+            onDone = {
+                clippings.taken(clip.id)
+                pending = null
+            },
+            onRefused = { clippings.taken(clip.id) },
+        )
+    }
     return remember { { clip -> pending = clip } }
 }
 
 /**
  * What is being saved, an optional note, Save and Cancel. The keyboard stays closed until the field is tapped. A typed
- * note is not lost to a tap outside or a swipe, and is only thrown away after asking.
+ * note is not lost to Back, a tap outside or a swipe, and is only thrown away after asking by Cancel. While a save runs the sheet
+ * cannot be closed; [running] gives the save that was started before the sheet was made again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SaveClipSheet(
     clip: PendingClip,
-    save: suspend (note: String) -> ClipResult,
+    save: (note: String) -> Deferred<ClipResult>,
     onDone: () -> Unit,
+    running: () -> Deferred<ClipResult>? = { null },
+    onRefused: () -> Unit = {},
 ) {
     val typed = rememberSaveable { mutableStateOf("") }
     var note by typed
     var asking by rememberSaveable { mutableStateOf(false) }
     var refused by rememberSaveable { mutableStateOf<ClipRefusal?>(null) }
-    var saving by remember { mutableStateOf(false) }
+    val job = remember { mutableStateOf(running()) }
+    val saving = job.value != null
     val scope = rememberCoroutineScope()
-    val mayHide = remember { { value: SheetValue -> value != SheetValue.Hidden || typed.value.isBlank() } }
+    val mayHide =
+        remember { { value: SheetValue -> value != SheetValue.Hidden || (job.value == null && typed.value.isBlank()) } }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayHide)
-    val leave = { if (note.isBlank()) onDone() else asking = true }
+    val leave = {
+        when {
+            // Back hides the sheet whatever it holds: bring it back.
+            job.value != null -> scope.launch { sheet.show() }.let {}
+
+            note.isBlank() -> onDone()
+
+            else -> asking = true
+        }
+    }
+    LaunchedEffect(job.value) {
+        when (val result = job.value?.await()) {
+            is ClipResult.Saved -> {
+                onDone()
+            }
+
+            is ClipResult.Refused -> {
+                refused = result.reason
+                onRefused()
+                job.value = null
+            }
+
+            null -> {}
+        }
+    }
+    // A short screen (landscape, large fonts): less of the quote, and the buttons never scroll away.
+    val low = LocalConfiguration.current.screenHeightDp < LOW_SCREEN_DP
     ModalBottomSheet(onDismissRequest = leave, sheetState = sheet) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
                 .testTag(SaveSheetTags.ROOT),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            What(clip)
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text(stringResource(R.string.add_note_optional)) },
-                maxLines = 5,
-                modifier = Modifier.fillMaxWidth().testTag(SaveSheetTags.NOTE),
-            )
-            refused?.let { Text(refusalText(it), color = MaterialTheme.colorScheme.error) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(onClick = leave, modifier = Modifier.testTag(SaveSheetTags.CANCEL)) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                What(clip, quoteLines = if (low) 2 else 6)
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(stringResource(R.string.add_note_optional)) },
+                    maxLines = if (low) 2 else 5,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth().testTag(SaveSheetTags.NOTE),
+                )
+                refused?.let { Text(refusalText(it), color = MaterialTheme.colorScheme.error) }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = leave, enabled = !saving, modifier = Modifier.testTag(SaveSheetTags.CANCEL)) {
                     Text(stringResource(R.string.cancel))
                 }
                 Button(
                     onClick = {
-                        saving = true
                         refused = null
-                        scope.launch {
-                            when (val result = save(note)) {
-                                is ClipResult.Saved -> onDone()
-                                is ClipResult.Refused -> refused = result.reason
-                            }
-                            saving = false
-                        }
+                        job.value = save(note)
                     },
                     enabled = !saving,
                     modifier = Modifier.testTag(SaveSheetTags.SAVE),
@@ -192,8 +248,13 @@ fun SaveClipSheet(
     }
 }
 
+private const val LOW_SCREEN_DP = 480
+
 @Composable
-private fun What(clip: PendingClip) {
+private fun What(
+    clip: PendingClip,
+    quoteLines: Int,
+) {
     when (clip) {
         is PendingClip.Quote -> {
             val words = ((clip.locator["text"] as? JsonObject)?.get("highlight") as? JsonPrimitive)?.contentOrNull
@@ -202,7 +263,7 @@ private fun What(clip: PendingClip) {
                 style = MaterialTheme.typography.bodyLarge,
                 fontFamily = FontFamily.Serif,
                 fontStyle = FontStyle.Italic,
-                maxLines = 6,
+                maxLines = quoteLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }

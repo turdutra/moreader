@@ -1281,7 +1281,10 @@
 			"backJournal": "← Journal",
 			"newest": "Newest first",
 			"bookOrder": "Book order",
-			"openInBook": "Open in book"
+			"openInBook": "Open in book",
+			"scope": "Which clippings",
+			"search": "Search clippings",
+			"searchPlaceholder": "Search quotes and notes…"
 		},
 		"welcome": {
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
@@ -1370,6 +1373,7 @@
 			"this_book": "@common.thisBook",
 			"whole_series": "@common.wholeSeries",
 			"add_note_optional": "@common.addNoteOptional",
+			"book_gone": "@web.journal.gone",
 			"search": "@common.search",
 			"similar_books": "@common.similarBooks",
 			"for_you": "@common.forYou",

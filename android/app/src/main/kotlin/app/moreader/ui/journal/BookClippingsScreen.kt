@@ -1,5 +1,6 @@
 package app.moreader.ui.journal
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,11 +78,13 @@ fun BookClippingsScreen(
     val data = state.data
     val book = workId ?: data?.clippings?.firstOrNull { it.id == clippingId }?.workId
     Column(modifier.fillMaxSize().testTag(JournalTags.BOOK_CLIPPINGS)) {
+        // The book, or the series while the whole of it is listed.
+        var seriesName by remember { mutableStateOf<String?>(null) }
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
             }
-            val title = book?.let { data?.book(it)?.title }.orEmpty()
+            val title = seriesName ?: book?.let { data?.book(it)?.title }.orEmpty()
             Text(
                 title.ifEmpty { stringResource(R.string.clippings_title) },
                 Modifier.weight(1f),
@@ -101,6 +105,8 @@ fun BookClippingsScreen(
         val inSeries = remember(data, book, volumes) { book?.let { data.clippedVolumes(it, volumes) }.orEmpty() }
         val hasSeries = inSeries.any { it != book }
         val whole = hasSeries && (chosen ?: (book != null && data.isComic(book)))
+        val name = if (whole) inSeries.firstNotNullOfOrNull { data.book(it).seriesName?.takeIf(String::isNotBlank) } else null
+        SideEffect { seriesName = name }
         val shown =
             remember(data, book, inSeries, whole, kind, order, query) {
                 val books = if (whole) inSeries else listOfNotNull(book)
@@ -188,7 +194,7 @@ fun BookClippingsScreen(
             items(shown, key = { it.key }, contentType = { it::class }) { row ->
                 when (row) {
                     is ClippingRow.Volume -> {
-                        Text(row.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        VolumeHeading(row, data.book(row.workId).gone, actions)
                     }
 
                     is ClippingRow.Item -> {
@@ -200,6 +206,30 @@ fun BookClippingsScreen(
         }
     }
     NoteDialog(state, actions)
+}
+
+/** A volume's title over its clippings: it opens the book, unless its files are gone. */
+@Composable
+private fun VolumeHeading(
+    row: ClippingRow.Volume,
+    gone: Boolean,
+    actions: JournalActions,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .testTag(JournalTags.volume(row.workId))
+            .clickable(enabled = !gone) { actions.onOpenBook(row.workId) },
+    ) {
+        Text(row.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        if (gone) {
+            Text(
+                stringResource(R.string.book_gone),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable

@@ -70,6 +70,19 @@ pub(crate) async fn require_file(
     }
 }
 
+/// A series for the user's own data: see [`Access::can_access_own_series`].
+pub(crate) async fn require_own_series(
+    state: &AppState,
+    access: &Access,
+    series_id: i64,
+) -> Result<(), ApiError> {
+    if access.can_access_own_series(&state.db, series_id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::not_found("No such series."))
+    }
+}
+
 pub(crate) async fn require_series(
     state: &AppState,
     access: &Access,

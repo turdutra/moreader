@@ -69,6 +69,9 @@ data class ReadWorkDto(
     @SerialName("cover_url") val coverUrl: String? = null,
     /** The book's files are gone: it has no page; what was written about it stays in the Journal. */
     val gone: Boolean = false,
+    val series: SeriesRefDto? = null,
+    /** The book's formats; null from a server that does not tell them, nor the series. */
+    val kinds: List<ItemKind>? = null,
 )
 
 @Serializable

@@ -1281,7 +1281,10 @@
 			"backJournal": "← Diário",
 			"newest": "Mais recentes primeiro",
 			"bookOrder": "Ordem do livro",
-			"openInBook": "Abrir no livro"
+			"openInBook": "Abrir no livro",
+			"scope": "Quais recortes",
+			"search": "Buscar recortes",
+			"searchPlaceholder": "Buscar em trechos e notas…"
 		},
 		"welcome": {
 			"dictionariesHint": "Os dicionários que você quer nos seus aparelhos. O site consulta as palavras no servidor, então nada é baixado aqui.",
@@ -1370,6 +1373,7 @@
 			"this_book": "@common.thisBook",
 			"whole_series": "@common.wholeSeries",
 			"add_note_optional": "@common.addNoteOptional",
+			"book_gone": "@web.journal.gone",
 			"search": "@common.search",
 			"similar_books": "@common.similarBooks",
 			"for_you": "@common.forYou",

@@ -63,17 +63,26 @@ export function redirectOld(page: 'history' | 'stats', search: Search): string {
 
 export const CLIPPING_KINDS: readonly ClippingKind[] = ['quote', 'region', 'page', 'moment'];
 
-/** One book's clippings: `/journal/works/<id>/clippings?kind=&order=book&clipping=<id>`. */
+/** This book's clippings, or those of every volume of its series. */
+export type ClippingScope = 'book' | 'series';
+
+/** One book's clippings: `/journal/works/<id>/clippings?scope=&kind=&q=&order=book&clipping=<id>`. */
 export interface ClippingParams {
 	kind: ClippingKind | null;
 	order: ClippingOrder;
 	/** The clipping a link points at. */
 	clipping: string | null;
+	/** Null: the default for the book (the series for comics and manga). */
+	scope: ClippingScope | null;
+	q: string;
 }
 
 export function parseClippingUrl(search: Search): ClippingParams {
 	const kind = search.get('kind');
+	const scope = search.get('scope');
 	return {
+		scope: scope === 'book' || scope === 'series' ? scope : null,
+		q: (search.get('q') ?? '').trim(),
 		kind: CLIPPING_KINDS.find((k) => k === kind) ?? null,
 		order: search.get('order') === 'book' ? 'book' : 'newest',
 		clipping: search.get('clipping') || null
@@ -82,7 +91,9 @@ export function parseClippingUrl(search: Search): ClippingParams {
 
 export function clippingsHref(workId: number, params: Partial<ClippingParams> = {}): string {
 	return `/journal/works/${workId}/clippings${buildQuery({
+		scope: params.scope,
 		kind: params.kind,
+		q: params.q?.trim(),
 		order: params.order === 'book' ? 'book' : undefined,
 		clipping: params.clipping
 	})}`;

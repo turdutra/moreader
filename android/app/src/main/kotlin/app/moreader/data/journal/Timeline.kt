@@ -24,6 +24,7 @@ data class JournalBook(
     val gone: Boolean = false,
     /** As the library cache has them; null when the book is not in it or in no series. */
     val seriesId: Long? = null,
+    val seriesName: String? = null,
     val seriesIndex: Double? = null,
     val volume: Double? = null,
     val chapter: Double? = null,
@@ -213,11 +214,21 @@ fun excerpt(
     words: List<String>,
     before: Int = 40,
 ): String {
-    val folded = fold(text)
+    // Folding drops and splits characters: each folded one remembers where it came from.
+    val folded = StringBuilder(text.length)
+    val origin = ArrayList<Int>(text.length)
+    var i = 0
+    while (i < text.length) {
+        val next = i + Character.charCount(text.codePointAt(i))
+        val part = fold(text.substring(i, next))
+        folded.append(part)
+        repeat(part.length) { origin.add(i) }
+        i = next
+    }
     val at = words.map { folded.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: return text
-    if (at <= before) return text
-    // Folding drops accents only: the positions differ by little, if at all.
-    val from = (at - before).coerceIn(0, text.length)
+    var from = origin.getOrElse(at) { 0 } - before
+    if (from <= 0) return text
+    if (text[from].isLowSurrogate()) from--
     return "…" + text.substring(from).trimStart()
 }
 

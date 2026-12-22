@@ -4,7 +4,9 @@
 	import { hueFromText } from '../format';
 
 	interface Props {
-		workId: number;
+		workId?: number;
+		/** The picture's own address, for a book that is no work of the library. */
+		src?: string | null;
 		title: string;
 		/** Names shown on the placeholder. */
 		by?: string;
@@ -17,6 +19,7 @@
 
 	let {
 		workId,
+		src,
 		title,
 		by = '',
 		hasCover,
@@ -39,7 +42,7 @@
 >
 	{#if showImage}
 		<img
-			src={coverUrl(workId, size, version)}
+			src={src ?? coverUrl(workId!, size, version)}
 			alt=""
 			loading={eager ? 'eager' : 'lazy'}
 			decoding="async"

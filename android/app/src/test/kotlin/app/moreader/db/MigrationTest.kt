@@ -97,6 +97,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -138,6 +139,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -186,6 +188,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -236,6 +239,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -278,6 +282,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -329,6 +334,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -361,6 +367,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -394,6 +401,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -421,6 +429,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
                     MoreaderDatabase.MIGRATION_11_12,
+                    MoreaderDatabase.MIGRATION_12_13,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -470,7 +479,15 @@ class MigrationTest {
     }
 
     @Test fun `version 9 gains the journal and clippings and pulls the changes again from the start`() {
-        journalFrom(9, arrayOf(MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12))
+        journalFrom(
+            9,
+            arrayOf(
+                MoreaderDatabase.MIGRATION_9_10,
+                MoreaderDatabase.MIGRATION_10_11,
+                MoreaderDatabase.MIGRATION_11_12,
+                MoreaderDatabase.MIGRATION_12_13,
+            ),
+        )
     }
 
     @Test fun `version 8 reaches the journal through the phone books`() {
@@ -481,6 +498,7 @@ class MigrationTest {
                 MoreaderDatabase.MIGRATION_9_10,
                 MoreaderDatabase.MIGRATION_10_11,
                 MoreaderDatabase.MIGRATION_11_12,
+                MoreaderDatabase.MIGRATION_12_13,
             ),
         )
     }
@@ -497,7 +515,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12)
+                .addMigrations(MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12, MoreaderDatabase.MIGRATION_12_13)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -527,7 +545,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_11_12)
+                .addMigrations(MoreaderDatabase.MIGRATION_11_12, MoreaderDatabase.MIGRATION_12_13)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -541,6 +559,35 @@ class MigrationTest {
             val listed = runBlocking { db.library().work(1, 2) }!!
             assertEquals(null, listed.genres)
             assertEquals(false, listed.needsReview)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 12 gains the series of the journal's books and keeps what was not sent`() {
+        val file = folder.newFile("moreader12.db").also { it.delete() }
+        createVersion(file, 12)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL("INSERT INTO journal_works (serverId, workId, title, authorsJson, gone) VALUES (1, 4, 'Akira', '[]', 1)")
+            raw.execSQL(
+                "INSERT INTO outbox (server_id, user_id, kind, payload_json, created_at, attempts, next_attempt_at) " +
+                    "VALUES (1, 7, 'clipping_create', '{}', 1, 0, 0)",
+            )
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_12_13)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val work = runBlocking { db.journal().observeJournalWorks(1).first() }.single()
+            assertEquals("Akira", work.title)
+            assertEquals(true, work.gone)
+            assertNull(work.seriesId)
+            assertNull(work.comic)
+            assertEquals(1, runBlocking { db.outbox().all(1, 7) }.size)
         } finally {
             db.close()
         }

@@ -1,12 +1,15 @@
 package app.moreader.journal
 
 import app.moreader.data.api.ApiJson
+import app.moreader.data.db.ClippingEntity
 import app.moreader.data.db.ItemEntity
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.journal.ClipRefusal
 import app.moreader.data.journal.ClipResult
 import app.moreader.data.journal.DatePrecision
 import app.moreader.data.journal.PageRect
+import app.moreader.data.journal.clippedVolumes
+import app.moreader.data.journal.isComic
 import app.moreader.data.model.ClippingKind
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
@@ -161,6 +164,137 @@ class ClippingSyncTest {
                     .note,
             )
         }
+
+    @Test fun `a highlight saved again adds its note to the clipping's, once`() =
+        runBlocking {
+            val locator = ApiJson.parseToJsonElement("""{"href":"ch1","text":{"highlight":"a fine line"}}""") as JsonObject
+            a.clippings.saveQuote(5, locator, "hl-1", "first")
+            a.clippings.saveQuote(5, locator, "hl-1", "second")
+            a.clippings.saveQuote(5, locator, "hl-1", "second")
+
+            assertEquals(
+                "first\nsecond",
+                a.clippings
+                    .observeItem(5)
+                    .first()
+                    .single()
+                    .note,
+            )
+        }
+
+    @Test fun `a save asked twice with one id is stored and queued once`() =
+        runBlocking {
+            a.clippings.savePage(5, 2, "one", id = "same")
+            a.clippings.savePage(5, 2, "one", id = "same")
+
+            assertEquals(
+                1,
+                a.clippings
+                    .observeItem(5)
+                    .first()
+                    .size,
+            )
+            assertEquals(
+                1,
+                a.db
+                    .outbox()
+                    .all(1, 7)
+                    .size,
+            )
+        }
+
+    @Test fun `a save goes on when whoever asked has gone, and its answer waits`() =
+        runBlocking {
+            val asked = a.clippings.start("same", this) { a.clippings.savePage(5, 0, id = "same") }
+
+            assertEquals(asked, a.clippings.running("same"))
+            assertEquals(ClipResult.Saved("same"), asked.await())
+            a.clippings.taken("same")
+            assertNull(a.clippings.running("same"))
+        }
+
+    @Test fun `the journal keeps the series of clipped books the library never listed`() =
+        runBlocking {
+            fun entry(
+                id: Int,
+                index: Int,
+                extra: String,
+            ) = """{"id":"c$id","work_id":$id,"kind":"page","created_at":1,"updated_at":1,"page_index":0,""" +
+                """"work":{"id":$id,"title":"Vol $index","authors":[],$extra}}"""
+
+            val series = """"series":{"id":8,"name":"Akira","index":"""
+            fake.json(
+                "GET",
+                "/api/v1/me/journal",
+                """{"total":0,"limit":200,"offset":0,"items":[],"reading_now":[],"reviews_without_read":[],"years":[]}""",
+            )
+            fake.json(
+                "GET",
+                "/api/v1/me/clippings",
+                """{"total":2,"limit":200,"offset":0,"items":[""" +
+                    entry(41, 1, """${series}1},"kinds":["comic"]""") + "," +
+                    entry(42, 2, """"gone":true,${series}2},"kinds":["comic"]""") + "]}",
+            )
+            a.db.journal().upsertClipping(clippingOf(41))
+            a.db.journal().upsertClipping(clippingOf(42))
+
+            assertTrue(a.journal.refreshBooks())
+            val data = a.journal.observe().first()
+
+            assertEquals(listOf(41L, 42L), data.clippedVolumes(42))
+            assertEquals("Akira", data.book(41).seriesName)
+            assertTrue(data.isComic(42))
+            assertTrue(data.book(42).gone)
+        }
+
+    @Test fun `an older server's journal leaves the series to the library cache`() =
+        runBlocking {
+            fake.json(
+                "GET",
+                "/api/v1/me/journal",
+                """{"total":0,"limit":200,"offset":0,"items":[],"reading_now":[],"reviews_without_read":[],"years":[]}""",
+            )
+            fake.json(
+                "GET",
+                "/api/v1/me/clippings",
+                """{"total":1,"limit":200,"offset":0,"items":[{"id":"c3","work_id":3,"kind":"page","created_at":1,""" +
+                    """"updated_at":1,"work":{"id":3,"title":"Akira","authors":[]}}]}""",
+            )
+            a.db.journal().upsertClipping(clippingOf(3))
+
+            assertTrue(a.journal.refreshBooks())
+
+            assertTrue(
+                a.journal
+                    .observe()
+                    .first()
+                    .isComic(3),
+            )
+        }
+
+    private fun clippingOf(workId: Long) =
+        ClippingEntity(
+            1,
+            "c$workId",
+            workId,
+            null,
+            "comic",
+            "page",
+            null,
+            null,
+            null,
+            0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            1,
+            1,
+            false,
+        )
 
     @Test fun `saving the same highlight twice keeps one quote`() =
         runBlocking {
