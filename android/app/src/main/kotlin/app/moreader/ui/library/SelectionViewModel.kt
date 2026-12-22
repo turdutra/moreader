@@ -243,7 +243,10 @@ class SelectionViewModel(
         _message.compareAndSet(shown, null)
     }
 
-    private fun seriesSelected(): Set<Long> = _selection.value.takeIf { it.view == LibraryView.Series }?.ids.orEmpty()
+    private fun seriesSelected(): Set<Long> = _selection.value
+        .takeIf { it.view == LibraryView.Series }
+        ?.ids
+        .orEmpty()
 
     /** The books an action is about, and how many phone books it leaves out; null when that cannot be known now. */
     private suspend fun targets(includeHidden: Boolean): Pair<List<Long>, Int>? {

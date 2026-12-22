@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -31,7 +32,7 @@ import app.moreader.support.await
 import app.moreader.support.string
 import app.moreader.support.waitForText
 import app.moreader.ui.downloads.DownloadSettingsActions
-import app.moreader.ui.downloads.DownloadSettingsScreen
+import app.moreader.ui.downloads.DownloadSettingsCard
 import app.moreader.ui.downloads.DownloadsActions
 import app.moreader.ui.downloads.DownloadsScreen
 import app.moreader.ui.downloads.DownloadsState
@@ -39,6 +40,7 @@ import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.FinishedTags
+import app.moreader.ui.downloads.StorageScreen
 import app.moreader.ui.downloads.TrackOpenBook
 import app.moreader.ui.theme.MoreaderTheme
 import kotlinx.coroutines.runBlocking
@@ -108,14 +110,14 @@ class StorageUiTest {
                     Row {
                         DownloadsTopActions(
                             state,
-                            importer = null,
-                            onSettings = {},
                             onCheck = { calls += "check" },
                             onRemoveFinished = { calls += "removeFinished" },
                             onRemoveAll = { calls += "deleteAll" },
                         )
                     }
-                    DownloadsScreen(state, { null }, actions)
+                    val noSettings = DownloadSettingsActions({}, {}, {}, {}, {})
+                    StorageScreen(state, { null }, actions, noSettings, onOpenBooks = {}, modifier = Modifier.weight(1f))
+                    DownloadsScreen(state, { null }, actions, Modifier.weight(1f))
                 }
             }
         }
@@ -156,7 +158,7 @@ class StorageUiTest {
     @Test fun `the setting after finishing a book is chosen from three`() {
         val settings =
             DownloadSettingsActions({}, {}, {}, onAfterFinish = { calls += "after=${it.key}" }, onCheckPhoneBooks = {})
-        rule.setContent { MoreaderTheme { DownloadSettingsScreen(DownloadSettings(), settings, onBack = {}) } }
+        rule.setContent { MoreaderTheme { DownloadSettingsCard(DownloadSettings(), settings) } }
         rule.onNodeWithTag(DownloadsTags.AFTER_FINISH).performClick()
         rule.onNodeWithText(string(R.string.downloads_after_finish_remove)).performClick()
         assertEquals(listOf("after=${AfterFinish.Remove.key}"), calls)

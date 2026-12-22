@@ -24,11 +24,13 @@ import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.PhoneIds
 import app.moreader.support.PlainTestApplication
 import app.moreader.support.string
-import app.moreader.ui.library.AddBooksButton
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.MixEntry
+import app.moreader.ui.library.Selection
+import app.moreader.ui.library.SelectionMenu
+import app.moreader.ui.library.SelectionTags
 import app.moreader.ui.library.mixEntries
 import app.moreader.ui.phone.PhoneBadgeTags
 import app.moreader.ui.theme.MoreaderTheme
@@ -137,10 +139,15 @@ class LibraryPhoneUiTest {
         assertEquals(titles.indices.map { MixEntry(it) }, mixEntries(titles, emptyList(), sort, complete = true))
     }
 
-    @Test fun `the plus in the top row adds books`() {
+    @Test fun `the menu adds books`() {
         var added = 0
-        rule.setContent { MoreaderTheme { Column { AddBooksButton { added++ } } } }
+        rule.setContent {
+            MoreaderTheme {
+                SelectionMenu(Selection(), null, false, false, {}, {}, {}, {}, {}, {}, {}, onAddBooks = { added++ })
+            }
+        }
 
+        rule.onNodeWithTag(SelectionTags.MENU).performClick()
         rule.onNodeWithTag(LibraryTags.ADD_BOOKS).performClick()
 
         assertEquals(1, added)

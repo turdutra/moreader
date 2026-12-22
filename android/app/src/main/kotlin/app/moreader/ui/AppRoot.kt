@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -23,14 +24,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +40,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
@@ -91,6 +90,7 @@ import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
+import app.moreader.data.download.DownloadState
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.journal.ClipRefusal
 import app.moreader.data.journal.ClipResult
@@ -109,6 +109,7 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.SelectionRepository
 import app.moreader.data.repo.SeriesCache
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.repo.SessionManager
@@ -146,14 +147,12 @@ import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
 import app.moreader.ui.downloads.DownloadPromptDialog
 import app.moreader.ui.downloads.DownloadRequester
-import app.moreader.ui.downloads.DownloadSettingsDialog
-import app.moreader.ui.downloads.DownloadsActions
-import app.moreader.ui.downloads.DownloadsScreen
-import app.moreader.ui.downloads.DownloadsTopActions
 import app.moreader.ui.downloads.DownloadsViewModel
 import app.moreader.ui.downloads.FinishedDownloadsHost
 import app.moreader.ui.downloads.NotificationPrompt
 import app.moreader.ui.downloads.NotificationPromptDialog
+import app.moreader.ui.downloads.PhoneBooksRoute
+import app.moreader.ui.downloads.StorageRoute
 import app.moreader.ui.downloads.TrackOpenBook
 import app.moreader.ui.downloads.rememberNotificationPrompt
 import app.moreader.ui.folders.FolderScreen
@@ -179,7 +178,7 @@ import app.moreader.ui.lang.LanguagesViewModel
 import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
 import app.moreader.ui.library.ActiveFilterLine
-import app.moreader.ui.library.AddBooksButton
+import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibrarySettingsScreen
@@ -189,9 +188,20 @@ import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
+import app.moreader.ui.library.OnPhoneToggle
+import app.moreader.ui.library.Selection
+import app.moreader.ui.library.SelectionDialogs
+import app.moreader.ui.library.SelectionLine
+import app.moreader.ui.library.SelectionMenu
+import app.moreader.ui.library.SelectionSearch
+import app.moreader.ui.library.SelectionSnackbar
+import app.moreader.ui.library.SelectionViewModel
 import app.moreader.ui.library.SeriesSortButton
 import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.VolatileViewStore
+import app.moreader.ui.menu.MenuActions
+import app.moreader.ui.menu.MenuScreen
+import app.moreader.ui.menu.MenuTags
 import app.moreader.ui.onboarding.InviteActions
 import app.moreader.ui.onboarding.InviteScreen
 import app.moreader.ui.onboarding.InviteViewModel
@@ -226,6 +236,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -275,6 +286,7 @@ fun AppRoot(container: AppContainer) {
                             phoneImporter = container.phoneImporter,
                             appearance = container.appearance,
                             checkForUpdates = { container.updates.checkManually() },
+                            updateWaiting = container.updates.waiting,
                         )
                     }
                 val account = checkNotNull(deps.account)
@@ -498,6 +510,10 @@ fun defaultDeviceName(): String {
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
+private const val ROUTE_MENU = "menu"
+private const val ROUTE_STORAGE = "storage"
+
+/** The books on this device, opened from "Downloads and storage". */
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_LIBRARY_SETTINGS = "library-settings"
 private const val ROUTE_JOURNAL = "journal"
@@ -556,8 +572,10 @@ class SignedInDeps(
     val phoneImporter: PhoneImporter? = null,
     /** Light or dark; null in tests that need none. */
     val appearance: AppearanceStore? = null,
-    /** "Check for updates" in the account menu; null in tests that need none. */
+    /** "Check for updates" on the Menu tab; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
+    /** An app update is waiting to be installed. */
+    val updateWaiting: Flow<Boolean> = flowOf(false),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -626,6 +644,64 @@ fun SignedInRoot(
                 factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
             )
         }
+    // "Downloads and storage" and the books it lists; null in tests without an account.
+    val downloadsViewModel: DownloadsViewModel? =
+        deps.account?.let { account ->
+            deps.downloadSettings?.let { settings ->
+                viewModel(
+                    key = "downloads-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                    factory =
+                        viewModelFactory {
+                            initializer {
+                                DownloadsViewModel(
+                                    account.downloads,
+                                    settings,
+                                    account.phoneBooks,
+                                    account.finished,
+                                    account.phoneLinker,
+                                )
+                            }
+                        },
+                )
+            }
+        }
+    // The dot of the Menu tab: a download has failed or an app update is waiting.
+    val failed by remember(deps) {
+        deps.account
+            ?.downloads
+            ?.observeAll()
+            ?.map { rows -> rows.any { it.state == DownloadState.FAILED } } ?: flowOf(false)
+    }.collectAsStateWithLifecycle(false)
+    val updateWaiting by deps.updateWaiting.collectAsStateWithLifecycle(false)
+    // Selecting many books and series (ADR 0028).
+    val selectionViewModel: SelectionViewModel? =
+        deps.account?.let { account ->
+            viewModel(
+                key = "selection-${session.serverId}-${session.user.id}-${session.signedInAt}",
+                factory =
+                    viewModelFactory {
+                        initializer {
+                            SelectionViewModel(
+                                SelectionRepository(
+                                    deps.api,
+                                    libraryViewModel.repository,
+                                    seriesRepository,
+                                    account.hidden,
+                                    account.libraries,
+                                    account.localBooks,
+                                ),
+                                account.hidden,
+                                account.folders,
+                                createSavedStateHandle(),
+                                onChanged = {
+                                    libraryViewModel.listChanged()
+                                    seriesListViewModel.reload()
+                                },
+                            )
+                        }
+                    },
+            )
+        }
     val windowSize = currentWindowAdaptiveInfoV2().windowSizeClass
     // List and detail side by side from 840 dp wide (large tablets, unfolded foldables).
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
@@ -634,7 +710,7 @@ fun SignedInRoot(
     val player by deps.playback.state.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_DOWNLOADS
+    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = player.active && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
@@ -648,6 +724,20 @@ fun SignedInRoot(
         delay(STARTUP_CLEANUP_DELAY_MS)
         account.downloads.removePending()
         account.phoneBooks?.removePending()
+    }
+
+    // Leaving the Library ends the selection.
+    LaunchedEffect(route) {
+        if (route != null && route != ROUTE_LIBRARY) selectionViewModel?.clear()
+    }
+
+    // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
+    val hiddenSent by remember(deps) { deps.account?.hidden?.sent ?: MutableStateFlow(0) }.collectAsStateWithLifecycle()
+    LaunchedEffect(hiddenSent) {
+        if (hiddenSent > 0) {
+            libraryViewModel.refreshContinue()
+            seriesListViewModel.reload()
+        }
     }
 
     // A new choice of libraries reached the server: what it listed before is stale.
@@ -788,12 +878,6 @@ fun SignedInRoot(
         )
     }
     deps.phoneImporter?.let { PhoneImportHost(it, onOpen = ::openLocal) }
-    // "Download settings", from the account menu and the gear of the Downloads tab.
-    var downloadSettings by rememberSaveable { mutableStateOf(false) }
-    val settingsAccount = deps.account?.takeIf { deps.downloadSettings != null }
-    if (downloadSettings && settingsAccount != null) {
-        DownloadSettingsDialog(settingsAccount, deps.downloadSettings!!) { downloadSettings = false }
-    }
 
     fun openVolume(volume: SeriesVolume) {
         if (missingHere(onPhoneOnly, volume.workId)) {
@@ -819,51 +903,22 @@ fun SignedInRoot(
             Box(Modifier.weight(1f).then(insets)) {
                 NavHost(navController, startDestination = ROUTE_LIBRARY) {
                     composable(ROUTE_LIBRARY) {
-                        var choosingAppearance by rememberSaveable { mutableStateOf(false) }
-                        val appearance = deps.appearance
-                        if (choosingAppearance && appearance != null) {
-                            val current by appearance.state.collectAsStateWithLifecycle()
-                            AppearanceDialog(
-                                current = current,
-                                onChoose = { chosen ->
-                                    deps.saveScope.launch { deps.account?.settings?.save(SettingsChange(appearance = chosen.wire)) }
-                                },
-                                onDismiss = { choosingAppearance = false },
-                            )
-                        }
-                        // "+" in the top row of the Library: the same flow as the Downloads menu's.
+                        // "+" in the top row of the Library.
                         val addBooks = deps.phoneImporter?.let { rememberBookPicker(it) }
                         LibraryScaffold(
-                            session = session,
                             viewModel = libraryViewModel,
                             onAddBooks = addBooks,
+                            selectionViewModel = selectionViewModel,
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
-                            onSignOut = { signingOut = true },
-                            onOpenLanguages =
-                                if (deps.languages == null) {
-                                    null
-                                } else {
-                                    { navController.navigate(ROUTE_LANGUAGES) { launchSingleTop = true } }
-                                },
-                            onOpenAppearance =
-                                if (deps.account == null || deps.appearance == null) {
-                                    null
-                                } else {
-                                    { choosingAppearance = true }
-                                },
-                            onOpenLibraries =
-                                if (deps.account == null) {
-                                    null
-                                } else {
-                                    { navController.navigate(ROUTE_LIBRARIES) { launchSingleTop = true } }
-                                },
-                            seriesView = { modifier ->
+                            seriesView = { modifier, selection ->
                                 SeriesLibraryView(
                                     libraryViewModel,
                                     seriesListViewModel,
                                     { navController.navigate("series/$it?filtered=true") },
                                     modifier,
+                                    selection,
+                                    selectionViewModel,
                                 )
                             },
                             foldersView =
@@ -876,15 +931,6 @@ fun SignedInRoot(
                                             modifier,
                                         )
                                     }
-                                },
-                            onOpenLibrarySettings =
-                                if (deps.account == null) null else ({ navController.navigate(ROUTE_LIBRARY_SETTINGS) }),
-                            onCheckUpdates = deps.checkForUpdates,
-                            onDownloadSettings =
-                                if (deps.account != null && deps.downloadSettings != null) {
-                                    { downloadSettings = true }
-                                } else {
-                                    null
                                 },
                             detailPane = { id ->
                                 if (id == null) {
@@ -1120,82 +1166,67 @@ fun SignedInRoot(
                             onOpenClipping = ::openClipping,
                         )
                     }
-                    composable(ROUTE_DOWNLOADS) {
+                    composable(ROUTE_MENU) {
                         val account = deps.account
-                        if (account != null && deps.downloadSettings != null) {
-                            val viewModel: DownloadsViewModel =
-                                viewModel(
-                                    key = "downloads-${session.serverId}-${session.user.id}-${session.signedInAt}",
-                                    factory =
-                                        viewModelFactory {
-                                            initializer {
-                                                DownloadsViewModel(
-                                                    account.downloads,
-                                                    deps.downloadSettings!!,
-                                                    account.phoneBooks,
-                                                    account.finished,
-                                                    account.phoneLinker,
-                                                )
-                                            }
-                                        },
-                                )
-                            val state by viewModel.state.collectAsStateWithLifecycle()
-                            Scaffold(
-                                containerColor = MaterialTheme.colorScheme.background,
-                                topBar = {
-                                    TopAppBar(
-                                        title = { Text(stringResource(R.string.tab_downloads)) },
-                                        actions = {
-                                            DownloadsTopActions(
-                                                state,
-                                                deps.phoneImporter,
-                                                onSettings = { downloadSettings = true },
-                                                onCheck = viewModel::check,
-                                                onRemoveFinished = viewModel::removeFinished,
-                                                onRemoveAll = viewModel::deleteAll,
-                                            )
-                                        },
-                                    )
+                        var choosingAppearance by rememberSaveable { mutableStateOf(false) }
+                        val appearance = deps.appearance
+                        if (choosingAppearance && appearance != null) {
+                            val current by appearance.state.collectAsStateWithLifecycle()
+                            AppearanceDialog(
+                                current = current,
+                                onChoose = { chosen ->
+                                    deps.saveScope.launch { deps.account?.settings?.save(SettingsChange(appearance = chosen.wire)) }
                                 },
-                            ) { padding ->
-                                DownloadsScreen(
-                                    state = state,
-                                    coverUrl = { row ->
-                                        val local =
-                                            if (PhoneIds.isPhone(row.itemId)) {
-                                                account.phoneBooks?.coverFile(row.itemId)
-                                            } else {
-                                                account.downloads.coverFile(row.itemId)
-                                            }
-                                        local?.let {
-                                            android.net.Uri
-                                                .fromFile(it)
-                                                .toString()
-                                        }
-                                            ?: row.coverPath?.let { account.api.resolve(it, mapOf("size" to "thumb")).toString() }
-                                    },
-                                    actions =
-                                        DownloadsActions(
-                                            onDelete = viewModel::delete,
-                                            onRetry = viewModel::retry,
-                                            onOpen = {
-                                                if (PhoneIds.isPhone(it.itemId)) {
-                                                    openLocal(it.itemId, it.kind, it.title)
-                                                } else {
-                                                    navController.navigate("book/${it.workId}")
-                                                }
-                                            },
-                                            onSort = viewModel::setSort,
-                                            onPhoneFinished = viewModel::setPhoneBookFinished,
-                                            onLookUp = viewModel::lookUp,
-                                            onDismissLinkResult = viewModel::dismissLinkResult,
-                                            onDismissCheck = viewModel::dismissCheck,
-                                            onOpenSettings = { downloadSettings = true },
-                                        ),
-                                    modifier = Modifier.padding(padding),
-                                )
-                            }
+                                onDismiss = { choosingAppearance = false },
+                            )
                         }
+                        val options by libraryViewModel.options.collectAsStateWithLifecycle()
+                        val downloads = downloadsViewModel?.state?.collectAsStateWithLifecycle()?.value
+
+                        fun go(route: String): () -> Unit = { navController.navigate(route) { launchSingleTop = true } }
+                        MenuScreen(
+                            username = session.user.username,
+                            host = session.baseUrl.host,
+                            downloads = downloads,
+                            actions =
+                                MenuActions(
+                                    onDownloads = downloadsViewModel?.let { go(ROUTE_STORAGE) },
+                                    onLibrarySettings =
+                                        if (account != null && options.newServer) go(ROUTE_LIBRARY_SETTINGS) else null,
+                                    onLanguages = deps.languages?.let { go(ROUTE_LANGUAGES) },
+                                    onLibraries = account?.let { go(ROUTE_LIBRARIES) },
+                                    onAppearance =
+                                        if (account == null || appearance == null) null else ({ choosingAppearance = true }),
+                                    onCheckUpdates = deps.checkForUpdates,
+                                    onSignOut = { signingOut = true },
+                                ),
+                        )
+                    }
+                    composable(ROUTE_STORAGE) {
+                        val account = deps.account ?: return@composable
+                        val viewModel = downloadsViewModel ?: return@composable
+                        StorageRoute(
+                            account,
+                            viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenBooks = { navController.navigate(ROUTE_DOWNLOADS) { launchSingleTop = true } },
+                        )
+                    }
+                    composable(ROUTE_DOWNLOADS) {
+                        val account = deps.account ?: return@composable
+                        val viewModel = downloadsViewModel ?: return@composable
+                        PhoneBooksRoute(
+                            account,
+                            viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpen = {
+                                if (PhoneIds.isPhone(it.itemId)) {
+                                    openLocal(it.itemId, it.kind, it.title)
+                                } else {
+                                    navController.navigate("book/${it.workId}")
+                                }
+                            },
+                        )
                     }
                     composable(ROUTE_PLAYER) {
                         PlayerRoute(
@@ -1376,9 +1407,9 @@ fun SignedInRoot(
                         TabItem(R.string.tab_journal, JournalIcons.Journal, selected = route == ROUTE_JOURNAL) {
                             navController.openTab(ROUTE_JOURNAL)
                         }
-                        TabItem(R.string.tab_downloads, JournalIcons.Download, selected = route == ROUTE_DOWNLOADS) {
-                            navController.openTab(ROUTE_DOWNLOADS)
-                        }
+                    }
+                    TabItem(R.string.tab_menu, Icons.Filled.Menu, selected = route == ROUTE_MENU, dot = failed || updateWaiting) {
+                        navController.openTab(ROUTE_MENU)
                     }
                 }
             }
@@ -1899,12 +1930,18 @@ private fun RowScope.TabItem(
     @StringRes label: Int,
     icon: ImageVector,
     selected: Boolean,
+    dot: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val attention = stringResource(R.string.menu_attention)
     NavigationBarItem(
         selected = selected,
         onClick = onClick,
-        icon = { Icon(icon, contentDescription = null) },
+        icon = {
+            BadgedBox(badge = { if (dot) Badge(Modifier.testTag(MenuTags.DOT).semantics { contentDescription = attention }) }) {
+                Icon(icon, contentDescription = null)
+            }
+        },
         label = { Text(stringResource(label)) },
         modifier = Modifier.testTag("tab-$label"),
     )
@@ -2069,20 +2106,13 @@ private fun IdentifyRoute(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryScaffold(
-    session: ActiveSession,
     viewModel: LibraryViewModel,
     onAddBooks: (() -> Unit)?,
+    selectionViewModel: SelectionViewModel?,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
-    onSignOut: () -> Unit,
-    onOpenLanguages: (() -> Unit)?,
-    onOpenLibraries: (() -> Unit)?,
-    seriesView: @Composable (Modifier) -> Unit,
+    seriesView: @Composable (Modifier, CardSelection?) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
-    onOpenAppearance: (() -> Unit)?,
-    onOpenLibrarySettings: (() -> Unit)?,
-    onCheckUpdates: (() -> Unit)?,
-    onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
 ) {
     val works = viewModel.works.collectAsLazyPagingItems()
@@ -2101,85 +2131,15 @@ private fun LibraryScaffold(
     val onPhone = filter.onPhone
     val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
     val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
-    var menuOpen by remember { mutableStateOf(false) }
-    // No title bar: the account button sits at the end of the search row, so the list gets that height.
-    val accountButton: @Composable () -> Unit = {
-        Box {
-            IconButton(onClick = { menuOpen = true }) {
-                AccountAvatar(
-                    username = session.user.username,
-                    description = stringResource(R.string.menu_account_of, session.user.username),
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                // Who and where, as a small label above the actions: not menu rows that look tappable.
-                AccountMenuHeader(username = session.user.username, host = session.baseUrl.host)
-                HorizontalDivider()
-                if (onOpenLibraries != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_libraries)) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenLibraries()
-                        },
-                    )
-                }
-                if (onOpenLanguages != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_languages)) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenLanguages()
-                        },
-                    )
-                }
-                if (onDownloadSettings != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.downloads_settings)) },
-                        onClick = {
-                            menuOpen = false
-                            onDownloadSettings()
-                        },
-                    )
-                }
-                if (onOpenLibrarySettings != null && options.newServer) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.library_settings)) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenLibrarySettings()
-                        },
-                    )
-                }
-                if (onOpenAppearance != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_appearance)) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenAppearance()
-                        },
-                    )
-                }
-                if (onCheckUpdates != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_check_updates)) },
-                        onClick = {
-                            menuOpen = false
-                            onCheckUpdates()
-                        },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.menu_sign_out)) },
-                    onClick = {
-                        menuOpen = false
-                        onSignOut()
-                    },
-                )
-            }
+    val selection = selectionViewModel?.selection?.collectAsStateWithLifecycle()?.value ?: Selection()
+    val cards =
+        selectionViewModel?.let { model ->
+            remember(selection.active, selection.ids, model) { CardSelection(selection.active, selection.ids, model::toggle) }
         }
+    if (selectionViewModel != null) {
+        val search = SelectionSearch(view, query, filter, sort, seriesSort)
+        LaunchedEffect(search) { selectionViewModel.onSearch(search) }
     }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
@@ -2209,10 +2169,14 @@ private fun LibraryScaffold(
                         choosingFilters = true
                     },
                     actions = {
-                        if (view == LibraryView.Books && onAddBooks != null) AddBooksButton(onAddBooks)
-                        accountButton()
+                        // No title bar: they sit at the end of the search row, so the list gets that height.
+                        if (viewModel.hasLocal) OnPhoneToggle(onPhone, viewModel::toggleOnPhone)
+                        if (selectionViewModel != null && view != LibraryView.Folders) {
+                            LibrarySelectionMenu(selectionViewModel, selection, onAddBooks)
+                        }
                     },
                 )
+                if (selectionViewModel != null) SelectionLine(selection, selectionViewModel::clear)
                 val unchecked by viewModel.unchecked.collectAsStateWithLifecycle()
                 ActiveFilterLine(
                     filter,
@@ -2244,6 +2208,7 @@ private fun LibraryScaffold(
                                     minCellWidth = if (twoPane) 120 else 128,
                                     hiddenIds = hiddenIds,
                                     onSearchWithoutFilters = everywhere,
+                                    selection = cards,
                                 )
                                 return@Box
                             }
@@ -2264,11 +2229,12 @@ private fun LibraryScaffold(
                                 phoneBooks = phoneBooks,
                                 sort = sort,
                                 onSearchWithoutFilters = everywhere,
+                                selection = cards,
                             )
                         }
 
                         LibraryView.Series -> {
-                            seriesView(Modifier.fillMaxSize())
+                            seriesView(Modifier.fillMaxSize(), cards)
                         }
 
                         LibraryView.Folders -> {
@@ -2295,6 +2261,15 @@ private fun LibraryScaffold(
                 onDismiss = { choosingFilters = false },
             )
         }
+        if (selectionViewModel != null) {
+            val dialog by selectionViewModel.dialog.collectAsStateWithLifecycle()
+            SelectionDialogs(
+                dialog,
+                onConfirmHide = selectionViewModel::confirmHide,
+                onFolder = selectionViewModel::addToFolder,
+                onDismiss = selectionViewModel::dismissDialog,
+            )
+        }
         if (twoPane) {
             Row(Modifier.padding(padding).fillMaxSize()) {
                 library(Modifier.weight(0.42f).fillMaxHeight())
@@ -2304,7 +2279,41 @@ private fun LibraryScaffold(
         } else {
             library(Modifier.padding(padding))
         }
+        if (selectionViewModel != null) {
+            val message by selectionViewModel.message.collectAsStateWithLifecycle()
+            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                SelectionSnackbar(message, selectionViewModel::undo, selectionViewModel::messageShown)
+            }
+        }
     }
+    // Composed only while selecting, so that it comes before any other Back handling.
+    if (selection.active) BackHandler { selectionViewModel?.clear() }
+}
+
+/** The ⋮ of the search row, wired to the selection. */
+@Composable
+private fun LibrarySelectionMenu(
+    model: SelectionViewModel,
+    selection: Selection,
+    onAddBooks: (() -> Unit)?,
+) {
+    val count by model.matchCount.collectAsStateWithLifecycle()
+    val canUnhide by model.canUnhide.collectAsStateWithLifecycle()
+    val busy by model.busy.collectAsStateWithLifecycle()
+    SelectionMenu(
+        selection = selection,
+        matchCount = count,
+        canUnhide = canUnhide,
+        busy = busy,
+        onOpen = model::countMatching,
+        onSelect = model::start,
+        onSelectAll = model::selectAll,
+        onAddToFolder = model::chooseFolder,
+        onHide = model::hide,
+        onUnhide = model::unhide,
+        onClear = model::clear,
+        onAddBooks = onAddBooks,
+    )
 }
 
 /** The Series view: the server's series, searched by name, the filter counted volume by volume. */
@@ -2314,8 +2323,16 @@ private fun SeriesLibraryView(
     series: SeriesListViewModel,
     onOpen: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    selection: CardSelection? = null,
+    selecting: SelectionViewModel? = null,
 ) {
     val state by series.state.collectAsStateWithLifecycle()
+    // Hidden here and perhaps not by the server yet.
+    val hiddenHere = selecting
+        ?.hiddenSeries
+        ?.collectAsStateWithLifecycle()
+        ?.value
+        .orEmpty()
     val filter by library.filter.collectAsStateWithLifecycle()
     val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
@@ -2324,7 +2341,12 @@ private fun SeriesLibraryView(
     LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
     SeriesListScreen(
-        state = state,
+        state =
+            if (filter.showHidden || hiddenHere.isEmpty()) {
+                state
+            } else {
+                state.copy(items = state.items.filterNot { it.id in hiddenHere })
+            },
         onQueryChange = library::onQueryChange,
         onOpen = onOpen,
         onLoadMore = series::loadMore,
@@ -2334,6 +2356,7 @@ private fun SeriesLibraryView(
         // Until the answer is in, nothing is left out.
         matching = if (filter.narrows) matching?.perSeries else null,
         matchLabel = matchLabel(filter),
+        selection = selection,
     )
 }
 
@@ -2381,53 +2404,4 @@ private fun FoldersLibraryView(
         query = query,
         counts = found?.let { match -> members.mapValues { (_, ids) -> ids.count { it in match.ids } } },
     )
-}
-
-/** The signed-in user's initial in a filled circle: the account button of the library's top bar. */
-@Composable
-private fun AccountAvatar(
-    username: String,
-    description: String,
-) {
-    val initial = username
-        .trim()
-        .firstOrNull()
-        ?.uppercaseChar()
-        ?.toString() ?: "?"
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier =
-            Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .semantics { contentDescription = description },
-    ) {
-        Text(
-            text = initial,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onPrimary,
-        )
-    }
-}
-
-/** The account menu's header: the username and, smaller, the server it is signed in to. */
-@Composable
-private fun AccountMenuHeader(
-    username: String,
-    host: String,
-) {
-    Column(
-        modifier =
-            Modifier
-                .widthIn(min = 200.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        Text(text = username, style = MaterialTheme.typography.titleSmall)
-        Text(
-            text = host,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }

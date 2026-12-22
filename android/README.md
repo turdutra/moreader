@@ -52,18 +52,19 @@ What works now:
 
 - **Offline (phase 7, ADR 0015).** "Download" on a book, comic or audiobook (and "Download all" on a series or folder, after
   a size confirmation) keeps it in the app's private storage; the readers open the local copy first, so they work with no
-  server. The Downloads tab shows the books with their sizes. Its gear (or "Download settings" in the account menu) opens
-  the settings (Wi-Fi only, storage limit, comic page width, after finishing a book, background downloads). Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
+  server. "Downloads and storage" on the Menu tab has the running and failed downloads, the books on the phone (with their
+  sizes) and the settings (Wi-Fi only, storage limit, comic page width, after finishing a book, background downloads).
+  Positions, ratings, reviews, read status, hiding, folders and comic bookmarks are written to Room at once and
   queued; they reach the server when there is a network, and the server's changes are pulled in (`resync` aware).
-- **Storage.** One row above the books shows the space used against the limit and the sort order (last opened, size or
-  title); the top bar's ⋮ menu checks for changes and removes the finished books or everything. A line appears above the
-  books only when something stops downloads (waiting for Wi-Fi, storage full, the app restricted in the background). "After finishing a book" asks (default), removes (with Undo) or keeps
+- **Storage.** "Downloads and storage" starts with the space used against the limit. The books page has the sort order
+  (last opened, size or title) and a ⋮ menu that checks for changes and removes the finished books or everything. A line
+  appears under the space used only when something stops downloads (waiting for Wi-Fi, storage full, the app restricted in the background). "After finishing a book" asks (default), removes (with Undo) or keeps
   the download. A book open in a reader or loaded in the player is removed only when it is closed (ADR 0015,
   amendment 2).
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
   and "Hide / Unhide" on a work, "Show hidden" in the Library's filter, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
-- **My libraries (ADR 0014).** "Libraries" in the account menu: untick one to leave its books out of the grid, series,
+- **My libraries (ADR 0014).** "Libraries" on the Menu tab: untick one to leave its books out of the grid, series,
   search and Continue row (not access control; downloads stay). Works offline through the outbox. The works list and
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
@@ -77,7 +78,7 @@ What works now:
   to the server in its filter language, applied by the same rules to what is stored), with Apply, Make default and
   Clear; the line under the top says what is on. Sorting (`LibrarySort.kt`) orders the cache as the server orders its
   pages and places phone books by the same key. The defaults are account settings (`library_filter`, `library_sort`;
-  "On this phone" stays on the device) and are also in the account menu under "Library settings". With an older server
+  "On this phone" stays on the device) and are also on the Menu tab under "Library settings". With an older server
   there is no Make default, no default sort and no sort by author or year.
 - **Journal:** one list of books. A book with clippings and no read has a card dated by the newest one; a card's
   clippings row opens that book's clippings page. The timeline is built on the phone (`data/journal/Timeline.kt`, the same rules as the server's) from
@@ -111,7 +112,7 @@ gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, 
   album, folder or name pattern make one book). Not CB7, CBT or folders of images.
 - **Where:** in the Library among the server's books by title, with a phone badge, and under the "On this phone" filter
   (that list also has the server's downloaded books and is read from Room alone, so it works with the server away); on the
-  Downloads tab (remove, mark as finished, look up on the server). A tap opens the book's own page. Signing out keeps
+  "Books on this phone" page (remove, mark as finished, look up on the server). A tap opens the book's own page. Signing out keeps
   them unless you tick "Also remove them".
 - **Server:** see the amendment of ADR 0024 for what is sent (only fingerprints) and how a match becomes a download.
 
@@ -141,7 +142,7 @@ PDF has bookmarks only: Readium 3.4.0's `PdfNavigatorFragment` offers no selecti
   `TextToSpeech` for the foliate formats. It goes on in the background with the media notification, shares the one media
   session with the audiobook player (starting one pauses the other) and stops when the book is left. For MOBI/FB2 it
   also stops if the screen is recreated (rotation), because the text comes from the page.
-- **Languages** (account menu): download dictionaries (the server's SQLite files, kept in app storage, wiped on
+- **Languages** (Menu tab): download dictionaries (the server's SQLite files, kept in app storage, wiped on
   sign-out, looked up offline) and ML Kit translation models, and pick what to translate into. ML Kit needs Google Play
   services; without them the popup says translation is unavailable. A download goes on while the app's process lives;
   it does not resume after the process is killed.
@@ -240,7 +241,7 @@ another branch cannot read them. `*.jks`, `*.keystore` and `keystore.properties`
 
 The app is side-loaded, so it updates itself from the GitHub releases (`app.moreader.update`).
 
-- **When it looks:** on app start, at most once a day, and when you choose "Check for updates" in the account menu.
+- **When it looks:** on app start, at most once a day, and when you choose "Check for updates" on the Menu tab.
   Never in the background. The request is an anonymous `GET
   https://api.github.com/repos/turdutra/moreader/releases/latest` with `User-Agent: moreader-android/<version>`
   (ADR 0018). Offline, the automatic check says nothing.

@@ -23,6 +23,7 @@ object OutboxKinds {
     const val READ_DELETE = "read_delete"
     const val HIDDEN_ADD = "hidden_add"
     const val HIDDEN_REMOVE = "hidden_remove"
+
     /** Many works at once (ADR 0028); the single ones above stay readable for rows already queued. */
     const val HIDDEN_ADD_BATCH = "hidden_add_batch"
     const val HIDDEN_REMOVE_BATCH = "hidden_remove_batch"
