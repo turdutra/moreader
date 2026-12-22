@@ -194,6 +194,17 @@ pub struct ItemInfo {
     pub added_at: i64,
 }
 
+/// Where the metadata of a work or series comes from, to be credited (ADR 0029).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SourceInfo {
+    /// `anilist`.
+    pub provider: String,
+    /// The name to show: `AniList`.
+    pub name: String,
+    /// The https page of the entry there.
+    pub url: String,
+}
+
 /// A work with everything the detail page needs.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct WorkDetail {
@@ -201,6 +212,8 @@ pub struct WorkDetail {
     pub title: String,
     pub subtitle: Option<String>,
     pub description: Option<String>,
+    /// Where the description comes from, or null: show "From {name}" linking to `url`.
+    pub source: Option<SourceInfo>,
     pub series: Option<SeriesRef>,
     /// Language code, e.g. `en`.
     pub language: Option<String>,
@@ -594,6 +607,7 @@ pub(crate) async fn load_detail(
         title: work.title,
         subtitle: work.subtitle,
         description: work.description,
+        source: None,
         series,
         language: work.language,
         isbn: work.isbn,
