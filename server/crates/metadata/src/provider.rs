@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::model::{Candidate, Query};
+use crate::model::{Candidate, Query, SimilarList};
 
 /// A source of book metadata.
 ///
@@ -30,6 +30,20 @@ pub trait MetadataProvider: Send + Sync {
         Err(Error::Unsupported {
             provider: self.name(),
             operation: "record lookup",
+        })
+    }
+
+    /// Whether [`Self::similar_books`] works.
+    fn offers_similar(&self) -> bool {
+        false
+    }
+
+    /// The books like the one with this id of the provider's own (ADR 0027). `Ok(None)`: it
+    /// does not know the book; an empty list: it has none. Not supported by default.
+    async fn similar_books(&self, _book_id: i64) -> Result<Option<SimilarList>> {
+        Err(Error::Unsupported {
+            provider: self.name(),
+            operation: "similar books",
         })
     }
 

@@ -4,6 +4,7 @@ pub mod age;
 pub mod author;
 pub mod genre;
 pub mod link;
+pub mod similar;
 
 use std::fmt;
 
