@@ -82,7 +82,6 @@ object LibraryTags {
     const val SEARCH = "library-search"
     const val CONTINUE_ROW = "continue-row"
     const val FILTER = "library-filter"
-    const val SEARCH_WITHOUT_FILTERS = "library-search-without-filters"
     const val ON_PHONE_GRID = "library-on-phone-grid"
     const val ADD_BOOKS = "library-add-books"
 

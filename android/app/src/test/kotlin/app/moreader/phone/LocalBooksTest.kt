@@ -1,6 +1,5 @@
 package app.moreader.phone
 
-import app.moreader.data.library.LibraryFilter
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.DownloadEntity
@@ -9,6 +8,7 @@ import app.moreader.data.db.HiddenWorkEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.download.DownloadState
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ItemKind
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.LocalBooks.Companion.matching

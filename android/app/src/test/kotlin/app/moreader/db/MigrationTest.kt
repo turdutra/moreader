@@ -416,8 +416,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_8_9,
+                    MoreaderDatabase.MIGRATION_9_10,
+                    MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
+                ).allowMainThreadQueries()
                 .build()
         try {
             assertEquals(40.0, runBlocking { db.personal().progress(1, 5) }!!.percent, 0.0)
@@ -470,7 +474,15 @@ class MigrationTest {
     }
 
     @Test fun `version 8 reaches the journal through the phone books`() {
-        journalFrom(8, arrayOf(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12))
+        journalFrom(
+            8,
+            arrayOf(
+                MoreaderDatabase.MIGRATION_8_9,
+                MoreaderDatabase.MIGRATION_9_10,
+                MoreaderDatabase.MIGRATION_10_11,
+                MoreaderDatabase.MIGRATION_11_12,
+            ),
+        )
     }
 
     @Test fun `version 10 gains the link marker of the phone books and keeps them`() {
@@ -494,6 +506,38 @@ class MigrationTest {
             assertEquals(0L, book.linkedItemId)
             runBlocking { db.phone().setLinked(book.id, 1, 41) }
             assertEquals(41L, runBlocking { db.phone().get(book.id) }!!.linkedItemId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 11 gains genres, language and needs review from the books that were opened`() {
+        val file = folder.newFile("moreader11.db").also { it.delete() }
+        createVersion(file, 11)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            val columns = "serverId, id, title, contributorsJson, kinds, missing, sortTitle, searchText, cachedAt"
+            raw.execSQL("INSERT INTO works ($columns) VALUES (1, 1, 'Dune', '[]', ',epub,', 0, 'dune', 'dune', 1)")
+            raw.execSQL("INSERT INTO works ($columns) VALUES (1, 2, 'Emma', '[]', ',epub,', 0, 'emma', 'emma', 1)")
+            raw.execSQL(
+                "INSERT INTO work_details (serverId, workId, language, cachedAt, genresJson, tagsJson, matchState) " +
+                    "VALUES (1, 1, 'en', 1, '[\"science-fiction\",\"classics\"]', '[]', 'needs_review')",
+            )
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_11_12)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val opened = runBlocking { db.library().work(1, 1) }!!
+            assertEquals(",science-fiction,classics,", opened.genres)
+            assertEquals("en", opened.language)
+            assertEquals(true, opened.needsReview)
+            val listed = runBlocking { db.library().work(1, 2) }!!
+            assertEquals(null, listed.genres)
+            assertEquals(false, listed.needsReview)
         } finally {
             db.close()
         }

@@ -19,6 +19,7 @@ import app.moreader.data.download.OpenBooks
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
+import app.moreader.data.library.AccountLibraryFilters
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
 import app.moreader.data.net.AuthState
@@ -221,44 +222,8 @@ class AccountFixture(
 
 /** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */
 fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
-    AccountServices(
-        session = session(),
-        api = api,
-        db = db,
-        writer = writer,
-        progress = progress,
-        shelf = shelf,
-        hidden = hidden,
-        folders = folders,
-        bookmarks = bookmarks,
-        downloads = downloads,
-        finished = finished,
-        sync = sync,
-        mappers = mappers,
-        annotations = annotations,
-        exporter = AnnotationExporter(api, context.cacheDir) { drain() },
-        libraries = libraries,
-        journal = journal,
-        clippings = clippings,
-        phoneBooks = phone,
-        localBooks =
-            phone?.let {
-                LocalBooks(
-                    db,
-                    serverId,
-                    userId,
-                    toModel = { work -> mappers.toModel(work) },
-                    coverOf = { null },
-                    phoneCoverOf = { id ->
-                        it.coverFile(id)?.let { file ->
-                            android.net.Uri
-                                .fromFile(file)
-                                .toString()
-                        }
-                    },
-                )
-            },
-        settings =
+    run {
+        val accountSettings =
             AccountSettingsRepository(
                 api = api,
                 store =
@@ -277,5 +242,45 @@ fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
                         override suspend fun translationTarget(code: String) = Unit
                     },
                 waiting = { false },
-            ),
-    )
+            )
+        AccountServices(
+            session = session(),
+            api = api,
+            db = db,
+            writer = writer,
+            progress = progress,
+            shelf = shelf,
+            hidden = hidden,
+            folders = folders,
+            bookmarks = bookmarks,
+            downloads = downloads,
+            finished = finished,
+            sync = sync,
+            mappers = mappers,
+            annotations = annotations,
+            exporter = AnnotationExporter(api, context.cacheDir) { drain() },
+            libraries = libraries,
+            journal = journal,
+            clippings = clippings,
+            phoneBooks = phone,
+            localBooks =
+                phone?.let {
+                    LocalBooks(
+                        db,
+                        serverId,
+                        userId,
+                        toModel = { work -> mappers.toModel(work) },
+                        coverOf = { null },
+                        phoneCoverOf = { id ->
+                            it.coverFile(id)?.let { file ->
+                                android.net.Uri
+                                    .fromFile(file)
+                                    .toString()
+                            }
+                        },
+                    )
+                },
+            settings = accountSettings,
+            filters = AccountLibraryFilters(accountSettings, api, db, serverId, libraries, admin = false),
+        )
+    }

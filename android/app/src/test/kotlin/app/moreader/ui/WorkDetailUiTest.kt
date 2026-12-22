@@ -246,6 +246,7 @@ class WorkDetailUiTest {
                 tags = listOf("cyberpunk", "dystopia"),
             )
         var openedSeries = -1L
+        val genres = mutableListOf<String>()
         rule.setContent {
             MoreaderTheme {
                 WorkDetailScreen(
@@ -253,6 +254,7 @@ class WorkDetailUiTest {
                     {},
                     onBack = {},
                     onOpenSeries = { openedSeries = it },
+                    onGenre = { genres += it },
                 )
             }
         }
@@ -262,6 +264,8 @@ class WorkDetailUiTest {
         for (chip in listOf("Sci-Fi", "Action", "cyberpunk", "dystopia", "en", "1999")) rule.onNodeWithText(chip).assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.SERIES).performClick()
         assertEquals(3L, openedSeries)
+        rule.onNodeWithTag(DetailTags.genre("Action")).performScrollTo().performClick()
+        assertEquals(listOf("Action"), genres)
     }
 
     @Test fun `a book without comic metadata shows none of it`() {
