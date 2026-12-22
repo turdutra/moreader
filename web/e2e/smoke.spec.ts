@@ -2142,8 +2142,12 @@ test('admin: install a dictionary from the web page, then remove it', async () =
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Dictionaries' })).toBeVisible();
 	await expect(page.getByText('No dictionary installed.')).toBeVisible();
-	await expect(page.getByText('More languages')).toBeVisible();
-	await expect(page.getByText('also show each word in')).toBeHidden();
+	// No language is added unless it is ticked.
+	await expect(page.getByText('Also show each English word in')).toBeHidden();
+	await page.getByText('Add languages (optional)').click();
+	const portuguese = page.getByRole('checkbox', { name: 'Portuguese', exact: true });
+	await expect(portuguese).not.toBeChecked();
+	await portuguese.check();
 	await page.getByRole('button', { name: 'Add dictionary' }).click();
 	await expect(page.getByTestId('dictionary-job')).toContainText('English: installed');
 	await expect(page.getByText('Translations: Portuguese')).toBeVisible();

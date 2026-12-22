@@ -148,9 +148,9 @@ describe('dictionary job texts', () => {
 		);
 	});
 
-	it('includes Portuguese in English without asking, and nothing in other languages', () => {
-		expect(targetsFor('en', [])).toEqual(['pt']);
-		expect(targetsFor('en', ['es', 'pt'])).toEqual(['pt', 'es']);
+	it('adds only the languages that were ticked, and only to English', () => {
+		expect(targetsFor('en', [])).toEqual([]);
+		expect(targetsFor('en', ['es', 'pt'])).toEqual(['es', 'pt']);
 		expect(targetsFor('pt', ['es'])).toEqual([]);
 		expect(targetNames(setup(), ['pt', 'es', 'xx'])).toBe('Portuguese, Spanish, xx');
 	});
@@ -163,6 +163,7 @@ describe('dictionary job texts', () => {
 			).map((i) => [i.id, !!i.disabled]);
 		expect(ids('en')).toEqual([
 			['rebuild', false],
+			['languages', false],
 			['remove', false]
 		]);
 		expect(ids('sv', true)).toEqual([
@@ -173,17 +174,18 @@ describe('dictionary job texts', () => {
 });
 
 describe('DictionariesAdmin', () => {
-	it('offers to add English with Portuguese translations when nothing is installed', () => {
+	it('offers to add English, with no language ticked, when nothing is installed', () => {
 		const html = show(setup());
 		expect(html).toContain('No dictionary installed.');
 		expect(html).toContain('Add a dictionary');
 		expect(html).toContain('<option value="en"');
-		// Only the language of the books is asked; the rest is behind a closed "More languages".
+		// Only the language of the books is asked; other languages are optional and closed.
 		expect(html).toMatch(/<details class="targets[^"]*">/);
-		expect(html).toContain('More languages');
-		expect(html).toContain('also show each word in');
+		expect(html).toContain('Add languages (optional)');
+		expect(html).toContain('Also show each English word in');
 		expect(html).toContain('Spanish');
-		expect(html.split('also show each word in')[1]).not.toContain('Portuguese');
+		expect(html.split('Also show each English word in')[1]).toContain('Portuguese');
+		expect(html).not.toMatch(/<input type="checkbox"[^>]*checked/);
 		expect(html).not.toContain('file already on the server');
 		expect(html).not.toContain('<progress');
 	});

@@ -192,6 +192,9 @@ describe('the popup’s lookup', () => {
 		expect(canDefine('…', 'en')).toBe(false);
 		expect(canDefine('吾輩は猫である。', 'ja')).toBe(true);
 		expect(canDefine('吾輩は猫である。名前', 'ja')).toBe(false);
+		// Quoted in an English book, or in one that does not say its language.
+		expect(canDefine('吾輩は猫である。名前', 'en')).toBe(false);
+		expect(canDefine('猫', 'en')).toBe(true);
 		expect(canDefine('我 们 都 是 中 国 人 民 啊', 'zh')).toBe(false);
 
 		const t = setup();

@@ -12,6 +12,9 @@ export const MAX_LOOKUP_WORDS = 3;
 /** The same limit for a language written without spaces between words. */
 export const MAX_LOOKUP_UNSPACED_CHARS = 8;
 const UNSPACED_LANGUAGES = ['ja', 'zh', 'yue', 'th', 'lo', 'km', 'my'];
+/** Such a language quoted in another book, or in a book that does not say its language. */
+const UNSPACED_LETTERS =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 /** The server's limit for a lookup. */
 const MAX_LOOKUP_CHARS = 200;
 /** The server's limit for a translation. */
@@ -83,8 +86,10 @@ export function canDefine(selection: string, source: string): boolean {
 	const q = lookupText(selection);
 	if (q === '' || q.length > MAX_LOOKUP_CHARS) return false;
 	const words = q.split(/[\s\p{Cc}–—…]+/u).filter((w) => /[\p{L}\p{N}]/u.test(w));
-	if (UNSPACED_LANGUAGES.includes(source))
-		return [...words.join('')].length <= MAX_LOOKUP_UNSPACED_CHARS;
+	const letters = [...words.join('')];
+	const unspaced = q.match(UNSPACED_LETTERS)?.length ?? 0;
+	if (UNSPACED_LANGUAGES.includes(source) || unspaced * 2 > letters.length)
+		return letters.length <= MAX_LOOKUP_UNSPACED_CHARS;
 	return words.length <= MAX_LOOKUP_WORDS;
 }
 

@@ -13,7 +13,6 @@
 		type InstalledDictionary
 	} from '../api/dictionaries';
 	import {
-		DEFAULT_TARGET,
 		downloadFraction,
 		hasTranslations,
 		installedActions,
@@ -45,10 +44,12 @@
 	let inflight: Promise<void> | null = null;
 
 	let picked = $state('');
-	/** Ticked under "More languages". */
+	/** Ticked for the dictionary that is added. */
 	let more = $state<string[]>([]);
 	let fromFile = $state(false);
 	let confirming = $state<string | null>(null);
+	/** The installed dictionary whose languages are being changed. */
+	let editing = $state.raw<{ lang: string; targets: string[] } | null>(null);
 
 	const job = $derived<DictionaryJob | null>(setup?.job ?? null);
 	const active = $derived(isActive(job));
@@ -122,6 +123,10 @@
 			confirming = dictionary.lang;
 			return;
 		}
+		if (action === 'languages') {
+			editing = { lang: dictionary.lang, targets: [...dictionary.targets] };
+			return;
+		}
 		const source = action === 'rebuild-file' ? 'server_file' : 'download';
 		void act(() =>
 			startDictionaryJob({ lang: dictionary.lang, targets: dictionary.targets, source })
@@ -133,11 +138,40 @@
 		void act(() => deleteDictionary(lang));
 	}
 
-	function toggle(code: string, on: boolean) {
-		const rest = more.filter((t) => t !== code);
-		more = on ? [...rest, code] : rest;
+	const toggled = (list: string[], code: string, on: boolean) =>
+		on ? [...list.filter((t) => t !== code), code] : list.filter((t) => t !== code);
+
+	/** Build it again with the languages now ticked, from where a new one would come. */
+	function changeLanguages() {
+		if (!editing) return;
+		const { lang, targets } = editing;
+		const known = setup?.languages.find((l) => l.code === lang);
+		editing = null;
+		void act(() =>
+			startDictionaryJob({
+				lang,
+				targets,
+				source: known?.downloadable ? 'download' : 'server_file'
+			})
+		);
 	}
 </script>
+
+{#snippet languages(ticked: string[], onchange: (next: string[]) => void)}
+	<fieldset>
+		<legend>{t('web.dictionaries.alsoShow')}</legend>
+		{#each setup?.targets ?? [] as target (target.code)}
+			<label class="check">
+				<input
+					type="checkbox"
+					checked={ticked.includes(target.code)}
+					onchange={(e) => onchange(toggled(ticked, target.code, e.currentTarget.checked))}
+				/>
+				{languageName(setup, target.code)}
+			</label>
+		{/each}
+	</fieldset>
+{/snippet}
 
 <section class="card" aria-labelledby="dictionaries-h">
 	<h2 id="dictionaries-h">{t('web.dictionaries.heading')}</h2>
@@ -216,6 +250,20 @@
 								{t('common.cancel')}
 							</button>
 						</div>
+					{:else if editing?.lang === dictionary.lang}
+						<div class="targets edit">
+							{@render languages(editing.targets, (targets) => {
+								if (editing) editing = { ...editing, targets };
+							})}
+							<div class="row">
+								<button class="btn small" disabled={busy || active} onclick={changeLanguages}>
+									{t('web.dictionaries.rebuild')}
+								</button>
+								<button class="btn secondary small" onclick={() => (editing = null)}>
+									{t('common.cancel')}
+								</button>
+							</div>
+						</div>
 					{:else}
 						<Menu
 							label={t('web.dictionaries.manage', { name: languageName(setup, dictionary.lang) })}
@@ -259,19 +307,7 @@
 				{#if hasTranslations(choice.code)}
 					<details class="targets">
 						<summary class="btn secondary">{t('web.dictionaries.moreLanguages')}</summary>
-						<fieldset>
-							<legend>{t('web.dictionaries.alsoShow')}</legend>
-							{#each setup.targets.filter((l) => l.code !== DEFAULT_TARGET) as target (target.code)}
-								<label class="check">
-									<input
-										type="checkbox"
-										checked={more.includes(target.code)}
-										onchange={(e) => toggle(target.code, e.currentTarget.checked)}
-									/>
-									{languageName(setup, target.code)}
-								</label>
-							{/each}
-						</fieldset>
+						{@render languages(more, (next) => (more = next))}
 					</details>
 				{/if}
 				<button class="btn" type="submit" disabled={busy || active}>
@@ -371,5 +407,11 @@
 		gap: 0.5rem;
 		align-items: baseline;
 		font-size: 0.9rem;
+	}
+
+	.edit {
+		flex-basis: 100%;
+		display: grid;
+		gap: 0.5rem;
 	}
 </style>

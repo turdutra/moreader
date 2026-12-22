@@ -17,12 +17,9 @@ export function hasTranslations(lang: string): boolean {
 	return lang === 'en';
 }
 
-/** Included in every English dictionary without asking (ADR 0020). */
-export const DEFAULT_TARGET = 'pt';
-
-/** The word equivalents of a new dictionary: the default and what "More languages" added. */
-export function targetsFor(lang: string, more: string[]): string[] {
-	return hasTranslations(lang) ? [...new Set([DEFAULT_TARGET, ...more])] : [];
+/** The languages a new dictionary shows its words in: only those the admin ticked (ADR 0020). */
+export function targetsFor(lang: string, ticked: string[]): string[] {
+	return hasTranslations(lang) ? [...ticked] : [];
 }
 
 /**
@@ -85,6 +82,8 @@ export function installedActions(choice: DictionaryChoice | undefined, busy: boo
 	const items: MenuItem[] = [];
 	if (choice?.downloadable)
 		items.push({ id: 'rebuild', label: t('web.dictionaries.rebuild'), disabled: busy });
+	if (choice && hasTranslations(choice.code))
+		items.push({ id: 'languages', label: t('web.dictionaries.changeLanguages'), disabled: busy });
 	if (typeof choice?.server_file_bytes === 'number') {
 		items.push({
 			id: 'rebuild-file',

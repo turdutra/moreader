@@ -153,6 +153,8 @@ export class ReaderTools {
 	get canTranslate(): boolean {
 		if (!this.enabled || !translateEnabled(this.options.info)) return false;
 		if (lookupText(this.selection?.text ?? '') === '') return false;
+		// A book that does not say its language may be in any: the translator finds out.
+		if (baseLanguage(this.options.language()) === null) return true;
 		const { source, target } = this.languages();
 		return source !== target;
 	}
@@ -164,12 +166,12 @@ export class ReaderTools {
 		this.panel = this.panel === panel ? null : panel;
 		if (!this.panel) return;
 		const { source, target } = this.languages();
-		this.lookups.ask(
-			panel === 'lookup' ? 'dictionary' : 'translation',
-			selected.text,
-			source,
-			target
-		);
+		if (panel === 'lookup') {
+			this.lookups.ask('dictionary', selected.text, source, target);
+		} else {
+			const known = baseLanguage(this.options.language()) !== null;
+			this.lookups.ask('translation', selected.text, known ? source : 'auto', target);
+		}
 	}
 
 	openMark(id: string, rect: Box): void {
