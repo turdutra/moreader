@@ -22,6 +22,12 @@ class UpdatePrefs(
     /** An installation waits for the user to allow it: offer it again, even after the process was killed. */
     suspend fun resumeInstall(): Boolean = read()?.get(RESUME) ?: false
 
+    /** The newest version GitHub told of that was newer than the one running; null: none. */
+    suspend fun availableVersion(): String? = read()?.get(AVAILABLE)
+
+    suspend fun setAvailableVersion(version: String?) =
+        write { if (version == null) it.remove(AVAILABLE) else it[AVAILABLE] = version }
+
     suspend fun setLastCheck(millis: Long) = write { it[LAST_CHECK] = millis }
 
     suspend fun skip(version: String) = write { it[SKIPPED] = version }
@@ -45,6 +51,7 @@ class UpdatePrefs(
 
     private companion object {
         val LAST_CHECK = longPreferencesKey("last_check")
+        val AVAILABLE = stringPreferencesKey("available_version")
         val SKIPPED = stringPreferencesKey("skipped_version")
         val RESUME = booleanPreferencesKey("resume_install")
     }

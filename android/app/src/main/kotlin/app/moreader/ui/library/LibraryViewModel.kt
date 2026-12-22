@@ -136,6 +136,9 @@ class LibraryViewModel(
     /** The offline line's "Show only books on this phone": turns that on, leaving the default as it is. */
     fun showOnPhone() = applyFilter(filter.value.copy(onPhone = true))
 
+    /** The button in the top row of the Library: the filter's "On this phone", the rest of the filter stays. */
+    fun toggleOnPhone() = applyFilter(filter.value.copy(onPhone = !filter.value.onPhone))
+
     private val defaultSortFlow: Flow<LibrarySort> = filters?.savedSort ?: flowOf(LibrarySort.DEFAULT)
 
     /** The account's default sort. */

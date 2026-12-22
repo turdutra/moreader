@@ -82,6 +82,11 @@ class UpdateController(
     private val mutable = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutable.asStateFlow()
 
+    private val newer = MutableStateFlow(false)
+
+    /** A newer version is known and not installed yet, also after "Later" (the dot on the Menu tab). */
+    val waiting: StateFlow<Boolean> = newer.asStateFlow()
+
     private var job: Job? = null
     private var sessionId: Int? = null
 
@@ -94,6 +99,9 @@ class UpdateController(
         job =
             scope.launch {
                 withContext(io) { removeOldDownloads() }
+                // What the last check found: known without the network.
+                val known = prefs.availableVersion()?.let(SemanticVersion::parse)
+                newer.value = known?.isNewerThan(currentVersion) == true
                 val resume = prefs.resumeInstall()
                 val since = now() - prefs.lastCheck()
                 // A negative age: the clock was set back, do not wait for it to catch up.
@@ -138,6 +146,11 @@ class UpdateController(
     private suspend fun ask(): CheckResult {
         val result = checker.check()
         if (result !is CheckResult.Failed || result.counts) prefs.setLastCheck(now())
+        if (result !is CheckResult.Failed) {
+            val found = (result as? CheckResult.Available)?.update?.version?.toString()
+            newer.value = found != null
+            prefs.setAvailableVersion(found)
+        }
         return result
     }
 
