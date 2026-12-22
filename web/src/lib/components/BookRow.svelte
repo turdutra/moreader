@@ -18,10 +18,10 @@
 
 	let { heading, id, items }: Props = $props();
 
-	// By id, so that the dialog shows what a later answer says about the same book.
-	let openId = $state<number | null>(null);
+	let opened = $state.raw<ExternalBook | null>(null);
+	// What a later answer says about the same book; an answer without it does not close the dialog.
 	const open = $derived<ExternalBook | null>(
-		items.find((i) => i.external?.id === openId)?.external ?? null
+		items.find((i) => opened !== null && i.external?.id === opened.id)?.external ?? opened
 	);
 
 	/** What one entry shows. */
@@ -83,7 +83,7 @@
 							type="button"
 							aria-haspopup="dialog"
 							aria-label={v.label}
-							onclick={() => (openId = item.external!.id)}
+							onclick={() => (opened = item.external!)}
 						>
 							{@render body(item, v)}
 						</button>
@@ -91,10 +91,10 @@
 				</li>
 			{/each}
 		</ul>
-		{#if open}
-			<ExternalBookDialog book={open} onclose={() => (openId = null)} />
-		{/if}
 	</section>
+{/if}
+{#if open}
+	<ExternalBookDialog book={open} onclose={() => (opened = null)} />
 {/if}
 
 <style>

@@ -289,6 +289,10 @@ async fn serve() -> anyhow::Result<()> {
     } else {
         tracing::info!("automatic metadata matching is off (MOREADER_AUTO_MATCH)");
     }
+    // Similar books (ADR 0027): fetched when somebody waits for them. Only with Hardcover.
+    if matcher.has_similar() {
+        background.push(matcher::similar::spawn(matcher.clone(), auto_match));
+    }
     match rescan {
         Some(every) => tracing::info!(minutes = every.as_secs() / 60, "libraries are rescanned"),
         None => tracing::info!("periodic rescans are off (MOREADER_RESCAN_MINUTES=0)"),
