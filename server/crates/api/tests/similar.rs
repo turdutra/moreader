@@ -369,7 +369,7 @@ async fn a_list_is_fetched_once_and_splits_into_library_and_others() {
     assert_eq!(
         r["items"][3]["external"],
         json!({
-            "id": 14, "title": "Theogony", "authors": ["Hesiod"], "published_year": -700,
+            "id": 14, "provider": "hardcover", "title": "Theogony", "authors": ["Hesiod"], "published_year": -700,
             "description": "Gods.", "url": "https://hardcover.app/books/book-14",
             "cover_url": format!("/api/v1/works/{this}/similar/14/cover"),
         })

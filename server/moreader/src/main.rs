@@ -48,6 +48,8 @@
 //!   (`<config>/cache/pages`: pages of 7z and RAR comics, resized pages) may use before the least
 //!   recently used are deleted. It is only a cache: deleting it loses nothing. A 7z or RAR comic
 //!   that unpacks to more than this cannot be read.
+//! - `MOREADER_ANILIST` (default on): set to `0`/`false`/`off` to turn AniList (manga, ADR 0029)
+//!   off.
 //! - `MOREADER_HARDCOVER_TOKEN`, `MOREADER_GOOGLE_BOOKS_KEY`: keys of the metadata providers
 //!   (Hardcover is off without its token, Google Books without its key). Open Library and
 //!   Audnexus need no key.
@@ -228,9 +230,15 @@ async fn serve() -> anyhow::Result<()> {
             off.needs
         );
     }
+    let anilist = metadata::providers::anilist::AniList::from_env(non_empty_env)
+        .context("cannot set up AniList")?;
+    if anilist.is_none() {
+        tracing::info!("AniList is off (MOREADER_ANILIST)");
+    }
     let matcher = Arc::new(
         matcher::Matcher::new(db.clone(), &config_dir, providers, match_config)
-            .context("cannot set up metadata matching")?,
+            .context("cannot set up metadata matching")?
+            .with_anilist(anilist),
     );
     let match_trigger = matcher::job::MatchTrigger::new();
     let auto_match = env_default_on("MOREADER_AUTO_MATCH");
@@ -288,6 +296,14 @@ async fn serve() -> anyhow::Result<()> {
         ));
     } else {
         tracing::info!("automatic metadata matching is off (MOREADER_AUTO_MATCH)");
+    }
+    // Manga (ADR 0029): also with automatic matching off, for new volumes of identified series.
+    if matcher.has_anilist() {
+        background.push(matcher::comics::spawn(
+            matcher.clone(),
+            &match_trigger,
+            auto_match,
+        ));
     }
     // Similar books (ADR 0027): fetched when somebody waits for them. Only with Hardcover.
     if matcher.has_similar() {

@@ -7,9 +7,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use db::access::Access;
+use db::comics::Target;
 use db::similar::{Book, Shelf};
 use domain::link::{BookKey, fold, lookup_keys};
+use domain::manga;
 use domain::similar::{Limits, ReadUpTo, Seed, Shelved, is_next_volume, neighbours, recommend};
+use metadata::providers::anilist::Recommendation;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -39,7 +42,7 @@ pub enum SimilarSource {
 }
 
 /// Who suggested a book that is not in the library.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ExternalProvider {
     Hardcover,
@@ -200,6 +203,201 @@ async fn classify(
         .collect())
 }
 
+/// A recommendation of AniList as a suggestion; `work_id` is the comic whose list holds it.
+fn external_comic(work_id: i64, r: &Recommendation) -> ExternalBook {
+    let id = r.id;
+    ExternalBook {
+        id,
+        provider: ExternalProvider::Anilist,
+        title: r.title.clone(),
+        authors: r.authors.clone(),
+        published_year: r.year,
+        description: r.description.clone(),
+        cover_url: r
+            .image_url
+            .as_ref()
+            .map(|_| format!("/api/v1/works/{work_id}/similar/{id}/cover")),
+        url: r.url.clone(),
+    }
+}
+
+/// The comics of the user's catalogue, to find the series AniList recommends among them.
+struct Comics<'a> {
+    ids: HashSet<i64>,
+    /// The comic shelves by the folded name of their series (or title), in reading order.
+    by_title: HashMap<String, Vec<&'a Shelf>>,
+    /// The works they finished.
+    finished: HashSet<i64>,
+}
+
+fn series_key(shelf: &Shelf) -> String {
+    manga::key(shelf.series_name.as_deref().unwrap_or(&shelf.title))
+}
+
+async fn comics_of<'a>(
+    db: &db::Db,
+    user_id: i64,
+    shelves: &'a [Shelf],
+) -> Result<Comics<'a>, ApiError> {
+    let ids = db::comics::comic_ids(db).await?;
+    let comics: Vec<&Shelf> = shelves.iter().filter(|s| ids.contains(&s.id)).collect();
+    let mut by_title: HashMap<String, Vec<&Shelf>> = HashMap::new();
+    for shelf in &comics {
+        by_title.entry(series_key(shelf)).or_default().push(shelf);
+    }
+    for volumes in by_title.values_mut() {
+        volumes.sort_by(|a, b| {
+            let at = |s: &Shelf| s.series_index.unwrap_or(f64::MAX);
+            at(a).total_cmp(&at(b)).then(a.id.cmp(&b.id))
+        });
+    }
+    let comic_ids: Vec<i64> = comics.iter().map(|s| s.id).collect();
+    let finished = db::reads::marks(db, user_id, &comic_ids)
+        .await?
+        .into_iter()
+        .filter(|(_, mark)| mark.read_status == Some(db::reads::ReadStatus::Finished))
+        .map(|(id, _)| id)
+        .collect();
+    Ok(Comics {
+        ids,
+        by_title,
+        finished,
+    })
+}
+
+/// What each recommended series is to this user. An owned one is shown by its first volume that
+/// is not read, else by its first.
+async fn classify_comics(
+    db: &db::Db,
+    access: &Access,
+    list: &[Recommendation],
+    comics: &Comics<'_>,
+) -> db::Result<HashMap<i64, Found>> {
+    let ids: Vec<i64> = list.iter().map(|r| r.id).collect();
+    let by_entry = db::comics::works_by_entry(db, access, &ids).await?;
+    Ok(list
+        .iter()
+        .map(|r| {
+            let matched: Vec<(i64, bool)> = by_entry
+                .iter()
+                .filter(|(entry, _, _)| *entry == r.id)
+                .map(|&(_, work, shown)| (work, shown))
+                .collect();
+            // Volumes of the series: those of its match, else those named like it.
+            let named = r
+                .titles
+                .iter()
+                .find_map(|t| comics.by_title.get(&manga::key(t)));
+            let mut volumes: Vec<&Shelf> = comics
+                .by_title
+                .values()
+                .flatten()
+                .filter(|s| matched.iter().any(|&(w, shown)| shown && w == s.id))
+                .copied()
+                .collect();
+            if volumes.is_empty() {
+                volumes = named.cloned().unwrap_or_default();
+            }
+            volumes.sort_by(|a, b| {
+                let at = |s: &Shelf| s.series_index.unwrap_or(f64::MAX);
+                at(a).total_cmp(&at(b)).then(a.id.cmp(&b.id))
+            });
+            let unread = volumes.iter().find(|s| !comics.finished.contains(&s.id));
+            let found = match unread.or(volumes.first()) {
+                Some(shelf) => Found::Library(shelf.id),
+                None if !matched.is_empty() => Found::Leave,
+                None => Found::External,
+            };
+            (r.id, found)
+        })
+        .collect())
+}
+
+/// [`similar`] for a comic: AniList's recommendations of its series, else the library's comics.
+async fn similar_comics(
+    state: &AppState,
+    access: &Access,
+    id: i64,
+    target: Target,
+) -> Result<SimilarBooks, ApiError> {
+    let matcher = state.matcher().ok_or_else(access::no_such_work)?;
+    let known = matcher.comic_similar(target, unix_now()).await?;
+    let shelves = db::similar::shelves(&state.db, access).await?;
+    let comics = comics_of(&state.db, access.user_id, &shelves).await?;
+    let own = db::comics::works(&state.db, target).await?;
+    let own_key = db::comics::title_of(&state.db, target)
+        .await?
+        .map(|t| manga::key(&t));
+    let is_own = |work: i64| {
+        work == id
+            || own.contains(&work)
+            || shelves
+                .iter()
+                .any(|s| s.id == work && own_key.as_deref() == Some(series_key(s).as_str()))
+    };
+
+    if let Some(list) = &known.items {
+        let found = classify_comics(&state.db, access, list, &comics).await?;
+        let mut in_library = Vec::new();
+        let mut others = Vec::new();
+        for r in list.iter().filter(|r| Some(r.id) != known.entry) {
+            match found.get(&r.id) {
+                Some(&Found::Library(work))
+                    if !is_own(work)
+                        && in_library.len() < MAX_LIBRARY
+                        && !in_library.contains(&work) =>
+                {
+                    in_library.push(work);
+                }
+                Some(Found::External) if !access.has_age_limit() => {
+                    others.push(external_comic(id, r));
+                }
+                _ => {}
+            }
+        }
+        // With an age limit a list that names nothing of the library says nothing.
+        if !access.has_age_limit() || !in_library.is_empty() {
+            let mut works = work_items(state, access, &in_library).await?;
+            let mut items: Vec<SimilarBook> = in_library
+                .iter()
+                .filter_map(|id| works.remove(id))
+                .map(of_library)
+                .collect();
+            let room = MAX_ITEMS.saturating_sub(items.len());
+            items.extend(others.into_iter().take(room).map(|book| SimilarBook {
+                work: None,
+                external: Some(book),
+                because: Vec::new(),
+            }));
+            return Ok(SimilarBooks {
+                status: status(known.pending),
+                source: SimilarSource::Anilist,
+                items,
+            });
+        }
+    }
+    let catalog: Vec<Shelved> = shelves
+        .iter()
+        .filter(|s| comics.ids.contains(&s.id))
+        .map(shelved)
+        .collect();
+    let this = match catalog.iter().find(|s| s.id == id) {
+        Some(s) => s.clone(),
+        None => own_shelf(&state.db, id).await?,
+    };
+    let ids = neighbours(&this, &catalog, MAX_LIBRARY);
+    let mut works = work_items(state, access, &ids).await?;
+    Ok(SimilarBooks {
+        status: status(known.pending),
+        source: SimilarSource::Library,
+        items: ids
+            .iter()
+            .filter_map(|id| works.remove(id))
+            .map(of_library)
+            .collect(),
+    })
+}
+
 /// The library as the ranking compares it.
 fn shelved(shelf: &Shelf) -> Shelved {
     let list = |json: &str| serde_json::from_str::<Vec<String>>(json).unwrap_or_default();
@@ -292,6 +490,11 @@ pub(crate) async fn similar(
 ) -> Result<Json<SimilarBooks>, ApiError> {
     let access = &user.access;
     access::require_work(&state, access, id).await?;
+    if let Some(matcher) = state.matcher()
+        && let Some(target) = matcher.comic_target(id).await?
+    {
+        return Ok(Json(similar_comics(&state, access, id, target).await?));
+    }
     let known = known(&state, id, 0).await?;
 
     let mut listed = None;
@@ -401,7 +604,7 @@ async fn own_shelf(db: &db::Db, id: i64) -> Result<Shelved, ApiError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     Work(i64),
-    External(i64),
+    External(ExternalProvider, i64),
 }
 
 /// Suggestions from the books you rated 4 stars or more. At most 20, of which at most 10 from
@@ -428,16 +631,46 @@ pub(crate) async fn recommendations(
     }
     let shelves = db::similar::shelves(&state.db, access).await?;
     let catalog: Vec<Shelved> = shelves.iter().map(shelved).collect();
+    let comics = comics_of(&state.db, user.id, &shelves).await?;
+    let comic_catalog: Vec<Shelved> = catalog
+        .iter()
+        .filter(|s| comics.ids.contains(&s.id))
+        .cloned()
+        .collect();
 
     let mut pending = false;
     let mut lists = Vec::new();
     let mut ids = Vec::new();
+    // What AniList says of each liked comic; a series counts once, by its best liked volume.
+    let mut comic_lists: HashMap<i64, Vec<Recommendation>> = HashMap::new();
+    let mut seen_targets = HashSet::new();
+    let mut again = HashSet::new();
     for book in &liked {
+        if let Some(matcher) = state.matcher()
+            && let Some(target) = matcher.comic_target(book.work_id).await?
+        {
+            if !seen_targets.insert(target) {
+                again.insert(book.work_id);
+            }
+            let known = matcher.comic_similar(target, unix_now()).await?;
+            pending |= known.pending;
+            let list = known.items.unwrap_or_default();
+            comic_lists.insert(
+                book.work_id,
+                list.into_iter()
+                    .filter(|r| Some(r.id) != known.entry)
+                    .collect(),
+            );
+            lists.push(Vec::new());
+            continue;
+        }
         let known = known(&state, book.work_id, 1).await?;
         pending |= known.pending;
         ids.extend(known.ids.iter().copied());
         lists.push(known.ids);
     }
+    let recommended: Vec<Recommendation> = comic_lists.values().flatten().cloned().collect();
+    let comic_found = classify_comics(&state.db, access, &recommended, &comics).await?;
     ids.sort_unstable();
     ids.dedup();
     let books = db::similar::books(&state.db, &ids).await?;
@@ -491,8 +724,18 @@ pub(crate) async fn recommendations(
             {
                 *first = index;
             }
-            series_of.insert(Key::External(book.hardcover_id), (name, book.series_index));
+            series_of.insert(
+                Key::External(ExternalProvider::Hardcover, book.hardcover_id),
+                (name, book.series_index),
+            );
         }
+    }
+    // A recommended comic is a series, so one that was started is left out.
+    for r in &recommended {
+        series_of.insert(
+            Key::External(ExternalProvider::Anilist, r.id),
+            (fold(&r.title), None),
+        );
     }
     let allowed = |key: &Key| {
         let in_series = series_of.get(key).is_none_or(|(name, index)| {
@@ -503,10 +746,42 @@ pub(crate) async fn recommendations(
 
     // By liked book and suggestion, the id its own list has: the cover is asked for with it.
     let mut listed: HashMap<(i64, i64), i64> = HashMap::new();
+    let mut listed_comics: HashMap<(i64, i64), &Recommendation> = HashMap::new();
     let seeds: Vec<Seed<Key>> = liked
         .iter()
         .zip(lists)
+        .filter(|(book, _)| !again.contains(&book.work_id))
         .map(|(book, list)| {
+            // A liked comic gives comics: AniList's list, else the library's.
+            if let Some(recs) = comic_lists.get(&book.work_id) {
+                let mut from_anilist = Vec::new();
+                for r in recs {
+                    match comic_found.get(&r.id) {
+                        Some(&Found::Library(work)) => from_anilist.push(Key::Work(work)),
+                        Some(Found::External) if !access.has_age_limit() => {
+                            listed_comics.insert((book.work_id, r.id), r);
+                            from_anilist.push(Key::External(ExternalProvider::Anilist, r.id));
+                        }
+                        _ => {}
+                    }
+                }
+                let (trust, list) = if from_anilist.is_empty() {
+                    let like = comic_catalog
+                        .iter()
+                        .find(|s| s.id == book.work_id)
+                        .map(|this| neighbours(this, &comic_catalog, MAX_ITEMS))
+                        .unwrap_or_default();
+                    (LIBRARY_TRUST, like.into_iter().map(Key::Work).collect())
+                } else {
+                    (1.0, from_anilist)
+                };
+                return Seed {
+                    work_id: book.work_id,
+                    rating: book.rating,
+                    trust,
+                    list: list.into_iter().filter(&allowed).collect(),
+                };
+            }
             let mut from_hardcover = Vec::new();
             for id in &list {
                 match found.get(id) {
@@ -514,7 +789,7 @@ pub(crate) async fn recommendations(
                     Some(Found::External) if !access.has_age_limit() => {
                         let one = *same.get(id).unwrap_or(id);
                         listed.entry((book.work_id, one)).or_insert(*id);
-                        from_hardcover.push(Key::External(one));
+                        from_hardcover.push(Key::External(ExternalProvider::Hardcover, one));
                     }
                     _ => {}
                 }
@@ -553,7 +828,7 @@ pub(crate) async fn recommendations(
         .iter()
         .filter_map(|p| match p.key {
             Key::Work(id) => Some(id),
-            Key::External(_) => None,
+            Key::External(..) => None,
         })
         .collect();
     let mut works = work_items(&state, access, &in_library).await?;
@@ -576,8 +851,13 @@ pub(crate) async fn recommendations(
                 .collect();
             let (work, external) = match pick.key {
                 Key::Work(id) => (Some(works.remove(&id)?), None),
-                // Only lists of Hardcover name it, so the first liked book has it in its own.
-                Key::External(id) => {
+                // Only lists of one provider name it, so the first liked book has it in its own.
+                Key::External(ExternalProvider::Anilist, id) => {
+                    let work = *pick.because.first()?;
+                    let r = listed_comics.get(&(work, id))?;
+                    (None, Some(external_comic(work, r)))
+                }
+                Key::External(ExternalProvider::Hardcover, id) => {
                     let work = *pick.because.first()?;
                     let book = books.get(listed.get(&(work, id))?)?;
                     (None, Some(external(work, book)))
@@ -602,7 +882,7 @@ pub(crate) async fn recommendations(
     security(("bearer" = []), ("cookie" = [])),
     params(
         ("id" = i64, Path, description = "Work id"),
-        ("book_id" = i64, Path, description = "Hardcover book id from the work's similar books"),
+        ("book_id" = i64, Path, description = "The provider's id from the work's similar books"),
     ),
     responses(
         (status = 200, description = "The image", content_type = "image/*", body = crate::files::Binary),
@@ -621,20 +901,30 @@ pub(crate) async fn cover(
         return Err(no_cover());
     }
     let matcher = state.matcher().ok_or_else(no_cover)?;
-    if !matcher
-        .similar_known(id, unix_now())
-        .await?
-        .ids
-        .contains(&book_id)
-    {
-        return Err(no_cover());
-    }
     // The address comes from the stored record and from nowhere else.
-    let url = db::similar::books(&state.db, &[book_id])
-        .await?
-        .remove(&book_id)
-        .and_then(|b| b.image_url)
-        .ok_or_else(no_cover)?;
+    let url = match matcher.comic_target(id).await? {
+        Some(target) => matcher
+            .comic_similar(target, unix_now())
+            .await?
+            .items
+            .and_then(|list| list.into_iter().find(|r| r.id == book_id))
+            .and_then(|r| r.image_url),
+        None => {
+            if !matcher
+                .similar_known(id, unix_now())
+                .await?
+                .ids
+                .contains(&book_id)
+            {
+                return Err(no_cover());
+            }
+            db::similar::books(&state.db, &[book_id])
+                .await?
+                .remove(&book_id)
+                .and_then(|b| b.image_url)
+        }
+    }
+    .ok_or_else(no_cover)?;
     let image = matcher
         .similar_cover(id, book_id, &url, || state.cover_limiter.take(user.id))
         .await

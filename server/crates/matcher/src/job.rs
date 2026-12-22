@@ -36,7 +36,11 @@ impl Default for JobSettings {
 
 /// Wakes the job. Cheap to clone; asking twice before it wakes up is the same as asking once.
 #[derive(Debug, Clone, Default)]
-pub struct MatchTrigger(Arc<Notify>);
+pub struct MatchTrigger {
+    books: Arc<Notify>,
+    /// The job for comics waits on its own.
+    comics: Arc<Notify>,
+}
 
 impl MatchTrigger {
     pub fn new() -> Self {
@@ -45,7 +49,12 @@ impl MatchTrigger {
 
     /// "There may be new works": look for something to match.
     pub fn trigger(&self) {
-        self.0.notify_one();
+        self.books.notify_one();
+        self.comics.notify_one();
+    }
+
+    pub(crate) fn comics(&self) -> Arc<Notify> {
+        self.comics.clone()
     }
 }
 
@@ -120,7 +129,7 @@ pub fn spawn(
     trigger: &MatchTrigger,
     settings: JobSettings,
 ) -> JoinHandle<()> {
-    let notify = trigger.0.clone();
+    let notify = trigger.books.clone();
     tokio::spawn(async move {
         loop {
             let n = run_pending(&matcher, settings.pause).await;

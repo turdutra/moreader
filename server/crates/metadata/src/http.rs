@@ -86,15 +86,38 @@ impl Http {
 
     /// Wait for the rate limiter, send, map errors, parse the body as JSON.
     pub(crate) async fn json(&self, request: RequestBuilder, what: &str) -> Result<Value> {
+        self.exchange(request, what).await.1
+    }
+
+    /// Like [`Self::json`], with the headers of the answer (`None`: there was none).
+    pub(crate) async fn exchange(
+        &self,
+        request: RequestBuilder,
+        what: &str,
+    ) -> (Option<(StatusCode, header::HeaderMap)>, Result<Value>) {
         self.limiter.until_ready().await;
-        let response = request
+        let response = match request
             .header(header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|e| transport(self.provider, e))?;
+        {
+            Ok(response) => response,
+            Err(e) => return (None, Err(transport(self.provider, e))),
+        };
         let status = response.status();
-        let retry_after = response
-            .headers()
+        let headers = response.headers().clone();
+        let parsed = self.parse(status, &headers, response, what).await;
+        (Some((status, headers)), parsed)
+    }
+
+    async fn parse(
+        &self,
+        status: StatusCode,
+        headers: &header::HeaderMap,
+        response: reqwest::Response,
+        what: &str,
+    ) -> Result<Value> {
+        let retry_after = headers
             .get(header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok())

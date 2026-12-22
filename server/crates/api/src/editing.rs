@@ -292,6 +292,8 @@ pub(crate) async fn edit_work(
     if !edit::apply(&state.db, id, &patch, &lock, &unlock, unix_now()).await? {
         return Err(ApiError::not_found("No such work."));
     }
+    // A comic moved to another series is filled from that one's match.
+    state.trigger_matching();
     Ok(Json(load_detail(&state.db, &admin.access, id).await?))
 }
 

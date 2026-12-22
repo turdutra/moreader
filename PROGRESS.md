@@ -1,6 +1,11 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0029 server, on `t3/manga-server`: AniList provider (`MOREADER_ANILIST`), one match per comic series
+  (migration 0022, job in `matcher::comics`), title rules with 65 real titles (`domain/tests/manga_quality.rs`),
+  Identify for the whole series, `source`, series description and year, similar and "For you" for comics. Known limit:
+  a Western comic without authors whose name and numbers fit one manga is matched ("Batman" up to volume 3 would be
+  taken for Bat-Manga!). Not tried on a real library.
 - 2026-12-22: ADR 0029 Android, on `t3/manga-android` (with the server's contract): Identify for comics (series note,
   no ISBN, "Identify…" in a comic series' menu), series description, year and "From AniList", "See on AniList". Also
   the review findings on "Look up" and "Translate". Android lint left to CI; not run on a device.

@@ -73,6 +73,8 @@ pub enum Source {
     File,
     OpenLibrary,
     GoogleBooks,
+    /// Comics only (ADR 0029): it never adds to genres or tags the file has.
+    Anilist,
 }
 
 impl Source {
@@ -84,6 +86,7 @@ impl Source {
             Self::File => "file",
             Self::OpenLibrary => "openlibrary",
             Self::GoogleBooks => "googlebooks",
+            Self::Anilist => "anilist",
         }
     }
 
@@ -94,6 +97,7 @@ impl Source {
             Self::File,
             Self::OpenLibrary,
             Self::GoogleBooks,
+            Self::Anilist,
         ]
         .into_iter()
         .find(|s| s.as_str() == name)
@@ -1133,9 +1137,21 @@ pub fn classify<S: AsRef<str>>(terms: &[S]) -> Classified {
 pub fn merge(sources: &[(Source, Classified)]) -> Classified {
     let mut ordered: Vec<&(Source, Classified)> = sources.iter().collect();
     ordered.sort_by_key(|(source, _)| *source);
+    let file = |part: fn(&Classified) -> bool| {
+        sources
+            .iter()
+            .any(|(source, found)| *source == Source::File && part(found))
+    };
+    let (file_genres, file_tags) = (file(|f| !f.genres.is_empty()), file(|f| !f.tags.is_empty()));
     let mut out = Classified::default();
-    for (_, found) in ordered {
-        push_genres(&mut out.genres, &found.genres);
+    for (source, found) in ordered {
+        let anilist = *source == Source::Anilist;
+        if !(anilist && file_genres) {
+            push_genres(&mut out.genres, &found.genres);
+        }
+        if anilist && file_tags {
+            continue;
+        }
         for tag in &found.tags {
             push_tag(&mut out.tags, tag.clone());
         }
@@ -1146,7 +1162,7 @@ pub fn merge(sources: &[(Source, Classified)]) -> Classified {
 }
 
 /// Raised when the code of the mapping changes; the tables are part of [`rules_version`] anyway.
-const RULES_REVISION: u32 = 2;
+const RULES_REVISION: u32 = 3;
 
 /// A number that changes with the tables or the rules, so that stored genres are computed again.
 pub fn rules_version() -> i64 {
@@ -1363,5 +1379,29 @@ mod tests {
         assert_eq!(slugs_of("science-fiction"), ["science-fiction"]);
         assert_eq!(slugs_of("Sci-Fi"), ["science-fiction"]);
         assert!(slugs_of("nonsense").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod anilist_tests {
+    use super::*;
+
+    #[test]
+    fn anilist_never_adds_to_what_the_file_has() {
+        let of =
+            |source, terms: &[&str]| (source, classify_source(source, terms, Context::default()));
+        let anilist = of(
+            Source::Anilist,
+            &["Sci-Fi", "Comedy", "Time Travel Paradox"],
+        );
+        let alone = merge(std::slice::from_ref(&anilist));
+        assert_eq!(alone.genres, ["science-fiction", "humor"]);
+        assert_eq!(alone.tags, ["Time Travel Paradox"]);
+        let with_genre = merge(&[of(Source::File, &["Horror"]), anilist.clone()]);
+        assert_eq!(with_genre.genres, ["horror"]);
+        assert_eq!(with_genre.tags, ["Time Travel Paradox"]);
+        let with_tag = merge(&[of(Source::File, &["My shelf of robots"]), anilist]);
+        assert_eq!(with_tag.genres, ["science-fiction", "humor"]);
+        assert_eq!(with_tag.tags, ["My shelf of robots"]);
     }
 }

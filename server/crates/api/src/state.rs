@@ -324,6 +324,11 @@ impl AppState {
         self.matcher.as_deref()
     }
 
+    /// The matcher for a task that outlives the request.
+    pub(crate) fn matcher_handle(&self) -> Option<std::sync::Arc<Matcher>> {
+        self.matcher.clone()
+    }
+
     pub fn config_dir(&self) -> &Path {
         &self.config_dir
     }

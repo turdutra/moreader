@@ -347,7 +347,13 @@ impl Matcher {
         if self.require_lookups(work_id).await.is_err() {
             return Ok(None);
         }
-        let key = ("similar".to_owned(), book_id.to_string());
+        // The two providers' ids may be equal.
+        let space = if self.comic_target(work_id).await.ok().flatten().is_some() {
+            "similar-anilist"
+        } else {
+            "similar"
+        };
+        let key = (space.to_owned(), book_id.to_string());
         if let Some(hit) = self
             .covers
             .lock()

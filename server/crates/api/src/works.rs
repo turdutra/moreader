@@ -5,6 +5,7 @@ use axum::extract::State;
 use db::filter::{self, Filter};
 use db::works::{self, Contributor, Sort, WorkFilter};
 use db::{covers, items, reads};
+use metadata::providers::anilist;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -203,6 +204,19 @@ pub struct SourceInfo {
     pub name: String,
     /// The https page of the entry there.
     pub url: String,
+}
+
+impl SourceInfo {
+    /// The credit for a comic match, when the answer names a page on anilist.co.
+    pub(crate) fn of_comic(found: &db::comics::ComicMatch) -> Option<Self> {
+        let json = found.candidate_json.as_deref()?;
+        let candidate: matcher::Candidate = serde_json::from_str(json).ok()?;
+        Some(Self {
+            provider: anilist::NAME.to_owned(),
+            name: "AniList".to_owned(),
+            url: anilist::page_url(&candidate.raw)?,
+        })
+    }
 }
 
 /// A work with everything the detail page needs.
@@ -607,7 +621,10 @@ pub(crate) async fn load_detail(
         title: work.title,
         subtitle: work.subtitle,
         description: work.description,
-        source: None,
+        source: db::comics::description_source(db, id)
+            .await?
+            .as_ref()
+            .and_then(SourceInfo::of_comic),
         series,
         language: work.language,
         isbn: work.isbn,

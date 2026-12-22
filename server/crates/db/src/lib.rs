@@ -25,6 +25,7 @@ pub mod authors;
 pub mod catalog;
 pub mod clippings;
 pub mod collections;
+pub mod comics;
 pub mod covers;
 pub mod dates;
 pub mod devices;

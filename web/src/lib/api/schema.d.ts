@@ -11761,7 +11761,7 @@ export interface operations {
 			path: {
 				/** @description Work id */
 				id: number;
-				/** @description Hardcover book id from the work's similar books */
+				/** @description The provider's id from the work's similar books */
 				book_id: number;
 			};
 			cookie?: never;
