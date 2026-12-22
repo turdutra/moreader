@@ -327,7 +327,24 @@
 		"appLanguage": "Idioma do app",
 		"appearance": "Aparência",
 		"dictionaries": "Dicionários",
-		"clear": "Limpar"
+		"clear": "Limpar",
+		"finishedOn": "Terminou em {date}",
+		"finishedStarted": "Terminou em {date} · começou em {started}",
+		"finishedIn": "Terminou em {month}",
+		"finishedInStarted": "Terminou em {month} · começou em {started}",
+		"abandonedOn": "Abandonou em {date}",
+		"abandonedStarted": "Abandonou em {date} · começou em {started}",
+		"addFinishDate": "Informe quando terminou",
+		"finishedOnLabel": "Terminou em",
+		"startedOnLabel": "Começou em (opcional)",
+		"exactDate": "Data exata",
+		"monthAndYear": "Só mês e ano",
+		"dontRemember": "Não lembro",
+		"startedOn": "Começou em {date}",
+		"abandonedIn": "Abandonou em {month}",
+		"abandonedInStarted": "Abandonou em {month} · começou em {started}",
+		"abandonedOnLabel": "Abandonou em",
+		"addAbandonDate": "Informe quando parou"
 	},
 	"web": {
 		"language": {
@@ -1171,9 +1188,8 @@
 			"whenRead": "Quando você leu?",
 			"monthYear": "Mês e ano",
 			"month": "Mês",
-			"dontRemember": "Não lembro",
+			"dontRemember": "@common.dontRemember",
 			"writeReview": "Escrever uma resenha",
-			"addDate": "Quando você leu?",
 			"searchLabel": "Buscar no seu diário",
 			"searchPlaceholder": "Buscar título, autor, resenha ou recorte…",
 			"anyStatus": "Terminados e abandonados",
@@ -1183,7 +1199,6 @@
 			"readingNow": "Lendo agora",
 			"loadNewer": "Mostrar entradas mais recentes",
 			"earlier": "Antes",
-			"dateUnknown": "Data desconhecida",
 			"gone": "Não está mais na biblioteca",
 			"changedElsewhere": "Esta resenha foi alterada em outro lugar desde que você começou a escrever. Salvar a substitui pela sua.",
 			"useSaved": "Usar a versão salva",
@@ -1192,7 +1207,8 @@
 			"keepWriting": "Continuar escrevendo",
 			"unsavedDraft": "Você tem um rascunho não salvo.",
 			"continueWriting": "Continuar escrevendo",
-			"clippedOn": "Recorte em {date}"
+			"clippedOn": "Recorte em {date}",
+			"dateUnknown": "Data desconhecida"
 		},
 		"clippings": {
 			"title": "Recortes",

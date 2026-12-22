@@ -327,7 +327,24 @@
 		"appLanguage": "App language",
 		"appearance": "Appearance",
 		"dictionaries": "Dictionaries",
-		"clear": "Clear"
+		"clear": "Clear",
+		"finishedOn": "Finished {date}",
+		"finishedStarted": "Finished {date} · started {started}",
+		"finishedIn": "Finished in {month}",
+		"finishedInStarted": "Finished in {month} · started {started}",
+		"abandonedOn": "Abandoned {date}",
+		"abandonedStarted": "Abandoned {date} · started {started}",
+		"addFinishDate": "Add the date you finished",
+		"finishedOnLabel": "Finished on",
+		"startedOnLabel": "Started on (optional)",
+		"exactDate": "Exact date",
+		"monthAndYear": "Month and year only",
+		"dontRemember": "I don't remember",
+		"startedOn": "Started {date}",
+		"abandonedIn": "Abandoned in {month}",
+		"abandonedInStarted": "Abandoned in {month} · started {started}",
+		"abandonedOnLabel": "Abandoned on",
+		"addAbandonDate": "Add the date you stopped"
 	},
 	"web": {
 		"language": {
@@ -1171,9 +1188,8 @@
 			"whenRead": "When did you read it?",
 			"monthYear": "Month and year",
 			"month": "Month",
-			"dontRemember": "I don't remember",
+			"dontRemember": "@common.dontRemember",
 			"writeReview": "Write a review",
-			"addDate": "When did you read it?",
 			"searchLabel": "Search your journal",
 			"searchPlaceholder": "Search title, author, review or clipping…",
 			"anyStatus": "Finished and abandoned",
@@ -1183,7 +1199,6 @@
 			"readingNow": "Reading now",
 			"loadNewer": "Show newer entries",
 			"earlier": "Earlier",
-			"dateUnknown": "Date unknown",
 			"gone": "No longer in the library",
 			"changedElsewhere": "This review changed somewhere else since you started writing. Saving replaces it with yours.",
 			"useSaved": "Use the saved version",
@@ -1192,7 +1207,8 @@
 			"keepWriting": "Keep writing",
 			"unsavedDraft": "You have an unsaved draft.",
 			"continueWriting": "Continue writing",
-			"clippedOn": "Clipped {date}"
+			"clippedOn": "Clipped {date}",
+			"dateUnknown": "Date unknown"
 		},
 		"clippings": {
 			"title": "Clippings",

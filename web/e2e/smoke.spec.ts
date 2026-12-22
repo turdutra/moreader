@@ -509,6 +509,74 @@ test('the Journal shows the finished book with its review; the old addresses lea
 	);
 });
 
+test('the finish date is on the card and is edited there', async () => {
+	await page.goto('/journal');
+	const card = page.getByTestId('journal-entry').filter({ hasText: /Alice/ });
+	const line = card.getByRole('button', { name: /^Finished / });
+	await expect(line).toBeVisible();
+	const reads = async () =>
+		(await (await page.request.get(`/api/v1/works/${ids.aliceWork}/reads`)).json()) as {
+			finished_on: string | null;
+			date_precision: string;
+		}[];
+	const before = (await reads())[0];
+	const save = async (mode: string) => {
+		const editor = card.getByRole('form', { name: 'Finished on' });
+		await editor.getByRole('radio', { name: mode }).check();
+		await editor.getByRole('button', { name: 'Save' }).click();
+		await expect(editor).toHaveCount(0);
+	};
+
+	await line.click();
+	await save('Month and year only');
+	await expect(card.getByRole('button', { name: /^Finished in / })).toBeInViewport();
+	expect((await reads())[0].date_precision).toBe('month');
+
+	// Without a date the card moves to "Earlier" and asks for one.
+	await card.getByRole('button', { name: /^Finished in / }).click();
+	await save("I don't remember");
+	const missing = card.getByRole('button', { name: /^Add the date you finished/ });
+	await expect(missing).toBeInViewport();
+	await missing.click();
+	await save('Exact date');
+	await expect(line).toBeInViewport();
+	expect((await reads())[0]).toMatchObject({
+		finished_on: before.finished_on,
+		date_precision: 'day'
+	});
+
+	// Reading now: the start date only, even with stars. Abandoned: its own dates, still abandoned.
+	const others = await listTitles(page.request);
+	const open = others.find((w) => /frankenstein/i.test(w.title))!;
+	const given = others.find((w) => w.title === 'The Raven')!;
+	const make = async (work: number, data: object) => {
+		const made = await page.request.post(`/api/v1/works/${work}/reads`, { headers: CSRF, data });
+		expect(made.status(), await made.text()).toBe(201);
+		return (await made.json()).id as number;
+	};
+	const current = await make(open.id, { status: 'reading', started_on: '2026-01-05' });
+	const dropped = await make(given.id, { status: 'abandoned', finished_on: '2026-01-20' });
+	const review = `/api/v1/works/${open.id}/review`;
+	await page.request.put(review, { headers: CSRF, data: { rating_half_stars: 6, body: '' } });
+	await page.reload();
+	const now = page.locator(`#read-${current}`);
+	await expect(now).toContainText('Started 5 Jan 2026');
+	await expect(now.getByRole('button', { name: /date you finished/ })).toHaveCount(0);
+	const stopped = page.locator(`#read-${dropped}`);
+	await stopped.getByRole('button', { name: /^Abandoned 20 Jan 2026/ }).click();
+	const editor = stopped.getByRole('form', { name: 'Abandoned on' });
+	await expect(editor.getByRole('radio', { name: "I don't remember" })).toHaveCount(0);
+	await editor.getByRole('radio', { name: 'Month and year only' }).check();
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(stopped.getByRole('button', { name: /^Abandoned in January 2026/ })).toBeVisible();
+	const after = await (await page.request.get(`/api/v1/works/${given.id}/reads`)).json();
+	expect(after[0]).toMatchObject({ status: 'abandoned', date_precision: 'month' });
+	await page.request.delete(review, { headers: CSRF });
+	for (const id of [current, dropped]) {
+		await page.request.delete(`/api/v1/reads/${id}`, { headers: CSRF });
+	}
+});
+
 test('a review written from the book page of an unread book lands in the Journal editor', async () => {
 	const book = (await listTitles(page.request)).find((w) => /frankenstein/i.test(w.title))!;
 	await page.goto(`/works/${book.id}`);

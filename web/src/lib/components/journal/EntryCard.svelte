@@ -7,11 +7,14 @@
 	import { isLongReview } from '../../bookPage';
 	import { groupCredits, joinNames } from '../../format';
 	import { t } from '../../i18n/index.svelte';
+	import FinishDates from './FinishDates.svelte';
 	import type { ReviewDraft, ReviewState } from '../../journal/drafts';
 	import { reviewState } from '../../journal/drafts';
 	import { hasText } from '../../journal/timeline';
 	import Cover from '../Cover.svelte';
 	import Stars from '../Stars.svelte';
+	import type { ReadInfo } from '../../api/reviews';
+	import type { FinishForm } from '../../journal/finish';
 	import ClippingsRow from './ClippingsRow.svelte';
 	import ReviewEditor, { type Written } from './ReviewEditor.svelte';
 
@@ -46,8 +49,9 @@
 		onsave: (written: Written) => void;
 		oncancel: () => void;
 		ondelete?: () => void;
-		/** A review with no read: "When did you read it?". */
-		onaddread?: () => void;
+		/** The read whose dates the card shows and edits; null: a review without one. Left out: none. */
+		finish?: ReadInfo | null;
+		onfinish?: (form: FinishForm) => Promise<void>;
 	}
 
 	let {
@@ -73,7 +77,8 @@
 		onsave,
 		oncancel,
 		ondelete,
-		onaddread
+		finish,
+		onfinish
 	}: Props = $props();
 
 	let unfolded = $state(false);
@@ -110,6 +115,9 @@
 		</h3>
 		{#if work.gone}<p class="muted by">{t('web.journal.gone')}</p>{/if}
 		{#if byline}<p class="muted by">{byline}</p>{/if}
+		{#if finish !== undefined && onfinish}
+			<FinishDates read={finish} onsave={onfinish} />
+		{/if}
 		{#if meta.length > 0}
 			<p class="meta">
 				{#each meta as part (part)}<span>{part}</span>{/each}
@@ -173,11 +181,6 @@
 				{:else if !hasReview}
 					<button class="link" type="button" onclick={onedit}>
 						{t('web.journal.writeReview')}
-					</button>
-				{/if}
-				{#if onaddread}
-					<button class="link" type="button" onclick={onaddread}>
-						{t('web.journal.addDate')}
 					</button>
 				{/if}
 			</p>
