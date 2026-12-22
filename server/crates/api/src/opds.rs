@@ -259,7 +259,7 @@ fn series_label(name: &str, index: Option<f64>) -> String {
     }
 }
 
-fn work_entry(base: &str, work: &WorkSummary, files: &[&WorkFile]) -> String {
+fn work_entry(base: &str, work: &WorkSummary, files: &[&WorkFile], describe: bool) -> String {
     let w = &work.work;
     let mut x = String::new();
     let title = match &w.subtitle {
@@ -298,7 +298,11 @@ fn work_entry(base: &str, work: &WorkSummary, files: &[&WorkFile]) -> String {
     if let Some(series) = &work.series_name {
         text.push_str(&format!("Series: {}", series_label(series, w.series_index)));
     }
-    if let Some(desc) = w.description.as_deref().filter(|d| !d.trim().is_empty()) {
+    let desc = w
+        .description
+        .as_deref()
+        .filter(|d| describe && !d.trim().is_empty());
+    if let Some(desc) = desc {
         if !text.is_empty() {
             text.push_str("\n\n");
         }
@@ -391,9 +395,19 @@ async fn works_feed(
 ) -> Result<Response, ApiError> {
     let ids: Vec<i64> = result.works.iter().map(|w| w.work.id).collect();
     let files = catalog::files_of_works(&state.db, access, &ids).await?;
+    // With an age limit no description of an adult AniList entry (ADR 0029).
+    let adult = match access.has_age_limit() {
+        true => db::comics::adult_descriptions(&state.db).await?,
+        false => Default::default(),
+    };
     for work in &result.works {
         let mine: Vec<&WorkFile> = files.iter().filter(|f| f.work_id == work.work.id).collect();
-        feed.entries.push_str(&work_entry(feed.base, work, &mine));
+        feed.entries.push_str(&work_entry(
+            feed.base,
+            work,
+            &mine,
+            !adult.contains(&work.work.id),
+        ));
     }
     feed.updated = result
         .works

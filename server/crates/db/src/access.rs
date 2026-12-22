@@ -185,7 +185,7 @@ impl Access {
 
     /// The age part of the condition, over the text column `col` (e.g. `w.age_rating`), or `None`
     /// without a limit.
-    fn age_cond(&self, col: &str) -> Option<String> {
+    pub(crate) fn age_cond(&self, col: &str) -> Option<String> {
         if self.admin {
             return None;
         }

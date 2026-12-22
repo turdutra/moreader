@@ -850,7 +850,10 @@ impl Matcher {
         let Some(candidate) = candidate else {
             return Ok(None);
         };
-        if candidate.cover_urls.is_empty() {
+        // With AniList off nothing is fetched from it either.
+        if candidate.cover_urls.is_empty()
+            || (provider == metadata::providers::anilist::NAME && self.anilist.is_none())
+        {
             return Ok(None);
         }
         admit()?;

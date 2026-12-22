@@ -122,6 +122,28 @@ impl CandidateInfo {
     }
 }
 
+/// A decision about a series changes the ratings of all its volumes. Someone with an age limit
+/// could so take the 18 off volumes they may not see: refused (like a work that is not there)
+/// when the series is matched to an adult title or has a volume their limit hides.
+async fn require_no_rating_lift(
+    state: &AppState,
+    access: &db::access::Access,
+    target: db::comics::Target,
+) -> Result<(), ApiError> {
+    if !access.has_age_limit() {
+        return Ok(());
+    }
+    let adult = db::comics::get(&state.db, target)
+        .await?
+        .and_then(|m| m.candidate_json)
+        .and_then(|json| serde_json::from_str::<Candidate>(&json).ok())
+        .is_some_and(|c| anilist::is_adult(&c));
+    if adult || db::comics::hidden_by_age(&state.db, access, target).await? {
+        return Err(access::no_such_work());
+    }
+    Ok(())
+}
+
 /// Adult titles of AniList are not shown to a user with an age limit.
 fn may_offer(access: &db::access::Access, candidate: &Candidate) -> bool {
     !(access.has_age_limit() && candidate.provider == anilist::NAME && anilist::is_adult(candidate))
@@ -344,6 +366,13 @@ pub(crate) async fn match_work(
 ) -> Result<Json<MatchResponse>, ApiError> {
     let matcher = state.matcher().ok_or_else(no_matcher)?;
     if let Some(target) = matcher.comic_target(id).await? {
+        if !matcher.has_anilist() {
+            return Ok(Json(MatchResponse {
+                result: MatchResult::NoProviders,
+                message: None,
+                work: load_detail(&state.db, &admin.access, id).await?,
+            }));
+        }
         if !store::lookups_allowed(&state.db, id).await? {
             return Err(matcher_error(matcher::Error::LookupsDisabled));
         }
@@ -569,6 +598,7 @@ pub(crate) async fn apply(
         username: user.username.clone(),
     };
     if let Some(target) = matcher.comic_target(id).await? {
+        require_no_rating_lift(&state, &user.access, target).await?;
         let gone = || {
             matcher_error(matcher::Error::CandidateGone {
                 provider: req.provider.clone(),
@@ -634,6 +664,7 @@ pub(crate) async fn no_match(
     if let Some(matcher) = state.matcher()
         && let Some(target) = matcher.comic_target(id).await?
     {
+        require_no_rating_lift(&state, &user.access, target).await?;
         matcher
             .no_match_comic(id, target, now)
             .await

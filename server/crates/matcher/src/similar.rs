@@ -362,6 +362,9 @@ impl Matcher {
         {
             return Ok(Some(hit));
         }
+        if space == "similar-anilist" && self.anilist.is_none() {
+            return Ok(None);
+        }
         admit()?;
         match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes).await {
             Ok(image) => {

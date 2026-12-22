@@ -100,6 +100,8 @@ struct Rig {
     lib: Library,
     ani: Ani,
     matcher: Arc<Matcher>,
+    /// The same database with `MOREADER_ANILIST=0`, and its app.
+    off: (Arc<Matcher>, App),
     reader: i64,
     _server: MockServer,
 }
@@ -128,6 +130,18 @@ async fn rig() -> Rig {
         .unwrap()
         .with_anilist(Some(anilist)),
     );
+    let off = Arc::new(
+        Matcher::new(db.clone(), dir.path(), Vec::new(), MatcherConfig::default())
+            .unwrap()
+            .with_anilist(AniList::from_env(|_| Some("0".to_owned())).unwrap()),
+    );
+    let off_dir = tempfile::tempdir().unwrap();
+    let off_app = App::from_state(
+        AppState::with_config(db.clone(), test_config())
+            .with_config_dir(off_dir.path())
+            .with_matcher(off.clone()),
+        off_dir,
+    );
     let state = AppState::with_config(db, test_config())
         .with_config_dir(dir.path())
         .with_matcher(matcher.clone());
@@ -149,6 +163,7 @@ async fn rig() -> Rig {
         },
         ani,
         matcher,
+        off: (off, off_app),
         reader,
         _server: server,
     }
@@ -492,10 +507,11 @@ async fn refusals_are_waited_out() {
                 assert!(!r.json["errors"].as_array().unwrap().is_empty());
                 assert_eq!(t.ani.asked(), ["A"]);
             }
-            // A failure of one series: each is tried once and then waits.
+            // An outage: a short quiet, then the next series; the one that met it waits longer.
             _ => {
                 assert_eq!(t.ani.asked(), ["A", "B"]);
-                assert_eq!((held, again), (None, None));
+                assert_eq!(held.unwrap().as_secs(), 60);
+                assert!(again.is_some());
             }
         }
     }
@@ -536,17 +552,342 @@ async fn nothing_is_asked_with_lookups_off_or_automatic_matching_off() {
 }
 
 #[tokio::test]
-async fn without_anilist_comics_are_as_before() {
-    let db = db::Db::open_in_memory().await.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    // MOREADER_ANILIST=0
-    let off = AniList::from_env(|_| Some("0".to_owned())).unwrap();
-    let matcher = Matcher::new(db, dir.path(), Vec::new(), MatcherConfig::default())
-        .unwrap()
-        .with_anilist(off);
-    assert!(!matcher.has_anilist());
-    assert_eq!(comics::run_pending(&matcher, true).await.unwrap(), None);
-    assert_eq!(matcher.comic_target(1).await.unwrap(), None);
+async fn with_anilist_off_the_stored_answers_still_fill_rate_and_decide() {
+    let t = rig().await;
+    let mut adult = entry(1, "Gantz", "Hiroya Oku");
+    adult["isAdult"] = json!(true);
+    t.ani.knows("Gantz", vec![adult]);
+    let one = t.volume("Gantz", 1).await;
+    t.run().await;
+    let (off, app) = &t.off;
+    let two = t.volume("Gantz", 2).await;
+    assert_eq!(comics::run_pending(off, true).await.unwrap(), None);
+    let w = t.work(two).await;
+    assert_eq!(w["age_rating"], "Adults Only 18+");
+    assert_eq!(w["description"], "About Gantz.");
+
+    let admin = &t.lib.admin;
+    let get = async |uri: String| app.send(Req::get(&uri).bearer(admin)).await;
+    let post = async |uri: String| app.send(Req::post(&uri).bearer(admin)).await;
+    let r = get(format!("/api/v1/works/{one}/candidates")).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["candidates"], json!([]));
+    assert!(r.json["errors"][0].as_str().unwrap().contains("turned off"));
+    let r = post(format!("/api/v1/works/{one}/match")).await;
+    assert_eq!(r.json["result"], "no_providers", "{:?}", r.json);
+    let r = post(format!("/api/v1/works/{one}/no-match")).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.json);
+    for id in [one, two] {
+        assert_eq!(t.work(id).await["description"], Value::Null, "the series");
+    }
+    assert_eq!(t.ani.asked(), ["Gantz"]);
+}
+
+#[tokio::test]
+async fn an_age_limit_cannot_lift_a_rating_from_a_series() {
+    // Matched to an adult entry, or with a volume the file rates above the limit.
+    for adult in [true, false] {
+        let t = rig().await;
+        let mut first = entry(1, "Gantz", "Hiroya Oku");
+        first["isAdult"] = json!(adult);
+        t.ani.knows("Gantz", vec![first]);
+        let teen = t.volume("Gantz", 1).await;
+        let other = t.volume("Gantz", 2).await;
+        t.exec("UPDATE works SET age_rating = ? WHERE id = ?", "Teen", teen)
+            .await;
+        if !adult {
+            t.exec(
+                "UPDATE works SET age_rating = ? WHERE id = ?",
+                "R18+",
+                other,
+            )
+            .await;
+        }
+        t.run().await;
+        // An entry that is not adult, among what a search remembers.
+        t.ani.knows("Other", vec![entry(2, "Other", "Someone")]);
+        let r = t
+            .send_as(
+                &t.lib.admin,
+                Req::get(&format!("/api/v1/works/{teen}/candidates?q=Other")),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        t.restrict(json!({"max_age_rating": "Teen", "allow_unrated": true}))
+            .await;
+        let rating = t.work(other).await["age_rating"].clone();
+        let r = t
+            .send_as(
+                &t.lib.user,
+                Req::post(&format!("/api/v1/works/{teen}/no-match")),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{adult}: {:?}", r.json);
+        let r = t.apply(&t.lib.user, teen, 2).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{adult}: {:?}", r.json);
+        assert_eq!(t.work(other).await["age_rating"], rating);
+        assert_eq!(t.work(teen).await["match_state"], "auto_matched");
+
+        if adult {
+            // Nothing of the adult entry on the volume they may see.
+            let r = t
+                .send_as(&t.lib.user, Req::get(&format!("/api/v1/works/{teen}")))
+                .await;
+            assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+            assert_eq!(
+                (&r.json["description"], &r.json["source"]),
+                (&Value::Null, &Value::Null)
+            );
+            assert_eq!(t.work(teen).await["source"]["name"], "AniList");
+            let (_, secret) = t.lib.app.app_password(&t.lib.user, "Reader", "opds").await;
+            let r = t
+                .lib
+                .app
+                .send(Req::get("/opds/all").basic("reader", &secret))
+                .await;
+            let feed = String::from_utf8(r.body).unwrap();
+            assert!(feed.contains("Gantz v1"), "{feed}");
+            assert!(!feed.contains("About Gantz."), "{feed}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn match_again_that_is_not_sure_keeps_the_decision() {
+    let t = rig().await;
+    t.ani
+        .knows("Monster", vec![entry(1, "Monster", "Naoki Urasawa")]);
+    let one = t.volume("Monster", 1).await;
+    let two = t.volume("Monster", 2).await;
+    t.run().await;
+    assert_eq!(t.apply(&t.lib.admin, one, 1).await.status, StatusCode::OK);
+    // Now two entries fit, so nothing is sure.
+    t.ani.knows(
+        "Monster",
+        vec![
+            entry(2, "Monster", "Someone"),
+            entry(3, "Monster", "Another"),
+        ],
+    );
+    let again = async || {
+        let r = t
+            .send_as(
+                &t.lib.admin,
+                Req::post(&format!("/api/v1/works/{one}/match")),
+            )
+            .await;
+        assert_eq!(r.json["result"], "needs_review", "{:?}", r.json);
+        t.run().await;
+        t.get(&format!("/api/v1/works/{two}/match")).await
+    };
+    let found = again().await;
+    assert_eq!(found["state"], "confirmed");
+    assert_eq!(found["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(t.work(two).await["description"], "About Monster.");
+
+    let r = t
+        .send_as(
+            &t.lib.admin,
+            Req::post(&format!("/api/v1/works/{one}/no-match")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(again().await["state"], "no_match");
+}
+
+#[tokio::test]
+async fn new_volumes_are_filled_while_anilist_wants_quiet() {
+    let t = rig().await;
+    t.ani
+        .knows("Akira", vec![entry(1, "Akira", "Katsuhiro Otomo")]);
+    t.volume("Akira", 1).await;
+    t.run().await;
+    t.ani.0.lock().unwrap().refuse = Some(403);
+    t.volume("Other", 1).await;
+    let trigger = matcher::job::MatchTrigger::new();
+    let job = comics::spawn(t.matcher.clone(), &trigger, true);
+    let wait = async || tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    for _ in 0..250 {
+        if t.ani.asked().contains(&"Other".to_owned()) {
+            break;
+        }
+        wait().await;
+    }
+    assert!(t.ani.asked().contains(&"Other".to_owned()));
+    // Past the round that met the refusal.
+    wait().await;
+    let two = t.volume("Akira", 2).await;
+    trigger.trigger();
+    let mut description = Value::Null;
+    for _ in 0..250 {
+        description = t.work(two).await["description"].clone();
+        if !description.is_null() {
+            break;
+        }
+        wait().await;
+    }
+    job.abort();
+    assert_eq!(description, "About Akira.");
+}
+
+#[tokio::test]
+async fn an_outage_uses_up_no_attempts() {
+    let t = rig().await;
+    t.ani
+        .knows("Akira", vec![entry(1, "Akira", "Katsuhiro Otomo")]);
+    let one = t.volume("Akira", 1).await;
+    t.ani.0.lock().unwrap().refuse = Some(503);
+    for _ in 0..8 {
+        sqlx::query("UPDATE comic_match SET next_attempt_at = 0")
+            .execute(t.db().pool())
+            .await
+            .unwrap();
+        t.run().await;
+    }
+    assert_eq!(t.ani.asked().len(), 8);
+    t.ani.0.lock().unwrap().refuse = None;
+    sqlx::query("UPDATE comic_match SET next_attempt_at = 0")
+        .execute(t.db().pool())
+        .await
+        .unwrap();
+    t.run().await;
+    assert_eq!(t.work(one).await["description"], "About Akira.");
+}
+
+#[tokio::test]
+async fn a_split_copy_knows_what_was_filled_and_a_merge_brings_none_of_it() {
+    // In a series, and a comic without one.
+    for series in [true, false] {
+        let t = rig().await;
+        t.ani
+            .knows("Pluto", vec![entry(1, "Pluto", "Naoki Urasawa")]);
+        let one = if series {
+            t.volume("Pluto", 1).await
+        } else {
+            let new = NewWork {
+                title: "Pluto".into(),
+                ..Default::default()
+            };
+            t.add(t.lib.library_id, new, ItemKind::Comic).await
+        };
+        t.run().await;
+        assert_eq!(t.apply(&t.lib.admin, one, 1).await.status, StatusCode::OK);
+        let item = db::items::NewItem {
+            library_id: t.lib.library_id,
+            work_id: one,
+            kind: ItemKind::Comic,
+            root_path: "second.cbz".into(),
+            duration_s: None,
+            pages: None,
+            files: Vec::new(),
+        };
+        let item = db::items::insert(t.db(), &item).await.unwrap();
+        let r = t
+            .send_as(
+                &t.lib.admin,
+                Req::post(&format!("/api/v1/items/{item}/split")),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        let copy = r.json["work_id"].as_i64().unwrap();
+        t.run().await;
+        assert_eq!(t.work(copy).await["source"]["name"], "AniList", "{series}");
+        let r = t
+            .send_as(
+                &t.lib.admin,
+                Req::post(&format!("/api/v1/works/{copy}/no-match")),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.json);
+        let w = t.work(copy).await;
+        assert_eq!(w["description"], Value::Null, "{series}");
+        assert!(names(&w).is_empty(), "{series}");
+        if series {
+            continue;
+        }
+        // Merged into a comic of another series, its genres do not come along.
+        let three = t.volume("Pluto", 3).await;
+        let other = t.volume("Unknown", 1).await;
+        t.run().await;
+        assert_eq!(t.apply(&t.lib.admin, three, 1).await.status, StatusCode::OK);
+        let r = t
+            .send_as(
+                &t.lib.admin,
+                Req::post("/api/v1/works/merge").json(json!({"into": other, "from": [three]})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        t.run().await;
+        assert_eq!(t.work(other).await["genres"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn a_light_novel_in_the_series_says_nothing_about_the_manga() {
+    let t = rig().await;
+    t.ani
+        .knows("Akira", vec![entry(1, "Akira", "Katsuhiro Otomo")]);
+    let one = t.volume("Akira", 1).await;
+    let series = db::works::series_get_or_create(t.db(), "Akira")
+        .await
+        .unwrap();
+    let novel = NewWork {
+        title: "Akira, the novel".into(),
+        series_id: Some(series),
+        authors: vec![NewContributor::new(
+            "Somebody Else",
+            db::ContributorRole::Author,
+        )],
+        ..Default::default()
+    };
+    t.add(t.lib.library_id, novel, ItemKind::Epub).await;
+    t.run().await;
+    assert_eq!(t.work(one).await["description"], "About Akira.");
+}
+
+#[tokio::test]
+async fn a_refreshed_answer_that_turns_adult_changes_the_ratings() {
+    let t = rig().await;
+    t.ani
+        .knows("Pluto", vec![entry(1, "Pluto", "Naoki Urasawa")]);
+    let one = t.volume("Pluto", 1).await;
+    t.run().await;
+    for (adult, rating) in [(true, json!("Adults Only 18+")), (false, Value::Null)] {
+        let mut fresh = entry(1, "Pluto", "Naoki Urasawa");
+        fresh["isAdult"] = json!(adult);
+        t.ani.knows("Pluto", vec![fresh]);
+        sqlx::query("UPDATE comic_match SET fetched_at = fetched_at - 91 * 86400")
+            .execute(t.db().pool())
+            .await
+            .unwrap();
+        t.get(&format!("/api/v1/works/{one}/similar")).await;
+        t.run().await;
+        assert_eq!(t.work(one).await["age_rating"], rating);
+    }
+}
+
+#[tokio::test]
+async fn locking_a_filled_description_keeps_its_credit() {
+    let t = rig().await;
+    t.ani
+        .knows("Pluto", vec![entry(1, "Pluto", "Naoki Urasawa")]);
+    let one = t.volume("Pluto", 1).await;
+    t.run().await;
+    let r = t
+        .send_as(
+            &t.lib.admin,
+            Req::patch(&format!("/api/v1/works/{one}"))
+                .json(json!({"description": "About Pluto.", "authors": ["Naoki Urasawa"]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let r = t.apply(&t.lib.admin, one, 1).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["source"]["name"], "AniList", "{:?}", r.json);
+    // Still not an author the files name.
+    let target = t.matcher.comic_target(one).await.unwrap().unwrap();
+    let files = db::comics::files(t.db(), target).await.unwrap();
+    assert!(files.authors.is_empty(), "{files:?}");
 }
 
 #[tokio::test]

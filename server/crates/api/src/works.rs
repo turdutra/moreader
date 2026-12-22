@@ -612,6 +612,9 @@ pub(crate) async fn load_detail(
         .into_iter()
         .map(|(id, name)| CollectionRef { id, name })
         .collect();
+    // With an age limit nothing of an adult entry is told, whatever the files' rating is.
+    let adult = access.has_age_limit() && db::comics::adult_descriptions(db).await?.contains(&id);
+    let source = db::comics::description_source(db, id).await?;
     Ok(WorkDetail {
         hidden,
         collections,
@@ -620,10 +623,10 @@ pub(crate) async fn load_detail(
         id: work.id,
         title: work.title,
         subtitle: work.subtitle,
-        description: work.description,
-        source: db::comics::description_source(db, id)
-            .await?
+        description: work.description.filter(|_| !adult),
+        source: source
             .as_ref()
+            .filter(|_| !adult)
             .and_then(SourceInfo::of_comic),
         series,
         language: work.language,
