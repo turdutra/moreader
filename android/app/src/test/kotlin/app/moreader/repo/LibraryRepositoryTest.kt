@@ -1,5 +1,6 @@
 package app.moreader.repo
 
+import app.moreader.data.library.LibraryFilter
 import android.content.Context
 import androidx.paging.PagingSource
 import androidx.paging.testing.asSnapshot
@@ -70,7 +71,7 @@ class LibraryRepositoryTest {
         runTest {
             fake.json("GET", "/api/v1/works", Json.page(2, 0, *titles(1, 2)))
             start()
-            val works = repo.works(null, null).asSnapshot()
+            val works = repo.works(null).asSnapshot()
             assertEquals(listOf("Book 1", "Book 2"), works.map { it.title })
             assertEquals("Someone", works[0].authorsLine)
             // The cover is shown at thumbnail size and resolved against the server.
@@ -91,7 +92,7 @@ class LibraryRepositoryTest {
                 }
             }
             start()
-            val works = repo.works(null, null).asSnapshot { scrollTo(55) }
+            val works = repo.works(null).asSnapshot { scrollTo(55) }
             assertEquals(60, works.size)
             assertEquals(listOf("0", "50"), fake.requests.map { it.url.queryParameter("offset") })
         }
@@ -100,10 +101,10 @@ class LibraryRepositoryTest {
         runTest {
             fake.json("GET", "/api/v1/works", Json.page(0, 0))
             start()
-            repo.works("dune herbert", ItemKind.Audio).asSnapshot()
+            repo.works("dune herbert", LibraryFilter(formats = setOf(ItemKind.Audio))).asSnapshot()
             val url = fake.requests.first().url
             assertEquals("dune herbert", url.queryParameter("q"))
-            assertEquals("audio", url.queryParameter("kind"))
+            assertEquals("""{"all":[{"any":[{"kind":"audio"}]}]}""", url.queryParameter("filter"))
         }
 
     @Test fun `when the server is unreachable the cache is browsed, searched and filtered`() =
@@ -120,15 +121,15 @@ class LibraryRepositoryTest {
                 ),
             )
             start()
-            repo.works(null, null).asSnapshot() // fills the cache
+            repo.works(null).asSnapshot() // fills the cache
             fake.stop()
 
-            val all = repo.works(null, null).asSnapshot()
+            val all = repo.works(null).asSnapshot()
             assertEquals(listOf("Dune", "Emma", "Ulysses"), all.map { it.title })
             assertTrue(repo.offline.value)
-            assertEquals(listOf("Emma"), repo.works("austen", null).asSnapshot().map { it.title })
-            assertEquals(listOf("Dune"), repo.works("HERBERT frank", null).asSnapshot().map { it.title })
-            assertEquals(listOf("Emma"), repo.works(null, ItemKind.Audio).asSnapshot().map { it.title })
+            assertEquals(listOf("Emma"), repo.works("austen").asSnapshot().map { it.title })
+            assertEquals(listOf("Dune"), repo.works("HERBERT frank").asSnapshot().map { it.title })
+            assertEquals(listOf("Emma"), repo.works(null, LibraryFilter(formats = setOf(ItemKind.Audio))).asSnapshot().map { it.title })
         }
 
     @Test fun `offline with an empty cache is an error, not an empty library`() =
@@ -142,7 +143,8 @@ class LibraryRepositoryTest {
                     mappers = Mappers(1, TestHttp().api(fake.baseUrl), ApiJson),
                     serverId = 1,
                     query = null,
-                    kind = null,
+                    filter = LibraryFilter.NONE,
+                    cached = { emptyList() },
                     onOffline = {},
                     onUnauthorized = {},
                     clock = { 0L },
@@ -163,7 +165,8 @@ class LibraryRepositoryTest {
                     Mappers(1, TestHttp().api(fake.baseUrl), ApiJson),
                     1,
                     null,
-                    null,
+                    LibraryFilter.NONE,
+                    { emptyList() },
                     {},
                     { unauthorized++ },
                     { 0L },
@@ -231,7 +234,7 @@ class LibraryRepositoryTest {
         runTest {
             fake.json("GET", "/api/v1/works", Json.page(1, 0, Json.work(1, "Emma")))
             start()
-            repo.works(null, null).asSnapshot()
+            repo.works(null).asSnapshot()
             val cached = repo.observeWork(1).first()!!
             assertFalse(cached.hasDetail)
             assertNull(cached.description)
@@ -262,7 +265,7 @@ class LibraryRepositoryTest {
             fake.json("GET", "/api/v1/works/5", detailJson())
             fake.json("GET", "/api/v1/continue", "[]")
             start()
-            repo.works(null, null).asSnapshot()
+            repo.works(null).asSnapshot()
             repo.refreshWork(5)
             db.library().wipeServer(1)
             assertTrue(db.library().rawWorks(androidx.sqlite.db.SimpleSQLiteQuery("SELECT * FROM works")).isEmpty())

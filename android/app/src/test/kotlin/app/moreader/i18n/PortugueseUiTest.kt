@@ -110,9 +110,8 @@ class PortugueseUiTest {
                         onViewChange = {},
                         query = "",
                         onQueryChange = {},
-                        kind = null,
-                        onKindChange = {},
-                        onPhoneChange = {},
+                        filterCount = 0,
+                        onFilter = {},
                         actions = {
                             app.moreader.ui.library
                                 .AddBooksButton {}
@@ -124,7 +123,7 @@ class PortugueseUiTest {
             }
         }
 
-        rule.onNodeWithText("Neste aparelho").assertIsDisplayed()
+        assertEquals("Neste aparelho", context.getString(R.string.phone_chip))
         rule.onNodeWithText("Nada neste aparelho ainda").assertIsDisplayed()
         assertEquals("Adicionar livros deste celular", context.getString(R.string.phone_add))
     }

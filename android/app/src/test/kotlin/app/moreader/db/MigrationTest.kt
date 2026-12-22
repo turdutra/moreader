@@ -96,6 +96,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -136,6 +137,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -183,6 +185,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -232,6 +235,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -273,6 +277,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -323,6 +328,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -354,6 +360,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -386,6 +393,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_8_9,
                     MoreaderDatabase.MIGRATION_9_10,
                     MoreaderDatabase.MIGRATION_10_11,
+                    MoreaderDatabase.MIGRATION_11_12,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -408,7 +416,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11)
+                .addMigrations(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -458,11 +466,11 @@ class MigrationTest {
     }
 
     @Test fun `version 9 gains the journal and clippings and pulls the changes again from the start`() {
-        journalFrom(9, arrayOf(MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11))
+        journalFrom(9, arrayOf(MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12))
     }
 
     @Test fun `version 8 reaches the journal through the phone books`() {
-        journalFrom(8, arrayOf(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11))
+        journalFrom(8, arrayOf(MoreaderDatabase.MIGRATION_8_9, MoreaderDatabase.MIGRATION_9_10, MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12))
     }
 
     @Test fun `version 10 gains the link marker of the phone books and keeps them`() {
@@ -477,7 +485,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_10_11)
+                .addMigrations(MoreaderDatabase.MIGRATION_10_11, MoreaderDatabase.MIGRATION_11_12)
                 .allowMainThreadQueries()
                 .build()
         try {

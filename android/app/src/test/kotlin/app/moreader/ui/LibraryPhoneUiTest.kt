@@ -25,8 +25,6 @@ import app.moreader.support.string
 import app.moreader.ui.library.AddBooksButton
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryTags
-import app.moreader.ui.library.LibraryTop
-import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.MixEntry
 import app.moreader.ui.library.mixEntries
@@ -58,7 +56,7 @@ private fun summary(
     null,
 )
 
-/** The books from this phone in the Library (ADR 0024): the chip, the mix, the badge, "+". */
+/** The books from this phone in the Library (ADR 0024): the mix, the badge, "+". */
 @Config(application = PlainTestApplication::class, qualifiers = "w411dp-h891dp")
 @RunWith(RobolectricTestRunner::class)
 class LibraryPhoneUiTest {
@@ -134,38 +132,6 @@ class LibraryPhoneUiTest {
         assertEquals(6, mixEntries(titles, books, complete = true).size)
         assertEquals(books.map { MixEntry(-1, it) }, mixEntries(emptyList(), books, complete = true))
         assertEquals(titles.indices.map { MixEntry(it) }, mixEntries(titles, emptyList(), complete = true))
-    }
-
-    @Test fun `the On this phone chip is there for the Books view, and switches`() {
-        var on = false
-        rule.setContent {
-            MoreaderTheme {
-                LibraryTop(
-                    view = LibraryView.Books,
-                    onViewChange = {},
-                    query = "",
-                    onQueryChange = {},
-                    kind = null,
-                    onKindChange = {},
-                    onPhone = on,
-                    onPhoneChange = { on = it },
-                )
-            }
-        }
-
-        rule.onNodeWithText(string(R.string.phone_chip)).assertIsDisplayed()
-        rule.onNodeWithTag(LibraryTags.ON_PHONE).performClick()
-        assertTrue(on)
-    }
-
-    @Test fun `the chip is left out of the other views`() {
-        rule.setContent {
-            MoreaderTheme {
-                LibraryTop(LibraryView.Series, {}, "", {}, null, {}, onPhone = false, onPhoneChange = null)
-            }
-        }
-
-        rule.onNodeWithTag(LibraryTags.ON_PHONE).assertDoesNotExist()
     }
 
     @Test fun `the plus in the top row adds books`() {

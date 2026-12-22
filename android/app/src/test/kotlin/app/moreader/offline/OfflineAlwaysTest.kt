@@ -153,10 +153,10 @@ class OfflineAlwaysTest {
             fake.json("GET", "/api/v1/works", Json.page(2, 0, Json.work(1, "Book 1"), Json.work(2, "Book 2")))
             val repo =
                 LibraryRepository(a.session(), a.api, a.db, { a.unauthorized++ }, reachability = reachability, clock = { 1L })
-            assertEquals(2, repo.works(null, null).asSnapshot().size)
+            assertEquals(2, repo.works(null).asSnapshot().size)
             for (outage in outages()) {
                 outage.start()
-                val shown = atOnce(outage.name) { repo.works(null, null).asSnapshot() }
+                val shown = atOnce(outage.name) { repo.works(null).asSnapshot() }
                 assertEquals(outage.name, listOf("Book 1", "Book 2"), shown.map { it.title })
                 recover(outage)
             }
@@ -164,7 +164,7 @@ class OfflineAlwaysTest {
             val more = arrayOf(Json.work(1, "Book 1"), Json.work(2, "Book 2"), Json.work(3, "Book 3"))
             fake.json("GET", "/api/v1/works", Json.page(3, 0, *more))
             withTimeout(20_000) {
-                while (repo.works(null, null).asSnapshot().none { it.title == "Book 3" }) delay(50)
+                while (repo.works(null).asSnapshot().none { it.title == "Book 3" }) delay(50)
             }
             assertEquals(0, a.unauthorized)
         }

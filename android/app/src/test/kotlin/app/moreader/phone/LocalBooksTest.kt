@@ -1,5 +1,6 @@
 package app.moreader.phone
 
+import app.moreader.data.library.LibraryFilter
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.DownloadEntity
@@ -132,10 +133,10 @@ class LocalBooksTest {
             val all = local.onThisPhone().first()
 
             assertEquals(listOf("A MOBI from the phone", "Dune", "Emma", "The Phone & the Book"), titles(all))
-            assertEquals(listOf("A MOBI from the phone", "The Phone & the Book"), titles(all.matching("the PHONE", null)))
-            assertEquals(listOf("Emma"), titles(all.matching("", ItemKind.Audio)))
-            assertEquals(listOf("Dune", "The Phone & the Book"), titles(all.matching("", ItemKind.Epub)))
-            assertEquals(emptyList<String>(), titles(all.matching("zeta", null)))
+            assertEquals(listOf("A MOBI from the phone", "The Phone & the Book"), titles(all.matching("the PHONE")))
+            assertEquals(listOf("Emma"), titles(all.matching("", LibraryFilter(formats = setOf(ItemKind.Audio)))))
+            assertEquals(listOf("Dune", "The Phone & the Book"), titles(all.matching("", LibraryFilter(formats = setOf(ItemKind.Epub)))))
+            assertEquals(emptyList<String>(), titles(all.matching("zeta")))
             // Phone books have their own (negative) ids and server books keep theirs.
             assertEquals(setOf(1L, 2L), all.map { it.id }.filter { it > 0 }.toSet())
             assertTrue(all.filter { it.id < 0 }.all { PhoneIds.isPhone(it.id) })
@@ -162,7 +163,7 @@ class LocalBooksTest {
             val library =
                 LibraryViewModel(LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}), local = local)
 
-            library.onPhoneChange(true)
+            library.showOnPhone()
             val scope = CoroutineScope(SupervisorJob())
             try {
                 scope.launch { library.onThisPhone.collect {} }
@@ -213,13 +214,13 @@ class LocalBooksTest {
             a.db.downloads().upsert(download(41, 4, "epub", "Gone"))
             a.db.personal().upsertHidden(HiddenWorkEntity(a.serverId, 4, 1, 1, false))
             val library = LibraryViewModel(LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}), local = local)
-            library.onPhoneChange(true)
+            library.showOnPhone()
             val scope = CoroutineScope(SupervisorJob())
             try {
                 scope.launch { library.onThisPhone.collect {} }
                 assertEquals(listOf("Dune"), titles(withTimeout(5_000) { library.onThisPhone.first { it.isNotEmpty() } }))
 
-                library.onShowHiddenChange(true)
+                library.applyFilter(library.filter.value.copy(showHidden = true))
 
                 assertEquals(listOf("Dune", "Gone"), titles(withTimeout(5_000) { library.onThisPhone.first { it.size == 2 } }))
             } finally {

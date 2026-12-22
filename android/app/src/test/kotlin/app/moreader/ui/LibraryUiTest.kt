@@ -3,7 +3,6 @@ package app.moreader.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -44,7 +43,7 @@ class LibraryUiTest {
 
     private val opened = mutableListOf<Long>()
     private val queries = mutableListOf<String>()
-    private val kinds = mutableListOf<ItemKind?>()
+    private var filters = 0
 
     private val notLoading = LoadState.NotLoading(endOfPaginationReached = true)
 
@@ -64,8 +63,8 @@ class LibraryUiTest {
                     onViewChange = {},
                     query = query,
                     onQueryChange = { queries += it },
-                    kind = kind,
-                    onKindChange = { kinds += it },
+                    filterCount = if (kind == null) 0 else 1,
+                    onFilter = { filters++ },
                 )
                 if (offline) OfflineBanner()
                 LibraryContent(
@@ -97,7 +96,7 @@ class LibraryUiTest {
         assertEquals(listOf(2L), opened)
     }
 
-    @Test fun `comic cards show the volume and chapter, and the Comics chip filters`() {
+    @Test fun `comic cards show the volume and chapter`() {
         rule.setContent {
             Library(
                 loaded(
@@ -112,8 +111,6 @@ class LibraryUiTest {
         rule.onNodeWithText("Vol. 3").assertIsDisplayed()
         rule.onNodeWithText("Ch. 44.5").assertIsDisplayed()
         rule.onNodeWithTag("work-4-volume").assertDoesNotExist()
-        rule.onNodeWithText(string(R.string.filter_comic)).performClick()
-        assertEquals(listOf<ItemKind?>(ItemKind.Comic), kinds)
     }
 
     @Test fun `the continue row shows unfiltered, with progress`() {
@@ -133,18 +130,17 @@ class LibraryUiTest {
         rule.onNodeWithTag(LibraryTags.CONTINUE_ROW).assertDoesNotExist()
     }
 
-    @Test fun `typing and the kind chips report to the caller`() {
+    @Test fun `typing and the Filter button report to the caller`() {
         rule.setContent { Library(loaded(summary(1, "Dune"))) }
         rule.onNodeWithTag(LibraryTags.SEARCH).performTextInput("dune")
-        rule.onNodeWithText(string(R.string.filter_audio)).performClick()
-        rule.onNodeWithText(string(R.string.filter_pdf)).performClick()
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
         assertEquals(listOf("dune"), queries)
-        assertEquals(listOf(ItemKind.Audio, ItemKind.Pdf), kinds)
+        assertEquals(1, filters)
     }
 
-    @Test fun `the selected kind chip is marked`() {
+    @Test fun `the Filter button says how many filters are on`() {
         rule.setContent { Library(loaded(summary(1, "Dune")), kind = ItemKind.Audio) }
-        rule.onNode(hasText(string(R.string.filter_audio))).assertIsDisplayed()
+        rule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun `an empty library explains how books get there`() {

@@ -1,5 +1,6 @@
 package app.moreader.api
 
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.model.ContributorRole
@@ -137,12 +138,12 @@ class MoreaderApiTest {
     @Test fun `listWorks sends paging, search and kind parameters`() =
         runTest {
             fake.json("GET", "/api/v1/works", Json.page(1, 0, Json.work(1, "Dune")))
-            val page = api().listWorks(limit = 50, offset = 100, query = "  dune  ", kind = ItemKind.Audio)
+            val page = api().listWorks(limit = 50, offset = 100, query = "  dune  ", filter = LibraryFilter(formats = setOf(ItemKind.Audio)).serverFilter())
             val url = fake.requests.single().url
             assertEquals("50", url.queryParameter("limit"))
             assertEquals("100", url.queryParameter("offset"))
             assertEquals("dune", url.queryParameter("q"))
-            assertEquals("audio", url.queryParameter("kind"))
+            assertEquals("""{"all":[{"any":[{"kind":"audio"}]}]}""", url.queryParameter("filter"))
             assertEquals("Dune", page.items.single().title)
         }
 
@@ -152,7 +153,7 @@ class MoreaderApiTest {
             api().listWorks(50, 0, "  ", null)
             val url = fake.requests.single().url
             assertNull(url.queryParameter("q"))
-            assertNull(url.queryParameter("kind"))
+            assertNull(url.queryParameter("filter"))
         }
 
     @Test fun `unknown enum values from a newer server decode instead of failing the page`() =

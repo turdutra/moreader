@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
@@ -45,6 +46,7 @@ import app.moreader.ui.detail.PersonalTags
 import app.moreader.ui.downloads.DownloadSettingsTags
 import app.moreader.ui.downloads.DownloadsTags
 import app.moreader.ui.journal.JournalTags
+import app.moreader.ui.library.FilterTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.VolatileViewStore
@@ -222,7 +224,7 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun `a phone book is in the Library with its badge, the plus adds, the chip lists it, and it opens its page`() {
+    fun `a phone book is in the Library with its badge, the plus adds, the filter lists it, and it opens its page`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val phone = PhoneBooks(fixture().filesDir, fixture().db, Media3AudioTags(context), pdfCover = { null })
         val added = runBlocking { phone.import(listOf(PhoneFixtures.source("book.epub")), 0, 0, false).added.single() }
@@ -234,8 +236,11 @@ class SignedInRootTest {
         rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertIsDisplayed()
         rule.onNodeWithTag(PhoneBadgeTags.BADGE, useUnmergedTree = true).assertIsDisplayed()
 
-        // The chip: only what is here.
-        rule.onNodeWithTag(LibraryTags.ON_PHONE).performClick()
+        // The filter: only what is here.
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+        rule.onNodeWithTag(FilterTags.ON_PHONE).performScrollTo().performClick()
+        rule.onNodeWithTag(FilterTags.APPLY).performClick()
+        rule.onNodeWithTag(FilterTags.LINE).assertIsDisplayed()
         rule.onNodeWithText("Dune").assertDoesNotExist()
         rule.onNodeWithText("The Phone & the Book").assertIsDisplayed()
 
@@ -259,7 +264,7 @@ class SignedInRootTest {
         rule.onNodeWithTag(LibraryTags.view(LibraryView.Series)).performClick()
 
         rule.onNodeWithTag(LibraryTags.ADD_BOOKS).assertDoesNotExist()
-        rule.onNodeWithTag(LibraryTags.ON_PHONE).assertDoesNotExist()
+        rule.onNodeWithTag(LibraryTags.FILTER).assertIsDisplayed()
     }
 
     @Test
