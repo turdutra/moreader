@@ -30,6 +30,8 @@ internal class WorksPagingSource(
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long,
     private val includeHidden: Boolean = false,
+    /** The server's `sort`; null: by title. */
+    private val sort: String? = null,
     /** The libraries the user unticked: their books are left out here too, before the server knows. */
     private val hiddenLibraries: Set<Long> = emptySet(),
     /** Only what is stored on the device: what shows while the server is being asked. */
@@ -52,7 +54,7 @@ internal class WorksPagingSource(
             var shown: List<WorkEntity>
             var next: Int?
             do {
-                val page = first().takeIf { offset == 0 } ?: api.listWorks(limit, offset, query, filter.serverFilter(), includeHidden)
+                val page = first().takeIf { offset == 0 } ?: api.listWorks(limit, offset, query, filter.serverFilter(), includeHidden, sort)
                 val entities = page.items.map { mappers.toEntity(it, clock()) }
                 dao.upsertWorks(entities)
                 offset += page.items.size

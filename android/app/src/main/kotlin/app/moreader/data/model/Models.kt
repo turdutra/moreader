@@ -1,6 +1,7 @@
 package app.moreader.data.model
 
 import app.moreader.data.library.FilterFacts
+import app.moreader.data.library.SortValues
 
 /** The app's own view of server data: what the UI shows and the cache stores. */
 data class Contributor(
@@ -32,7 +33,12 @@ data class WorkSummary(
     val chapterNumber: Double? = null,
     /** What the Library's filter looks at, for a book listed from the device; null otherwise. */
     val facts: FilterFacts? = null,
+    /** What the Library sorts by; null for a book that was built without them. */
+    val sortValues: SortValues? = null,
 ) {
+    /** [sortValues], or at least the title. */
+    val sorting: SortValues get() = sortValues ?: SortValues(id, title)
+
     fun credited(role: ContributorRole): List<Contributor> = contributors.filter { it.role == role }
 
     /** "A, B" for the authors, or the first credited people when nobody is marked as author. */

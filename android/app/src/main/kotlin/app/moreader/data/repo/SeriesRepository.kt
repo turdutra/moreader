@@ -9,6 +9,9 @@ import app.moreader.data.api.SeriesSummaryDto
 import app.moreader.data.api.SeriesWorkDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.JournalDao
+import app.moreader.data.library.SeriesSort
+import app.moreader.data.library.SeriesSortKey
+import app.moreader.data.library.foldForSort
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesPage
 import app.moreader.data.model.SeriesSummary
@@ -43,35 +46,60 @@ class SeriesRepository(
     private val cache: SeriesCache? = null,
     /** Whether the server answers; lists load again when it is back. */
     val reachability: Reachability? = null,
+    /** When a book of each series was last added and read, from what is cached: (added, last read). */
+    private val dates: suspend () -> Map<Long, Pair<Long?, Long?>> = { emptyMap() },
     private val onUnauthorized: () -> Unit,
 ) {
     /** Every series stored from earlier visits, filtered by [query] like the server does (by name); null when none. */
     suspend fun cachedPage(
         query: String?,
         includeHidden: Boolean = false,
+        sort: SeriesSort = SeriesSort(),
     ): SeriesPage? {
-        val stored = cache?.read(listKey(includeHidden), SeriesPageDto.serializer()) ?: return null
-        val found = stored.items.filter { query == null || it.name.contains(query, ignoreCase = true) }
+        // The server's own list in this order, or else the one by name, put in order here.
+        val asked = cache?.read(listKey(includeHidden, sort), SeriesPageDto.serializer())
+        val stored = asked ?: cache?.read(listKey(includeHidden, SeriesSort()), SeriesPageDto.serializer()) ?: return null
+        val named = stored.items.filter { query == null || it.name.contains(query, ignoreCase = true) }
+        val found = if (asked != null) named else sorted(named, sort)
         return SeriesPage(found.size.toLong(), 0, found.map(::summary)).takeIf { found.isNotEmpty() }
     }
 
     suspend fun cachedDetail(id: Long): SeriesDetail? = cache?.read(detailKey(id), SeriesDetailDto.serializer())?.let(::detail)
 
+    private suspend fun sorted(
+        list: List<SeriesSummaryDto>,
+        sort: SeriesSort,
+    ): List<SeriesSummaryDto> {
+        val byName = compareBy<SeriesSummaryDto> { foldForSort(it.name) }.thenBy { it.id }
+        if (sort.key == SeriesSortKey.Name) return list.sortedWith(if (sort.descending) byName.reversed() else byName)
+        val dates = dates()
+        val value = { series: SeriesSummaryDto ->
+            dates[series.id]?.let { if (sort.key == SeriesSortKey.Added) it.first else it.second }
+        }
+        val (with, without) = list.partition { value(it) != null }
+        val order = compareBy<SeriesSummaryDto> { value(it) }
+        return with.sortedWith((if (sort.descending) order.reversed() else order).then(byName)) + without.sortedWith(byName)
+    }
+
     /** Keeps the unfiltered list, page after page. */
     private suspend fun store(
         dto: SeriesPageDto,
         includeHidden: Boolean,
+        sort: SeriesSort,
     ) {
         val store = cache ?: return
         val offset = dto.offset.toInt()
-        val old = store.read(listKey(includeHidden), SeriesPageDto.serializer())
+        val old = store.read(listKey(includeHidden, sort), SeriesPageDto.serializer())
         val same =
             offset == 0 && old != null && old.total == dto.total && old.items.take(dto.items.size).map { it.id } == dto.items.map { it.id }
         val items = if (same) dto.items + old.items.drop(dto.items.size) else old?.items.orEmpty().take(offset) + dto.items
-        store.write(listKey(includeHidden), SeriesPageDto.serializer(), dto.copy(offset = 0, items = items))
+        store.write(listKey(includeHidden, sort), SeriesPageDto.serializer(), dto.copy(offset = 0, items = items))
     }
 
-    private fun listKey(includeHidden: Boolean) = "series:list:$includeHidden"
+    private fun listKey(
+        includeHidden: Boolean,
+        sort: SeriesSort,
+    ) = "series:list:$includeHidden" + if (sort == SeriesSort()) "" else ":${sort.wire}"
 
     private fun detailKey(id: Long) = "series:$id"
 
@@ -81,10 +109,11 @@ class SeriesRepository(
         query: String?,
         limit: Int = PAGE_SIZE,
         includeHidden: Boolean = false,
+        sort: SeriesSort = SeriesSort(),
     ): SeriesPage =
         guarded {
-            val dto = api.series(limit, offset, query, includeHidden)
-            if (query == null) store(dto, includeHidden)
+            val dto = api.series(limit, offset, query, includeHidden, sort.takeIf { it != SeriesSort() }?.wire)
+            if (query == null) store(dto, includeHidden, sort)
             SeriesPage(dto.total, dto.offset.toInt(), dto.items.map(::summary))
         }
 

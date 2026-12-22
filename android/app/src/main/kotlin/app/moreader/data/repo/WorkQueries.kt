@@ -3,7 +3,9 @@ package app.moreader.data.repo
 import androidx.sqlite.db.SimpleSQLiteQuery
 import app.moreader.data.db.EXCLUDED_WORKS_SQL
 import app.moreader.data.db.ReadEntity
+import app.moreader.data.db.ReviewEntity
 import app.moreader.data.db.WorkEntity
+import app.moreader.data.db.WorkProgressRow
 import app.moreader.data.library.FilterFacts
 import app.moreader.data.library.FilterStatus
 import app.moreader.data.model.ItemKind
@@ -81,3 +83,24 @@ internal fun WorkEntity.facts(
         onPhone = onPhone,
     )
 }
+
+/**
+ * A cached work with what the phone knows better than the last answer: a rating given here, and a position saved here
+ * after the server was last asked.
+ */
+internal fun WorkEntity.withLocal(
+    ratings: Map<Long, Int?>,
+    lastRead: Map<Long, Long>,
+): WorkEntity {
+    val here = lastRead[id]
+    return copy(
+        ratingHalfStars = if (id in ratings) ratings[id] else ratingHalfStars,
+        lastReadAt = if (here != null && here > (lastReadAt ?: 0)) here else lastReadAt,
+    )
+}
+
+internal fun ratingsOf(reviews: List<ReviewEntity>): Map<Long, Int?> =
+    reviews.associate { it.workId to it.ratingHalfStars.takeUnless { _ -> it.deleted } }
+
+internal fun lastReadOf(positions: List<WorkProgressRow>): Map<Long, Long> =
+    positions.groupBy { it.workId }.mapValues { (_, rows) -> rows.maxOf { it.updatedAt } }

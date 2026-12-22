@@ -15,6 +15,8 @@ import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import app.moreader.R
+import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SortValues
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
@@ -123,15 +125,16 @@ class LibraryPhoneUiTest {
     }
 
     @Test fun `the mix rule puts a phone book before the first later title, and the last ones at the end of the list`() {
-        val titles = listOf("Dune", "Emma", "Zorro")
+        val titles = listOf("Dune", "Emma", "Zorro").map { SortValues(0, it) }
         val books = phone
+        val sort = LibrarySort.DEFAULT
 
-        val partial = mixEntries(titles, books, complete = false)
+        val partial = mixEntries(titles, books, sort, complete = false)
         assertEquals(listOf(-1L, null, null, -2L, null), partial.map { it.phone?.id })
         assertEquals("the one that sorts last waits for the end of the list", 5, partial.size)
-        assertEquals(6, mixEntries(titles, books, complete = true).size)
-        assertEquals(books.map { MixEntry(-1, it) }, mixEntries(emptyList(), books, complete = true))
-        assertEquals(titles.indices.map { MixEntry(it) }, mixEntries(titles, emptyList(), complete = true))
+        assertEquals(6, mixEntries(titles, books, sort, complete = true).size)
+        assertEquals(books.map { MixEntry(-1, it) }, mixEntries(emptyList(), books, sort, complete = true))
+        assertEquals(titles.indices.map { MixEntry(it) }, mixEntries(titles, emptyList(), sort, complete = true))
     }
 
     @Test fun `the plus in the top row adds books`() {

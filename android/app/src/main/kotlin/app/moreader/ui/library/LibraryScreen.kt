@@ -60,10 +60,11 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import app.moreader.R
+import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SortValues
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.PhoneIds
-import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.toLoadError
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
@@ -102,6 +103,8 @@ fun LibraryTop(
     filterCount: Int,
     onFilter: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The Sort button of the view; the folders keep their own order. */
+    sortButton: @Composable () -> Unit = {},
     /** After the search field: the account button (a "+" for adding books goes before it). */
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -159,6 +162,7 @@ fun LibraryTop(
                     }
                 }
             }
+            sortButton()
             IconButton(onClick = onFilter, modifier = Modifier.testTag(LibraryTags.FILTER)) {
                 BadgedBox(badge = { if (filterCount > 0) Badge { Text(filterCount.toString()) } }) {
                     Icon(JournalIcons.Filter, contentDescription = stringResource(R.string.filter_button))
@@ -196,6 +200,8 @@ fun LibraryContent(
     onRetry: () -> Unit = {},
     /** Books from the phone (ADR 0024), mixed into the list by title; they show even while the server does not answer. */
     phoneBooks: List<WorkSummary> = emptyList(),
+    /** The order of the list, by which the phone books are placed among the server's. */
+    sort: LibrarySort = LibrarySort.DEFAULT,
     /** Set while a search finds nothing within a filter: looks everywhere instead. */
     onSearchWithoutFilters: (() -> Unit)? = null,
 ) {
@@ -208,7 +214,7 @@ fun LibraryContent(
         when {
             // Local books do not wait for the server (which may be slow, away or erroring).
             works.itemCount == 0 && phoneBooks.isNotEmpty() -> {
-                WorkGrid(works, emptyList(), selectedWorkId, onOpenWork, gridState, minCellWidth, hiddenIds, phoneBooks)
+                WorkGrid(works, emptyList(), selectedWorkId, onOpenWork, gridState, minCellWidth, hiddenIds, phoneBooks, sort)
             }
 
             works.itemCount == 0 && refresh is LoadState.Loading -> {
@@ -248,6 +254,7 @@ fun LibraryContent(
                     minCellWidth,
                     hiddenIds,
                     phoneBooks,
+                    sort,
                 )
             }
         }
@@ -301,18 +308,20 @@ private fun WorkGrid(
     minCellWidth: Int,
     hiddenIds: Set<Long>,
     phoneBooks: List<WorkSummary>,
+    sort: LibrarySort,
 ) {
-    // Server pages arrive by title; the phone books are placed among the ones loaded (see [mixEntries]). The places hold
-    // indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be shorter
-    // by the time they run (a refresh), and is only asked for an item that is still in it.
+    // Server pages arrive in the order; the phone books are placed among the ones loaded (see [mixEntries]). The places
+    // hold indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be
+    // shorter by the time they run (a refresh), and is only asked for an item that is still in it.
     val snapshot = works.itemSnapshotList
     val entries =
         if (phoneBooks.isEmpty()) {
             null
         } else {
             mixEntries(
-                (0 until snapshot.size).map { snapshot[it]?.title.orEmpty() },
+                (0 until snapshot.size).map { snapshot[it]?.sorting ?: SortValues(0, "") },
                 phoneBooks,
+                sort,
                 complete = snapshot.isEmpty() || works.loadState.append.endOfPaginationReached,
             )
         }
@@ -479,24 +488,27 @@ internal data class MixEntry(
 )
 
 /**
- * Where the phone books go among the server's (ADR 0024): the server's pages come by title, so each phone book stands
- * before the first loaded server book whose title sorts after its own. Phone books that sort after everything loaded so
+ * Where the phone books go among the server's (ADR 0024): the server's pages come in the Library's order, so each phone
+ * book stands before the first loaded server book that sorts after it. Phone books that sort after everything loaded so
  * far wait until the list has been read to its end, so scrolling down reaches them in their place; with no server book
  * loaded at all (still loading, or the server away) they all show.
  *
- * @param titles the titles of the loaded server books, in the server's order
- * @param phoneBooks sorted by title
+ * @param server what the loaded server books are sorted by, in the server's order
+ * @param phoneBooks in [sort]'s order
  */
 internal fun mixEntries(
-    titles: List<String>,
+    server: List<SortValues>,
     phoneBooks: List<WorkSummary>,
+    sort: LibrarySort,
     complete: Boolean,
 ): List<MixEntry> {
+    val order = sort.comparator
     val entries = mutableListOf<MixEntry>()
     var next = 0
-    for ((index, title) in titles.withIndex()) {
-        val key = Mappers.sortKey(title)
-        while (next < phoneBooks.size && Mappers.sortKey(phoneBooks[next].title) < key) entries += MixEntry(-1, phoneBooks[next++])
+    for ((index, key) in server.withIndex()) {
+        while (next < phoneBooks.size && order.compare(phoneBooks[next].sorting, key) < 0) {
+            entries += MixEntry(-1, phoneBooks[next++])
+        }
         entries += MixEntry(index)
     }
     if (complete) while (next < phoneBooks.size) entries += MixEntry(-1, phoneBooks[next++])

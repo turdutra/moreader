@@ -236,10 +236,13 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     db.execSQL("ALTER TABLE `works` ADD COLUMN `genres` TEXT")
                     db.execSQL("ALTER TABLE `works` ADD COLUMN `language` TEXT")
                     db.execSQL("ALTER TABLE `works` ADD COLUMN `needsReview` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `addedAt` INTEGER")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `lastReadAt` INTEGER")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `publishedYear` INTEGER")
                     // What the opened books already said. Genres are a JSON array of plain words.
                     val detail = "FROM work_details d WHERE d.serverId = works.serverId AND d.workId = works.id"
                     db.execSQL(
-                        "UPDATE works SET language = (SELECT d.language $detail), " +
+                        "UPDATE works SET language = (SELECT d.language $detail), publishedYear = (SELECT d.publishedYear $detail), " +
                             "needsReview = COALESCE((SELECT d.matchState = 'needs_review' $detail), 0), " +
                             "genres = (SELECT CASE WHEN d.genresJson = '[]' THEN '' " +
                             "ELSE ',' || replace(replace(replace(d.genresJson, '[\"', ''), '\"]', ''), '\",\"', ',') || ',' END $detail)",

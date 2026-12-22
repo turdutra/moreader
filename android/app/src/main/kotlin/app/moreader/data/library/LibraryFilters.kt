@@ -33,6 +33,8 @@ data class FilterOptions(
     val mayIdentify: Boolean = false,
     /** The server keeps a default filter (an older one has nowhere to put it). */
     val canSaveDefault: Boolean = false,
+    /** The server knows every sort and filters and keeps a default sort (an older one does not). */
+    val newServer: Boolean = false,
 )
 
 /** The account's default filter and what there is to filter by. Nothing here waits for the network but [refresh]. */
@@ -41,6 +43,11 @@ interface LibraryFilters {
     val saved: Flow<LibraryFilter>
 
     val options: Flow<FilterOptions>
+
+    /** The account's default sort. */
+    val savedSort: Flow<LibrarySort>
+
+    suspend fun saveSort(sort: LibrarySort)
 
     suspend fun save(filter: LibraryFilter)
 
@@ -66,6 +73,11 @@ class AccountLibraryFilters(
             row?.let { runCatching { ApiJson.decodeFromString(FacetsDto.serializer(), it.json) }.getOrNull() }
         }
 
+    override val savedSort: Flow<LibrarySort> =
+        settings.settings.map { LibrarySort.parse(it?.librarySort) }.distinctUntilChanged()
+
+    override suspend fun saveSort(sort: LibrarySort) = settings.save(SettingsChange(librarySort = sort.wire))
+
     override val options: Flow<FilterOptions> =
         combine(
             answered,
@@ -81,6 +93,7 @@ class AccountLibraryFilters(
                 libraries = libraries,
                 mayIdentify = admin || mayIdentify,
                 canSaveDefault = server != null,
+                newServer = server != null,
             )
         }
 

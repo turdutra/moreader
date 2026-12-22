@@ -130,6 +130,8 @@ class MoreaderApi(
         /** The server's filter language; null: no filter. */
         filter: JsonObject? = null,
         includeHidden: Boolean = false,
+        /** `sort`; null: by title. */
+        sort: String? = null,
     ): WorkPageDto =
         get(
             Endpoints.listWorks,
@@ -141,6 +143,7 @@ class MoreaderApi(
                     if (!query.isNullOrBlank()) put("q", query.trim())
                     if (filter != null) put("filter", filter.toString())
                     if (includeHidden) put("include_hidden", "true")
+                    if (sort != null) put("sort", sort)
                 },
         )
 
@@ -281,6 +284,7 @@ class MoreaderApi(
         offset: Int,
         query: String?,
         includeHidden: Boolean = false,
+        sort: String? = null,
     ): SeriesPageDto =
         get(
             Endpoints.listSeries,
@@ -291,6 +295,7 @@ class MoreaderApi(
                     put("offset", offset.toString())
                     if (!query.isNullOrBlank()) put("q", query.trim())
                     if (includeHidden) put("include_hidden", "true")
+                    if (sort != null) put("sort", sort)
                 },
         )
 

@@ -160,6 +160,8 @@ data class AccountSettingsDto(
     @SerialName("translation_target") val translationTarget: String? = null,
     /** The Library's default filter (ADR 0023 amendment); null: none. */
     @SerialName("library_filter") val libraryFilter: LibraryFilterDto? = null,
+    /** The Library's default sort, as `sort` of `GET /works`; null: by title. */
+    @SerialName("library_sort") val librarySort: String? = null,
 )
 
 /** The account's default Library filter. "On this phone" is not part of it: it stays on its device. */

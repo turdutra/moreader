@@ -182,12 +182,15 @@ import app.moreader.ui.library.ActiveFilterLine
 import app.moreader.ui.library.AddBooksButton
 import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
+import app.moreader.ui.library.LibrarySettingsScreen
 import app.moreader.ui.library.LibraryTop
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.LibraryViewStore
 import app.moreader.ui.library.LocalBooksContent
 import app.moreader.ui.library.OfflineBanner
+import app.moreader.ui.library.SeriesSortButton
+import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.onboarding.InviteActions
 import app.moreader.ui.onboarding.InviteScreen
@@ -496,6 +499,7 @@ private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_DOWNLOADS = "downloads"
+private const val ROUTE_LIBRARY_SETTINGS = "library-settings"
 private const val ROUTE_JOURNAL = "journal"
 
 /** The journal opened at an entry (from a book page). */
@@ -587,7 +591,20 @@ fun SignedInRoot(
     val seriesRepository =
         remember(deps) {
             val cache = deps.account?.let { SeriesCache(it.db.journal(), session.serverId) }
-            SeriesRepository(deps.api, cache, reachability, deps.onUnauthorized)
+            SeriesRepository(
+                deps.api,
+                cache,
+                reachability,
+                dates = {
+                    deps.account
+                        ?.db
+                        ?.library()
+                        ?.seriesDates(session.serverId)
+                        ?.associate { it.seriesId to (it.addedAt to it.lastReadAt) }
+                        .orEmpty()
+                },
+                onUnauthorized = deps.onUnauthorized,
+            )
         }
     val seriesListViewModel: SeriesListViewModel =
         viewModel(
@@ -859,6 +876,8 @@ fun SignedInRoot(
                                         )
                                     }
                                 },
+                            onOpenLibrarySettings =
+                                if (deps.account == null) null else ({ navController.navigate(ROUTE_LIBRARY_SETTINGS) }),
                             onCheckUpdates = deps.checkForUpdates,
                             onDownloadSettings =
                                 if (deps.account != null && deps.downloadSettings != null) {
@@ -1184,6 +1203,22 @@ fun SignedInRoot(
                             player,
                             onClose = { navController.popBackStack() },
                             onShowClippings = { openClippings(workId = it) },
+                        )
+                    }
+                    composable(ROUTE_LIBRARY_SETTINGS) {
+                        val saved by libraryViewModel.savedFilter.collectAsStateWithLifecycle()
+                        val defaultSort by libraryViewModel.defaultSort.collectAsStateWithLifecycle()
+                        val options by libraryViewModel.options.collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { libraryViewModel.refreshOptions() }
+                        LibrarySettingsScreen(
+                            sort = defaultSort,
+                            filter = saved,
+                            options = options,
+                            hasPhone = libraryViewModel.hasLocal,
+                            canHide = libraryViewModel.hasHidden,
+                            onSort = libraryViewModel::setDefaultSort,
+                            onFilter = libraryViewModel::setDefaultFilter,
+                            onBack = { navController.popBackStack() },
                         )
                     }
                     composable(ROUTE_LIBRARIES) {
@@ -2043,6 +2078,7 @@ private fun LibraryScaffold(
     seriesView: @Composable (Modifier) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
     onOpenAppearance: (() -> Unit)?,
+    onOpenLibrarySettings: (() -> Unit)?,
     onCheckUpdates: (() -> Unit)?,
     onDownloadSettings: (() -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
@@ -2058,6 +2094,8 @@ private fun LibraryScaffold(
     val filterChanged by viewModel.changed.collectAsStateWithLifecycle()
     val options by viewModel.options.collectAsStateWithLifecycle()
     var choosingFilters by rememberSaveable { mutableStateOf(false) }
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val seriesSort by viewModel.seriesSort.collectAsStateWithLifecycle()
     val onPhone = filter.onPhone
     val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
     val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
@@ -2102,6 +2140,15 @@ private fun LibraryScaffold(
                         },
                     )
                 }
+                if (onOpenLibrarySettings != null && options.newServer) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.library_settings)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenLibrarySettings()
+                        },
+                    )
+                }
                 if (onOpenAppearance != null) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_appearance)) },
@@ -2142,6 +2189,19 @@ private fun LibraryScaffold(
                     query = query,
                     onQueryChange = viewModel::onQueryChange,
                     filterCount = filter.count,
+                    sortButton = {
+                        when (view) {
+                            LibraryView.Books -> {
+                                SortButton(sort, options.newServer, viewModel::chooseSort, viewModel::useSortAsDefault)
+                            }
+
+                            LibraryView.Series -> {
+                                if (options.newServer) SeriesSortButton(seriesSort, viewModel::chooseSeriesSort)
+                            }
+
+                            LibraryView.Folders -> {}
+                        }
+                    },
                     onFilter = {
                         viewModel.refreshOptions()
                         choosingFilters = true
@@ -2192,6 +2252,7 @@ private fun LibraryScaffold(
                                 minCellWidth = if (twoPane) 120 else 128,
                                 hiddenIds = hiddenIds,
                                 phoneBooks = phoneBooks,
+                                sort = sort,
                                 onSearchWithoutFilters = everywhere,
                             )
                         }
@@ -2248,6 +2309,8 @@ private fun SeriesLibraryView(
     val filter by library.filter.collectAsStateWithLifecycle()
     val query by library.query.collectAsStateWithLifecycle()
     val matching by library.matching.collectAsStateWithLifecycle()
+    val seriesSort by library.seriesSort.collectAsStateWithLifecycle()
+    LaunchedEffect(seriesSort) { series.setSort(seriesSort) }
     LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
     SeriesListScreen(

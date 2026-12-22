@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 12,
-    "identityHash": "ecda70313ca414f41a5ffb6eba184e07",
+    "identityHash": "82d14a1f0ca6de94288cc30b3865513a",
     "entities": [
       {
         "tableName": "servers",
@@ -132,7 +132,7 @@
       },
       {
         "tableName": "works",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT, `contributorsJson` TEXT NOT NULL, `coverPath` TEXT, `kinds` TEXT NOT NULL, `missing` INTEGER NOT NULL, `ratingHalfStars` INTEGER, `readStatus` TEXT, `seriesId` INTEGER, `seriesName` TEXT, `seriesIndex` REAL, `sortTitle` TEXT NOT NULL, `searchText` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, `volumeNumber` REAL, `chapterNumber` REAL, `libraryIds` TEXT NOT NULL DEFAULT '', `genres` TEXT, `language` TEXT, `needsReview` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`serverId`, `id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` INTEGER NOT NULL, `id` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT, `contributorsJson` TEXT NOT NULL, `coverPath` TEXT, `kinds` TEXT NOT NULL, `missing` INTEGER NOT NULL, `ratingHalfStars` INTEGER, `readStatus` TEXT, `seriesId` INTEGER, `seriesName` TEXT, `seriesIndex` REAL, `sortTitle` TEXT NOT NULL, `searchText` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, `volumeNumber` REAL, `chapterNumber` REAL, `libraryIds` TEXT NOT NULL DEFAULT '', `genres` TEXT, `language` TEXT, `needsReview` INTEGER NOT NULL DEFAULT 0, `addedAt` INTEGER, `lastReadAt` INTEGER, `publishedYear` INTEGER, PRIMARY KEY(`serverId`, `id`))",
         "fields": [
           {
             "fieldPath": "serverId",
@@ -256,6 +256,21 @@
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "addedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastReadAt",
+            "columnName": "lastReadAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "publishedYear",
+            "columnName": "publishedYear",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -1717,7 +1732,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ecda70313ca414f41a5ffb6eba184e07')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '82d14a1f0ca6de94288cc30b3865513a')"
     ]
   }
 }

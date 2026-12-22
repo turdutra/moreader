@@ -783,4 +783,20 @@
     <string name="genre_essays">Ensaios</string>
     <string name="genre_education">Educação e referência</string>
     <string name="stats_by_genre">Livros por gênero</string>
+    <string name="sort_button">Ordenar</string>
+    <string name="sort_title">Título</string>
+    <string name="sort_author">Autor</string>
+    <string name="sort_added">Adicionados há pouco</string>
+    <string name="sort_last_read">Lidos há pouco</string>
+    <string name="sort_published">Ano de publicação</string>
+    <string name="sort_series">Série</string>
+    <string name="sort_rating">Minha nota</string>
+    <string name="sort_name">Nome</string>
+    <string name="sort_use_as_default">Usar como padrão</string>
+    <string name="library_settings">Ajustes da biblioteca</string>
+    <string name="library_settings_sort">Ordenação padrão</string>
+    <string name="library_settings_filter">Filtro padrão</string>
+    <string name="library_settings_no_filter">Sem filtro</string>
+    <string name="library_settings_change">Alterar</string>
+    <string name="library_settings_remove">Remover</string>
 </resources>

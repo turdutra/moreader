@@ -97,6 +97,10 @@ data class WorkSummaryDto(
     val genres: List<String>? = null,
     val language: String? = null,
     @SerialName("needs_review") val needsReview: Boolean = false,
+    /** Null from an older server. */
+    @SerialName("added_at") val addedAt: Long? = null,
+    @SerialName("last_read_at") val lastReadAt: Long? = null,
+    @SerialName("published_year") val publishedYear: Long? = null,
 )
 
 @Serializable

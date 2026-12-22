@@ -8,6 +8,7 @@ import app.moreader.data.download.DownloadState
 import app.moreader.data.library.FilterFacts
 import app.moreader.data.library.FilterStatus
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.SortValues
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
@@ -15,7 +16,10 @@ import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.repo.Mappers
 import app.moreader.data.repo.facts
+import app.moreader.data.repo.lastReadOf
+import app.moreader.data.repo.ratingsOf
 import app.moreader.data.repo.statusesOf
+import app.moreader.data.repo.withLocal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -44,8 +48,17 @@ class LocalBooks(
     private val hiddenWorks = db.personal().observeHiddenIds(serverId)
     private val excludedWorks = db.visibility().observeExcludedWorks(serverId)
     private val reads = db.personal().observeReadsWithRemoved(serverId).map(::statusesOf)
+    private val ratings = db.journal().observeReviewsWithRemoved(serverId).map(::ratingsOf)
+    private val lastRead = db.journal().observeWorkProgress(serverId).map(::lastReadOf)
 
     private fun complete(rows: List<DownloadEntity>) = rows.filter { it.state == DownloadState.COMPLETE }
+
+    private data class Mine(
+        val rows: List<DownloadEntity>,
+        val statuses: Map<Long, ReadStatus?>,
+        val ratings: Map<Long, Int?>,
+        val lastRead: Map<Long, Long>,
+    )
 
     /**
      * The phone books that are not also a server book, for the normal Books view: one whose link has already made the
@@ -66,13 +79,15 @@ class LocalBooks(
     fun onThisPhone(includeHidden: Boolean = false): Flow<List<WorkSummary>> =
         combine(
             phoneBooks(),
-            combine(downloads.observeAll(serverId, userId), reads, ::Pair),
+            combine(downloads.observeAll(serverId, userId), reads, ratings, lastRead) { rows, statuses, ratings, lastRead ->
+                Mine(rows, statuses, ratings, lastRead)
+            },
             phone.observeDownloadedWorks(serverId, userId),
             hiddenWorks,
             excludedWorks,
-        ) { phoneBooks, (rows, statuses), works, hidden, excluded ->
+        ) { phoneBooks, (rows, statuses, ratings, lastRead), works, hidden, excluded ->
             val left = if (includeHidden) emptySet() else hidden.toSet() + excluded.toSet()
-            val cached = works.associateBy { it.id }
+            val cached = works.associate { it.id to it.withLocal(ratings, lastRead) }
             val served =
                 complete(rows).groupBy { it.workId }.filterKeys { it !in left }.map { (workId, group) ->
                     val kinds = group.map { ItemKind.entries.firstOrNull { k -> k.wire == it.kind } ?: ItemKind.Unknown }.distinct()
@@ -103,6 +118,15 @@ class LocalBooks(
             ratingHalfStars = null,
             readStatus = if (finished) ReadStatus.Finished else null,
             series = null,
+            // A phone book is "added" when it came to the phone, and "read" when it was last opened.
+            sortValues =
+                SortValues(
+                    id = itemId,
+                    title = title,
+                    author = author.ifEmpty { null },
+                    addedAt = addedAt / 1000,
+                    lastReadAt = (openedAt / 1000).takeIf { it > 0 },
+                ),
             facts =
                 FilterFacts(
                     kinds = listOf(ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown),

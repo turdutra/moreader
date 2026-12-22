@@ -769,4 +769,20 @@
     <string name="genre_essays">Essays</string>
     <string name="genre_education">Education and reference</string>
     <string name="stats_by_genre">Books per genre</string>
+    <string name="sort_button">Sort</string>
+    <string name="sort_title">Title</string>
+    <string name="sort_author">Author</string>
+    <string name="sort_added">Recently added</string>
+    <string name="sort_last_read">Recently read</string>
+    <string name="sort_published">Year published</string>
+    <string name="sort_series">Series</string>
+    <string name="sort_rating">My rating</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_use_as_default">Use as default</string>
+    <string name="library_settings">Library settings</string>
+    <string name="library_settings_sort">Default sorting</string>
+    <string name="library_settings_filter">Default filter</string>
+    <string name="library_settings_no_filter">No filter</string>
+    <string name="library_settings_change">Change</string>
+    <string name="library_settings_remove">Remove</string>
 </resources>

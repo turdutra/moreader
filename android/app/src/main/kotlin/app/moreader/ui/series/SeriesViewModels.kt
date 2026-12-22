@@ -3,6 +3,7 @@ package app.moreader.ui.series
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.download.DownloadManager
+import app.moreader.data.library.SeriesSort
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.repo.LoadError
@@ -92,6 +93,15 @@ class SeriesListViewModel(
         load(reset = true)
     }
 
+    private var sort = SeriesSort()
+
+    /** The order chosen for the Series view. */
+    fun setSort(value: SeriesSort) {
+        if (value == sort) return
+        sort = value
+        load(reset = true)
+    }
+
     /** The user's choice of libraries changed: the server's list is another one now. */
     fun reload() = load(reset = true)
 
@@ -112,10 +122,10 @@ class SeriesListViewModel(
         job =
             viewModelScope.launch {
                 // What is stored shows at once; the server's page replaces it.
-                val stored = if (reset) repository.cachedPage(query, includeHidden) else null
+                val stored = if (reset) repository.cachedPage(query, includeHidden, sort) else null
                 if (stored != null) _state.update { it.copy(items = stored.items, total = stored.total) }
                 try {
-                    val page = repository.page(offset, query, includeHidden = includeHidden)
+                    val page = repository.page(offset, query, includeHidden = includeHidden, sort = sort)
                     _state.update {
                         it.copy(items = it.items.take(offset) + page.items, total = page.total, loading = false)
                     }

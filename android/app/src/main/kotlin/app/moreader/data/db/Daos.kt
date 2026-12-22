@@ -81,6 +81,13 @@ abstract class LibraryDao {
     @Upsert
     abstract suspend fun putWorks(works: List<WorkEntity>)
 
+    /** For the offline order of the series: when a book of each was last added and read. */
+    @Query(
+        "SELECT seriesId, MAX(addedAt) AS addedAt, MAX(lastReadAt) AS lastReadAt FROM works " +
+            "WHERE serverId = :serverId AND seriesId IS NOT NULL GROUP BY seriesId",
+    )
+    abstract suspend fun seriesDates(serverId: Long): List<SeriesDates>
+
     /** The genres column of every cached work that has any. */
     @Query("SELECT genres FROM works WHERE serverId = :serverId AND genres IS NOT NULL AND genres != ''")
     abstract fun observeGenres(serverId: Long): Flow<List<String>>
@@ -98,7 +105,13 @@ abstract class LibraryDao {
             works.map { new ->
                 if (new.genres != null) return@map new
                 val old = work(new.serverId, new.id)
-                new.copy(genres = old?.genres, language = new.language ?: old?.language)
+                new.copy(
+                    genres = old?.genres,
+                    language = new.language ?: old?.language,
+                    addedAt = new.addedAt ?: old?.addedAt,
+                    lastReadAt = new.lastReadAt ?: old?.lastReadAt,
+                    publishedYear = new.publishedYear ?: old?.publishedYear,
+                )
             },
         )
     }
@@ -1083,6 +1096,10 @@ abstract class JournalDao {
     )
     abstract fun observeCachedJournalWorks(serverId: Long): Flow<List<WorkEntity>>
 
+    /** Every review, removed ones too: a rating taken away here counts before the server knows. */
+    @Query("SELECT * FROM reviews WHERE serverId = :serverId")
+    abstract fun observeReviewsWithRemoved(serverId: Long): Flow<List<ReviewEntity>>
+
     /** Every review of the user (the timeline joins them to the reads). */
     @Query("SELECT * FROM reviews WHERE serverId = :serverId AND deleted = 0")
     abstract fun observeReviews(serverId: Long): Flow<List<ReviewEntity>>
@@ -1223,3 +1240,10 @@ abstract class PhoneDao {
         itemId: Long,
     )
 }
+
+/** See [LibraryDao.seriesDates]. */
+data class SeriesDates(
+    val seriesId: Long,
+    val addedAt: Long?,
+    val lastReadAt: Long?,
+)

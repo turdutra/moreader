@@ -77,6 +77,10 @@ data class WorkEntity(
     val language: String? = null,
     /** Waits for someone to identify it (database version 12). */
     @ColumnInfo(defaultValue = "0") val needsReview: Boolean = false,
+    /** What the Library sorts by besides the title (database version 12); unix seconds, null when not known. */
+    val addedAt: Long? = null,
+    val lastReadAt: Long? = null,
+    val publishedYear: Int? = null,
 )
 
 /** The fields only the detail call returns. */

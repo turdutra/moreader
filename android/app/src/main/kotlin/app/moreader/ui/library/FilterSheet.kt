@@ -163,7 +163,8 @@ fun FilterSheet(
     /** There are books of one's own on this phone, or downloads, to ask for. */
     hasPhone: Boolean,
     canHide: Boolean,
-    onApply: (LibraryFilter) -> Unit,
+    /** Null in the settings, where the sheet only changes the default. */
+    onApply: ((LibraryFilter) -> Unit)?,
     onMakeDefault: (LibraryFilter) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -180,7 +181,7 @@ fun FilterSheetContent(
     options: FilterOptions,
     hasPhone: Boolean,
     canHide: Boolean,
-    onApply: (LibraryFilter) -> Unit,
+    onApply: ((LibraryFilter) -> Unit)?,
     onMakeDefault: (LibraryFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -262,13 +263,15 @@ fun FilterSheetContent(
             TextButton(onClick = { draft = LibraryFilter.NONE }, modifier = Modifier.testTag(FilterTags.CLEAR)) {
                 Text(stringResource(R.string.filter_clear))
             }
-            if (options.canSaveDefault) {
+            if (options.canSaveDefault || onApply == null) {
                 OutlinedButton(onClick = { onMakeDefault(draft) }, modifier = Modifier.testTag(FilterTags.DEFAULT)) {
                     Text(stringResource(R.string.filter_make_default))
                 }
             }
-            Button(onClick = { onApply(draft) }, modifier = Modifier.testTag(FilterTags.APPLY)) {
-                Text(stringResource(R.string.filter_apply))
+            if (onApply != null) {
+                Button(onClick = { onApply(draft) }, modifier = Modifier.testTag(FilterTags.APPLY)) {
+                    Text(stringResource(R.string.filter_apply))
+                }
             }
         }
     }

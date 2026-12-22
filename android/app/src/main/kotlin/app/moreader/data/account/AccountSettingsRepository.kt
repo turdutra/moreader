@@ -40,6 +40,7 @@ data class SettingsChange(
     val dictionaries: List<String>? = null,
     val setupDone: Boolean? = null,
     val libraryFilter: LibraryFilter? = null,
+    val librarySort: String? = null,
 ) {
     /** The body of `PATCH /me/settings`: only what changes. */
     fun toJson(): JsonObject =
@@ -49,6 +50,7 @@ data class SettingsChange(
             translationTarget?.let { put("translation_target", JsonPrimitive(it)) }
             dictionaries?.let { list -> put("dictionaries", JsonArray(list.map(::JsonPrimitive))) }
             setupDone?.let { put("setup_done", JsonPrimitive(it)) }
+            librarySort?.let { put("library_sort", JsonPrimitive(it)) }
             libraryFilter?.let { put("library_filter", ApiJson.encodeToJsonElement(LibraryFilterDto.serializer(), it.toDto())) }
         }
 
@@ -60,6 +62,7 @@ data class SettingsChange(
             dictionaries = dictionaries ?: settings.dictionaries,
             setupDone = setupDone ?: settings.setupDone,
             libraryFilter = libraryFilter?.toDto() ?: settings.libraryFilter,
+            librarySort = librarySort ?: settings.librarySort,
         )
 }
 

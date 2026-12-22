@@ -10,8 +10,10 @@ import app.moreader.data.db.ContinueEntity
 import app.moreader.data.db.ItemEntity
 import app.moreader.data.db.WorkDetailEntity
 import app.moreader.data.db.WorkEntity
+import app.moreader.data.library.SortValues
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.Contributor
+import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.ReadingDirection
@@ -59,6 +61,9 @@ class Mappers(
         genres = dto.genres?.let(::genreColumn),
         language = dto.language,
         needsReview = dto.needsReview,
+        addedAt = dto.addedAt,
+        lastReadAt = dto.lastReadAt,
+        publishedYear = dto.publishedYear?.toInt(),
     )
 
     fun toEntity(
@@ -93,6 +98,7 @@ class Mappers(
         genres = genreColumn(dto.genres),
         language = dto.language,
         needsReview = dto.matchState == "needs_review",
+        publishedYear = dto.publishedYear?.toInt(),
     )
 
     fun detailEntity(
@@ -170,6 +176,24 @@ class Mappers(
             series = e.seriesId?.let { SeriesRef(it, e.seriesName.orEmpty(), e.seriesIndex) },
             volumeNumber = e.volumeNumber,
             chapterNumber = e.chapterNumber,
+            sortValues =
+                SortValues(
+                    id = e.id,
+                    title = e.title,
+                    author =
+                        contributors(e.contributorsJson)
+                            .firstOrNull { it.role == ContributorRole.Author }
+                            ?.name,
+                    addedAt = e.addedAt,
+                    lastReadAt = e.lastReadAt,
+                    publishedYear = e.publishedYear,
+                    rating = e.ratingHalfStars,
+                    seriesId = e.seriesId,
+                    seriesName = e.seriesName,
+                    volume = e.volumeNumber,
+                    chapter = e.chapterNumber,
+                    seriesIndex = e.seriesIndex,
+                ),
         )
 
     fun toModel(

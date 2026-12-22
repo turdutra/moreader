@@ -7,6 +7,10 @@ import androidx.paging.cachedIn
 import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibraryFilters
+import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SeriesSort
+import app.moreader.data.library.SeriesSortKey
+import app.moreader.data.library.SortKey
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.LocalBooks
@@ -105,10 +109,7 @@ class LibraryViewModel(
     /** "Make default": applies it, keeps it in the account; "On this phone" stays on this device. */
     fun makeDefault(filter: LibraryFilter) {
         applyFilter(filter)
-        viewStore.setOnPhoneByDefault(filter.onPhone)
-        onPhoneDefault.value = filter.onPhone
-        val source = filters ?: return
-        viewModelScope.launch { source.save(filter) }
+        setDefaultFilter(filter)
     }
 
     /** A genre tapped on a book page: the books of that genre, applied like a choice in the sheet. */
@@ -127,6 +128,59 @@ class LibraryViewModel(
 
     /** The offline line's "Show only books on this phone": turns that on, leaving the default as it is. */
     fun showOnPhone() = applyFilter(filter.value.copy(onPhone = true))
+
+    private val defaultSortFlow: Flow<LibrarySort> = filters?.savedSort ?: flowOf(LibrarySort.DEFAULT)
+
+    /** The account's default sort. */
+    val defaultSort: StateFlow<LibrarySort> =
+        defaultSortFlow.stateIn(viewModelScope, SharingStarted.Eagerly, LibrarySort.DEFAULT)
+
+    /** The account's default filter, with this device's "On this phone". */
+    val savedFilter: StateFlow<LibraryFilter> =
+        defaultFilter.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryFilter.NONE)
+
+    /** Chosen in this run of the app; null: the default. */
+    private val appliedSort = MutableStateFlow<LibrarySort?>(null)
+
+    /** Null until the stored default was read, so that no list in the wrong order flashes past. */
+    private val activeSort: StateFlow<LibrarySort?> =
+        combine(appliedSort, defaultSortFlow) { chosen, default -> chosen ?: default }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val sort: StateFlow<LibrarySort> =
+        activeSort.map { it ?: LibrarySort.DEFAULT }.stateIn(viewModelScope, SharingStarted.Eagerly, LibrarySort.DEFAULT)
+
+    private val appliedSeriesSort = MutableStateFlow<SeriesSort?>(null)
+
+    val seriesSort: StateFlow<SeriesSort> =
+        combine(appliedSeriesSort, defaultSortFlow) { chosen, default -> chosen ?: SeriesSort.of(default) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, SeriesSort())
+
+    /** A choice in the Sort menu: the active one again turns it around. */
+    fun chooseSort(key: SortKey) {
+        appliedSort.value = sort.value.choose(key)
+    }
+
+    fun chooseSeriesSort(key: SeriesSortKey) {
+        appliedSeriesSort.value = seriesSort.value.choose(key)
+    }
+
+    /** "Use as default" at the foot of the Sort menu. */
+    fun useSortAsDefault() = setDefaultSort(sort.value)
+
+    /** Also what the settings screen chooses; what is on screen follows unless the menu chose something else. */
+    fun setDefaultSort(sort: LibrarySort) {
+        val source = filters ?: return
+        viewModelScope.launch { source.saveSort(sort) }
+    }
+
+    /** From the settings screen: keeps a default without applying it over what was chosen in this run. */
+    fun setDefaultFilter(filter: LibraryFilter) {
+        viewStore.setOnPhoneByDefault(filter.onPhone)
+        onPhoneDefault.value = filter.onPhone
+        val source = filters ?: return
+        viewModelScope.launch { source.save(filter) }
+    }
 
     /** The works the user hid, for marking them when shown. */
     val hiddenIds: StateFlow<Set<Long>> =
@@ -152,7 +206,9 @@ class LibraryViewModel(
         combine(active.filterNotNull().map { it.onPhone }.distinctUntilChanged(), showHidden, ::Pair)
             .flatMapLatest { (on, hiddenToo) ->
                 if (on && local != null) {
-                    combine(local.onThisPhone(hiddenToo), localFilter) { all, (query, filter) -> all.matching(query, filter) }
+                    combine(local.onThisPhone(hiddenToo), localFilter, sort) { all, (query, filter), order ->
+                        all.matching(query, filter).sortedBy(order)
+                    }
                 } else {
                     flowOf(emptyList())
                 }
@@ -161,7 +217,11 @@ class LibraryViewModel(
     /** The phone books mixed into the Books view (not those the server's copy stands for), with the same search and filter. */
     val phoneBooks: StateFlow<List<WorkSummary>> =
         (
-            local?.let { source -> combine(source.phoneBooks(), localFilter) { all, (query, filter) -> all.matching(query, filter) } }
+            local?.let { source ->
+                combine(source.phoneBooks(), localFilter, sort) { all, (query, filter), order ->
+                    all.matching(query, filter).sortedBy(order)
+                }
+            }
                 ?: flowOf(emptyList())
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -182,6 +242,7 @@ class LibraryViewModel(
     private data class GridKey(
         val query: String,
         val filter: LibraryFilter,
+        val sort: LibrarySort,
         val hiddenLibraries: Set<Long>,
         val sent: Int,
         /** The server came back, or the user asked while it was away: load again. */
@@ -244,12 +305,12 @@ class LibraryViewModel(
     val works: Flow<PagingData<WorkSummary>> =
         combine(
             bookQuery.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
-            serverFilter,
+            combine(serverFilter, activeSort.filterNotNull(), ::Pair),
             hiddenLibraries,
             combine(sent, again) { a, b -> a to b },
-        ) { query, filter, libraries, (sent, again) -> GridKey(query.trim(), filter, libraries, sent, again) }
+        ) { query, (filter, sort), libraries, (sent, again) -> GridKey(query.trim(), filter, sort, libraries, sent, again) }
             .distinctUntilChanged()
-            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.filter, it.hiddenLibraries) }
+            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.filter, it.hiddenLibraries, it.sort) }
             .cachedIn(viewModelScope)
 
     /**
@@ -303,6 +364,8 @@ class LibraryViewModel(
 
     init {
         refreshContinue()
+        // Which sorts the server knows, for the menu.
+        refreshOptions()
         viewModelScope.launch { reachability?.recoveries?.drop(1)?.collect { refreshContinue() } }
     }
 
@@ -325,6 +388,11 @@ class LibraryViewModel(
                 // offline or signed out: nothing to add to what the UI already shows
             }
         }
+    }
+
+    private fun List<WorkSummary>.sortedBy(sort: LibrarySort): List<WorkSummary> {
+        val order = sort.comparator
+        return sortedWith { a, b -> order.compare(a.sorting, b.sorting) }
     }
 
     private companion object {
