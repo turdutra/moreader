@@ -291,7 +291,10 @@ class JournalUiTest {
 
     @Test fun `the closed stats card offers a reading goal`() {
         var toggled = 0
-        rule.setContent { MoreaderTheme { JournalScreen(state(), actions.copy(onToggleStats = { toggled++ })) } }
+        val empty = JournalData(buildJournal(emptyList(), emptyMap(), { JournalBook(it, "") }), emptyList(), books)
+        rule.setContent {
+            MoreaderTheme { JournalScreen(JournalState(data = empty, year = 2025), actions.copy(onToggleStats = { toggled++ })) }
+        }
         openDialog { rule.onNodeWithTag(JournalTags.SET_GOAL).performClick() }
         rule.onNodeWithText(string(R.string.stats_goal_books)).assertIsDisplayed()
         assertEquals("the button does not open the charts", 0, toggled)
