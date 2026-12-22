@@ -3,7 +3,7 @@
 ## Done
 - 2026-12-22: ADR 0027 web, on `t3/similar-books-web`: `BookRow` with "Similar books" at the bottom of the book
   page and "For you" in the Journal (after "Reading now"), the dialog of a book that is not in the library. Needs
-  the server PR (`t3/similar-books-server`) first; until then `lib/api/similar.ts` has local types.
+  the server PR (`t3/similar-books-server`, merged into this branch) first.
 - 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
   page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
   stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading
