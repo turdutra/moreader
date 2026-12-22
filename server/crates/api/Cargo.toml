@@ -8,13 +8,13 @@ license.workspace = true
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["multipart"] }
 base64 = "0.23.1"
-domain = { version = "0.2.0", path = "../domain" }
-db = { version = "0.2.0", path = "../db" }
-dictionary = { version = "0.2.0", path = "../dictionary" }
+domain = { version = "0.2.1", path = "../domain" }
+db = { version = "0.2.1", path = "../db" }
+dictionary = { version = "0.2.1", path = "../dictionary" }
 httpdate = "1.0.4"
-matcher = { version = "0.2.0", path = "../matcher" }
-metadata = { version = "0.2.0", path = "../metadata" }
-scanner = { version = "0.2.0", path = "../scanner" }
+matcher = { version = "0.2.1", path = "../matcher" }
+metadata = { version = "0.2.1", path = "../metadata" }
+scanner = { version = "0.2.1", path = "../scanner" }
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 md-5 = "0.11.0"
@@ -37,8 +37,8 @@ workspace = true
 [dev-dependencies]
 async-trait = "0.1.92"
 flate2 = "1.1.11"
-ingest = { version = "0.2.0", path = "../ingest" }
-scanner = { version = "0.2.0", path = "../scanner", features = ["testing"] }
+ingest = { version = "0.2.1", path = "../ingest" }
+scanner = { version = "0.2.1", path = "../scanner", features = ["testing"] }
 http-body-util = "0.1.5"
 roxmltree = "0.21.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite"] }

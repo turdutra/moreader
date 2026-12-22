@@ -5,9 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-db = { version = "0.2.0", path = "../db" }
-domain = { version = "0.2.0", path = "../domain" }
-scanner = { version = "0.2.0", path = "../scanner" }
+db = { version = "0.2.1", path = "../db" }
+domain = { version = "0.2.1", path = "../domain" }
+scanner = { version = "0.2.1", path = "../scanner" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt", "fs"] }
 tracing = "0.1.45"

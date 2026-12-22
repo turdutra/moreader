@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 async-trait = "0.1.92"
-domain = { version = "0.2.0", path = "../domain" }
+domain = { version = "0.2.1", path = "../domain" }
 governor = "0.10.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query", "http2"] }
 serde = { version = "1.0.230", features = ["derive"] }
