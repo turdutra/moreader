@@ -264,7 +264,10 @@
   in-app updater: not confirmed on a phone yet.
 - v0.1.8 (Arthur, 2026-12-22): clippings inside the book's Journal card, no Clippings view; one Filter button in
   Library with Apply and Make default (ADR 0023 amendment); genres and tags from the providers (ADR 0026).
-  Still an idea: tabs Library, Journal, Menu, after offline mode has been tried on a real phone.
+  Also in: Sort button and default sorting, gear at the top right, goal on the collapsed card.
+  Planned for v0.1.9, not confirmed: tabs Library, Journal, Menu. Downloaded books only in Library ("On this
+  phone"); Menu > Downloads and storage is one page with running downloads, space used and the settings
+  (no separate downloads tab, so no gear needed there).
 - 2026-12-21 22:05 UTC, v0.1.7: in main: #13/#18 Journal server, #16/#21 web Journal and Library, #17 phone
   books and the new Downloads tab, #20 test helper. Still open and stacked, landing together through #22
   (local-first offline, release candidate): #19 app Journal incl. #15 first-login setup, #23 "On this
