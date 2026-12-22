@@ -519,8 +519,8 @@ class MigrationTest {
             raw.execSQL("INSERT INTO works ($columns) VALUES (1, 1, 'Dune', '[]', ',epub,', 0, 'dune', 'dune', 1)")
             raw.execSQL("INSERT INTO works ($columns) VALUES (1, 2, 'Emma', '[]', ',epub,', 0, 'emma', 'emma', 1)")
             raw.execSQL(
-                "INSERT INTO work_details (serverId, workId, language, cachedAt, genresJson, tagsJson, matchState) " +
-                    "VALUES (1, 1, 'en', 1, '[\"science-fiction\",\"classics\"]', '[]', 'needs_review')",
+                "INSERT INTO work_details (serverId, workId, language, publishedYear, cachedAt, genresJson, tagsJson, matchState) " +
+                    "VALUES (1, 1, 'en', 1965, 1, '[\"science-fiction\",\"classics\"]', '[]', 'needs_review')",
             )
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -535,6 +535,8 @@ class MigrationTest {
             assertEquals(",science-fiction,classics,", opened.genres)
             assertEquals("en", opened.language)
             assertEquals(true, opened.needsReview)
+            assertEquals(1965, opened.publishedYear)
+            assertEquals(null, opened.addedAt)
             val listed = runBlocking { db.library().work(1, 2) }!!
             assertEquals(null, listed.genres)
             assertEquals(false, listed.needsReview)

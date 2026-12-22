@@ -13,13 +13,19 @@ import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.FilterStatus
 import app.moreader.data.library.GenreCount
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SortKey
 import app.moreader.data.model.ItemKind
 import app.moreader.support.PlainTestApplication
 import app.moreader.support.string
 import app.moreader.ui.library.ActiveFilterLine
 import app.moreader.ui.library.FilterSheetContent
 import app.moreader.ui.library.FilterTags
+import app.moreader.ui.library.LibrarySettingsScreen
+import app.moreader.ui.library.LibrarySettingsTags
 import app.moreader.ui.library.NothingFound
+import app.moreader.ui.library.SortButton
+import app.moreader.ui.library.SortTags
 import app.moreader.ui.theme.MoreaderTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -121,5 +127,55 @@ class FilterUiTest {
         rule.setContent { MoreaderTheme { NothingFound({ everywhere++ }) } }
         rule.onNodeWithText(string(R.string.library_search_without_filters)).performClick()
         assertEquals(1, everywhere)
+    }
+
+    @Test fun `the Sort menu marks the active choice, and an older server is offered only what it has`() {
+        val chosen = mutableListOf<SortKey>()
+        var made = 0
+        rule.setContent {
+            MoreaderTheme {
+                SortButton(LibrarySort(SortKey.Added), newServer = true, { chosen += it }, { made++ })
+            }
+        }
+        rule.onNodeWithTag(SortTags.BUTTON).performClick()
+        rule.onNodeWithText("↓").assertIsDisplayed()
+        rule.onNodeWithTag(SortTags.choice("added")).performClick()
+        rule.onNodeWithTag(SortTags.BUTTON).performClick()
+        rule.onNodeWithTag(SortTags.USE_AS_DEFAULT).performClick()
+        assertEquals(listOf(SortKey.Added) to 1, chosen to made)
+    }
+
+    @Test fun `an older server has no author or year sort`() {
+        rule.setContent { MoreaderTheme { SortButton(LibrarySort.DEFAULT, newServer = false, {}, {}) } }
+        rule.onNodeWithTag(SortTags.BUTTON).performClick()
+        rule.onNodeWithTag(SortTags.choice("last_read")).assertIsDisplayed()
+        rule.onNodeWithTag(SortTags.choice("author")).assertDoesNotExist()
+        rule.onNodeWithTag(SortTags.choice("published")).assertDoesNotExist()
+        rule.onNodeWithTag(SortTags.USE_AS_DEFAULT).assertDoesNotExist()
+    }
+
+    @Test fun `the settings show the defaults in words, and remove the filter`() {
+        val sorts = mutableListOf<LibrarySort>()
+        val filters = mutableListOf<LibraryFilter>()
+        rule.setContent {
+            MoreaderTheme {
+                LibrarySettingsScreen(
+                    LibrarySort(SortKey.Author),
+                    LibraryFilter(formats = setOf(ItemKind.Epub)),
+                    options,
+                    hasPhone = true,
+                    canHide = true,
+                    onSort = { sorts += it },
+                    onFilter = { filters += it },
+                    onBack = {},
+                )
+            }
+        }
+        rule.onNodeWithText("EPUB").assertIsDisplayed()
+        rule.onNodeWithTag(LibrarySettingsTags.SORT).performClick()
+        rule.onNodeWithTag(SortTags.choice("added")).performClick()
+        rule.onNodeWithTag(LibrarySettingsTags.REMOVE).performClick()
+        assertEquals(listOf(LibrarySort(SortKey.Added)), sorts)
+        assertEquals(listOf(LibraryFilter.NONE), filters)
     }
 }
