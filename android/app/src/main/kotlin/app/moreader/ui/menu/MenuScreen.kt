@@ -46,6 +46,8 @@ fun MenuScreen(
     username: String,
     host: String,
     downloads: DownloadsState?,
+    /** The version that can be installed, or null. */
+    newVersion: String?,
     actions: MenuActions,
 ) {
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
@@ -68,7 +70,15 @@ fun MenuScreen(
             actions.onLanguages?.let { Row(R.string.menu_languages, it) }
             actions.onLibraries?.let { Row(R.string.menu_libraries, it) }
             actions.onAppearance?.let { Row(R.string.menu_appearance, it) }
-            actions.onCheckUpdates?.let { Row(R.string.menu_check_updates, it) }
+            actions.onCheckUpdates?.let {
+                Row(
+                    R.string.menu_check_updates,
+                    it,
+                    newVersion?.let { v ->
+                        stringResource(R.string.menu_update_available, v)
+                    },
+                )
+            }
             Row(R.string.menu_sign_out, actions.onSignOut)
         }
     }
@@ -78,10 +88,12 @@ fun MenuScreen(
 @Composable
 private fun downloadsLine(state: DownloadsState): String {
     val failed = state.items.count { it.state == DownloadState.FAILED }
-    val running = state.unfinished.size - failed
+    val running = state.items.count { it.state == DownloadState.RUNNING }
+    val waiting = state.unfinished.size - failed - running
     return when {
         failed > 0 -> pluralStringResource(R.plurals.downloads_status_failed, failed, failed)
         running > 0 -> stringResource(R.string.downloads_status_running, running)
+        waiting > 0 -> stringResource(R.string.downloads_status_waiting, waiting)
         else -> stringResource(R.string.downloads_status_used, formatBytes(state.usedBytes))
     }
 }

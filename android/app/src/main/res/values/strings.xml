@@ -182,6 +182,7 @@
     <string name="menu_attention">Needs attention</string>
     <string name="downloads_and_storage">Downloads and storage</string>
     <string name="downloads_status_running">%1$d downloading</string>
+    <string name="downloads_status_waiting">%1$d waiting</string>
     <plurals name="downloads_status_failed">
         <item quantity="one">%1$d failed</item>
         <item quantity="other">%1$d failed</item>
@@ -633,6 +634,7 @@
     <string name="draft_keep">Keep writing</string>
     <string name="draft_save_failed">Could not save. Your text is still here.</string>
     <string name="crop_note">Note (optional)</string>
+    <string name="menu_update_available">Version %1$s is available</string>
     <string name="menu_check_updates">Check for updates</string>
     <string name="update_title">Updates</string>
     <string name="update_checking">Checking for updates…</string>

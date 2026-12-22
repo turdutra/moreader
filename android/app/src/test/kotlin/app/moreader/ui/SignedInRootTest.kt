@@ -2,6 +2,9 @@ package app.moreader.ui
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
@@ -135,7 +138,7 @@ class SignedInRootTest {
         languages: Boolean = false,
         appearance: Boolean = false,
         checkForUpdates: (() -> Unit)? = null,
-        updateWaiting: Flow<Boolean> = flowOf(false),
+        updateWaiting: Flow<String?> = flowOf(null),
     ) {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
@@ -313,7 +316,7 @@ class SignedInRootTest {
         rule.waitForText(string(R.string.downloads_status_used, "2.0 MB"))
 
         put(3, DownloadState.QUEUED)
-        rule.waitForText(string(R.string.downloads_status_running, 1))
+        rule.waitForText(string(R.string.downloads_status_waiting, 1))
         rule.onNodeWithTag(MenuTags.DOT, useUnmergedTree = true).assertDoesNotExist()
         put(4, DownloadState.FAILED, error = "no room")
         rule.waitForText(
@@ -335,9 +338,15 @@ class SignedInRootTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp")
     fun `a waiting app update puts the dot on the Menu tab`() {
-        show(updateWaiting = flowOf(true))
+        show(updateWaiting = flowOf("0.3.0"), checkForUpdates = {})
         rule.waitForText("Dune")
         rule.onNodeWithTag(MenuTags.DOT, useUnmergedTree = true).assertExists()
+        // TalkBack reads it on the tab, and the Menu says what it is about.
+        rule
+            .onNodeWithTag("tab-${R.string.tab_menu}")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(R.string.menu_attention)))
+        openTab(R.string.tab_menu)
+        rule.waitForText(string(R.string.menu_update_available, "0.3.0"))
     }
 
     @Test

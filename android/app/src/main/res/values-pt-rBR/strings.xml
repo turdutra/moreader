@@ -190,6 +190,7 @@
     <string name="menu_attention">Requer atenção</string>
     <string name="downloads_and_storage">Downloads e armazenamento</string>
     <string name="downloads_status_running">%1$d baixando</string>
+    <string name="downloads_status_waiting">%1$d aguardando</string>
     <plurals name="downloads_status_failed">
         <item quantity="one">%1$d falhou</item>
         <item quantity="many">%1$d falharam</item>
@@ -649,6 +650,7 @@
     <string name="draft_keep">Continuar escrevendo</string>
     <string name="draft_save_failed">Não foi possível salvar. O texto continua aqui.</string>
     <string name="crop_note">Nota (opcional)</string>
+    <string name="menu_update_available">A versão %1$s está disponível</string>
     <string name="menu_check_updates">Procurar atualizações</string>
     <string name="update_title">Atualizações</string>
     <string name="update_checking">Procurando atualizações…</string>

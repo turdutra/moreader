@@ -61,8 +61,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.SavedStateHandle
@@ -575,7 +575,7 @@ class SignedInDeps(
     /** "Check for updates" on the Menu tab; null in tests that need none. */
     val checkForUpdates: (() -> Unit)? = null,
     /** An app update is waiting to be installed. */
-    val updateWaiting: Flow<Boolean> = flowOf(false),
+    val updateWaiting: Flow<String?> = flowOf(null),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -672,7 +672,7 @@ fun SignedInRoot(
             ?.observeAll()
             ?.map { rows -> rows.any { it.state == DownloadState.FAILED } } ?: flowOf(false)
     }.collectAsStateWithLifecycle(false)
-    val updateWaiting by deps.updateWaiting.collectAsStateWithLifecycle(false)
+    val updateWaiting by deps.updateWaiting.collectAsStateWithLifecycle(null)
     // Selecting many books and series (ADR 0028).
     val selectionViewModel: SelectionViewModel? =
         deps.account?.let { account ->
@@ -1188,6 +1188,7 @@ fun SignedInRoot(
                             username = session.user.username,
                             host = session.baseUrl.host,
                             downloads = downloads,
+                            newVersion = updateWaiting,
                             actions =
                                 MenuActions(
                                     onDownloads = downloadsViewModel?.let { go(ROUTE_STORAGE) },
@@ -1408,7 +1409,7 @@ fun SignedInRoot(
                             navController.openTab(ROUTE_JOURNAL)
                         }
                     }
-                    TabItem(R.string.tab_menu, Icons.Filled.Menu, selected = route == ROUTE_MENU, dot = failed || updateWaiting) {
+                    TabItem(R.string.tab_menu, Icons.Filled.Menu, selected = route == ROUTE_MENU, dot = failed || updateWaiting != null) {
                         navController.openTab(ROUTE_MENU)
                     }
                 }
@@ -1938,12 +1939,13 @@ private fun RowScope.TabItem(
         selected = selected,
         onClick = onClick,
         icon = {
-            BadgedBox(badge = { if (dot) Badge(Modifier.testTag(MenuTags.DOT).semantics { contentDescription = attention }) }) {
+            BadgedBox(badge = { if (dot) Badge(Modifier.testTag(MenuTags.DOT)) }) {
                 Icon(icon, contentDescription = null)
             }
         },
         label = { Text(stringResource(label)) },
-        modifier = Modifier.testTag("tab-$label"),
+        // On the tab itself: a labelled item drops what its icon says, so TalkBack would not mention the dot.
+        modifier = Modifier.testTag("tab-$label").semantics { if (dot) stateDescription = attention },
     )
 }
 
