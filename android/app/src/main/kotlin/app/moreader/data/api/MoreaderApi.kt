@@ -567,10 +567,10 @@ class MoreaderApi(
         )
 
     /** Unhides many works at once; those not hidden are ignored (ADR 0028). */
-    suspend fun showWorks(workIds: List<Long>): ShownWorksDto =
+    suspend fun showWorks(workIds: List<Long>): ShowResponseDto =
         send(
             Endpoints.showWorks,
-            ShownWorksDto.serializer(),
+            ShowResponseDto.serializer(),
             body = json.encodeToString(HideRequestDto.serializer(), HideRequestDto(workIds)),
         )
 
@@ -580,10 +580,10 @@ class MoreaderApi(
         filter: JsonObject?,
         includeHidden: Boolean,
         sort: String?,
-    ): IdPageDto =
+    ): IdListDto =
         get(
             Endpoints.listWorkIds,
-            IdPageDto.serializer(),
+            IdListDto.serializer(),
             query =
                 buildMap {
                     if (!query.isNullOrBlank()) put("q", query.trim())
@@ -595,15 +595,17 @@ class MoreaderApi(
 
     suspend fun seriesIds(
         query: String?,
+        filter: JsonObject?,
         includeHidden: Boolean,
         sort: String?,
-    ): IdPageDto =
+    ): IdListDto =
         get(
             Endpoints.listSeriesIds,
-            IdPageDto.serializer(),
+            IdListDto.serializer(),
             query =
                 buildMap {
                     if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (filter != null) put("filter", filter.toString())
                     if (includeHidden) put("include_hidden", "true")
                     if (sort != null) put("sort", sort)
                 },
@@ -613,10 +615,10 @@ class MoreaderApi(
     suspend fun seriesWorks(
         seriesIds: List<Long>,
         includeHidden: Boolean,
-    ): SeriesWorksDto =
+    ): SeriesWorkIdsDto =
         send(
             Endpoints.listSeriesWorks,
-            SeriesWorksDto.serializer(),
+            SeriesWorkIdsDto.serializer(),
             body = json.encodeToString(SeriesWorksRequestDto.serializer(), SeriesWorksRequestDto(seriesIds, includeHidden)),
         )
 

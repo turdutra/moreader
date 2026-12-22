@@ -78,13 +78,11 @@ class SelectionRepository(
         filter: LibraryFilter,
         sort: SeriesSort,
     ): List<Long> {
-        val asked =
-            if (filter.onPhone) {
-                null
-            } else {
-                orNull { api.seriesIds(query, filter.showHidden, sort.takeIf { it != SeriesSort() }?.wire).ids }
-            }
-        val all = asked ?: storedSeriesIds(query, filter, sort)
+        if (!filter.onPhone) {
+            val wire = sort.takeIf { it != SeriesSort() }?.wire
+            orNull { api.seriesIds(query, filter.serverFilter(), filter.showHidden, wire).ids }?.let { return it }
+        }
+        val all = storedSeriesIds(query, filter, sort)
         if (!filter.narrows) return all
         val matching = matchingSeries(filter)
         return all.filter { it in matching }

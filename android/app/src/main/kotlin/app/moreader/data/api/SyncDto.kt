@@ -310,7 +310,7 @@ data class HideResponseDto(
 
 /** `GET /works/ids` and `/series/ids`: at most 10,000 ids, [total] says how many match. */
 @Serializable
-data class IdPageDto(
+data class IdListDto(
     val total: Long,
     val ids: List<Long>,
 )
@@ -322,12 +322,12 @@ data class SeriesWorksRequestDto(
 )
 
 @Serializable
-data class SeriesWorksDto(
+data class SeriesWorkIdsDto(
     val ids: List<Long>,
 )
 
 @Serializable
-data class ShownWorksDto(
+data class ShowResponseDto(
     val shown: Long,
 )
 
