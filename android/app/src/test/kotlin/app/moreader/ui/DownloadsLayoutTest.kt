@@ -46,7 +46,7 @@ import org.robolectric.annotation.Config
 
 private const val GB = 1_000_000_000L
 
-/** The Downloads tab opens on the books; its settings have a screen of their own, on a small phone. */
+/** The books on this phone, and the Downloads and storage page, on a small phone. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = PlainTestApplication::class, qualifiers = "w320dp-h480dp")
 class DownloadsLayoutTest {
