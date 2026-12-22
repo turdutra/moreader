@@ -1,7 +1,7 @@
 # Progress
 
 ## Done
-- 2026-12-22: v0.1.9 server, on `t3/similar-books-server`: similar books and recommendations (ADR 0027):
+- 2026-12-22: v0.2.0 server, on `t3/similar-books-server` (PR #34): similar books and recommendations (ADR 0027):
   the two routes and the cover route, lists from Hardcover (`matcher::similar`: queue in the database, one
   fetch at a time, gives way to matching, 1000 requests a day), migration 0021, the library fallback and the
   ranking in `domain::similar`. With 10,000 books (debug build): similar 0.35 to 0.47 s, recommendations
