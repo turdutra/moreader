@@ -232,7 +232,14 @@
 	let version = $state(0);
 	let seriesTotal = $state<number | null>(null);
 	const selectionTotal = $derived(
-		view === 'series' ? seriesTotal : loading || error ? null : total
+		// While what was typed is not searched yet, "Select all" would take the list before it.
+		searchText.trim() !== here.q
+			? null
+			: view === 'series'
+				? seriesTotal
+				: loading || error
+					? null
+					: total
 	);
 	const selectQuery = $derived({
 		q: here.q,
@@ -303,7 +310,8 @@
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
 			if (searchInput !== document.activeElement && searchText.trim() !== here.q)
 				searchText = here.q;
-			note = null;
+			// "Undo" stays: it is about what was done, not about this list.
+			if (!note?.undo) note = null;
 			actionError = null;
 			if (view === 'books') reload();
 		});

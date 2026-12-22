@@ -1039,6 +1039,11 @@ test('search, select all, hide, undo', async () => {
 	await ask.getByRole('button', { name: 'Hide from my library', exact: true }).click();
 	await expect(cards).toHaveCount(0);
 	await expect(selection).toHaveCount(0);
+	// "Undo" outlives another search.
+	await page.locator('#search').fill('zzzz');
+	await expect(page).toHaveURL(/[?&]q=zzzz/);
+	await page.locator('#search').fill('a');
+	await expect(page).toHaveURL(/[?&]q=a(&|$)/);
 
 	await page.getByRole('button', { name: 'Undo', exact: true }).click();
 	await expect(cards).toHaveCount(found.total);
