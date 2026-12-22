@@ -90,9 +90,26 @@ pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
                 attempts,
             }) => tracing::info!(work_id, attempts, retry_at, %error, "matching deferred"),
             Ok(other) => tracing::debug!(work_id, ?other, "nothing to do"),
-            Err(e) => tracing::warn!(work_id, error = %e, "matching failed"),
+            Err(e) => {
+                tracing::warn!(work_id, error = %e, "matching failed");
+                record_error(matcher, work_id, &e.to_string(), now).await;
+            }
         }
         tokio::time::sleep(pause).await;
+    }
+}
+
+/// A work that could not be matched at all waits like one whose providers failed, so that it
+/// is neither tried at every round nor in the way of the genre fill.
+async fn record_error(matcher: &Matcher, work_id: i64, error: &str, now: i64) {
+    let before = match db::matching::get_match(&matcher.db, work_id).await {
+        Ok(found) => found.map_or(0, |m| m.attempts),
+        Err(_) => 0,
+    };
+    let next = now + crate::plan::backoff_secs(before + 1, None);
+    if let Err(e) = db::matching::record_failure(&matcher.db, work_id, error, next, now).await {
+        // Gone meanwhile, or the database is in trouble.
+        tracing::debug!(work_id, error = %e, "cannot record the failure");
     }
 }
 
@@ -116,7 +133,8 @@ pub fn spawn(
             }
             let pace = i64::try_from(settings.fill_pause.as_secs()).unwrap_or(i64::MAX);
             let filling = match matcher.ask_next_genres(unix_now(), pace).await {
-                Ok(asked) => asked != crate::fill::Asked::Idle,
+                // Only while there is something it may soon do; else the usual wake-ups.
+                Ok(asked) => !matches!(asked, crate::fill::Asked::Idle | crate::fill::Asked::Busy),
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot ask for genres");
                     false

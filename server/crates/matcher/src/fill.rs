@@ -13,6 +13,11 @@ use crate::{Matcher, plan};
 const MAX_ASKS: i64 = 3;
 /// How long a provider that refused the key is left alone by the fill.
 const REFUSED_SECS: i64 = 6 * 60 * 60;
+/// The first wait for a provider that cannot be reached or fails as a whole; it doubles each
+/// time, up to a day.
+const DOWN_SECS: i64 = 15 * 60;
+/// The first wait for a book whose answer was bad; four times longer the next time.
+const BOOK_RETRY_SECS: i64 = 60 * 60;
 const DAY_SECS: i64 = 86_400;
 
 /// The fill's requests a day, well below each provider's quota (Google Books: 1000).
@@ -106,8 +111,10 @@ pub async fn from_records(db: &Db, now: i64) -> db::Result<usize> {
 pub enum Asked {
     /// Nothing is waiting (or no provider is enabled).
     Idle,
-    /// Not now: books wait to be matched, or the last request was a moment ago.
-    Waiting,
+    /// Not now: books wait to be matched, which the matching job sees to.
+    Busy,
+    /// Not yet: the last request was a moment ago.
+    Paced,
     /// One book was finished.
     Done(i64),
     /// A provider could not be asked: the book stays for later.
@@ -117,7 +124,7 @@ pub enum Asked {
 /// How one provider took the questions about one book.
 enum Answer {
     Answered,
-    /// Not to be asked before then: rate limited, out of budget, key refused.
+    /// Not to be asked before then: rate limited, out of budget, key refused, out of reach.
     Blocked(i64),
     Failed,
 }
@@ -138,7 +145,7 @@ impl Matcher {
         if let Some(until) = self.cooldowns.until(name, now) {
             return Ok(Answer::Blocked(until));
         }
-        if let Some(until) = self.fill_refused(name, now) {
+        if let Some(until) = self.fill_blocked(name, now) {
             return Ok(Answer::Blocked(until));
         }
         enum Question<'a> {
@@ -171,12 +178,12 @@ impl Matcher {
                 db::genres::count_request(&self.db, name, now).await?;
             }
             match answer {
-                Ok(candidate) => found.extend(candidate),
-                Err(
-                    metadata::Error::Unsupported { .. }
-                    | metadata::Error::InvalidInput(_)
-                    | metadata::Error::NotFound { .. },
-                ) => {}
+                Ok(candidate) => {
+                    self.fill_reached(name);
+                    found.extend(candidate);
+                }
+                Err(metadata::Error::NotFound { .. }) => self.fill_reached(name),
+                Err(metadata::Error::Unsupported { .. } | metadata::Error::InvalidInput(_)) => {}
                 Err(metadata::Error::RateLimited { retry_after, .. }) => {
                     let wait = self.cooldowns.rate_limited(name, retry_after, now);
                     let wait = i64::try_from(wait.as_secs()).unwrap_or(DAY_SECS);
@@ -184,8 +191,16 @@ impl Matcher {
                 }
                 Err(e @ metadata::Error::Auth { .. }) => {
                     tracing::warn!(provider = name, error = %e, "the provider refuses the key");
-                    self.refuse_fill(name, now + REFUSED_SECS);
-                    return Ok(Answer::Blocked(now + REFUSED_SECS));
+                    let until = self.block_fill(name, now, |_| REFUSED_SECS);
+                    return Ok(Answer::Blocked(until));
+                }
+                // The network or the provider as a whole: no fault of the book's.
+                Err(e) if e.is_retryable() || matches!(e, metadata::Error::Api { .. }) => {
+                    tracing::debug!(provider = name, error = %e, "the provider is out of reach");
+                    let until = self.block_fill(name, now, |before| {
+                        (DOWN_SECS << before.min(7)).min(DAY_SECS)
+                    });
+                    return Ok(Answer::Blocked(until));
                 }
                 Err(e) => {
                     tracing::debug!(provider = name, error = %e, "cannot ask for genres");
@@ -212,11 +227,14 @@ impl Matcher {
         if !db::matching::pending_works(&self.db, now, 1)
             .await?
             .is_empty()
-            || db::genres::last_ask(&self.db)
-                .await?
-                .is_some_and(|at| (0..pace).contains(&(now - at)))
         {
-            return Ok(Asked::Waiting);
+            return Ok(Asked::Busy);
+        }
+        if db::genres::last_ask(&self.db)
+            .await?
+            .is_some_and(|at| (0..pace).contains(&(now - at)))
+        {
+            return Ok(Asked::Paced);
         }
         let Some(work) = db::works::get(&self.db, work_id).await? else {
             return Ok(Asked::Idle);
@@ -270,7 +288,8 @@ impl Matcher {
         if let Some(until) = blocked {
             db::genres::postpone_ask(&self.db, work_id, until, false, MAX_ASKS).await?;
         } else if failed {
-            let retry_at = now + plan::backoff_secs(1, None);
+            let before = db::genres::attempts(&self.db, work_id).await?;
+            let retry_at = now + (BOOK_RETRY_SECS << (2 * before.clamp(0, 2))).min(DAY_SECS);
             db::genres::postpone_ask(&self.db, work_id, retry_at, true, MAX_ASKS).await?;
         } else {
             db::genres::finish_ask(&self.db, work_id).await?;
@@ -279,19 +298,28 @@ impl Matcher {
         Ok(Asked::Later(work_id))
     }
 
-    fn fill_refused(&self, provider: &str, now: i64) -> Option<i64> {
-        self.refused
+    fn fill_blocked(&self, provider: &str, now: i64) -> Option<i64> {
+        self.blocks
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(provider)
-            .copied()
+            .map(|(until, _)| *until)
             .filter(|until| *until > now)
     }
 
-    fn refuse_fill(&self, provider: &'static str, until: i64) {
-        self.refused
+    /// Leave `provider` alone; `wait` is told how often in a row this has happened before.
+    fn block_fill(&self, provider: &'static str, now: i64, wait: impl Fn(u32) -> i64) -> i64 {
+        let mut blocks = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+        let before = blocks.get(provider).map_or(0, |(_, n)| *n);
+        let until = now + wait(before);
+        blocks.insert(provider, (until, before.saturating_add(1)));
+        until
+    }
+
+    fn fill_reached(&self, provider: &str) {
+        self.blocks
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(provider, until);
+            .remove(provider);
     }
 }

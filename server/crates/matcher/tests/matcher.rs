@@ -23,6 +23,10 @@ enum Failure {
     /// Rate limited without a `Retry-After`.
     RateLimitedSilently,
     Auth,
+    /// A 503.
+    Down,
+    /// An answer that makes no sense.
+    Garbled,
 }
 
 struct Fake {
@@ -87,6 +91,15 @@ impl Fake {
             Failure::RateLimitedSilently => ProviderError::RateLimited {
                 provider: self.name,
                 retry_after: None,
+            },
+            Failure::Down => ProviderError::Http {
+                provider: self.name,
+                status: Some(503),
+                message: "unavailable".into(),
+            },
+            Failure::Garbled => ProviderError::Parse {
+                provider: self.name,
+                message: "no title".into(),
             },
             Failure::Auth => ProviderError::Auth {
                 provider: self.name,
@@ -1400,7 +1413,7 @@ async fn older_books_are_filled_from_records_and_then_by_asking() {
     )]);
     assert_eq!(
         matcher.ask_next_genres(200, 0).await.unwrap(),
-        matcher::fill::Asked::Waiting
+        matcher::fill::Asked::Busy
     );
     settle(&rig.db, &[with_record, without]).await;
     assert_eq!(
@@ -1472,7 +1485,7 @@ async fn a_cooling_provider_does_not_hold_the_fill_up_or_use_a_try() {
     // The same book is not asked again: the next one is.
     assert_eq!(
         matcher.ask_next_genres(at + 30, 60).await.unwrap(),
-        matcher::fill::Asked::Waiting,
+        matcher::fill::Asked::Paced,
         "paced by the last request"
     );
     assert_eq!(
@@ -1567,4 +1580,68 @@ async fn only_records_of_the_book_last_applied_are_used() {
     matcher::fill::from_records(&rig.db, 100).await.unwrap();
     let work = works::get(&rig.db, id).await.unwrap().unwrap().work;
     assert_eq!(work.genre_list(), ["science-fiction"]);
+}
+
+/// An outage costs no book its place; an answer that makes no sense does after three, each later.
+#[tokio::test]
+async fn outages_do_not_count_against_a_book_and_bad_answers_back_off() {
+    let rig = Rig::new().await;
+    let books = waiting_books(&rig, 1).await;
+    let ol = Arc::new(Fake::new("openlibrary"));
+    ol.fail(Some(Failure::Down));
+    let matcher = rig.matcher(vec![ol.clone()]);
+    let mut at = 1_000_000;
+    let mut waits = Vec::new();
+    for _ in 0..5 {
+        assert_eq!(
+            matcher.ask_next_genres(at, 0).await.unwrap(),
+            matcher::fill::Asked::Later(books[0])
+        );
+        let (_, attempts, _, next) = backfill_rows(&rig.db).await.remove(0);
+        assert_eq!(attempts, 0);
+        waits.push(next.unwrap() - at);
+        at = next.unwrap();
+    }
+    assert_eq!(waits, [900, 1800, 3600, 7200, 14_400]);
+
+    ol.fail(Some(Failure::Garbled));
+    for want in [3600, 4 * 3600] {
+        matcher.ask_next_genres(at, 0).await.unwrap();
+        let next = backfill_rows(&rig.db).await[0].3.unwrap();
+        assert_eq!(next - at, want);
+        at = next;
+    }
+    matcher.ask_next_genres(at, 0).await.unwrap();
+    assert!(backfill_rows(&rig.db).await.is_empty());
+}
+
+/// A book whose matching fails every time waits like any failure and does not stop the fill.
+#[tokio::test]
+async fn a_match_that_errs_backs_off_and_lets_the_fill_run() {
+    let rig = Rig::new().await;
+    let books = waiting_books(&rig, 1).await;
+    let isbn = "9780441172719";
+    let broken = rig.work("Dune", "Frank Herbert", Some(isbn)).await;
+    sqlx::query(
+        "CREATE TRIGGER broken BEFORE INSERT ON metadata_sources
+         BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    )
+    .execute(rig.db.pool())
+    .await
+    .unwrap();
+    let matcher = rig.matcher(vec![Arc::new(
+        Fake::new("openlibrary").with_isbn(isbn, dune("openlibrary", None)),
+    )]);
+    assert_eq!(job::run_pending(&matcher, Duration::ZERO).await, 1);
+    let failed = matching::get_match(&rig.db, broken).await.unwrap().unwrap();
+    assert_eq!((failed.state, failed.attempts), (MatchState::Unmatched, 1));
+    assert_eq!(job::run_pending(&matcher, Duration::ZERO).await, 0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(
+        matcher.ask_next_genres(now, 0).await.unwrap(),
+        matcher::fill::Asked::Done(books[0])
+    );
 }
