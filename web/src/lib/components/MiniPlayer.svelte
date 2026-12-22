@@ -9,7 +9,8 @@
 	import { session } from '../session.svelte';
 	import type { ClippingEntry } from '../api/journal';
 	import { DEFAULT_SPAN_S, SPAN_CHOICES, momentClipping, spotOf } from '../journal/clippings';
-	import { saveClipping } from '../journal/saved.svelte';
+	import { clippingId } from '../journal/dialogs';
+	import { saved, saveClipping } from '../journal/saved.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
 	import VisitBanner from './VisitBanner.svelte';
 	import {
@@ -50,21 +51,25 @@
 	const bookmarks = $derived(store?.list.filter((a) => a.kind === 'bookmark') ?? []);
 
 	// "Save moment" (ADR 0023): what was just heard, up to the press of the button.
-	let moment = $state.raw<{ at: number; itemId: number } | null>(null);
+	let moment = $state.raw<{ at: number; itemId: number; id: string } | null>(null);
 	let momentError = $state<string | null>(null);
 	let span = $state<number>(DEFAULT_SPAN_S);
 
 	async function saveMoment(note: string) {
-		if (!moment || saving) return;
+		const sent = moment;
+		if (!sent || saving) return;
 		saving = true;
 		momentError = null;
 		const made = await saveClipping(
-			moment.itemId,
-			momentClipping(moment.at, span, note),
-			(message) => (momentError = message)
+			sent.itemId,
+			{ ...momentClipping(sent.at, span, note), id: sent.id },
+			(message) => {
+				if (moment === sent) momentError = message;
+				else saved.error = message;
+			}
 		);
 		saving = false;
-		if (made) moment = null;
+		if (made && moment === sent) moment = null;
 	}
 
 	/** "1:02:03 – 1:02:33": what the moment covers. */
@@ -256,7 +261,7 @@
 			</p>
 			<label class="field">
 				<span>{t('web.clippings.span')}</span>
-				<select bind:value={span}>
+				<select bind:value={span} disabled={saving}>
 					{#each SPAN_CHOICES as s (s)}
 						<option value={s}>{t('web.clippings.lastSeconds', { seconds: s })}</option>
 					{/each}
@@ -353,7 +358,7 @@
 				onclick={() => {
 					if (player.itemId === null) return;
 					momentError = null;
-					moment = { at: player.position, itemId: player.itemId };
+					moment = { at: player.position, itemId: player.itemId, id: clippingId() };
 					draft = null;
 				}}
 			>

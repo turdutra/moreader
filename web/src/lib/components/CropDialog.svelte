@@ -2,7 +2,9 @@
 	// "Save page" / "Save region": the page as an image with a crop frame, the whole page by
 	// default. Drag on the page to draw a new frame, drag inside it to move it; the arrow keys move
 	// it and Shift with the arrows resizes it.
-	import { untrack } from 'svelte';
+	import { beforeNavigate } from '$app/navigation';
+	import { onMount, untrack } from 'svelte';
+	import { holdClippingDialog } from '../journal/dialogs';
 	import type { ClippingRect } from '../api/journal';
 	import { t } from '../i18n/index.svelte';
 	import {
@@ -44,8 +46,22 @@
 	let note = $state('');
 	/** Asking before a typed note is thrown away. */
 	let confirming = $state(false);
+	let field: HTMLElement | undefined = $state();
+	const focus = (node: HTMLElement) => node.focus();
+
+	// Nothing closes it while a save is on its way: the answer belongs to this dialog.
+	beforeNavigate(({ cancel }) => {
+		if (busy) cancel();
+	});
+	onMount(holdClippingDialog);
+
+	function keepWriting() {
+		confirming = false;
+		field?.focus();
+	}
 
 	function mayClose(): boolean {
+		if (busy) return false;
 		if (note.trim() === '') return true;
 		confirming = true;
 		return false;
@@ -98,7 +114,7 @@
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();
-			onsave(rect, note);
+			if (!busy) onsave(rect, note);
 		}}
 	>
 		<p class="muted hint">{t('web.clippings.cropHint')}</p>
@@ -129,22 +145,27 @@
 		</div>
 		<label class="field">
 			<span>{t('common.note')}</span>
-			<input maxlength="4000" bind:value={note} />
+			<input maxlength="4000" bind:this={field} bind:value={note} />
 		</label>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		{#if confirming}
 			<div class="row" role="group" aria-label={t('web.clippings.discardNote')}>
 				<span>{t('web.clippings.discardNote')}</span>
-				<button class="btn danger" type="button" onclick={onclose}>
+				<button
+					class="btn danger"
+					type="button"
+					aria-disabled={busy}
+					onclick={() => !busy && onclose()}
+				>
 					{t('web.journal.discard')}
 				</button>
-				<button class="btn secondary" type="button" onclick={() => (confirming = false)}>
+				<button class="btn secondary" type="button" onclick={keepWriting} {@attach focus}>
 					{t('web.journal.keepWriting')}
 				</button>
 			</div>
 		{/if}
 		<div class="row">
-			<button class="btn" type="submit" disabled={busy}>
+			<button class="btn" type="submit" aria-disabled={busy}>
 				{isWholePage(rect) ? t('web.clippings.savePage') : t('web.clippings.saveRegion')}
 			</button>
 			{#if !isWholePage(rect)}
@@ -152,7 +173,12 @@
 					{t('web.clippings.wholePage')}
 				</button>
 			{/if}
-			<button class="btn secondary" type="button" onclick={() => mayClose() && onclose()}>
+			<button
+				class="btn secondary"
+				type="button"
+				aria-disabled={busy}
+				onclick={() => mayClose() && onclose()}
+			>
 				{t('common.cancel')}
 			</button>
 		</div>
@@ -160,6 +186,12 @@
 </Modal>
 
 <style>
+	/* Not `disabled`: the button keeps the focus, so keys stay in the dialog. */
+	button[aria-disabled='true'] {
+		opacity: 0.6;
+		cursor: progress;
+	}
+
 	form {
 		display: grid;
 		gap: 0.75rem;

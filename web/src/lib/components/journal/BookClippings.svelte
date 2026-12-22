@@ -14,6 +14,7 @@
 		type ClippingEntry,
 		type JournalWork
 	} from '../../api/journal';
+	import { ApiError } from '../../api/client';
 	import { getWork } from '../../api/works';
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
@@ -83,26 +84,47 @@
 		debounce = setTimeout(() => address({ q: searchText, clipping: null }), SEARCH_DELAY_MS);
 	}
 
+	/** What was found out about the book, so that a search or a filter does not ask again. */
+	let known: { key: string; value: Awaited<ReturnType<typeof readSeries>> } | null = null;
+	/** The book's title, also when none of its clippings is listed. */
+	let bookTitle = $state<string | null>(null);
+
 	/**
 	 * The book's series, if the switch applies: another volume has clippings. Comics and manga
-	 * open on the whole series. Without it (no series, a gone book, offline) this book alone.
+	 * open on the whole series. A clipping of the book says which series it is in, also for a
+	 * gone book; a book without one of its own is asked for.
+	 */
+	async function readSeries(id: number) {
+		const one = { limit: 1 };
+		const own = await listWorkClippings(id, one);
+		let book = own.items[0]?.work;
+		if (!book) {
+			const found = await getWork(id);
+			book = { ...found, kinds: found.items.map((i) => i.kind) };
+		}
+		bookTitle = book.title;
+		if (!book.series) return null;
+		const whole = await listSeriesClippings(book.series.id, one);
+		if (whole.total <= own.total) return null;
+		return {
+			id: book.series.id,
+			name: book.series.name,
+			comics: book.kinds?.includes('comic') ?? false
+		};
+	}
+
+	/**
+	 * [`readSeries`], kept until a clipping is saved. When it fails (offline) this book alone, and
+	 * it is asked again next time; a gone book (404) has no series here.
 	 */
 	async function seriesOf(id: number) {
+		const key = `${id}:${saved.version}`;
+		if (known?.key === key) return known.value;
 		try {
-			const book = await getWork(id);
-			if (!book.series) return null;
-			const one = { limit: 1 };
-			const [whole, own] = await Promise.all([
-				listSeriesClippings(book.series.id, one),
-				listWorkClippings(id, one)
-			]);
-			if (whole.total <= own.total) return null;
-			return {
-				id: book.series.id,
-				name: book.series.name,
-				comics: book.items.some((i) => i.kind === 'comic')
-			};
-		} catch {
+			known = { key, value: await readSeries(id) };
+			return known.value;
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) known = { key, value: null };
 			return null;
 		}
 	}
@@ -167,7 +189,7 @@
 	}
 
 	const title = $derived(
-		(scope === 'series' ? series?.name : work?.title) ?? t('web.clippings.title')
+		(scope === 'series' ? series?.name : (work?.title ?? bookTitle)) ?? t('web.clippings.title')
 	);
 
 	async function open(entry: ClippingEntry) {

@@ -39,6 +39,7 @@
 		themeColors,
 		type ReaderSettings
 	} from '../reader/settings';
+	import { clippingDialogOpen } from '../journal/dialogs';
 	import { ReaderTools } from '../reader/tools.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
@@ -295,6 +296,8 @@
 	}
 
 	function onKeydown(event: KeyboardEvent) {
+		// A clipping dialog has its own keys, wherever the focus fell.
+		if (clippingDialogOpen()) return;
 		const target = event.target as HTMLElement | null;
 		if (event.key === 'Escape') return escape();
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {

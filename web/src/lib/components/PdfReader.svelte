@@ -9,7 +9,8 @@
 	import { pageClipping, spotOf, type Spot } from '../journal/clippings';
 	import { longPress } from '../journal/longPress';
 	import { WHOLE_PAGE } from '../journal/rect';
-	import { saveClipping } from '../journal/saved.svelte';
+	import { clippingDialogOpen, clippingId } from '../journal/dialogs';
+	import { saved, saveClipping } from '../journal/saved.svelte';
 	import { rangeOfQuote, spanOfRange, textNodes } from '../reader/domText';
 	import { PDF_TYPE, pdfLocator, pdfPageOf, pdfPercent, parseLocator } from '../reader/locator';
 	import type { Box } from '../reader/popover';
@@ -119,20 +120,29 @@
 	}
 
 	async function savePage(n: number, rect: ClippingRect, note = '') {
+		// The dialog this is sent from: only that one is closed or told.
+		const sent = noting ?? cropping;
+		const current = () => sent !== null && sent === (noting ?? cropping);
 		saving = true;
 		cropError = null;
+		const body = pageClipping(n - 1, rect, note);
 		const made = await saveClipping(
 			itemId,
-			pageClipping(n - 1, rect, note),
+			noting ? { ...body, id: noting.id } : body,
 			// With the dialog open the message goes inside it.
-			cropping || noting !== null ? (message) => (cropError = message) : undefined
+			sent
+				? (message) => {
+						if (current()) cropError = message;
+						else saved.error = message;
+					}
+				: undefined
 		);
 		saving = false;
-		if (made) cropping = noting = null;
+		if (made && current()) cropping = noting = null;
 	}
 
 	/** The page whose note is being asked for ("Save page"). */
-	let noting = $state<number | null>(null);
+	let noting = $state.raw<{ page: number; id: string } | null>(null);
 
 	/** Go back to a saved page without it counting as reading. */
 	function returnTo(n: number) {
@@ -406,8 +416,8 @@
 
 	function onKeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
-		// The crop dialog has its own keys.
-		if (cropping) return;
+		// A clipping dialog has its own keys, wherever the focus fell.
+		if (clippingDialogOpen()) return;
 		if (event.key === 'Escape') {
 			if (tools.close()) return;
 			if (panel === 'search') closeSearch();
@@ -607,7 +617,7 @@
 					if (id !== 'page') return startCrop();
 					tools.close();
 					cropError = null;
-					noting = page;
+					noting = { page, id: clippingId() };
 				}}
 				disabled={phase !== 'ready' || saving}
 				buttonClass="btn small secondary"
@@ -831,10 +841,10 @@
 		title={t('web.clippings.savePage')}
 		busy={saving}
 		error={cropError}
-		onsave={(note) => noting !== null && void savePage(noting, WHOLE_PAGE, note)}
+		onsave={(note) => noting && void savePage(noting.page, WHOLE_PAGE, note)}
 		onclose={() => (noting = null)}
 	>
-		<p>{t('common.pageN', { page: noting })}</p>
+		<p>{t('common.pageN', { page: noting.page })}</p>
 	</NoteDialog>
 {/if}
 

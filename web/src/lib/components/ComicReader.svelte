@@ -25,7 +25,8 @@
 	import { pageClipping, spotOf, type Spot } from '../journal/clippings';
 	import { longPress } from '../journal/longPress';
 	import { WHOLE_PAGE, containBox } from '../journal/rect';
-	import { saveClipping } from '../journal/saved.svelte';
+	import { clippingDialogOpen, clippingId } from '../journal/dialogs';
+	import { saved, saveClipping } from '../journal/saved.svelte';
 	import {
 		aspectRatioOf,
 		buildSpreads,
@@ -171,7 +172,7 @@
 
 	// --- clippings (ADR 0023) ---
 	/** The page (0-based) whose region is being chosen. */
-	let cropping = $state<number | null>(null);
+	let cropping = $state.raw<{ page: number } | null>(null);
 	let saving = $state(false);
 	let cropError = $state<string | null>(null);
 	/** The region of the clipping that was opened. */
@@ -184,20 +185,29 @@
 	);
 
 	async function savePage(index: number, rect: ClippingRect, note = '') {
+		// The dialog this is sent from: only that one is closed or told.
+		const sent = noting ?? cropping;
+		const current = () => sent !== null && sent === (noting ?? cropping);
 		saving = true;
 		cropError = null;
+		const body = pageClipping(index, rect, note);
 		const made = await saveClipping(
 			itemId,
-			pageClipping(index, rect, note),
+			noting ? { ...body, id: noting.id } : body,
 			// With the dialog open the message goes inside it.
-			cropping !== null || noting !== null ? (message) => (cropError = message) : undefined
+			sent
+				? (message) => {
+						if (current()) cropError = message;
+						else saved.error = message;
+					}
+				: undefined
 		);
 		saving = false;
-		if (made) cropping = noting = null;
+		if (made && current()) cropping = noting = null;
 	}
 
 	/** The page whose note is being asked for ("Save page"). */
-	let noting = $state<number | null>(null);
+	let noting = $state.raw<{ page: number; id: string } | null>(null);
 
 	/** One "Save page" and "Save region" per page on screen. */
 	const saveItems = $derived(
@@ -223,13 +233,13 @@
 		const [what, at] = id.split(':');
 		if (what === 'page') {
 			cropError = null;
-			noting = Number(at);
+			noting = { page: Number(at), id: clippingId() };
 		} else openCrop(Number(at));
 	}
 
 	function openCrop(index: number) {
 		cropError = null;
-		cropping = index;
+		cropping = { page: index };
 	}
 
 	/** A finger held on a page opens the crop frame for it. */
@@ -377,8 +387,8 @@
 
 	function onKeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
-		// The crop dialog has its own keys.
-		if (cropping !== null) return;
+		// A clipping dialog has its own keys, wherever the focus fell.
+		if (clippingDialogOpen()) return;
 		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
 		// Space on a focused button presses it; it must not also turn the page.
 		if (event.key === ' ' && target?.closest('button, a')) return;
@@ -1004,20 +1014,20 @@
 		title={t('web.clippings.savePage')}
 		busy={saving}
 		error={cropError}
-		onsave={(note) => noting !== null && void savePage(noting, WHOLE_PAGE, note)}
+		onsave={(note) => noting && void savePage(noting.page, WHOLE_PAGE, note)}
 		onclose={() => (noting = null)}
 	>
-		<p>{t('common.pageN', { page: noting + 1 })}</p>
+		<p>{t('common.pageN', { page: noting.page + 1 })}</p>
 	</NoteDialog>
 {/if}
 
-{#if cropping !== null}
+{#if cropping}
 	<CropDialog
-		src={pageUrl(itemId, pages[cropping].index, 1400)}
-		label={t('common.pageN', { page: cropping + 1 })}
+		src={pageUrl(itemId, pages[cropping.page].index, 1400)}
+		label={t('common.pageN', { page: cropping.page + 1 })}
 		busy={saving}
 		error={cropError}
-		onsave={(rect, note) => cropping !== null && void savePage(cropping, rect, note)}
+		onsave={(rect, note) => cropping && void savePage(cropping.page, rect, note)}
 		onclose={() => (cropping = null)}
 	/>
 {/if}
