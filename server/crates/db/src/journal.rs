@@ -33,6 +33,9 @@ pub struct JournalWork {
     pub language: Option<String>,
     /// All credits, in credit order.
     pub authors: Vec<Contributor>,
+    pub series: Option<InSeries>,
+    /// The formats, see [`shelves`].
+    pub kinds: Vec<ItemKind>,
 }
 
 /// Where the user is in a book they are reading: its most recently read item.
@@ -127,6 +130,58 @@ pub struct Timeline {
     pub years: Vec<i32>,
 }
 
+/// The series a book is in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InSeries {
+    pub id: i64,
+    pub name: String,
+    pub index: Option<f64>,
+}
+
+/// Where a book stands: its series and the formats it has.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Shelf {
+    pub series: Option<InSeries>,
+    pub kinds: Vec<ItemKind>,
+}
+
+/// The [`Shelf`] of each of these works, by two queries. The formats are those of the items the
+/// viewer may see; a gone book has the ones its files were (none recorded for books gone before
+/// migration 0018). Only ask for works the viewer may see: the series name is theirs to see then.
+pub(crate) async fn shelves(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64, Shelf>> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    let mut map: HashMap<i64, Shelf> = HashMap::new();
+    let series: Vec<(i64, i64, String, Option<f64>)> = sqlx::query_as(
+        "SELECT w.id, s.id, s.name, w.series_index FROM works w JOIN series s ON s.id = w.series_id
+         WHERE w.id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&json)
+    .fetch_all(db.pool())
+    .await?;
+    for (work, id, name, index) in series {
+        map.entry(work).or_default().series = Some(InSeries { id, name, index });
+    }
+    let kinds: Vec<(i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.work_id AS work_id, i.kind AS kind FROM items i
+         WHERE i.work_id IN (SELECT value FROM json_each(?1)) AND {}
+         UNION
+         SELECT g.work_id, g.kind FROM gone_work_kinds g
+         JOIN works w ON w.id = g.work_id AND w.gone_at IS NOT NULL
+         WHERE g.work_id IN (SELECT value FROM json_each(?1))
+         ORDER BY work_id, kind",
+        access.item_cond("i")
+    )))
+    .bind(&json)
+    .fetch_all(db.pool())
+    .await?;
+    for (work, kind) in kinds {
+        if let Ok(kind) = kind.parse() {
+            map.entry(work).or_default().kinds.push(kind);
+        }
+    }
+    Ok(map)
+}
+
 /// The books of these ids that the viewer may see in their Journal, with their credits.
 pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64, JournalWork>> {
     let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
@@ -166,6 +221,8 @@ pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64,
                 genres: crate::works::parse_string_array(&genres),
                 language,
                 authors: Vec::new(),
+                series: None,
+                kinds: Vec::new(),
             };
             (id, work)
         })
@@ -173,6 +230,14 @@ pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64,
     for credit in credits {
         if let Some(work) = map.get_mut(&credit.work_id) {
             work.authors.push(credit.contributor);
+        }
+    }
+    // Only of the works found above: those the viewer may see.
+    let seen: Vec<i64> = map.keys().copied().collect();
+    for (id, shelf) in shelves(db, access, &seen).await? {
+        if let Some(work) = map.get_mut(&id) {
+            work.series = shelf.series;
+            work.kinds = shelf.kinds;
         }
     }
     Ok(map)

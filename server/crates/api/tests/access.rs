@@ -1290,6 +1290,13 @@ const PROBES: &[Probe] = &[
     ),
     direct(
         "GET",
+        "/api/v1/series/{id}/clippings",
+        "/api/v1/series/{series}/clippings",
+        None,
+        &[200],
+    ),
+    direct(
+        "GET",
         "/api/v1/clippings/{id}",
         "/api/v1/clippings/{clipping}",
         None,

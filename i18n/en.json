@@ -1280,7 +1280,10 @@
 			"backJournal": "← Journal",
 			"newest": "Newest first",
 			"bookOrder": "Book order",
-			"openInBook": "Open in book"
+			"openInBook": "Open in book",
+			"scope": "Which clippings",
+			"search": "Search clippings",
+			"searchPlaceholder": "Search quotes and notes…"
 		},
 		"welcome": {
 			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",

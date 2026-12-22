@@ -625,6 +625,10 @@ test('a quote saved in the EPUB reader is in the book’s clippings and opens th
 		.getByTestId('selection-popup')
 		.getByRole('button', { name: 'Save as clipping' })
 		.click();
+	// What is being saved, and an optional note.
+	const asked = page.getByRole('dialog', { name: 'Save as clipping' });
+	await expect(asked).toContainText(words.slice(0, 20));
+	await asked.getByRole('button', { name: 'Save', exact: true }).click();
 	const toast = page.getByTestId('clip-toast');
 	await expect(toast).toContainText('Saved to your Journal');
 	await expect(page.getByRole('button', { name: '1 clipping in this book' })).toBeVisible();

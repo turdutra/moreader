@@ -101,6 +101,16 @@ pub struct SeriesRef {
     pub index: Option<f64>,
 }
 
+impl From<db::journal::InSeries> for SeriesRef {
+    fn from(s: db::journal::InSeries) -> Self {
+        Self {
+            id: s.id,
+            name: s.name,
+            index: s.index,
+        }
+    }
+}
+
 /// A work as the list shows it.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct WorkSummary {

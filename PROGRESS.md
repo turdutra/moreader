@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-22: ADR 0023 (v0.2.0) server and web, on `t3/clipping-notes-web`: `GET /api/v1/series/{id}/clippings`; every
+  way of saving a clipping on the web asks for an optional note first (`NoteDialog`); "This book · Whole series" and a
+  search box on a book's clippings page. Needs PR #30 first. Not run in a browser (the e2e smoke test is updated, not
+  run). On the web a gone volume's page has no switch (its series is not known there).
 - 2026-12-22: ADR 0027 web, on `t3/similar-books-web`: `BookRow` with "Similar books" at the bottom of the book
   page and "For you" in the Journal (after "Reading now"), the dialog of a book that is not in the library. Needs
   the server PR (`t3/similar-books-server`, merged into this branch) first.

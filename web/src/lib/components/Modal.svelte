@@ -16,9 +16,19 @@
 		 * first, so that something typed is not lost.
 		 */
 		guard?: () => boolean;
+		/** Keys pressed in it do not reach the page's shortcuts (turning pages, say). */
+		ownKeys?: boolean;
 	}
 
-	let { title, onclose, children, wide = false, sheet = false, guard }: Props = $props();
+	let {
+		title,
+		onclose,
+		children,
+		wide = false,
+		sheet = false,
+		guard,
+		ownKeys = false
+	}: Props = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	const titleId = `modal-${Math.random().toString(36).slice(2, 9)}`;
@@ -27,7 +37,10 @@
 		if (dialog && !dialog.open) {
 			dialog.showModal();
 			// Start in the form, not on the "Close" button the browser would pick first.
-			dialog.querySelector<HTMLElement>('form input, form select, form textarea')?.focus();
+			(
+				dialog.querySelector<HTMLElement>('[data-autofocus]') ??
+				dialog.querySelector<HTMLElement>('form input, form select, form textarea')
+			)?.focus();
 		}
 		return () => dialog?.close();
 	});
@@ -43,6 +56,7 @@
 
 	// A guarded dialog decides about Escape itself: the browser would just close it.
 	function onkeydown(event: KeyboardEvent) {
+		if (ownKeys) event.stopPropagation();
 		if (!guard || event.key !== 'Escape') return;
 		event.preventDefault();
 		event.stopPropagation();

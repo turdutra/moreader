@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The popup at a selection (colours, note, copy, dictionary and translation; ADR 0007) and at a
 	// highlight that was tapped (colour, note, delete).
+	import NoteDialog from './NoteDialog.svelte';
 	import { HIGHLIGHT_COLORS } from '../api/reader2';
 	import { highlightColor, textOf } from '../annotations/list';
 	import { languageName } from '../dictionary/language';
@@ -60,6 +61,18 @@
 	</div>
 {/snippet}
 
+{#if tools.clip}
+	<NoteDialog
+		title={t('web.clippings.saveAs')}
+		busy={tools.clipBusy}
+		error={tools.clipError}
+		onsave={(note) => void tools.saveClip(note)}
+		onclose={() => (tools.clip = null)}
+	>
+		<blockquote class="clip-words">{tools.clip.text}</blockquote>
+	</NoteDialog>
+{/if}
+
 {#if place && (tools.selection || edited)}
 	<div
 		class="popup"
@@ -79,11 +92,7 @@
 				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
 					{t('reader.copy')}
 				</button>
-				<button
-					type="button"
-					class="btn small secondary"
-					onclick={() => void tools.saveAsClipping()}
-				>
+				<button type="button" class="btn small secondary" onclick={() => tools.saveAsClipping()}>
 					{t('web.clippings.saveAs')}
 				</button>
 				<button type="button" class="btn small secondary" onclick={() => tools.close()}>
@@ -115,7 +124,7 @@
 			</button>
 		{:else if tools.selection}
 			<div class="tools">
-				<button type="button" class="btn small" onclick={() => void tools.saveAsClipping()}>
+				<button type="button" class="btn small" onclick={() => tools.saveAsClipping()}>
 					{t('web.clippings.saveAs')}
 				</button>
 				{#if tools.enabled}
@@ -216,6 +225,16 @@
 {/if}
 
 <style>
+	.clip-words {
+		margin: 0;
+		max-height: 30vh;
+		overflow: auto;
+		padding-left: 0.75rem;
+		border-left: 4px solid var(--accent);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
 	.popup {
 		position: absolute;
 		z-index: 4;

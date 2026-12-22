@@ -402,6 +402,20 @@ impl Access {
         Ok(found)
     }
 
+    /// [`Self::can_access_series`] for what the user keeps: also true for a series whose only
+    /// visible works are gone books they read, reviewed or clipped.
+    pub async fn can_access_own_series(&self, db: &Db, series_id: i64) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM works w WHERE w.series_id = ? AND {})",
+            self.own_work_cond("w")
+        );
+        let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(series_id)
+            .fetch_one(db.pool())
+            .await?;
+        Ok(found)
+    }
+
     /// Does the author have at least one visible work?
     pub async fn can_access_author(&self, db: &Db, author_id: i64) -> Result<bool> {
         let sql = format!(

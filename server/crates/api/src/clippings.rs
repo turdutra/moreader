@@ -1,5 +1,6 @@
 //! Clippings (ADR 0023): quotes, page regions, pages and audiobook moments, private to the user.
 //! `POST /api/v1/items/{id}/clippings`, `GET /api/v1/works/{id}/clippings`,
+//! `GET /api/v1/series/{id}/clippings`,
 //! `GET /api/v1/me/clippings` and `GET/PATCH/DELETE /api/v1/clippings/{id}` (the `GET` is also
 //! what a deep link resolves: it says where to open the reader).
 
@@ -520,10 +521,27 @@ pub struct MyClippingsQuery {
     clipping: Option<String>,
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SeriesClippingsQuery {
+    /// Only this kind.
+    kind: Option<ClippingKind>,
+    /// Search the quotes and notes (case and accents do not matter).
+    q: Option<String>,
+    /// Page size, 1 to 500 (default 100).
+    limit: Option<i64>,
+    /// How many to skip (default 0).
+    offset: Option<i64>,
+    /// A clipping id (from a link): answer with the page that has it (`offset` says where it
+    /// starts). `offset` is then used only if the filters leave the clipping out.
+    clipping: Option<String>,
+}
+
 async fn list(
     state: &AppState,
     user: &AuthUser,
     query: MyClippingsQuery,
+    series_id: Option<i64>,
 ) -> Result<Json<ClippingPage>, ApiError> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     let offset = query.offset.unwrap_or(0);
@@ -534,6 +552,7 @@ async fn list(
     let filter = ClippingFilter {
         kind: query.kind.map(ClippingKind::as_str),
         work_id: query.work_id,
+        series_id,
         q: query.q.as_deref(),
         book_order: query.sort == Some(ClippingOrder::Book),
     };
@@ -582,7 +601,39 @@ pub(crate) async fn of_work(
         sort: query.sort,
         clipping: query.clipping,
     };
-    list(&state, &user, query).await
+    list(&state, &user, query, None).await
+}
+
+/// Your clippings of every volume of a series: the volumes in reading order, in a volume in the
+/// order of the book.
+#[utoipa::path(
+    get, path = "/api/v1/series/{id}/clippings", operation_id = "list_series_clippings", tag = "clippings",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Series id"), SeriesClippingsQuery),
+    responses(
+        (status = 200, body = ClippingPage),
+        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such series", body = ErrorBody),
+    )
+)]
+pub(crate) async fn of_series(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(series_id): ApiPath<i64>,
+    ApiQuery(query): ApiQuery<SeriesClippingsQuery>,
+) -> Result<Json<ClippingPage>, ApiError> {
+    crate::access::require_own_series(&state, &user.access, series_id).await?;
+    let query = MyClippingsQuery {
+        kind: query.kind,
+        work_id: None,
+        q: query.q,
+        limit: query.limit,
+        offset: query.offset,
+        sort: None,
+        clipping: query.clipping,
+    };
+    list(&state, &user, query, Some(series_id)).await
 }
 
 /// All your clippings, newest first.
@@ -601,7 +652,7 @@ pub(crate) async fn mine(
     user: AuthUser,
     ApiQuery(query): ApiQuery<MyClippingsQuery>,
 ) -> Result<Json<ClippingPage>, ApiError> {
-    list(&state, &user, query).await
+    list(&state, &user, query, None).await
 }
 
 async fn own(state: &AppState, user: &AuthUser, id: &str) -> Result<Clipping, ApiError> {

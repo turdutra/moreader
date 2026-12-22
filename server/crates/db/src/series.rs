@@ -127,7 +127,7 @@ pub struct SeriesPage {
 }
 
 /// SQL: the reading order of the works `w` of one series (see the module docs).
-const READING_ORDER: &str = "(w.volume_number IS NULL AND w.chapter_number IS NULL),
+pub(crate) const READING_ORDER: &str = "(w.volume_number IS NULL AND w.chapter_number IS NULL),
      w.volume_number IS NULL, w.volume_number,
      w.chapter_number IS NULL, w.chapter_number,
      w.series_index IS NULL, w.series_index, w.title COLLATE NOCASE, w.id";
