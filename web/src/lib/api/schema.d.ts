@@ -3515,6 +3515,8 @@ export interface components {
 			authors: components['schemas']['ContributorInfo'][];
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
+			/** @description Genre slugs (ADR 0026), and the language code. */
+			genres?: string[];
 			/**
 			 * @description The book's files are gone: it is in no catalogue and has no page (`GET /works/{id}` is
 			 *     404). What you wrote about it stays. Absent from older servers (means false).
@@ -3522,6 +3524,7 @@ export interface components {
 			gone?: boolean;
 			/** Format: int64 */
 			id: number;
+			language?: string | null;
 			title: string;
 		};
 		/**
@@ -3854,6 +3857,8 @@ export interface components {
 			/** Format: double */
 			chapter_number?: number | null;
 			cover_url?: string | null;
+			/** @description Genre slugs (ADR 0026). */
+			genres?: string[];
 			/** @description You hid it (only listed with `include_hidden=true`). */
 			hidden: boolean;
 			/**
@@ -3867,6 +3872,8 @@ export interface components {
 			 */
 			item_id?: number | null;
 			kinds: components['schemas']['ItemKind'][];
+			/** @description Language code. */
+			language?: string | null;
 			/** @description None of its files is on disk now. */
 			missing: boolean;
 			my_read_status?: components['schemas']['ReadStatus'] | null;
@@ -4356,12 +4363,16 @@ export interface components {
 			chapter_number?: number | null;
 			/** @description `/api/v1/works/{id}/cover` when the work has a cover, else null. */
 			cover_url?: string | null;
+			/** @description Genre slugs (ADR 0026), as `genre` filters them. */
+			genres?: string[];
 			/** @description You hid it (ADR 0014). Hidden works are only listed with `include_hidden=true`. */
 			hidden: boolean;
 			/** Format: int64 */
 			id: number;
 			/** @description The formats this work is available in, without repeats. */
 			kinds: components['schemas']['ItemKind'][];
+			/** @description Language code, e.g. `en` or `pt-br`. */
+			language?: string | null;
 			/**
 			 * @description The libraries holding at least one item of this work that you may access, ascending. Never
 			 *     lists a library you cannot use.

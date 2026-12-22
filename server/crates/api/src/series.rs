@@ -149,6 +149,11 @@ pub struct SeriesWork {
     pub id: i64,
     pub title: String,
     pub subtitle: Option<String>,
+    /// Genre slugs (ADR 0026).
+    #[schema(required = false)]
+    pub genres: Vec<String>,
+    /// Language code.
+    pub language: Option<String>,
     pub volume_number: Option<f64>,
     pub chapter_number: Option<f64>,
     /// Position in the series (the volume, else the chapter), if known.
@@ -267,6 +272,7 @@ pub(crate) async fn get(
     let works = rows
         .into_iter()
         .map(|w| {
+            let genres = w.work.genre_list();
             let Work {
                 id,
                 title,
@@ -274,6 +280,7 @@ pub(crate) async fn get(
                 series_index,
                 volume_number,
                 chapter_number,
+                language,
                 ..
             } = w.work;
             SeriesWork {
@@ -281,6 +288,8 @@ pub(crate) async fn get(
                 id,
                 title,
                 subtitle,
+                genres,
+                language,
                 volume_number,
                 chapter_number,
                 series_index,

@@ -681,7 +681,8 @@ async fn series_are_listed_and_their_works_come_in_reading_order() {
         "volumes first, the special last"
     );
     assert_eq!(detail.json["reading_direction"], "rtl");
-    assert_eq!(detail.json["genres"], json!(["Seinen"]));
+    assert_eq!(detail.json["genres"], json!([]));
+    assert_eq!(detail.json["tags"], json!(["Seinen"]));
     assert_eq!(detail.json["age_rating"], "Mature 17+");
     assert_eq!(detail.json["authors"][0]["name"], "Kentaro Miura");
     let first = &detail.json["works"][0];
@@ -772,7 +773,7 @@ async fn works_carry_the_comic_fields_and_an_admin_sets_the_direction() {
     assert_eq!(w.json["chapter_number"], 3.0);
     assert!(w.json["reading_direction"].is_null());
     assert_eq!(w.json["age_rating"], "Teen");
-    assert_eq!(w.json["genres"], json!(["Action", "Adventure"]));
+    assert_eq!(w.json["genres"], json!(["adventure"]));
     assert_eq!(w.json["tags"], json!(["pirates"]));
     assert_eq!(w.json["items"][0]["kind"], "comic");
     assert_eq!(w.json["items"][0]["pages"], 3);

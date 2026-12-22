@@ -92,7 +92,8 @@ async fn comics_become_works_of_series_with_numbers_and_covers() {
     assert_eq!(v1.series_index, Some(1.0));
     assert_eq!(v1.direction(), Some(ReadingDirection::Rtl));
     assert_eq!(v1.age_rating.as_deref(), Some("Mature 17+"));
-    assert_eq!(v1.genre_list(), ["Dark Fantasy", "Seinen"]);
+    assert_eq!(v1.genre_list(), ["fantasy"]);
+    assert!(v1.tag_list().contains(&"Seinen".to_owned()));
     assert!(berserk[0].has_cover, "the first page is the cover");
     let v2 = &berserk[1].work;
     assert_eq!((v2.volume_number, v2.chapter_number), (Some(2.0), None));

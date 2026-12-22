@@ -39,7 +39,10 @@ The contract is `openapi.json`; this is what a client needs to know.
   politics, society, philosophy, psychology, religion, science, mathematics, technology,
   business, self-help, health, art, music, travel, cooking, nature, sports, essays, education.
   Show an unknown slug as it is.
-- `WorkDetail.genres` and `SeriesDetail.genres` hold slugs.
+- `WorkDetail.genres` and `SeriesDetail.genres` hold slugs. Summaries (`WorkSummary`: works
+  list, folders; `SeriesWork`; `ReadWork`: journal, history, clippings) carry `genres` and
+  `language` too, so that a client can apply the same filter to what it only listed. A change of
+  either moves the work's `updated_at`.
 - `GET /api/v1/genres` -> `{items: [{slug, count}]}` and `GET /api/v1/facets` ->
   `{genres, formats: [{kind, count}], languages: [{code, count}]}`. Both take `q`, `library_id`,
   `kind`, `filter` and `include_hidden` as the works list does. To count the choices of one group,

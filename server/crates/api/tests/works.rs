@@ -183,6 +183,8 @@ async fn a_summary_has_the_fields_a_grid_needs() {
             subtitle: Some("A Discworld novel".into()),
             series_id: Some(series),
             series_index: Some(8.0),
+            language: Some("en-gb".into()),
+            genres: vec!["Fiction, fantasy, epic".into()],
             authors: vec![
                 db::works::NewContributor::new("Terry Pratchett", db::ContributorRole::Author),
                 db::works::NewContributor::new("Nigel Planer", db::ContributorRole::Narrator),
@@ -209,6 +211,32 @@ async fn a_summary_has_the_fields_a_grid_needs() {
     assert_eq!(w["kinds"], serde_json::json!(["audio", "epub"]));
     assert!(w["cover_url"].is_null());
     assert_eq!(w["missing"], false);
+    assert_eq!(w["genres"], serde_json::json!(["fantasy"]));
+    assert_eq!(w["language"], "en-gb");
+    // A change of either is seen by the clients: it moves the work's `updated_at`.
+    let before = db::works::get(lib.app.db(), id)
+        .await
+        .unwrap()
+        .unwrap()
+        .work;
+    let patch = db::edit::WorkPatch {
+        genres: Some(vec!["horror".into()]),
+        language: Some(Some("pt".into())),
+        ..Default::default()
+    };
+    let later = before.updated_at + 100;
+    db::edit::apply(lib.app.db(), id, &patch, &[], &[], later)
+        .await
+        .unwrap();
+    let after = db::works::get(lib.app.db(), id)
+        .await
+        .unwrap()
+        .unwrap()
+        .work;
+    assert_eq!(after.updated_at, later);
+    let w = &lib.get("/api/v1/works").await.json["items"][0];
+    assert_eq!(w["genres"], serde_json::json!(["horror"]));
+    assert_eq!(w["language"], "pt");
 }
 
 #[tokio::test]
