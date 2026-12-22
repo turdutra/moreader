@@ -3,23 +3,20 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { onMount, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
-	import { ageRatings, hideWorks, type OrganisedWork } from '../lib/api/organise';
+	import { ageRatings, type OrganisedWork } from '../lib/api/organise';
 	import { listWorks } from '../lib/api/works';
-	import AddToFolderDialog from '../lib/components/AddToFolderDialog.svelte';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
 	import FolderDialog from '../lib/components/FolderDialog.svelte';
 	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
 	import FoldersView from '../lib/components/library/FoldersView.svelte';
 	import SeriesView from '../lib/components/library/SeriesView.svelte';
-	import Menu from '../lib/components/Menu.svelte';
+	import SelectionMenu from '../lib/components/library/SelectionMenu.svelte';
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
 	import { t } from '../lib/i18n/index.svelte';
-	import { loadFolders, organisationOn } from '../lib/organise/folders.svelte';
-	import { afterHiddenChange } from '../lib/organise/hidden';
+	import { loadFolders, organisationOn, refreshFolders } from '../lib/organise/folders.svelte';
 	import { session } from '../lib/session.svelte';
 	import {
 		applied,
@@ -51,7 +48,9 @@
 	} from '../lib/library/view';
 	import { chooseLibrarySort } from '../lib/account.svelte';
 	import SortMenu from '../lib/components/library/SortMenu.svelte';
+	import { sum, unhideMany } from '../lib/library/actions';
 	import { facetChoices, reviewCount } from '../lib/library/facets';
+	import { Selection } from '../lib/library/selection.svelte';
 	import { effectiveSort, SERIES_SORTS, sortText, WORK_SORTS } from '../lib/library/sort';
 
 	const PAGE_SIZE = 48;
@@ -125,7 +124,8 @@
 	let loading = $state(true);
 	let loadingMore = $state(false);
 	let error = $state<string | null>(null);
-	let note = $state<string | null>(null);
+	/** What happened; `undo` holds the works that "Undo" shows again. */
+	let note = $state<{ text: string; undo?: number[] } | null>(null);
 	let actionError = $state<string | null>(null);
 	let generation = 0; // answers of an older filter are dropped
 
@@ -167,13 +167,10 @@
 	const labels = $derived(filterLabels(usable, libraryName));
 	const defaultDiffers = $derived(fallback !== null && !sameFilters(fallback, filters));
 
-	// The filter dialog, selecting and the other dialogs.
+	// The filter dialog and the other dialogs.
 	let dialogOpen = $state(false);
 	/** How many books need review, for the choice in the dialog (null: not offered). */
 	let toReview = $state<number | null>(null);
-	let selectMode = $state(false);
-	const selected = new SvelteSet<number>();
-	let addingSelected = $state(false);
 	/** The filter a new smart folder starts with. */
 	let smartFilter = $state.raw<unknown>(undefined);
 
@@ -229,6 +226,67 @@
 		}
 	}
 
+	// Selecting (ADR 0028). It lasts while the search and the filters change.
+	const selection = new Selection();
+	/** Goes up when books were hidden, shown or put in a folder. */
+	let version = $state(0);
+	let seriesTotal = $state<number | null>(null);
+	const selectionTotal = $derived(
+		view === 'series' ? seriesTotal : loading || error ? null : total
+	);
+	const selectQuery = $derived({
+		q: here.q,
+		filter: organise ? filtersText(usable) : undefined,
+		sort: sortValue,
+		includeHidden: usable.showHidden
+	});
+
+	$effect(() => {
+		void view;
+		untrack(() => selection.stop());
+	});
+
+	$effect(() => {
+		const list = works;
+		untrack(() => selection.seen(list));
+	});
+
+	function say(text: string, undo?: number[]) {
+		note = { text, undo: undo?.length ? undo : undefined };
+		actionError = null;
+	}
+
+	/** Read the list, the counts and the folders again, keeping what is shown until then. */
+	function changed() {
+		version += 1;
+		void refreshFolders();
+		if (view !== 'books') return;
+		generation += 1;
+		loadingMore = false;
+		void load(usable, here.q, sortValue, 0);
+	}
+
+	async function undo(ids: number[]) {
+		note = null;
+		actionError = null;
+		const done = await unhideMany(ids);
+		if (done.done.length > 0) changed();
+		if (done.error === undefined) {
+			say(t('common.shownMany', { count: sum(done.results) }));
+		} else {
+			// What is left can be tried again.
+			say(
+				t('common.hiddenMany', { count: ids.length - done.done.length }),
+				ids.slice(done.done.length)
+			);
+			actionError = t('web.library.partly', {
+				done: done.done.length,
+				total: ids.length,
+				error: errorMessage(done.error)
+			});
+		}
+	}
+
 	function reload() {
 		generation += 1;
 		works = [];
@@ -245,8 +303,6 @@
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
 			if (searchInput !== document.activeElement && searchText.trim() !== here.q)
 				searchText = here.q;
-			selected.clear();
-			selectMode = false;
 			note = null;
 			actionError = null;
 			if (view === 'books') reload();
@@ -295,23 +351,6 @@
 		smartFilter = filtersJson(chosen) ?? undefined;
 	}
 
-	const optionSections = $derived([
-		{
-			id: 'options',
-			items: [
-				{
-					id: 'select',
-					label: selectMode ? t('web.library.doneSelecting') : t('web.library.select')
-				}
-			]
-		}
-	]);
-
-	function chooseOption() {
-		if (selectMode) stopSelecting();
-		else selectMode = true;
-	}
-
 	// Infinite scroll: load the next page when the sentinel comes into view.
 	let sentinel: HTMLElement | undefined = $state();
 	$effect(() => {
@@ -325,31 +364,6 @@
 		observer.observe(sentinel);
 		return () => observer.disconnect();
 	});
-
-	// --- selecting ---
-
-	function pick(work: OrganisedWork, on: boolean) {
-		if (on) selected.add(work.id);
-		else selected.delete(work.id);
-	}
-
-	function stopSelecting() {
-		selectMode = false;
-		selected.clear();
-	}
-
-	async function hideSelected() {
-		const ids = [...selected];
-		if (ids.length === 0) return;
-		try {
-			await hideWorks(ids);
-			({ works, total } = afterHiddenChange({ works, total }, ids, true, usable.showHidden));
-			note = t('web.library.hiddenNote', { count: ids.length });
-			selected.clear();
-		} catch (e) {
-			actionError = errorMessage(e);
-		}
-	}
 </script>
 
 <svelte:head>
@@ -384,6 +398,18 @@
 			{#if view === 'books' && !loading && !error}
 				<span class="count muted" role="status">{t('common.books', { count: total })}</span>
 			{/if}
+			{#if organise && view !== 'folders'}
+				<SelectionMenu
+					{selection}
+					{view}
+					query={selectQuery}
+					total={selectionTotal}
+					listKey={JSON.stringify([view, listKey])}
+					onnote={say}
+					onerror={(text) => (actionError = text)}
+					onchanged={changed}
+				/>
+			{/if}
 		</form>
 
 		<div class="bar">
@@ -406,19 +432,27 @@
 						isDefault={sortText(sort) === (defaultSort() ?? 'title')}
 					/>
 				{/if}
-				{#if view === 'books'}
-					<Menu
-						label={t('web.library.viewOptions')}
-						sections={optionSections}
-						onselect={chooseOption}
-						buttonClass="btn secondary small"
-						end
-					>
-						{#snippet icon()}<span aria-hidden="true">⋯</span>{/snippet}
-					</Menu>
-				{/if}
 			{/if}
 		</div>
+
+		{#if selection.active && view !== 'folders'}
+			<div class="selection" role="region" aria-label={t('web.library.selection')}>
+				<span role="status">
+					{view === 'series'
+						? t('common.seriesSelected', { count: selection.ids.size })
+						: t('common.selected', { count: selection.ids.size })}
+				</span>
+				<button
+					class="btn secondary small"
+					type="button"
+					aria-label={t('web.library.doneSelecting')}
+					title={t('web.library.doneSelecting')}
+					onclick={() => selection.stop()}
+				>
+					<span aria-hidden="true">✕</span>
+				</button>
+			</div>
+		{/if}
 	</div>
 </div>
 
@@ -440,7 +474,25 @@
 	</p>
 {/if}
 
-{#if view === 'books' && !filtered}<ContinueRow />{/if}
+{#if view === 'books' && !filtered}
+	{#key version}<ContinueRow />{/key}
+{/if}
+
+{#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
+{#if note}
+	<div class="alert ok note">
+		<span role="status">{note.text}</span>
+		{#if note.undo}
+			<button
+				class="btn secondary small"
+				type="button"
+				onclick={() => note?.undo && void undo(note.undo)}
+			>
+				{t('common.undo')}
+			</button>
+		{/if}
+	</div>
+{/if}
 
 {#if view === 'series'}
 	<SeriesView
@@ -449,6 +501,9 @@
 		sort={sortValue}
 		onclearsearch={clearSearch}
 		onclearfilters={() => apply(emptyFilters())}
+		selection={organise ? selection : undefined}
+		{version}
+		ontotal={(found) => (seriesTotal = found)}
 	/>
 {:else if view === 'folders'}
 	{#if organise}<FoldersView filter={here} filters={usable} {libraries} />{/if}
@@ -456,8 +511,6 @@
 	<p class="alert" role="alert">{error}</p>
 	<p><button class="btn secondary" onclick={reload}>{t('common.retry')}</button></p>
 {:else}
-	{#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
-	{#if note}<p class="alert ok" role="status">{note}</p>{/if}
 	{#if loading}
 		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if works.length === 0}
@@ -487,17 +540,12 @@
 			{total}
 			showHidden={usable.showHidden}
 			menu={organise}
-			{selectMode}
-			{selected}
-			onselect={pick}
+			selection={organise ? selection : undefined}
 			onchange={(list) => {
 				works = list.works;
 				total = list.total;
 			}}
-			onnote={(text) => {
-				note = text;
-				actionError = null;
-			}}
+			onnote={(text) => say(text)}
 			onerror={(text) => (actionError = text)}
 		/>
 		<div bind:this={sentinel} class="sentinel">
@@ -508,50 +556,6 @@
 			{/if}
 		</div>
 	{/if}
-{/if}
-
-{#if selectMode}
-	<div class="bulk" role="region" aria-label={t('web.library.selectedBooks')}>
-		<span role="status">{t('common.selected', { count: selected.size })}</span>
-		<button
-			class="btn small"
-			type="button"
-			disabled={selected.size === 0}
-			onclick={() => (addingSelected = true)}
-		>
-			{t('common.addToFolder')}
-		</button>
-		<button
-			class="btn secondary small"
-			type="button"
-			disabled={selected.size === 0}
-			onclick={hideSelected}
-		>
-			{t('web.library.hide')}
-		</button>
-		<button
-			class="btn secondary small"
-			type="button"
-			onclick={() => works.forEach((w) => selected.add(w.id))}
-		>
-			{t('common.selectAll')}
-		</button>
-		<button class="btn secondary small" type="button" onclick={stopSelecting}>
-			{t('common.done')}
-		</button>
-	</div>
-{/if}
-
-{#if addingSelected}
-	<AddToFolderDialog
-		workIds={[...selected]}
-		what={t('common.books', { count: selected.size })}
-		onclose={() => (addingSelected = false)}
-		ondone={(message) => {
-			note = message;
-			stopSelecting();
-		}}
-	/>
 {/if}
 
 {#if dialogOpen}
@@ -577,7 +581,7 @@
 		{libraries}
 		ageRatings={ageRatings(session.info)}
 		onclose={() => (smartFilter = undefined)}
-		onsaved={(saved) => (note = t('web.library.savedSmart', { name: saved.name }))}
+		onsaved={(saved) => say(t('web.library.savedSmart', { name: saved.name }))}
 	/>
 {/if}
 
@@ -642,20 +646,23 @@
 		cursor: pointer;
 	}
 
-	.bulk {
-		position: sticky;
-		bottom: 0.75rem;
-		z-index: 6;
+	.selection {
+		display: flex;
+		gap: 0.75rem;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.3rem 0.75rem;
+		background: var(--accent-soft);
+		border-radius: var(--radius-sm);
+		font-weight: var(--weight-bold);
+	}
+
+	.note {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem 0.75rem;
+		gap: 0.5rem 1rem;
 		align-items: center;
-		margin-top: 1rem;
-		padding: 0.6rem 0.9rem;
-		background: var(--surface-raised);
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius);
-		box-shadow: var(--shadow-lg);
+		justify-content: space-between;
 	}
 
 	.sentinel {

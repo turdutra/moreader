@@ -919,9 +919,9 @@ async function newFolder(page: Page, name: string, inside?: string): Promise<num
 	return folderIdOf(page);
 }
 
-/** An entry of the library's "⋯" menu. */
-async function viewOption(on: Page, name: string) {
-	await on.getByRole('button', { name: 'View options' }).click();
+/** An entry of the library's "⋮" menu. */
+async function moreAction(on: Page, name: string | RegExp) {
+	await on.getByRole('button', { name: 'More actions', exact: true }).click();
 	await on.getByRole('menuitem', { name }).click();
 }
 
@@ -975,6 +975,36 @@ test('hide a book: it disappears, "Show hidden" brings it back, unhide', async (
 	await expect(cards).toHaveCount(total);
 });
 
+test('search, select all, hide, undo', async () => {
+	const found = (await (await page.request.get('/api/v1/works?q=a')).json()) as { total: number };
+	expect(found.total).toBeGreaterThan(1);
+	await page.goto('/?view=books&q=a');
+	const cards = page.getByTestId('work-card');
+	await expect(cards).toHaveCount(found.total);
+
+	// What is ticked stays over another search.
+	const selection = page.getByRole('region', { name: 'Selection' });
+	await cards.first().getByRole('checkbox').check();
+	await page.locator('#search').fill('');
+	await expect(page).not.toHaveURL(/[?&]q=/);
+	await expect(selection.getByRole('status')).toHaveText('1 selected');
+	await page.locator('#search').fill('a');
+	await expect(cards).toHaveCount(found.total);
+
+	await moreAction(page, `Select all (${found.total})`);
+	await expect(selection.getByRole('status')).toHaveText(`${found.total} selected`);
+	await moreAction(page, 'Hide from my library');
+	const ask = page.getByRole('dialog', { name: `Hide ${found.total} books from your library?` });
+	await ask.getByRole('button', { name: 'Hide', exact: true }).click();
+	await expect(cards).toHaveCount(0);
+	await expect(selection).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'Undo', exact: true }).click();
+	await expect(cards).toHaveCount(found.total);
+	const hidden = (await (await page.request.get('/api/v1/me/hidden')).json()) as { total: number };
+	expect(hidden.total).toBe(0);
+});
+
 test('folders: a folder and a subfolder, two books by multi-select, reading order, move, delete', async () => {
 	const all = await listTitles(page.request);
 	const first = all.find((w) => w.id === ids.aliceWork)!;
@@ -999,12 +1029,12 @@ test('folders: a folder and a subfolder, two books by multi-select, reading orde
 
 	// --- Two books into "Fiction" through the library's select mode -------------------------------
 	await page.goto('/?view=books');
-	await viewOption(page, 'Select');
+	await moreAction(page, 'Select');
 	await page.getByLabel(`Select ${first.title}`, { exact: true }).check();
 	await page.getByLabel(`Select ${second.title}`, { exact: true }).check();
-	const bulk = page.getByRole('region', { name: 'Selected books' });
-	await expect(bulk.getByRole('status')).toHaveText('2 selected');
-	await bulk.getByRole('button', { name: 'Add to folder…' }).click();
+	const selection = page.getByRole('region', { name: 'Selection' });
+	await expect(selection.getByRole('status')).toHaveText('2 selected');
+	await moreAction(page, 'Add to folder…');
 	const addDialog = page.getByRole('dialog', { name: 'Add 2 books to a folder' });
 	await addDialog.getByRole('radio', { name: 'Fiction', exact: true }).check();
 	await addDialog.getByRole('button', { name: 'Add' }).click();

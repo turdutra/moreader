@@ -14,8 +14,10 @@
 		type LibraryFilters
 	} from '../../library/filters';
 	import type { ViewState } from '../../library/view';
+	import type { Selection } from '../../library/selection.svelte';
 	import { buildQuery } from '../../url';
 	import Cover from '../Cover.svelte';
+	import SelectTick from './SelectTick.svelte';
 
 	const PAGE_SIZE = 48;
 
@@ -26,9 +28,24 @@
 		/** Drop the search (and, when nothing else narrows, keep the filters off). */
 		onclearsearch: () => void;
 		onclearfilters: () => void;
+		/** Gives the cards tick boxes (ADR 0028). */
+		selection?: Selection;
+		/** Another value: something changed, read the list again (keeping it on screen). */
+		version?: number;
+		/** How many series match, null while that is not known. */
+		ontotal?: (total: number | null) => void;
 	}
 
-	let { filter, filters, sort, onclearsearch, onclearfilters }: Props = $props();
+	let {
+		filter,
+		filters,
+		sort,
+		onclearsearch,
+		onclearfilters,
+		selection,
+		version = 0,
+		ontotal
+	}: Props = $props();
 
 	let list = $state<SeriesSummary[]>([]);
 	let total = $state(0);
@@ -57,11 +74,12 @@
 		});
 	}
 
-	async function load() {
+	/** `quiet`: the same list again, so what is shown stays until the answer. */
+	async function load(quiet = false) {
 		const mine = ++generation;
 		abort?.abort();
 		const stop = (abort = new AbortController());
-		loading = true;
+		loading = !quiet;
 		error = null;
 		try {
 			const page = await query(0, stop.signal);
@@ -82,6 +100,25 @@
 		void key;
 		untrack(() => void load());
 	});
+
+	let seen = untrack(() => version);
+	$effect(() => {
+		const next = version;
+		untrack(() => {
+			if (next === seen) return;
+			seen = next;
+			void load(loading === false);
+		});
+	});
+
+	$effect(() => {
+		const found = loading || error ? null : total;
+		untrack(() => ontotal?.(found));
+	});
+
+	function pick(id: number, on: boolean, range: boolean) {
+		selection?.pick(id, on, range ? list.map((s) => s.id) : undefined);
+	}
 
 	async function loadMore() {
 		if (loading || loadingMore || !hasMore || !abort) return;
@@ -170,7 +207,7 @@
 {:else}
 	<ul class="grid" data-testid="series-grid">
 		{#each list as series (series.id)}
-			<li>
+			<li class="selectable">
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus a query -->
 				<a class="book" href="{resolve('/series/[id]', { id: String(series.id) })}{carry}">
 					<Cover
@@ -181,6 +218,14 @@
 					<span class="title">{series.name}</span>
 					<span class="by muted">{countText(series)}</span>
 				</a>
+				{#if selection}
+					<SelectTick
+						label={t('web.work.select', { title: series.name })}
+						selected={selection.ids.has(series.id)}
+						always={selection.active}
+						onpick={(on, range) => pick(series.id, on, range)}
+					/>
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -211,6 +256,10 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
+	}
+
+	li {
+		position: relative;
 	}
 
 	.book {

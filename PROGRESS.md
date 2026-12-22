@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-22: v0.1.9 server and web, on `t3/bulk-select-web`: selecting many books and series (ADR 0028):
+  `works/ids`, `series/ids`, `series/works`, `me/hidden/remove`, the newly hidden ids from `me/hidden`;
+  the ⋮ menu of the search row, tick boxes, select all, hide with Undo, add to folder. `ids` of
+  10,000 books: 1.3 to 1.6 s in a debug test build. The e2e was adapted and extended, not run locally.
 - 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
   page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
   stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading

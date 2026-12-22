@@ -63,8 +63,8 @@ function fake(reply: unknown = {}, status = 200, headers: Record<string, string>
 
 describe('requests', () => {
 	it('sends the CSRF header and JSON body on writes', async () => {
-		const { api, calls } = fake({ hidden: 2 });
-		expect(await hideWorks([1, 2], api)).toBe(2);
+		const { api, calls } = fake({ hidden: 2, work_ids: [1, 2] });
+		expect(await hideWorks([1, 2], api)).toEqual([1, 2]);
 		expect(calls[0]).toMatchObject({
 			method: 'POST',
 			path: '/api/v1/me/hidden',

@@ -1,9 +1,10 @@
 <script lang="ts">
 	// "Add to folder": pick one of my (normal) folders, or make a new one, and put the works in it.
 	import { onMount } from 'svelte';
-	import { addCollectionWorks, createCollection, type CollectionInfo } from '../api/organise';
+	import { createCollection, type CollectionInfo } from '../api/organise';
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
+	import { addMany, sum } from '../library/actions';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
 	import { buildTree, workFolderChoices } from '../organise/tree';
 	import Modal from './Modal.svelte';
@@ -15,11 +16,15 @@
 		onclose: () => void;
 		/** The works are in the folder: a sentence for the page to show. */
 		ondone: (message: string, folder: CollectionInfo | { id: number; name: string }) => void;
+		/**
+		 * More than 500 works and a later request failed: these went in, and the sentence says so.
+		 */
+		onpartial?: (done: number[], message: string) => void;
 		/** Folders that already hold the work (single work): marked in the list. */
 		containing?: number[];
 	}
 
-	let { workIds, what, onclose, ondone, containing = [] }: Props = $props();
+	let { workIds, what, onclose, ondone, onpartial, containing = [] }: Props = $props();
 
 	const NEW = 'new';
 	let choice = $state<string>('');
@@ -66,8 +71,22 @@
 					name: choices.find((c) => c.id === id)?.name ?? t('web.folderDialog.theFolder')
 				};
 			}
-			const added = await addCollectionWorks(target.id, workIds);
+			const result = await addMany(target.id, workIds);
 			void refreshFolders();
+			if (result.error !== undefined) {
+				if (result.done.length === 0 || !onpartial) throw result.error;
+				onpartial(
+					result.done,
+					t('web.library.partly', {
+						done: result.done.length,
+						total: workIds.length,
+						error: errorMessage(result.error)
+					})
+				);
+				onclose();
+				return;
+			}
+			const added = sum(result.results);
 			const already = workIds.length - added;
 			ondone(addedMessage(added, already, target.name), target);
 			onclose();
