@@ -1126,3 +1126,137 @@ async fn hardcover_similar_books_missing_unknown_and_errors() {
         assert!(hc(&server).similar_books(1).await.is_err());
     }
 }
+
+// ---------------------------------------------------------------- AniList
+
+mod anilist_provider {
+    use std::time::Duration;
+
+    use metadata::providers::anilist::{AniList, recommendations, rules_entry};
+    use metadata::{Error, USER_AGENT};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_partial_json, header, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::fast;
+
+    fn provider(server: &MockServer) -> AniList {
+        AniList::new()
+            .unwrap()
+            .with_base_url(server.uri())
+            .with_quota(fast())
+    }
+
+    fn page(media: Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({"data": {"Page": {"media": media}}}))
+    }
+
+    fn entry() -> Value {
+        json!({
+            "id": 30002, "format": "MANGA", "isAdult": false,
+            "title": {"romaji": "Beruseruku", "english": "Berserk", "native": "ベルセルク"},
+            "synonyms": ["Berserk Max"],
+            "description": "Dark.<br>\n(Source: x)",
+            "genres": ["Action", "Fantasy"],
+            "tags": [
+                {"name": "Seinen", "rank": 90, "isGeneralSpoiler": false, "isMediaSpoiler": false},
+                {"name": "Weak", "rank": 59, "isGeneralSpoiler": false, "isMediaSpoiler": false},
+                {"name": "Spoiler", "rank": 90, "isGeneralSpoiler": false, "isMediaSpoiler": true}
+            ],
+            "staff": {"edges": [
+                {"role": "Art", "node": {"name": {"full": "An Artist"}}},
+                {"role": "Translator (English)", "node": {"name": {"full": "A Translator"}}},
+                {"role": "Story (vols 1-3)", "node": {"name": {"full": "A Writer"}}}
+            ]},
+            "startDate": {"year": 1989}, "volumes": null, "chapters": null,
+            "siteUrl": "https://anilist.co/manga/30002",
+            "coverImage": {"extraLarge": "https://s4.anilist.co/a.jpg", "large": "https://s4.anilist.co/b.jpg"},
+            "recommendations": {"nodes": [
+                {"rating": 10, "mediaRecommendation": {"id": 2, "type": "MANGA", "format": "MANGA",
+                    "isAdult": false, "title": {"romaji": "Vagabond"},
+                    "siteUrl": "https://anilist.co/manga/2"}},
+                {"rating": 9, "mediaRecommendation": {"id": 3, "type": "MANGA", "format": "MANGA",
+                    "isAdult": true, "title": {"romaji": "Adult"},
+                    "siteUrl": "https://anilist.co/manga/3"}},
+                {"rating": 8, "mediaRecommendation": {"id": 4, "type": "ANIME", "format": "TV",
+                    "isAdult": false, "title": {"romaji": "An anime"},
+                    "siteUrl": "https://anilist.co/anime/4"}},
+                {"rating": 7, "mediaRecommendation": null}
+            ]}
+        })
+    }
+
+    #[tokio::test]
+    async fn a_search_sends_only_the_title_and_reads_the_entry() {
+        let server = MockServer::start().await;
+        let novel = json!({"id": 1, "format": "NOVEL", "title": {"romaji": "Berserk"}});
+        Mock::given(method("POST"))
+            .and(header("user-agent", USER_AGENT))
+            .and(body_partial_json(
+                json!({"variables": {"search": "Berserk", "perPage": 10}}),
+            ))
+            .respond_with(page(json!([entry(), novel])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let found = provider(&server).search("Berserk").await.unwrap();
+        assert_eq!(found.len(), 1, "a novel is not a comic");
+        let c = &found[0];
+        assert_eq!(
+            (c.provider.as_str(), c.external_id.as_str()),
+            ("anilist", "30002")
+        );
+        assert_eq!(c.title, "Berserk");
+        assert_eq!(c.authors, ["A Writer", "An Artist"]);
+        assert_eq!(c.description.as_deref(), Some("Dark."));
+        assert_eq!(c.genres, ["Action", "Fantasy"]);
+        assert_eq!(c.tags, ["Seinen"]);
+        assert_eq!(c.published_year, Some(1989));
+        assert_eq!(c.cover_urls.len(), 2);
+        assert_eq!(
+            rules_entry(c).titles,
+            ["Beruseruku", "Berserk", "ベルセルク"]
+        );
+        let recommended = recommendations(c);
+        assert_eq!(recommended.len(), 1);
+        assert_eq!(recommended[0].title, "Vagabond");
+        let sent = &server.received_requests().await.unwrap()[0];
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(
+            body["variables"],
+            json!({"search": "Berserk", "perPage": 10})
+        );
+    }
+
+    /// The wait a refused call asks for; the next call must not be sent.
+    async fn refused(response: ResponseTemplate) -> Duration {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let anilist = provider(&server);
+        let _ = anilist.search("a").await;
+        match anilist.search("b").await {
+            Err(Error::RateLimited { retry_after, .. }) => retry_after.unwrap(),
+            other => panic!("not held back: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_after_403_and_a_spent_quota_are_waited_out() {
+        let wait = refused(ResponseTemplate::new(429).insert_header("retry-after", "30")).await;
+        assert!(
+            wait > Duration::from_secs(25) && wait <= Duration::from_secs(30),
+            "{wait:?}"
+        );
+        let wait = refused(ResponseTemplate::new(403)).await;
+        assert!(
+            wait > Duration::from_secs(3590),
+            "off for an hour: {wait:?}"
+        );
+        let wait = refused(page(json!([])).insert_header("x-ratelimit-remaining", "0")).await;
+        assert!(wait > Duration::from_secs(50), "{wait:?}");
+    }
+}
