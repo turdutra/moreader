@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { normalizeLookup } from './entries';
 import { baseLanguage, loadTargetLanguage, saveTargetLanguage } from './language';
-import { createLookup, lookupText, type LookupDeps, type LookupState } from './lookup';
+import { canDefine, createLookup, lookupText, type LookupDeps, type LookupState } from './lookup';
 
 describe('languages', () => {
 	it('keeps the base of a tag', () => {
@@ -65,8 +65,7 @@ describe('dictionary entries', () => {
 });
 
 describe('the popup’s lookup', () => {
-	beforeEach(() => vi.useFakeTimers());
-	afterEach(() => vi.useRealTimers());
+	const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 	function setup(more: Partial<LookupDeps> = {}) {
 		const states: LookupState[] = [];
@@ -79,7 +78,6 @@ describe('the popup’s lookup', () => {
 			})),
 			translateText: vi.fn(async (b: { text: string }) => `[${b.text}]`),
 			onChange: (s: LookupState) => states.push(s),
-			delayMs: 100,
 			...more
 		};
 		const lookup = createLookup(deps);
@@ -92,17 +90,21 @@ describe('the popup’s lookup', () => {
 		expect(lookupText('…')).toBe('');
 	});
 
-	it('waits for the selection to settle, then asks once for exactly it', async () => {
+	it('asks only for what was asked, once, for exactly the selection', async () => {
 		const t = setup();
-		t.lookup.select('kicked', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(50);
-		t.lookup.select('kicked the', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(50);
-		t.lookup.select('kicked the bucket', 'en', 'pt');
-		expect(t.last()).toMatchObject({ dictionary: 'loading', translation: 'loading' });
-		await vi.advanceTimersByTimeAsync(100);
+		t.lookup.ask('dictionary', 'kicked the bucket.', 'en', 'pt');
+		expect(t.last()).toMatchObject({ dictionary: 'loading', translation: 'hidden' });
+		await settle();
+		expect(t.deps.lookup).toHaveBeenCalledExactlyOnceWith('en', 'kicked the bucket', 'pt');
+		expect(t.deps.translateText).not.toHaveBeenCalled();
+		expect(t.last().entries[0].word).toBe('kicked the bucket');
+
+		t.lookup.ask('translation', 'kicked the bucket.', 'en', 'pt');
+		await settle();
+		t.lookup.ask('dictionary', 'kicked the bucket.', 'en', 'pt');
+		t.lookup.ask('translation', 'kicked the bucket.', 'en', 'pt');
+		await settle();
 		expect(t.deps.lookup).toHaveBeenCalledTimes(1);
-		expect(t.deps.lookup).toHaveBeenCalledWith('en', 'kicked the bucket', 'pt');
 		expect(t.deps.translateText).toHaveBeenCalledExactlyOnceWith({
 			text: 'kicked the bucket',
 			source: 'en',
@@ -113,7 +115,17 @@ describe('the popup’s lookup', () => {
 			translation: 'ready',
 			translated: '[kicked the bucket]'
 		});
-		expect(t.last().entries[0].word).toBe('kicked the bucket');
+	});
+
+	it('asks again after a failure', async () => {
+		const translateText = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue('ok');
+		const t = setup({ translateText });
+		t.lookup.ask('translation', 'word', 'en', 'pt');
+		await settle();
+		expect(t.last()).toMatchObject({ translation: 'error', translationProblem: 'down' });
+		t.lookup.ask('translation', 'word', 'en', 'pt');
+		await settle();
+		expect(t.last()).toMatchObject({ translation: 'ready', translated: 'ok' });
 	});
 
 	it('never shows the answer for an older selection', async () => {
@@ -122,38 +134,40 @@ describe('the popup’s lookup', () => {
 			translateText: (b) =>
 				b.text === 'old' ? new Promise((resolve) => (release = resolve)) : Promise.resolve('new!')
 		});
-		t.lookup.select('old', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(100);
-		t.lookup.select('new', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(100);
+		t.lookup.ask('translation', 'old', 'en', 'pt');
+		t.lookup.ask('translation', 'new', 'en', 'pt');
+		await settle();
 		release('stale');
-		await vi.advanceTimersByTimeAsync(1);
+		await settle();
 		expect(t.last()).toMatchObject({ text: 'new', translated: 'new!' });
+		t.lookup.ask('translation', 'old', 'en', 'pt');
+		t.lookup.clear();
+		release('later');
+		await settle();
+		expect(t.last()).toMatchObject({ text: '', translated: '' });
 	});
 
 	it('asks nothing on an older server, and no translation when it is off', async () => {
 		const old = setup({ supported: false });
-		old.lookup.select('word', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(500);
+		old.lookup.ask('dictionary', 'word', 'en', 'pt');
+		old.lookup.ask('translation', 'word', 'en', 'pt');
+		await settle();
 		expect(old.deps.dictionaries).not.toHaveBeenCalled();
 		expect(old.deps.translateText).not.toHaveBeenCalled();
 
 		const off = setup({ translate: false });
-		off.lookup.select('word', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(100);
-		expect(off.last()).toMatchObject({ translation: 'hidden', dictionary: 'ready' });
-		expect(off.deps.translateText).not.toHaveBeenCalled();
-
+		off.lookup.ask('translation', 'word', 'en', 'pt');
 		const same = setup();
-		same.lookup.select('word', 'en', 'en');
-		await vi.advanceTimersByTimeAsync(100);
+		same.lookup.ask('translation', 'word', 'en', 'en');
+		await settle();
+		expect(off.deps.translateText).not.toHaveBeenCalled();
 		expect(same.deps.translateText).not.toHaveBeenCalled();
 	});
 
 	it('says when there is no dictionary for the language, and hides it without the route', async () => {
 		const none = setup();
-		none.lookup.select('sana', 'fi', 'en');
-		await vi.advanceTimersByTimeAsync(100);
+		none.lookup.ask('dictionary', 'sana', 'fi', 'en');
+		await settle();
 		expect(none.last().dictionary).toBe('no-dictionary');
 		expect(none.deps.lookup).not.toHaveBeenCalled();
 
@@ -162,24 +176,33 @@ describe('the popup’s lookup', () => {
 				throw new ApiError(404, 'not_found', 'Not found');
 			}
 		});
-		missing.lookup.select('word', 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(100);
+		missing.lookup.ask('dictionary', 'word', 'en', 'pt');
+		await settle();
 		expect(missing.last().dictionary).toBe('hidden');
 	});
 
-	it('does not send what is too long, and forgets on clear', async () => {
+	it('looks up 1 to 3 words only, and translates up to its own limit', async () => {
+		expect(canDefine('word', 'en')).toBe(true);
+		expect(canDefine('“kick the bucket.”', 'en')).toBe(true);
+		expect(canDefine('kick the bucket now', 'en')).toBe(false);
+		// Hyphens and apostrophes join, dashes split, punctuation alone is no word.
+		expect(canDefine('a well-to-do o’clock', 'en')).toBe(true);
+		expect(canDefine('one - two , three', 'en')).toBe(true);
+		expect(canDefine('one—two—three—four', 'en')).toBe(false);
+		expect(canDefine('…', 'en')).toBe(false);
+		expect(canDefine('吾輩は猫である。', 'ja')).toBe(true);
+		expect(canDefine('吾輩は猫である。名前', 'ja')).toBe(false);
+		expect(canDefine('我 们 都 是 中 国 人 民 啊', 'zh')).toBe(false);
+
 		const t = setup();
-		t.lookup.select('a '.repeat(150), 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(100);
-		expect(t.last()).toMatchObject({ dictionary: 'too-long', translation: 'ready' });
-		expect(t.deps.lookup).not.toHaveBeenCalled();
-		t.lookup.select('a '.repeat(800), 'en', 'pt');
-		await vi.advanceTimersByTimeAsync(100);
+		t.lookup.ask('dictionary', 'one two three four', 'en', 'pt');
+		expect(t.last().dictionary).toBe('hidden');
+		t.lookup.ask('translation', 'a '.repeat(300), 'en', 'pt');
+		expect(t.last().translation).toBe('loading');
+		t.lookup.ask('translation', 'a '.repeat(800), 'en', 'pt');
 		expect(t.last().translation).toBe('too-long');
-		t.lookup.select('word', 'en', 'pt');
-		t.lookup.clear();
-		await vi.advanceTimersByTimeAsync(500);
-		expect(t.last().text).toBe('');
+		await settle();
 		expect(t.deps.lookup).not.toHaveBeenCalled();
+		expect(t.deps.translateText).toHaveBeenCalledTimes(1);
 	});
 });

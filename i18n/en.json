@@ -856,8 +856,7 @@
 			"appsKeep": "App passwords keep working.",
 			"signOutOthers": "Sign out other devices",
 			"signOutEverywhere": "Sign out everywhere",
-			"colourTheme": "Colour theme",
-			"translateHelp": "Used when you select words in a book. Your browser's language is the default. Saved with your account."
+			"colourTheme": "Colour theme"
 		},
 		"hidden": {
 			"heading": "Hidden books",
@@ -1176,8 +1175,9 @@
 			"manage": "Manage {name}",
 			"addHeading": "Add a dictionary",
 			"bookLanguage": "Language of the books",
-			"noneTargets": "none",
 			"add": "Add dictionary",
+			"moreLanguages": "More languages",
+			"alsoShow": "also show each word in",
 			"fromFile": "Build from the file already on the server ({size})",
 			"downloading": "{name}: downloading, {done}",
 			"downloadingOf": "{name}: downloading, {done} of {total}",
@@ -1287,7 +1287,6 @@
 			"searchPlaceholder": "Search quotes and notes…"
 		},
 		"welcome": {
-			"dictionariesHint": "The dictionaries you want on your devices. The website looks words up on the server, so nothing is downloaded here.",
 			"noDictionaries": "The server has no dictionaries yet.",
 			"notInstalled": "{language} (not on the server)"
 		},
@@ -1341,7 +1340,6 @@
 		"tooLongTranslate": "The selection is too long to translate.",
 		"couldNotTranslate": "Could not translate: {why}",
 		"lookingUp": "Looking up…",
-		"tooLongLookup": "The selection is too long to look up.",
 		"couldNotLookUp": "Could not look up: {why}",
 		"noDictionary": "No dictionary for {language} on this server: ask your admin to build one.",
 		"noEntry": "No entry for “{word}”.",

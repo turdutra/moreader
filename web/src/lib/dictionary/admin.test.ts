@@ -15,12 +15,12 @@ import {
 } from '../api/dictionaries';
 import DictionariesAdmin from '../components/DictionariesAdmin.svelte';
 import {
-	defaultTargets,
 	downloadFraction,
 	installedActions,
 	isActive,
 	jobText,
-	targetNames
+	targetNames,
+	targetsFor
 } from './admin';
 
 type Call = { method: string; path: string; body: unknown; headers: Headers };
@@ -148,9 +148,10 @@ describe('dictionary job texts', () => {
 		);
 	});
 
-	it('defaults to Portuguese for English only', () => {
-		expect(defaultTargets('en')).toEqual(['pt']);
-		expect(defaultTargets('pt')).toEqual([]);
+	it('includes Portuguese in English without asking, and nothing in other languages', () => {
+		expect(targetsFor('en', [])).toEqual(['pt']);
+		expect(targetsFor('en', ['es', 'pt'])).toEqual(['pt', 'es']);
+		expect(targetsFor('pt', ['es'])).toEqual([]);
 		expect(targetNames(setup(), ['pt', 'es', 'xx'])).toBe('Portuguese, Spanish, xx');
 	});
 
@@ -177,7 +178,12 @@ describe('DictionariesAdmin', () => {
 		expect(html).toContain('No dictionary installed.');
 		expect(html).toContain('Add a dictionary');
 		expect(html).toContain('<option value="en"');
-		expect(html).toContain('Translations: Portuguese');
+		// Only the language of the books is asked; the rest is behind a closed "More languages".
+		expect(html).toMatch(/<details class="targets[^"]*">/);
+		expect(html).toContain('More languages');
+		expect(html).toContain('also show each word in');
+		expect(html).toContain('Spanish');
+		expect(html.split('also show each word in')[1]).not.toContain('Portuguese');
 		expect(html).not.toContain('file already on the server');
 		expect(html).not.toContain('<progress');
 	});

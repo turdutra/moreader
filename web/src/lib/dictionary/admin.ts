@@ -17,8 +17,12 @@ export function hasTranslations(lang: string): boolean {
 	return lang === 'en';
 }
 
-export function defaultTargets(lang: string): string[] {
-	return hasTranslations(lang) ? ['pt'] : [];
+/** Included in every English dictionary without asking (ADR 0020). */
+export const DEFAULT_TARGET = 'pt';
+
+/** The word equivalents of a new dictionary: the default and what "More languages" added. */
+export function targetsFor(lang: string, more: string[]): string[] {
+	return hasTranslations(lang) ? [...new Set([DEFAULT_TARGET, ...more])] : [];
 }
 
 /**

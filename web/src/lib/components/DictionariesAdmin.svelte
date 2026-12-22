@@ -13,14 +13,15 @@
 		type InstalledDictionary
 	} from '../api/dictionaries';
 	import {
-		defaultTargets,
+		DEFAULT_TARGET,
 		downloadFraction,
 		hasTranslations,
 		installedActions,
 		isActive,
 		jobText,
 		languageName,
-		targetNames
+		targetNames,
+		targetsFor
 	} from '../dictionary/admin';
 	import { errorMessage, formatBytes, formatTimestamp } from '../format';
 	import { t } from '../i18n/index.svelte';
@@ -44,7 +45,8 @@
 	let inflight: Promise<void> | null = null;
 
 	let picked = $state('');
-	let targets = $state<string[] | null>(null);
+	/** Ticked under "More languages". */
+	let more = $state<string[]>([]);
 	let fromFile = $state(false);
 	let confirming = $state<string | null>(null);
 
@@ -56,7 +58,6 @@
 		(setup?.languages ?? []).filter((l) => !installed.some((d) => d.lang === l.code))
 	);
 	const choice = $derived(choices.find((l) => l.code === picked) ?? choices[0]);
-	const chosenTargets = $derived(targets ?? defaultTargets(choice?.code ?? ''));
 	const hasFile = $derived(typeof choice?.server_file_bytes === 'number');
 	const useFile = $derived(hasFile && (fromFile || !choice?.downloadable));
 
@@ -109,9 +110,9 @@
 		const lang = choice.code;
 		const source = useFile ? 'server_file' : 'download';
 		void act(async () => {
-			await startDictionaryJob({ lang, targets: chosenTargets, source });
+			await startDictionaryJob({ lang, targets: targetsFor(lang, more), source });
 			picked = '';
-			targets = null;
+			more = [];
 			fromFile = false;
 		});
 	}
@@ -133,8 +134,8 @@
 	}
 
 	function toggle(code: string, on: boolean) {
-		const rest = chosenTargets.filter((t) => t !== code);
-		targets = on ? [...rest, code] : rest;
+		const rest = more.filter((t) => t !== code);
+		more = on ? [...rest, code] : rest;
 	}
 </script>
 
@@ -246,7 +247,7 @@
 						value={choice.code}
 						onchange={(e) => {
 							picked = e.currentTarget.value;
-							targets = null;
+							more = [];
 							fromFile = false;
 						}}
 					>
@@ -257,18 +258,14 @@
 				</label>
 				{#if hasTranslations(choice.code)}
 					<details class="targets">
-						<summary class="btn secondary">
-							{t('web.dictionaries.translations', {
-								languages: targetNames(setup, chosenTargets) || t('web.dictionaries.noneTargets')
-							})}
-						</summary>
+						<summary class="btn secondary">{t('web.dictionaries.moreLanguages')}</summary>
 						<fieldset>
-							<legend class="visually-hidden">{t('common.translateInto')}</legend>
-							{#each setup.targets as target (target.code)}
+							<legend>{t('web.dictionaries.alsoShow')}</legend>
+							{#each setup.targets.filter((l) => l.code !== DEFAULT_TARGET) as target (target.code)}
 								<label class="check">
 									<input
 										type="checkbox"
-										checked={chosenTargets.includes(target.code)}
+										checked={more.includes(target.code)}
 										onchange={(e) => toggle(target.code, e.currentTarget.checked)}
 									/>
 									{languageName(setup, target.code)}

@@ -11,9 +11,8 @@
 	} from '../../lib/account.svelte';
 	import DictionaryChoices from '../../lib/components/DictionaryChoices.svelte';
 	import ThemePicker from '../../lib/components/ThemePicker.svelte';
+	import TranslateChoice from '../../lib/components/TranslateChoice.svelte';
 	import {
-		TARGET_LANGUAGES,
-		languageName,
 		loadTargetLanguage,
 		safeStorage,
 		saveTargetLanguage
@@ -30,12 +29,6 @@
 	);
 	let dictionaries = $state([...(account.settings?.dictionaries ?? [])]);
 	let busy = $state(false);
-
-	const choices = $derived(
-		[...new Set([...TARGET_LANGUAGES, target])].sort((a, b) =>
-			languageName(a).localeCompare(languageName(b), locale())
-		)
-	);
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -77,7 +70,7 @@
 	<h1>{t('common.setup.title')}</h1>
 	<p class="muted">{t('common.setup.intro')}</p>
 
-	<fieldset>
+	<fieldset class="picks">
 		<legend>{t('common.appLanguage')}</legend>
 		{#each LANGUAGES as language (language.code)}
 			<label lang={language.code}>
@@ -93,19 +86,12 @@
 		{/each}
 	</fieldset>
 
-	<fieldset>
+	<fieldset class="picks">
 		<legend>{t('common.appearance')}</legend>
 		<ThemePicker onchange={setThemePreference} />
 	</fieldset>
 
-	<label class="field">
-		{t('common.translateInto')}
-		<select bind:value={target}>
-			{#each choices as code (code)}
-				<option value={code}>{languageName(code)}</option>
-			{/each}
-		</select>
-	</label>
+	<TranslateChoice value={target} onchange={(language) => (target = language)} />
 
 	<DictionaryChoices selected={dictionaries} onchange={(next) => (dictionaries = next)} />
 

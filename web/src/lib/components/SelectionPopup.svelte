@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The popup at a selection (colours, note, copy, dictionary and translation; ADR 0007) and at a
+	// The popup at a selection (colours, note, copy, "Look up" and "Translate"; ADR 0020) and at a
 	// highlight that was tapped (colour, note, delete).
 	import NoteDialog from './NoteDialog.svelte';
 	import { HIGHLIGHT_COLORS } from '../api/reader2';
@@ -25,9 +25,6 @@
 		box ? placePopover(box, { width, height }, Math.min(POPUP_WIDTH, width - 16)) : null
 	);
 	const lookup = $derived(tools.lookup);
-	const hasLookup = $derived(
-		lookup.text !== '' && (lookup.dictionary !== 'hidden' || lookup.translation !== 'hidden')
-	);
 	let confirming = $state(false);
 
 	$effect(() => {
@@ -140,21 +137,31 @@
 				<button type="button" class="btn small secondary" onclick={() => void tools.copy()}>
 					{t('reader.copy')}
 				</button>
-				{#if tools.enabled}
+				{#if tools.canLookUp}
 					<button
 						type="button"
 						class="btn small secondary"
-						aria-expanded={tools.dictionaryOpen}
-						onclick={() => tools.toggleDictionary()}
+						aria-expanded={tools.panel === 'lookup'}
+						onclick={() => tools.toggle('lookup')}
 					>
 						{t('reader.lookUp')}
 					</button>
 				{/if}
+				{#if tools.canTranslate}
+					<button
+						type="button"
+						class="btn small secondary"
+						aria-expanded={tools.panel === 'translate'}
+						onclick={() => tools.toggle('translate')}
+					>
+						{t('reader.translate')}
+					</button>
+				{/if}
 			</div>
 
-			{#if tools.dictionaryOpen && hasLookup}
+			{#if tools.panel}
 				<div class="lookup" aria-live="polite">
-					{#if lookup.translation !== 'hidden'}
+					{#if tools.panel === 'translate' && lookup.translation !== 'hidden'}
 						<section aria-label={t('reader.translation')}>
 							<h2>{t('reader.translationOf', { language: languageName(lookup.target) })}</h2>
 							{#if lookup.translation === 'loading'}
@@ -162,21 +169,23 @@
 							{:else if lookup.translation === 'too-long'}
 								<p class="muted">{t('reader.tooLongTranslate')}</p>
 							{:else if lookup.translation === 'error'}
-								<p class="muted">{t('reader.couldNotTranslate', { why: lookup.problem ?? '' })}</p>
+								<p class="muted">
+									{t('reader.couldNotTranslate', { why: lookup.translationProblem ?? '' })}
+								</p>
 							{:else}
 								<p class="translated" lang={lookup.target}>{lookup.translated}</p>
 							{/if}
 						</section>
 					{/if}
-					{#if lookup.dictionary !== 'hidden'}
+					{#if tools.panel === 'lookup' && lookup.dictionary !== 'hidden'}
 						<section aria-label={t('reader.dictionary')}>
 							<h2>{t('reader.dictionaryOf', { language: languageName(lookup.source) })}</h2>
 							{#if lookup.dictionary === 'loading'}
 								<p class="muted">{t('reader.lookingUp')}</p>
-							{:else if lookup.dictionary === 'too-long'}
-								<p class="muted">{t('reader.tooLongLookup')}</p>
 							{:else if lookup.dictionary === 'error'}
-								<p class="muted">{t('reader.couldNotLookUp', { why: lookup.problem ?? '' })}</p>
+								<p class="muted">
+									{t('reader.couldNotLookUp', { why: lookup.dictionaryProblem ?? '' })}
+								</p>
 							{:else if lookup.dictionary === 'no-dictionary'}
 								<p class="muted">
 									{t('reader.noDictionary', { language: languageName(lookup.source) })}
@@ -313,16 +322,6 @@
 	.note textarea {
 		width: 100%;
 		resize: vertical;
-	}
-
-	section + section {
-		border-top: 1px solid var(--border);
-		padding-top: var(--space-2);
-	}
-
-	.lookup {
-		display: grid;
-		gap: var(--space-2);
 	}
 
 	h2 {
