@@ -92,7 +92,7 @@ pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
 pub use genres::{Facets, FormatCount, GenreCount, GenreList, LanguageCount};
-pub use hidden::{HideRequest, HideResponse, MyLibraries};
+pub use hidden::{HideRequest, HideResponse, MyLibraries, ShowResponse};
 pub use invites::{
     CreateInviteRequest, CreatedInvite, InviteCheckResponse, InviteCodeRequest, InviteInfo,
     InviteStatus, RedeemInviteRequest,
@@ -132,7 +132,10 @@ pub use scan::{
     ScanCounts, ScanState, ScanStatus, ScanTrigger,
 };
 pub use send::{CreateEreaderRequest, EreaderInfo, SendRequest, SendResponse};
-pub use series::{ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork};
+pub use series::{
+    ReadingDirection, SeriesDetail, SeriesPage, SeriesSummary, SeriesWork, SeriesWorkIds,
+    SeriesWorksRequest,
+};
 pub use session::{AdminUser, AuthUser, COOKIE_NAME, CSRF_HEADER, IdentifyUser};
 pub use settings::{
     AccountSettings, Appearance, FilterStatus, LibraryFilter, UiLanguage, UpdateSettingsRequest,
@@ -145,7 +148,7 @@ pub use users::{
     UpdateUserRequest, UserDetail,
 };
 pub use works::{
-    CollectionRef, ContributorInfo, ContributorRole, ItemInfo, ItemKind, SeriesRef,
+    CollectionRef, ContributorInfo, ContributorRole, IdList, ItemInfo, ItemKind, SeriesRef,
     ValidateFilterRequest, ValidateFilterResponse, WorkDetail, WorkPage, WorkSummary,
 };
 
@@ -278,6 +281,7 @@ impl Modify for SecurityAddon {
         genres::facets,
         hidden::list,
         hidden::hide,
+        hidden::unhide_many,
         hidden::unhide,
         hidden::my_libraries,
         hidden::set_my_libraries,
@@ -355,7 +359,10 @@ impl Modify for SecurityAddon {
         item::by_fingerprint,
         pages::list,
         pages::page,
+        works::ids,
         series::list,
+        series::ids,
+        series::works,
         series::get,
         progress::get,
         progress::put,
@@ -365,6 +372,7 @@ impl Modify for SecurityAddon {
         progress::chapters,
     ),
     components(schemas(
+        IdList, SeriesWorksRequest, SeriesWorkIds, ShowResponse,
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
         SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest, LibraryKind,
         LibraryInfo, LibrarySummary, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
@@ -480,8 +488,10 @@ pub fn routes() -> Router<AppState> {
             post(libraries::retry_quarantined),
         )
         .route("/api/v1/works", get(works::list))
+        .route("/api/v1/works/ids", get(works::ids))
         .route("/api/v1/filters/validate", post(works::validate_filter))
         .route("/api/v1/me/hidden", get(hidden::list).post(hidden::hide))
+        .route("/api/v1/me/hidden/remove", post(hidden::unhide_many))
         .route(
             "/api/v1/me/libraries",
             get(hidden::my_libraries).put(hidden::set_my_libraries),
@@ -633,6 +643,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/{id}/pages", get(pages::list))
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
         .route("/api/v1/series", get(series::list))
+        .route("/api/v1/series/ids", get(series::ids))
+        .route("/api/v1/series/works", post(series::works))
         .route("/api/v1/series/{id}", get(series::get))
         .route("/api/v1/progress", get(progress::list))
         .route("/api/v1/continue", get(progress::continue_list))

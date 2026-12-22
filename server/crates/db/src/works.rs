@@ -797,7 +797,7 @@ pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Fac
     })
 }
 
-/// ` ORDER BY ... LIMIT ? OFFSET ?` for the page query (`s` is the joined series).
+/// ` ORDER BY ...` for the page query and [`ids`] (`s` is the joined series).
 fn push_order(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     access: &Access,
@@ -872,7 +872,6 @@ fn push_order(
             qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE folded, w.id");
         }
     }
-    qb.push(" LIMIT ");
 }
 
 /// One page of the works that match `filter`, ordered by title (ignoring ASCII case), then id,
@@ -929,7 +928,10 @@ pub(crate) async fn search_ext(
     ));
     push_filters(&mut page, access, filter, extra);
     push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
-    page.push_bind(limit).push(" OFFSET ").push_bind(offset);
+    page.push(" LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let rows: Vec<SummaryRow> = page.build_query_as().fetch_all(&mut *tx).await?;
 
     let ids = format!(
@@ -986,6 +988,37 @@ pub(crate) async fn search_ext(
         })
         .collect();
     Ok(WorkPage { total, works })
+}
+
+/// The most ids [`ids`] and [`crate::series::ids`] return: the size of a selection (ADR 0028).
+pub const MAX_IDS: i64 = 10_000;
+
+/// The ids of what matches a list, in its order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdPage {
+    /// How many match in all, also beyond [`MAX_IDS`].
+    pub total: i64,
+    pub ids: Vec<i64>,
+}
+
+/// The ids of all the works [`search`] would list, in the same order, at most [`MAX_IDS`]. The
+/// conditions and the order are the ones of [`search`].
+pub async fn ids(db: &Db, access: &Access, filter: &WorkFilter) -> Result<IdPage> {
+    let extra = Extra::default();
+    let mut tx = db.pool().begin().await?;
+    let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM works w");
+    push_filters(&mut count, access, filter, &extra);
+    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
+
+    let mut page = sqlx::QueryBuilder::new(
+        "SELECT w.id FROM works w LEFT JOIN series s ON s.id = w.series_id",
+    );
+    push_filters(&mut page, access, filter, &extra);
+    push_order(&mut page, access, &extra, filter.sort.unwrap_or_default());
+    page.push(" LIMIT ").push_bind(MAX_IDS);
+    let ids: Vec<i64> = page.build_query_scalar().fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(IdPage { total, ids })
 }
 
 /// The name of a series.

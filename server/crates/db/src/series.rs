@@ -11,7 +11,7 @@ use sqlx::FromRow;
 use crate::access::Access;
 use crate::filter::Filter;
 use crate::reads::finished_sql;
-use crate::works::{Contributor, Work, WorkMatch, push_match};
+use crate::works::{Contributor, IdPage, MAX_IDS, Work, WorkMatch, push_match};
 use crate::{Db, ItemKind, Result};
 
 /// Which series [`list`] returns. Empty fields do not filter.
@@ -245,6 +245,66 @@ pub async fn list(
     let rows: Vec<SeriesRow> = page.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(SeriesPage { total, rows })
+}
+
+/// The ids of all the series [`list`] would list, in the same order, at most [`MAX_IDS`].
+pub async fn ids(db: &Db, access: &Access, filter: &SeriesFilter) -> Result<IdPage> {
+    let mut tx = db.pool().begin().await?;
+    let mut count = sqlx::QueryBuilder::new("");
+    push_counts(&mut count, access, filter, None);
+    count.push("SELECT COUNT(*)");
+    push_series(&mut count, access, filter);
+    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
+
+    let mut page = sqlx::QueryBuilder::new("");
+    push_counts(&mut page, access, filter, None);
+    page.push("SELECT s.id");
+    push_series(&mut page, access, filter);
+    page.push(format!(" ORDER BY {} LIMIT ", filter.sort.order_by()))
+        .push_bind(MAX_IDS);
+    let ids: Vec<i64> = page.build_query_scalar().fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(IdPage { total, ids })
+}
+
+/// The works of these series that the viewer may see, series by series in the order given, each
+/// in reading order. Hidden works are left out unless `include_hidden`. `None`: one of the series
+/// does not exist or the viewer may see none of its works.
+pub async fn work_ids(
+    db: &Db,
+    access: &Access,
+    series_ids: &[i64],
+    include_hidden: bool,
+) -> Result<Option<Vec<i64>>> {
+    let mut seen = std::collections::HashSet::new();
+    let wanted: Vec<i64> = series_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect();
+    let json = serde_json::to_string(&wanted).unwrap_or_else(|_| "[]".to_owned());
+    let mut tx = db.pool().begin().await?;
+    let visible: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(DISTINCT w.series_id) FROM works w
+         WHERE w.series_id IN (SELECT value FROM json_each(?)) AND {}",
+        access.work_cond("w")
+    )))
+    .bind(&json)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(visible).ok() != Some(wanted.len()) {
+        return Ok(None);
+    }
+    let ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT w.id FROM json_each(?) j JOIN works w ON w.series_id = j.value
+         WHERE {} ORDER BY j.key, {READING_ORDER}",
+        counts(access, include_hidden, "w")
+    )))
+    .bind(&json)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(ids))
 }
 
 /// One series, or `None` if there is no such series or the viewer may see none of its works.

@@ -9,11 +9,11 @@ use db::{reads, works::Work};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::reviews::ReadStatus;
 use crate::session::AuthUser;
 use crate::state::AppState;
-use crate::works::{ContributorInfo, ItemKind};
+use crate::works::{ContributorInfo, IdList, ItemKind};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -111,6 +111,53 @@ pub(crate) async fn list(
             "limit must be at least 1 and offset at least 0.",
         ));
     }
+    let limit = limit.min(MAX_LIMIT);
+    let filter = series_filter(
+        &state,
+        &user,
+        SeriesIdsQuery {
+            q: query.q,
+            library_id: query.library_id,
+            include_hidden: query.include_hidden,
+            kind: query.kind,
+            filter: query.filter,
+            sort: query.sort,
+        },
+    )
+    .await?;
+    let page = series::list(&state.db, &user.access, &filter, limit, offset).await?;
+    Ok(Json(SeriesPage {
+        total: page.total,
+        limit,
+        offset,
+        items: page.rows.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// What `GET /api/v1/series/ids` takes: the parameters of the list, without paging.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SeriesIdsQuery {
+    /// As on `GET /api/v1/series`.
+    q: Option<String>,
+    /// As on `GET /api/v1/series`.
+    library_id: Option<i64>,
+    /// As on `GET /api/v1/series`.
+    include_hidden: Option<bool>,
+    /// As on `GET /api/v1/series`.
+    kind: Option<ItemKind>,
+    /// As on `GET /api/v1/series`.
+    filter: Option<String>,
+    /// As on `GET /api/v1/series`.
+    sort: Option<String>,
+}
+
+/// The filter of the list of series, from its parameters.
+async fn series_filter(
+    state: &AppState,
+    user: &AuthUser,
+    query: SeriesIdsQuery,
+) -> Result<SeriesFilter, ApiError> {
     if query
         .q
         .as_deref()
@@ -121,13 +168,12 @@ pub(crate) async fn list(
             format!("q can have at most {MAX_QUERY_CHARS} characters."),
         ));
     }
-    let limit = limit.min(MAX_LIMIT);
-    let filter = SeriesFilter {
+    Ok(SeriesFilter {
         q: query.q,
         library_id: query.library_id,
         include_hidden: query.include_hidden.unwrap_or(false),
         kind: query.kind.map(Into::into),
-        expr: crate::works::parse_expr(&state, &user.access, query.filter.as_deref()).await?,
+        expr: crate::works::parse_expr(state, &user.access, query.filter.as_deref()).await?,
         sort: query
             .sort
             .as_deref()
@@ -136,14 +182,78 @@ pub(crate) async fn list(
             .transpose()
             .map_err(|m| ApiError::bad_request("invalid_sort", m))?
             .unwrap_or_default(),
-    };
-    let page = series::list(&state.db, &user.access, &filter, limit, offset).await?;
-    Ok(Json(SeriesPage {
-        total: page.total,
-        limit,
-        offset,
-        items: page.rows.into_iter().map(Into::into).collect(),
-    }))
+    })
+}
+
+/// The ids of all the series that match, in the order of the list (at most 10,000).
+#[utoipa::path(
+    get, path = "/api/v1/series/ids", operation_id = "list_series_ids", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    params(SeriesIdsQuery),
+    responses(
+        (status = 200, body = IdList),
+        (status = 400, description = "Bad query parameter (`invalid_request`) or filter (`invalid_filter`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn ids(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<SeriesIdsQuery>,
+) -> Result<Json<IdList>, ApiError> {
+    let filter = series_filter(&state, &user, query).await?;
+    Ok(Json(
+        series::ids(&state.db, &user.access, &filter).await?.into(),
+    ))
+}
+
+/// What `POST /api/v1/series/works` takes.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SeriesWorksRequest {
+    /// The series, at most 500.
+    pub series_ids: Vec<i64>,
+    /// Also the works you hid. Default false.
+    #[serde(default)]
+    pub include_hidden: bool,
+}
+
+/// The answer of `POST /api/v1/series/works`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeriesWorkIds {
+    /// Series by series in the order asked, each in reading order.
+    pub ids: Vec<i64>,
+}
+
+const MAX_SERIES_PER_REQUEST: usize = 500;
+
+/// The works of several series, to hide them or put them in a folder.
+#[utoipa::path(
+    post, path = "/api/v1/series/works", operation_id = "list_series_work_ids", tag = "works",
+    security(("bearer" = []), ("cookie" = [])),
+    request_body = SeriesWorksRequest,
+    responses(
+        (status = 200, body = SeriesWorkIds),
+        (status = 400, description = "Too many series (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "CSRF header missing (`csrf`)", body = ErrorBody),
+        (status = 404, description = "A series does not exist or you cannot see it", body = ErrorBody),
+    )
+)]
+pub(crate) async fn works(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(req): ApiJson<SeriesWorksRequest>,
+) -> Result<Json<SeriesWorkIds>, ApiError> {
+    if req.series_ids.len() > MAX_SERIES_PER_REQUEST {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("At most {MAX_SERIES_PER_REQUEST} series at a time."),
+        ));
+    }
+    let ids = series::work_ids(&state.db, &user.access, &req.series_ids, req.include_hidden)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such series."))?;
+    Ok(Json(SeriesWorkIds { ids }))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
