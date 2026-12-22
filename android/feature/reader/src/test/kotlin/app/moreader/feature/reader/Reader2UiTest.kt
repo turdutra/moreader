@@ -1,5 +1,12 @@
 package app.moreader.feature.reader
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -135,24 +142,67 @@ class Reader2UiTest {
         rule.waitUntil(15_000) { exists(SearchTags.hit(0)) }
     }
 
-    @Test fun `the panel over a selection highlights, takes notes and shows the lookup of exactly the selection`() {
+    private val asked = mutableListOf<String>()
+
+    private fun selection(text: String) = ReaderSelection(text, JsonObject(emptyMap()), lowerHalf = false)
+
+    private fun lookup(translatable: Boolean = true) =
+        SelectionLookup(canTranslate = { translatable }) { translate, text, language ->
+            val answer = "${if (translate) "translate" else "look up"} $text in $language"
+            LaunchedEffect(answer) { asked += answer }
+            androidx.compose.material3.Text(answer)
+        }
+
+    @Test fun `the panel over a selection highlights, takes notes and opens nothing by itself`() {
         val picked = mutableListOf<String>()
         rule.setContent {
             SelectionPanel(
-                selection = ReaderSelection("kicked the bucket", JsonObject(emptyMap()), lowerHalf = false),
+                selection = selection("kicked the bucket"),
                 language = "en",
                 onHighlight = { picked += it.wire },
                 onNote = { picked += "note" },
                 onClose = { picked += "close" },
-                lookup = { text, language -> androidx.compose.material3.Text("look up $text in $language") },
+                lookup = lookup(),
             )
         }
-        rule.onNodeWithText("look up kicked the bucket in en").assertIsDisplayed()
         rule.onNodeWithTag(SelectionTags.color(HighlightColor.Blue)).performClick()
         rule.onNodeWithTag(SelectionTags.NOTE).performClick()
         rule.onNodeWithTag(SelectionTags.CLOSE).performClick()
-        rule.onNodeWithTag(SelectionTags.LOOKUP).performClick()
-        rule.onNodeWithText("look up kicked the bucket in en").assertDoesNotExist()
+        rule.waitForIdle()
         assertEquals(listOf("blue", "note", "close"), picked)
+        assertEquals(emptyList<String>(), asked)
+        rule.onNodeWithTag(SelectionTags.LOOKUP).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+    }
+
+    @Test fun `look up and translate open one at a time and the next selection starts closed`() {
+        var text by mutableStateOf("bucket")
+        rule.setContent {
+            SelectionPanel(selection(text), "en", onHighlight = null, onNote = null, onClose = {}, lookup = lookup())
+        }
+        rule.onNodeWithTag(SelectionTags.LOOKUP).performClick()
+        rule.onNodeWithText("look up bucket in en").assertIsDisplayed()
+        rule.onNodeWithTag(SelectionTags.LOOKUP).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse))
+
+        rule.onNodeWithTag(SelectionTags.TRANSLATE).performClick()
+        rule.onNodeWithText("translate bucket in en").assertIsDisplayed()
+        rule.onNodeWithText("look up bucket in en").assertDoesNotExist()
+        rule.onNodeWithTag(SelectionTags.LOOKUP).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+
+        rule.onNodeWithTag(SelectionTags.TRANSLATE).performClick()
+        rule.onNodeWithText("translate bucket in en").assertDoesNotExist()
+
+        rule.onNodeWithTag(SelectionTags.TRANSLATE).performClick()
+        rule.runOnIdle { text = "kick the bucket" }
+        rule.onNodeWithText("translate", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("look up", substring = true).assertDoesNotExist()
+        assertEquals(listOf("look up bucket in en", "translate bucket in en", "translate bucket in en"), asked)
+    }
+
+    @Test fun `translate is left out where it cannot work`() {
+        rule.setContent {
+            SelectionPanel(selection("bucket"), "pt", null, null, onClose = {}, lookup = lookup(translatable = false))
+        }
+        rule.onNodeWithTag(SelectionTags.LOOKUP).assertIsDisplayed()
+        rule.onNodeWithTag(SelectionTags.TRANSLATE).assertDoesNotExist()
     }
 }

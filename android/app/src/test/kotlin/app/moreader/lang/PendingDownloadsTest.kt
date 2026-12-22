@@ -113,8 +113,10 @@ class PendingDownloadsTest {
             // Deleting it (or signing out) means it is not wanted any more.
             downloads.forget(dictionaryPack)
             assertEquals(emptySet<LanguagePack>(), store.all())
+            assertEquals(0, downloads.finished.value)
             downloads.model("pt")
-            waitFor { translator.fetched.isNotEmpty() }
+            // What a panel that waits for the model listens to.
+            withTimeout(5_000) { downloads.finished.first { it == 1 } }
             downloads.cancelAll()
             assertEquals(emptySet<LanguagePack>(), store.all())
         }

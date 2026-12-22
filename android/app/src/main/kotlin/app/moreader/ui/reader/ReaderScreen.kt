@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.reader.BookReader
 import app.moreader.feature.reader.ReaderBook
+import app.moreader.feature.reader.SelectionLookup
 import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.speech.ReadAloud
@@ -38,7 +39,7 @@ fun ReaderScreen(
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
     notes: ReaderNotes? = null,
-    lookup: (@Composable (text: String, language: String?) -> Unit)? = null,
+    lookup: SelectionLookup? = null,
     readAloud: ReadAloud? = null,
     clips: ReaderClips? = null,
     /** The locator of the clipping the book was opened at: marked for a moment. */

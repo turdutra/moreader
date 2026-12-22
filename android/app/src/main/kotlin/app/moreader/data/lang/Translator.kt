@@ -33,6 +33,15 @@ interface Translator {
     /** The languages it can translate, as codes (`en`, `pt`). */
     fun supported(): List<String>
 
+    /** Whether it can translate from or into the language with this code. */
+    fun supports(language: String): Boolean = language in supported()
+
+    /** Whether a text of a book in [source] can be turned into [target] here (else there is no "Translate"). */
+    fun canTranslate(
+        source: String?,
+        target: String,
+    ): Boolean = available && source != null && source != target && supports(source) && supports(target)
+
     /** The languages whose model is on the device. */
     suspend fun downloaded(): Set<String>
 
