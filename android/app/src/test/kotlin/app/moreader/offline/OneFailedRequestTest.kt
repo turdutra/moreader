@@ -1,5 +1,6 @@
 package app.moreader.offline
 
+import androidx.lifecycle.viewModelScope
 import androidx.paging.testing.asSnapshot
 import app.moreader.data.net.Reachability
 import app.moreader.data.repo.LibraryRepository
@@ -13,8 +14,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -40,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class OneFailedRequestTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()
+    private val models = mutableListOf<LibraryViewModel>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var a: AccountFixture
     private lateinit var reachability: Reachability
@@ -60,6 +64,13 @@ class OneFailedRequestTest {
     }
 
     @After fun tearDown() {
+        // Before Main is taken back: a view model still working would use it meanwhile.
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         scope.cancel()
         a.close()
@@ -112,7 +123,7 @@ class OneFailedRequestTest {
             }
             val repo = LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}, reachability = reachability)
             repo.works(null).asSnapshot()
-            val library = LibraryViewModel(repo)
+            val library = LibraryViewModel(repo).also { models += it }
             failNext.set(1)
             val collecting = scope.launch { library.works.collect {} }
             try {

@@ -1,5 +1,6 @@
 package app.moreader.library
 
+import androidx.lifecycle.viewModelScope
 import androidx.paging.testing.asSnapshot
 import app.moreader.data.library.LibrarySort
 import app.moreader.data.library.SeriesSort
@@ -20,7 +21,9 @@ import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.mixEntries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -42,6 +45,7 @@ import org.robolectric.annotation.Config
 class LibrarySortTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()
+    private val models = mutableListOf<LibraryViewModel>()
     private lateinit var a: AccountFixture
 
     @Before fun setUp() {
@@ -51,6 +55,13 @@ class LibrarySortTest {
     }
 
     @After fun tearDown() {
+        // Before Main is taken back: a view model still working would use it meanwhile.
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         a.close()
         fake.stop()
@@ -183,6 +194,7 @@ class LibrarySortTest {
             services.settings.refresh()
             val library =
                 LibraryViewModel(LibraryRepository(a.session(), a.api, a.db, onUnauthorized = {}), filters = services.filters)
+                    .also { models += it }
 
             assertEquals("-added", withTimeout(5_000) { library.sort.first { it != LibrarySort.DEFAULT } }.wire)
             assertEquals(SeriesSort(SeriesSortKey.Added, reversed = true), library.seriesSort.value)

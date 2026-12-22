@@ -1,5 +1,6 @@
 package app.moreader.library
 
+import androidx.lifecycle.viewModelScope
 import androidx.paging.testing.asSnapshot
 import app.moreader.data.api.toDto
 import app.moreader.data.db.ReadEntity
@@ -18,7 +19,9 @@ import app.moreader.ui.library.LibraryViewModel
 import app.moreader.ui.library.VolatileViewStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -43,6 +46,7 @@ import org.robolectric.annotation.Config
 class LibraryFilterTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()
+    private val models = mutableListOf<LibraryViewModel>()
     private lateinit var a: AccountFixture
 
     @Before fun setUp() {
@@ -52,6 +56,13 @@ class LibraryFilterTest {
     }
 
     @After fun tearDown() {
+        // Before Main is taken back: a view model still working would use it meanwhile.
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         a.close()
         fake.stop()
@@ -162,7 +173,7 @@ class LibraryFilterTest {
             viewStore = store,
             local = services.localBooks,
             filters = services.filters,
-        )
+        ).also { models += it }
     }
 
     private fun AccountFixture.phone() =
