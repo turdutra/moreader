@@ -182,6 +182,24 @@ async function newClipping(on: Page, itemId: number, data: object): Promise<stri
 	return (await made.json()).id as string;
 }
 
+/** Open the dialog of the Library's Filter button. */
+async function openFilter(on: Page) {
+	await on.getByRole('button', { name: /^Filter( \(\d+\))?$/ }).click();
+	const dialog = on.getByRole('dialog', { name: 'Filters' });
+	await expect(dialog).toBeVisible();
+	return dialog;
+}
+
+/** Tick or untick choices in the dialog and apply them. */
+async function filterBy(on: Page, set: Record<string, boolean>) {
+	const dialog = await openFilter(on);
+	for (const [name, checked] of Object.entries(set)) {
+		await dialog.getByRole('checkbox', { name, exact: true }).setChecked(checked);
+	}
+	await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+}
+
 /** Longer than the saver waits before it sends (1.5 s). */
 const SAVE_WAIT_MS = 2500;
 
@@ -238,8 +256,10 @@ test('log in, browse, search and filter the library', async () => {
 			)
 		)
 		.toBe(true);
-	// One library: no library filter yet.
-	await expect(page.getByLabel('Library', { exact: true })).toHaveCount(0);
+	// One library: no library to choose from yet.
+	let dialog = await openFilter(page);
+	await expect(dialog.getByRole('group', { name: 'Library', exact: true })).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Close' }).click();
 
 	// --- Search narrows the grid ---------------------------------------------------------------
 	await page.getByRole('searchbox').fill('raven');
@@ -259,20 +279,22 @@ test('log in, browse, search and filter the library', async () => {
 	});
 	expect(created.status(), await created.text()).toBe(201);
 	await page.reload();
-	const filter = page.getByLabel('Library', { exact: true });
-	await expect(filter).toBeVisible();
-	await expect(filter.locator('option')).toHaveText([
-		'All libraries',
-		`Books (${LIBRARY_BOOKS})`,
-		'Second (0)'
-	]);
-	await filter.selectOption({ label: 'Second (0)' });
+	await expect(covers).toHaveCount(LIBRARY_BOOKS);
+	dialog = await openFilter(page);
+	const libraries = dialog.getByRole('group', { name: 'Library', exact: true });
+	await expect(libraries.getByRole('checkbox')).toHaveCount(2);
+	await libraries.getByRole('checkbox', { name: 'Second (0)' }).check();
+	await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 	await expect(page).toHaveURL(/[?&]library=\d+/);
 	await expect(page.getByTestId('empty')).toBeVisible();
-	await filter.selectOption({ label: `Books (${LIBRARY_BOOKS})` });
+	await filterBy(page, { 'Second (0)': false, [`Books (${LIBRARY_BOOKS})`]: true });
 	await expect(covers).toHaveCount(LIBRARY_BOOKS);
-	await filter.selectOption({ label: 'All libraries' });
+	// The line names what is on, and takes it off.
+	const line = page.getByTestId('active-filters');
+	await expect(line).toContainText('Books');
+	await line.getByRole('button', { name: 'Clear' }).click();
 	await expect(page).not.toHaveURL(/library=/);
+	await expect(line).toHaveCount(0);
 });
 
 test('the EPUB reader opens "Alice", turns pages and saves the progress', async () => {
@@ -511,7 +533,7 @@ test('a review written from the book page of an unread book lands in the Journal
 	await expect(page.getByRole('region', { name: 'Your review' })).toContainText('still good');
 });
 
-test('a quote saved in the EPUB reader is in Clippings and opens the reader at its place', async () => {
+test('a quote saved in the EPUB reader is in the book’s clippings and opens the reader at its place', async () => {
 	await page.goto(`/read/${ids.aliceItem}`);
 	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
 	const chapter = () => page.frames().find((f) => f.url().startsWith('blob:'));
@@ -539,12 +561,15 @@ test('a quote saved in the EPUB reader is in Clippings and opens the reader at i
 	await expect(page.getByRole('button', { name: '1 clipping in this book' })).toBeVisible();
 	await toast.getByRole('link', { name: 'View' }).click();
 
-	await expect(page).toHaveURL(/\/journal\/clippings\/[0-9a-f-]+$/);
+	await expect(page).toHaveURL(
+		new RegExp(`/journal/works/${ids.aliceWork}/clippings\\?clipping=[0-9a-f-]+$`)
+	);
 	const card = page.getByTestId('clipping');
 	await expect(card).toHaveCount(1);
 	const opening = words.slice(0, 30);
 	await expect(card).toContainText(opening);
-	const address = new URL(page.url()).pathname;
+	const at = new URL(page.url());
+	const address = at.pathname + at.search;
 
 	await card.getByRole('button', { name: new RegExp(opening.slice(0, 10)) }).click();
 	await expect(page).toHaveURL(new RegExp(`/read/${ids.aliceItem}\\?clipping=`));
@@ -826,13 +851,9 @@ async function newFolder(page: Page, name: string, inside?: string): Promise<num
 }
 
 /** An entry of the library's "⋯" menu. */
-async function viewOption(on: Page, role: 'menuitem' | 'menuitemcheckbox', name: string) {
-	// The chips row is away after scrolling down (a tall page scrolls when a card's menu is
-	// used): scroll back up, as a user does.
-	await on.evaluate(() => window.scrollTo(0, 0));
-	await expect(on.getByTestId('chips')).not.toHaveClass(/away/);
+async function viewOption(on: Page, name: string) {
 	await on.getByRole('button', { name: 'View options' }).click();
-	await on.getByRole(role, { name }).click();
+	await on.getByRole('menuitem', { name }).click();
 }
 
 let comic: { work: number; item: number; title: string } | undefined;
@@ -864,7 +885,7 @@ test('hide a book: it disappears, "Show hidden" brings it back, unhide', async (
 	await expect(page.getByTestId('hidden-badge')).toHaveCount(0);
 
 	// "Show hidden" lists it again, marked and dimmed.
-	await viewOption(page, 'menuitemcheckbox', 'Show hidden');
+	await filterBy(page, { 'Show hidden': true });
 	await expect(page).toHaveURL(/[?&]hidden=1/);
 	await expect(cards).toHaveCount(total);
 	await expect(card.getByTestId('hidden-badge')).toBeVisible();
@@ -880,20 +901,9 @@ test('hide a book: it disappears, "Show hidden" brings it back, unhide', async (
 	expect(
 		((await (await page.request.get('/api/v1/me/hidden')).json()).items as unknown[]).length
 	).toBe(0);
-	await viewOption(page, 'menuitemcheckbox', 'Show hidden');
+	await filterBy(page, { 'Show hidden': false });
 	await expect(page).not.toHaveURL(/hidden=/);
 	await expect(cards).toHaveCount(total);
-
-	// In a short window the chips slide away on the way down; the keyboard brings them back.
-	const size = page.viewportSize()!;
-	await page.setViewportSize({ width: size.width, height: 420 });
-	await page.mouse.wheel(0, 600);
-	const chips = page.getByTestId('chips');
-	await expect(chips).toHaveClass(/away/);
-	await chips.getByRole('button', { name: 'Audiobooks' }).focus();
-	await expect(chips).toHaveCSS('opacity', '1');
-	await page.setViewportSize(size);
-	await page.evaluate(() => window.scrollTo(0, 0));
 });
 
 test('folders: a folder and a subfolder, two books by multi-select, reading order, move, delete', async () => {
@@ -920,7 +930,7 @@ test('folders: a folder and a subfolder, two books by multi-select, reading orde
 
 	// --- Two books into "Fiction" through the library's select mode -------------------------------
 	await page.goto('/?view=books');
-	await viewOption(page, 'menuitem', 'Select');
+	await viewOption(page, 'Select');
 	await page.getByLabel(`Select ${first.title}`, { exact: true }).check();
 	await page.getByLabel(`Select ${second.title}`, { exact: true }).check();
 	const bulk = page.getByRole('region', { name: 'Selected books' });
@@ -1012,8 +1022,8 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	const count = (n: number) => `${n} ${n === 1 ? 'book matches' : 'books match'} now.`;
 
 	await page.goto('/?view=books');
-	await page.getByRole('button', { name: /^Filters/ }).click();
-	const panel = page.getByRole('region', { name: 'Filters' });
+	const panel = await openFilter(page);
+	await panel.getByText('More conditions').click();
 	await panel.locator('#fb-add').selectOption('kind');
 	await panel.getByRole('checkbox', { name: 'EPUB' }).check();
 	await panel.locator('#fb-add').selectOption('text');
@@ -1032,13 +1042,10 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	await panel.getByRole('button', { name: 'Apply', exact: true }).click();
 	await expect(page).toHaveURL(/[?&]filter=/);
 	await expect(page.getByTestId('work-card')).toHaveCount(expected);
-	await expect(page.getByTestId('applied-filter')).toContainText('raven');
+	await expect(page.getByTestId('active-filters')).toContainText('raven');
 
 	// Save it as a smart folder, then open it from the folder tree.
-	await page
-		.getByTestId('applied-filter')
-		.getByRole('button', { name: 'Save as smart folder…' })
-		.click();
+	await (await openFilter(page)).getByRole('button', { name: 'Save as smart folder…' }).click();
 	const dialog = page.getByRole('dialog', { name: 'New folder' });
 	await expect(dialog.getByLabel('Kind')).toHaveValue('smart');
 	await expect(dialog.getByTestId('preview')).toHaveText(count(expected));
@@ -1062,7 +1069,7 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	);
 });
 
-test('the Series and Folders views narrow with a chip', async () => {
+test('the Series and Folders views narrow with the filter', async () => {
 	const books = await listTitles(page.request);
 	const audio = books.find((w) => w.id === ids.audioWork)!;
 	for (const [n, id] of [ids.aliceWork, audio.id].entries()) {
@@ -1083,9 +1090,8 @@ test('the Series and Folders views narrow with a chip', async () => {
 		if (request.url().includes('/api/v1/works?')) asked += 1;
 	};
 	page.on('request', count);
-	const audiobooks = page.getByTestId('chips').getByRole('button', { name: 'Audiobooks' });
-	await audiobooks.click();
-	await expect(page).toHaveURL(/view=series&kind=audio/);
+	await filterBy(page, { Audiobook: true });
+	await expect(page).toHaveURL(/view=series&format=audio/);
 	await expect(series).toContainText('1 of 2 as audiobook');
 	await page.getByRole('searchbox').fill('Saga');
 	await expect(page).toHaveURL(/q=Saga/);
@@ -1102,13 +1108,100 @@ test('the Series and Folders views narrow with a chip', async () => {
 	const fiction = rows.filter({ hasText: 'Fiction' });
 	await expect(fiction).toContainText('2 books');
 	await expect(rows.filter({ hasText: 'Ravens in EPUB' })).toContainText('🔒');
-	await page.getByTestId('chips').getByRole('button', { name: 'Audiobooks' }).click();
+	await filterBy(page, { Audiobook: true });
 	await expect(fiction).toContainText('0 books');
 	await expect(fiction).toHaveClass(/zero/);
-	// Each view remembers its own chips: Books has none.
+	// The filter is the same in every view, until it is cleared.
 	await page.getByRole('link', { name: 'Books', exact: true }).click();
+	await expect(page).toHaveURL(/\/\?format=audio$/);
+	await page.getByTestId('active-filters').getByRole('button', { name: 'Clear' }).click();
 	await expect(page).toHaveURL(/\/$/);
 	await expect(page.getByTestId('work-card')).toHaveCount(books.length);
+});
+
+test('a default filter: applied after a reload and in a new session, cleared, back to it', async ({
+	browser
+}) => {
+	const books = await listTitles(page.request);
+	await page.goto('/?view=books');
+	const dialog = await openFilter(page);
+	await dialog.getByRole('checkbox', { name: 'EPUB', exact: true }).check();
+	await dialog.getByRole('button', { name: 'Make default' }).click();
+	const line = page.getByTestId('active-filters');
+	await expect(line).toContainText('EPUB');
+	await expect
+		.poll(
+			async () =>
+				(await (await page.request.get('/api/v1/me/settings')).json()).library_filter?.formats
+		)
+		.toEqual(['epub']);
+	const cards = page.getByTestId('work-card');
+	const epubs = await cards.count();
+	expect(epubs).toBeLessThan(books.length);
+	await page.reload();
+	await expect(line).toContainText('EPUB');
+	await expect(cards).toHaveCount(epubs);
+
+	const other = await browser.newContext({ baseURL });
+	const second = await other.newPage();
+	const seen = watchErrors(second);
+	await logIn(second);
+	await expect(second.getByTestId('active-filters')).toContainText('EPUB');
+	await expect(second.getByTestId('work-card')).toHaveCount(epubs);
+	expect(seen, seen.join('\n')).toEqual([]);
+	await other.close();
+
+	await line.getByRole('button', { name: 'Clear' }).click();
+	await expect(cards).toHaveCount(books.length);
+	await page.reload();
+	await expect(cards).toHaveCount(books.length);
+	await line.getByRole('button', { name: 'Back to default' }).click();
+	await expect(cards).toHaveCount(epubs);
+
+	// No default any more.
+	const again = await openFilter(page);
+	await again.getByRole('button', { name: 'Clear', exact: true }).click();
+	await again.getByRole('button', { name: 'Make default' }).click();
+	await expect(cards).toHaveCount(books.length);
+	await page.goto('/');
+	await expect(cards).toHaveCount(books.length);
+	await expect(line).toHaveCount(0);
+});
+
+test('a clipping brings a book without a read into the Journal', async () => {
+	const books = await listTitles(page.request);
+	let unread: WorkTitle | undefined;
+	let item = 0;
+	for (const book of books) {
+		const reads = await (await page.request.get(`/api/v1/works/${book.id}/reads`)).json();
+		const detail = await (await page.request.get(`/api/v1/works/${book.id}`)).json();
+		const epub = (detail.items as WorkItem[]).find((i) => i.kind === 'epub');
+		if ((reads as unknown[]).length === 0 && epub && book.id !== ids.aliceWork) {
+			unread = book;
+			item = epub.id;
+			break;
+		}
+	}
+	expect(unread, 'a book nobody has read').toBeTruthy();
+	const clip = await newClipping(page, item, {
+		kind: 'quote',
+		locator: {
+			href: '',
+			locations: { totalProgression: 0.3 },
+			text: { highlight: 'Kept from a book never read' }
+		}
+	});
+
+	await page.goto('/journal');
+	const card = page.getByTestId('journal-entry').filter({ hasText: unread!.title });
+	await expect(card).toContainText('1 clipping');
+	await card.getByRole('link', { name: /1 clipping/ }).click();
+	await expect(page).toHaveURL(new RegExp(`/journal/works/${unread!.id}/clippings`));
+	await page.getByRole('button', { name: /Kept from a book never read/ }).click();
+	await expect(page).toHaveURL(new RegExp(`/read/${item}\\?clipping=${clip}`));
+	await expect(page.getByTestId('visit-banner')).toBeVisible();
+	const removed = await page.request.delete(`/api/v1/clippings/${clip}`, { headers: CSRF });
+	expect(removed.status()).toBe(204);
 });
 
 test('a comic: bookmark a page, see it in the list, keep it after a reload, remove it', async () => {
@@ -1220,14 +1313,14 @@ test('a part of a comic page saved as a clipping is outlined when opened', async
 	await dialog.getByRole('button', { name: 'Save region' }).click();
 	await expect(page.getByTestId('clip-toast')).toContainText('Saved to your Journal');
 
-	await page.goto('/journal/clippings?kind=region');
+	await page.goto(`/journal/works/${comic!.work}/clippings?kind=region`);
 	const card = page.getByTestId('clipping');
 	await expect(card).toHaveCount(1);
 	await card.getByRole('button', { name: /^Open in the reader/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/read/${comic!.item}\\?clipping=`));
 	await expect(page.getByTestId('clip-region')).toBeVisible();
 	await page.goBack();
-	await expect(page).toHaveURL(/\/journal\/clippings\/[0-9a-f-]+/);
+	await expect(page).toHaveURL(/\/journal\/works\/\d+\/clippings\?.*clipping=[0-9a-f-]+/);
 
 	// The note editor stays open, with its text, until the change is stored.
 	await card.getByRole('button', { name: 'Clipping actions' }).click();
