@@ -128,6 +128,8 @@ pub struct NewWork {
 pub struct NewContributor {
     pub name: String,
     pub role: ContributorRole,
+    /// The file's own sort name (EPUB `file-as`), if it has one.
+    pub sort_name: Option<String>,
 }
 
 impl NewContributor {
@@ -135,6 +137,7 @@ impl NewContributor {
         Self {
             name: name.into(),
             role,
+            sort_name: None,
         }
     }
 }
@@ -221,18 +224,13 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
                 .fetch_all(&mut *tx)
                 .await?
         };
+        let sort = credit.sort_name.as_deref();
         let author_id = match existing.as_slice() {
-            [(id,)] => *id,
-            _ => {
-                let (id,): (i64,) = sqlx::query_as(
-                    "INSERT INTO authors (name, name_key) VALUES (?, ?) RETURNING id",
-                )
-                .bind(&credit.name)
-                .bind(&key)
-                .fetch_one(&mut *tx)
-                .await?;
-                id
+            [(id,)] => {
+                crate::authors::adopt_file_sort(&mut tx, *id, &credit.name, sort).await?;
+                *id
             }
+            _ => crate::authors::insert(&mut tx, &credit.name, &key, sort).await?,
         };
         sqlx::query(
             "INSERT INTO work_authors (work_id, author_id, role, position) VALUES (?, ?, ?, ?)",
@@ -470,7 +468,7 @@ pub enum SortKey {
     /// By when the viewer last read or listened to it. Most recent first by default; works they
     /// never opened last.
     LastRead,
-    /// By the name of the first author. Ascending by default; works without an author last.
+    /// By the first author, surname first. Ascending by default; works without an author last.
     Author,
     /// By the year of publication. Newest first by default; works without a year last.
     Published,
@@ -547,6 +545,8 @@ pub struct WorkSummary {
     pub needs_review: bool,
     /// When the viewer last read or listened to it (unix seconds).
     pub last_read_at: Option<i64>,
+    /// The first author's name, surname first: what the `author` sort goes by.
+    pub author_sort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -569,6 +569,7 @@ struct SummaryRow {
     hidden: bool,
     needs_review: bool,
     last_read_at: Option<i64>,
+    author_sort: Option<String>,
 }
 
 /// SQL: when the viewer last read or listened to the work `w` (unix seconds), or NULL.
@@ -736,6 +737,22 @@ pub async fn genre_counts(
         .collect())
 }
 
+/// The libraries the filter narrows to: its `library_id`, or a `library_id` condition that must
+/// hold (on its own or in the outermost `all`).
+fn chosen_libraries(filter: &WorkFilter) -> Vec<i64> {
+    let of = |f: &Filter| match f {
+        Filter::Cond(crate::filter::Cond::LibraryId(ids)) => ids.clone(),
+        _ => Vec::new(),
+    };
+    let mut out: Vec<i64> = filter.library_id.into_iter().collect();
+    match &filter.expr {
+        Some(Filter::All(list)) => out.extend(list.iter().flat_map(of)),
+        Some(single) => out.extend(of(single)),
+        None => {}
+    }
+    out
+}
+
 /// The genres, formats and languages of the works that match, under the same rules as
 /// [`search`].
 pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Facets> {
@@ -745,6 +762,16 @@ pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Fac
         "SELECT fi.kind, COUNT(DISTINCT w.id) FROM works w JOIN items fi ON fi.work_id = w.id AND {}",
         access.item_cond("fi")
     ));
+    // With libraries chosen, only their items say which formats there are.
+    let libraries = chosen_libraries(filter);
+    if !libraries.is_empty() {
+        let list = libraries
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        qb.push(format!(" AND fi.library_id IN ({list})"));
+    }
     push_filters(&mut qb, access, filter, &Extra::default());
     qb.push(" GROUP BY fi.kind ORDER BY fi.kind");
     let kinds: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
@@ -796,10 +823,9 @@ fn push_order(
             ));
         }
         SortKey::Author => {
-            let author = "(SELECT au.name FROM work_authors aw JOIN authors au ON au.id = aw.author_id \
-                 WHERE aw.work_id = w.id AND aw.role = 'author' ORDER BY aw.position LIMIT 1)";
+            // The stored key of the surname-first name (migration 0020).
             qb.push(format!(
-                "{author} IS NULL, {author} COLLATE folded{}, {BY_TITLE}",
+                "w.author_sort_key IS NULL, w.author_sort_key{}, {BY_TITLE}",
                 dir(false)
             ));
         }
@@ -891,7 +917,10 @@ pub(crate) async fn search_ext(
                         AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden,
                 ({may_identify} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
                         AND wm.state = 'needs_review')) AS needs_review,
-                {last_read} AS last_read_at
+                {last_read} AS last_read_at,
+                (SELECT au.sort_name FROM work_authors aw JOIN authors au ON au.id = aw.author_id
+                 WHERE aw.work_id = w.id AND aw.role = 'author'
+                 ORDER BY aw.position LIMIT 1) AS author_sort
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
         item_cond = access.item_cond("i"),
         user_id = access.user_id,
@@ -952,6 +981,7 @@ pub(crate) async fn search_ext(
             hidden: row.hidden,
             needs_review: row.needs_review,
             last_read_at: row.last_read_at,
+            author_sort: row.author_sort,
             work: row.work,
         })
         .collect();

@@ -83,11 +83,17 @@ async fn old_genres_become_slugs_and_the_fill_survives_a_restart() {
     assert_eq!(genres::next_to_ask(&db, NOW).await.unwrap(), Some(2));
 
     // A provider that fails is waited for, and given up on in the end.
-    genres::postpone_ask(&db, 2, NOW + 60, 3).await.unwrap();
+    genres::postpone_ask(&db, 2, NOW + 60, true, 3)
+        .await
+        .unwrap();
     assert_eq!(genres::next_to_ask(&db, NOW).await.unwrap(), None);
     assert_eq!(genres::next_to_ask(&db, NOW + 60).await.unwrap(), Some(2));
-    genres::postpone_ask(&db, 2, NOW + 60, 3).await.unwrap();
-    genres::postpone_ask(&db, 2, NOW + 60, 3).await.unwrap();
+    genres::postpone_ask(&db, 2, NOW + 60, true, 3)
+        .await
+        .unwrap();
+    genres::postpone_ask(&db, 2, NOW + 60, true, 3)
+        .await
+        .unwrap();
     assert!(waiting(&db).await.is_empty());
 
     // No match attempt was used.
@@ -255,4 +261,108 @@ async fn a_deleted_library_leaves_the_default_filters() {
     db::libraries::delete(&db, gone).await.unwrap();
     let stored = db::settings::get(&db, user).await.unwrap().library_filter;
     assert_eq!(stored, Some(format!(r#"{{"libraries":[{keep}]}}"#)));
+}
+
+/// Migration 0020: authors that were already there get a sort name and their works its key.
+#[tokio::test]
+async fn old_authors_are_filed_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("moreader.db");
+    old_database(&path).await;
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    for sql in [
+        "INSERT INTO authors (id, name, name_key) VALUES (1, 'Kentaro Miura', 'kentaro miura')",
+        "INSERT INTO work_authors (work_id, author_id, role, position) VALUES (1, 1, 'author', 0)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+    let db = Db::open(&path).await.unwrap();
+    let (sort_name, key): (String, String) = sqlx::query_as(
+        "SELECT a.sort_name, w.author_sort_key FROM works w, authors a WHERE w.id = 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!((&*sort_name, &*key), ("Miura, Kentaro", "miura kentaro"));
+}
+
+/// The stored lists are made again when the mapping changes; locked ones stay.
+#[tokio::test]
+async fn a_new_version_of_the_rules_recomputes_the_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("moreader.db");
+    let db = Db::open(&path).await.unwrap();
+    let add = async |title: &str| {
+        works::insert(
+            &db,
+            &NewWork {
+                title: title.into(),
+                genres: vec!["Horror".into()],
+                ..NewWork::default()
+            },
+        )
+        .await
+        .unwrap()
+    };
+    let free = add("Free").await;
+    let locked = add("Locked").await;
+    for (id, locks) in [(free, "[]"), (locked, r#"["genres"]"#)] {
+        sqlx::query(r#"UPDATE works SET genres = '["poetry"]', locked_fields = ? WHERE id = ?"#)
+            .bind(locks)
+            .bind(id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE genre_rules SET version = version + 1")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.pool().close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(lists(&db, free).await.0, ["horror"]);
+    assert_eq!(lists(&db, locked).await.0, ["poetry"]);
+}
+
+/// `comics` is for comics, an unknown word of an old filter matches tags, and linking keeps what
+/// a person set.
+#[tokio::test]
+async fn comics_old_filters_and_linked_books() {
+    let db = Db::open_in_memory().await.unwrap();
+    let library = db::libraries::create(&db, "L", "/l", None)
+        .await
+        .unwrap()
+        .id;
+    let id = works::insert(
+        &db,
+        &NewWork {
+            title: "Sapiens".into(),
+            genres: vec!["Comic books, strips".into(), "History".into()],
+            tags: vec!["Re:Zero".into(), "Fate/stay night".into()],
+            ..NewWork::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(lists(&db, id).await.0, ["comics", "history"]);
+    support::item(&db, id, library, db::ItemKind::Epub, "sapiens").await;
+    let (genres_now, tags) = lists(&db, id).await;
+    assert_eq!(genres_now, ["history"]);
+    assert_eq!(tags, ["Re:Zero", "Fate/stay night"]);
+
+    let filter = WorkFilter {
+        expr: Some(Filter::parse(r#"{"genre": "re:zero"}"#).unwrap()),
+        ..WorkFilter::default()
+    };
+    let access = db::access::Access::unrestricted(1);
+    let found = works::search(&db, &access, &filter, 10, 0).await.unwrap();
+    assert_eq!(found.total, 1);
 }

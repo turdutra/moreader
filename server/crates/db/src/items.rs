@@ -107,6 +107,10 @@ pub async fn insert(db: &Db, new: &NewItem) -> Result<i64> {
         .execute(&mut *tx)
         .await?;
     }
+    // Only now is it known whether the work is a comic (ADR 0026).
+    if new.kind != crate::ItemKind::Comic {
+        crate::genres::recompute_if_comics(&mut tx, new.work_id).await?;
+    }
     tx.commit().await?;
     Ok(item_id)
 }

@@ -259,11 +259,16 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
   first), `last_read` (yours, latest first). `-` in front reverses any of them. Books without the
   value come last in both directions; ties are by title (A to Z), then id. Titles and names are
   compared without case and accents. The same applies to a folder's works.
-- There is no separate "sort name" of authors in the data yet, so `author` sorts by the name as
-  shown (first credit with the role `author`, `WorkSummary.authors`).
+- `author` goes by surname: the first credit with the role `author`, filed as
+  `domain::author::author_sort` says ("Miller, Madeline", "Assis, Machado de", "Le Guin, Ursula
+  K."), or as the file says (EPUB `file-as`, kept when it differs from the name). Stored per
+  author (migration 0020) and on the work, indexed. `WorkSummary.author_sort` is that name; to
+  sort the same offline, compare it lower-cased, without accents and with punctuation as spaces.
+  A library read before this has derived names only: `file-as` is picked up from files that are
+  new or changed.
 - `GET /api/v1/series?sort=`: `name` (default), `added` (a book added last first), `last_read`
   (yours, latest first), with `-`.
-- To sort offline, `WorkSummary` has `added_at`, `published_year`, `last_read_at`,
+- To sort offline, `WorkSummary` has `author_sort`, `added_at`, `published_year`, `last_read_at`,
   `my_rating_half_stars`, `authors` and `series.index`.
 - `AccountSettings.library_sort`: one of the works sorts, or null (by title). PATCH it with the
   value or `null`; a bad value is 400 `invalid_sort`. It is also in the changes feed.
