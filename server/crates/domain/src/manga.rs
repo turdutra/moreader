@@ -202,8 +202,12 @@ pub fn judge(local: &Local, entries: &[Entry]) -> Option<usize> {
         if !local.authors.is_empty() {
             fits.retain(|&i| author_agrees(&local.authors, &entries[i]));
         }
+        // Without an author to agree, a short nickname is not enough: "Batman" is one of a manga's.
+        let telling = |i: usize| {
+            wanted.split(' ').count() >= 3 || entries[i].titles.iter().any(|t| key(t) == wanted)
+        };
         return match fits.as_slice() {
-            [one] => Some(*one),
+            [one] if !local.authors.is_empty() || telling(*one) => Some(*one),
             _ => None,
         };
     }
@@ -250,6 +254,31 @@ mod tests {
         assert_eq!(search_title("Akira [Group] (1988) Omnibus"), "Akira");
         assert_eq!(search_title("Omnibus"), "Omnibus");
         assert_eq!(keys("Berserk - Deluxe"), ["berserk deluxe", "berserk"]);
+    }
+
+    #[test]
+    fn a_short_nickname_needs_an_author() {
+        let entry = Entry {
+            titles: vec!["Bat-Manga!".into()],
+            synonyms: vec!["Batman".into(), "The Secret History of Batman".into()],
+            authors: vec![vec!["Jirou Kuwata".into()]],
+            ..Entry::default()
+        };
+        let local = |title: &str, authors: &[&str]| Local {
+            title: title.into(),
+            authors: authors.iter().map(|&a| a.to_owned()).collect(),
+            series: true,
+            ..Local::default()
+        };
+        let entries = [entry];
+        assert_eq!(judge(&local("Batman", &[]), &entries), None);
+        assert_eq!(judge(&local("Batman", &["Tom King"]), &entries), None);
+        assert_eq!(judge(&local("Batman", &["Jiro Kuwata"]), &entries), Some(0));
+        assert_eq!(judge(&local("Bat-Manga!", &[]), &entries), Some(0));
+        assert_eq!(
+            judge(&local("The Secret History of Batman", &[]), &entries),
+            Some(0)
+        );
     }
 
     #[test]

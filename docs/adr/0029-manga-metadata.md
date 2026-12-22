@@ -22,7 +22,7 @@ this. MangaDex has descriptions in more languages, but its search put another se
   (ADR 0014) work.
 - **Automatic only when sure:** the folded series title equals one of AniList's titles or synonyms, no second entry fits
   as well, the author agrees when the file has one, and the volume numbers are possible. Edition words ("Deluxe",
-  "Omnibus", "(Digital)") are ignored. Otherwise candidates are kept for Identify. Rather none than a wrong one.
+  "Omnibus", "(Digital)") are ignored. Without an author in the file, a synonym of one or two words is not enough. Otherwise candidates are kept for Identify. Rather none than a wrong one.
 - **Identify:** for a comic the existing routes answer with AniList's candidates, and applying one, or "no match", is
   for the whole series. Same permission and per-user quotas. Applying needs the user to see that volume; volumes in
   libraries they cannot use change too, as the series is one, but the answer never mentions them.
