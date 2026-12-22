@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -198,9 +199,16 @@ fun PhoneBookScreen(
 ) {
     val book = state.book
     Column(modifier.fillMaxSize().testTag(PhoneBookTags.SCREEN)) {
-        if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+        // Back on the left, the book's menu on the right, both staying while the page scrolls.
+        if (onBack != null || book != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (book != null) PhoneBookMenu(book, actions)
             }
         }
         when {
@@ -229,8 +237,6 @@ private fun PhoneBookContent(
     state: PhoneBookState,
     actions: PhoneBookActions,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    var confirmRemove by remember { mutableStateOf(false) }
     val kind = ItemKind.entries.firstOrNull { it.wire == book.kind } ?: ItemKind.Unknown
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -253,45 +259,8 @@ private fun PhoneBookContent(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = actions.onPrimary, modifier = Modifier.weight(1f).testTag(PhoneBookTags.PRIMARY)) {
-                Text(stringResource(if (kind == ItemKind.Audio) R.string.action_listen else R.string.read_start))
-            }
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.testTag(PhoneBookTags.MENU)) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(if (book.finished) R.string.phone_mark_unfinished else R.string.phone_mark_finished),
-                            )
-                        },
-                        modifier = Modifier.testTag(PhoneBookTags.FINISHED),
-                        onClick = {
-                            menu = false
-                            actions.onFinished(!book.finished)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.phone_look_up)) },
-                        modifier = Modifier.testTag(PhoneBookTags.LOOK_UP),
-                        onClick = {
-                            menu = false
-                            actions.onLookUp()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.finished_remove)) },
-                        modifier = Modifier.testTag(PhoneBookTags.REMOVE),
-                        onClick = {
-                            menu = false
-                            confirmRemove = true
-                        },
-                    )
-                }
-            }
+        Button(onClick = actions.onPrimary, modifier = Modifier.fillMaxWidth().testTag(PhoneBookTags.PRIMARY)) {
+            Text(stringResource(if (kind == ItemKind.Audio) R.string.action_listen else R.string.read_start))
         }
         Text(stringResource(R.string.phone_book_clippings), style = MaterialTheme.typography.titleMedium)
         if (state.clippings.isEmpty()) {
@@ -305,6 +274,46 @@ private fun PhoneBookContent(
             TextButton(onClick = actions.onShowClippings, modifier = Modifier.testTag(PhoneBookTags.CLIPPINGS)) {
                 Text(pluralStringResource(R.plurals.clippings_count, state.clippings.size, state.clippings.size))
             }
+        }
+    }
+}
+
+@Composable
+private fun PhoneBookMenu(
+    book: PhoneBookEntity,
+    actions: PhoneBookActions,
+) {
+    var menu by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, modifier = Modifier.testTag(PhoneBookTags.MENU)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_more))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (book.finished) R.string.phone_mark_unfinished else R.string.phone_mark_finished)) },
+                modifier = Modifier.testTag(PhoneBookTags.FINISHED),
+                onClick = {
+                    menu = false
+                    actions.onFinished(!book.finished)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.phone_look_up)) },
+                modifier = Modifier.testTag(PhoneBookTags.LOOK_UP),
+                onClick = {
+                    menu = false
+                    actions.onLookUp()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.finished_remove)) },
+                modifier = Modifier.testTag(PhoneBookTags.REMOVE),
+                onClick = {
+                    menu = false
+                    confirmRemove = true
+                },
+            )
         }
     }
     if (confirmRemove) {

@@ -76,7 +76,7 @@ class WorkDetailUiTest {
         rule.onNodeWithText("A long story.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.read(10)).performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.CHOOSE).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(DetailTags.GEAR).assertIsDisplayed()
     }
 
     @Test fun `the main button continues the format used last, and the menu lists all of them with their progress`() {

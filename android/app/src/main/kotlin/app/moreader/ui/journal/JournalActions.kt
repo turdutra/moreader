@@ -49,6 +49,8 @@ object JournalTags {
     const val STATS = "journal-stats"
     const val CHART = "journal-chart"
     const val GOAL = "journal-goal"
+    const val GOAL_LINE = "journal-goal-line"
+    const val SET_GOAL = "journal-set-goal"
     const val GENRES = "journal-genres"
     const val EDITOR = "journal-editor"
     const val EDITOR_BODY = "journal-editor-body"

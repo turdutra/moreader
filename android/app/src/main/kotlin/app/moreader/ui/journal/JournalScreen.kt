@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.filtered
+import app.moreader.data.journal.finishedBooks
 import app.moreader.data.journal.ofBook
 import app.moreader.data.journal.target
 import app.moreader.data.model.ReadStatus
@@ -303,7 +304,14 @@ private fun Timeline(
         items(rows, key = { it.key }) { row ->
             when (row) {
                 JournalRow.Stats -> {
-                    StatsStrip(state.year, state.summary, state.stats, ui.statsExpanded, actions)
+                    StatsStrip(
+                        state.year,
+                        state.summary,
+                        state.stats,
+                        ui.statsExpanded,
+                        actions,
+                        finished = data.journal.finishedBooks(state.year),
+                    )
                 }
 
                 JournalRow.ReadingNowHeader -> {

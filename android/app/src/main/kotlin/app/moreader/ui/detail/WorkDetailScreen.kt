@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -119,18 +121,39 @@ fun WorkDetailScreen(
     /** Filters the Library by a genre of the book; null: genres are only shown. */
     onGenre: ((slug: String) -> Unit)? = null,
 ) {
+    // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
+    val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (onBack != null) {
+            val work = state.work
+            if (onBack != null || work != null) {
                 TopAppBar(
                     title = {},
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                            }
                         }
                     },
+                    actions = {
+                        if (work != null) {
+                            BookGear(
+                                personal = state.personal,
+                                actions = personalActions,
+                                openDialog = dialog,
+                                onOpenInBrowser = onOpenInBrowser,
+                                onIdentify = onIdentify?.takeIf { work.canIdentify },
+                                offline = state.error == LoadError.Offline,
+                                onRetry = onRetry,
+                                onJournal = onJournal,
+                            )
+                        }
+                    },
+                    // Beside the list (no Back) the screen around it has made room for the system bars already.
+                    windowInsets = if (onBack != null) TopAppBarDefaults.windowInsets else WindowInsets(0),
                 )
             }
         },
@@ -167,11 +190,9 @@ fun WorkDetailScreen(
                                     actions = personalActions,
                                     onListen = onListen,
                                     onRead = onRead,
-                                    onOpenInBrowser = onOpenInBrowser,
+                                    openDialog = dialog,
+                                    admin = onOpenInBrowser != null,
                                     onOpenFolder = onOpenFolder,
-                                    onIdentify = onIdentify?.takeIf { work.canIdentify },
-                                    offline = state.error == LoadError.Offline,
-                                    onRetry = onRetry,
                                     onJournal = onJournal,
                                     onClippings = onClippings,
                                 )

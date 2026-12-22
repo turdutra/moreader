@@ -286,7 +286,7 @@ class OfflineUiTest {
 
         rule.onNodeWithTag(PersonalTags.STATUS).performScrollTo().performClick()
         rule.onNodeWithTag(PersonalTags.status(ReadStatus.Finished)).performClick()
-        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+        rule.onNodeWithTag(DetailTags.GEAR).performClick()
         rule.onNodeWithTag(PersonalTags.HIDE).performClick()
         rule.onNodeWithTag(DetailTags.DOWNLOAD).performScrollTo().performClick()
         assertEquals(listOf("status=finished", "hide", "download=10"), calls.log)
@@ -296,7 +296,7 @@ class OfflineUiTest {
         val calls = Calls()
         showDetail(WorkPersonal(hidden = true, review = MyReview(8, "Good")), calls)
         rule.onNodeWithTag(PersonalTags.HIDDEN_BADGE).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+        rule.onNodeWithTag(DetailTags.GEAR).performClick()
         rule.onNodeWithText(string(R.string.gear_edit_review)).assertIsDisplayed()
         rule.onNodeWithTag(PersonalTags.UNHIDE).performClick()
         assertEquals(listOf("unhide"), calls.log)
@@ -305,7 +305,7 @@ class OfflineUiTest {
     @Test fun `a work is put in and taken out of folders from the dialog`() {
         val calls = Calls()
         showDetail(WorkPersonal(folders = listOf(folder(1, "Fantasy"), folder(2, "Later")), inFolders = setOf(1)), calls)
-        rule.onNodeWithTag(DetailTags.GEAR).performScrollTo().performClick()
+        rule.onNodeWithTag(DetailTags.GEAR).performClick()
         rule.onNodeWithTag(PersonalTags.FOLDERS).performClick()
         rule.onNodeWithTag(PersonalTags.folder(2)).performClick()
         rule.onNodeWithTag(PersonalTags.folder(1)).performClick()

@@ -226,6 +226,19 @@ fun Journal.filtered(filter: JournalFilter): Journal {
     )
 }
 
+/**
+ * The books finished in [year], each counted once however often it was read: what a reading goal is measured by, as the
+ * web measures it (`distinct_works`). From what the phone holds, so that it is right offline. Reads of unknown date
+ * belong to no year.
+ */
+fun Journal.finishedBooks(year: Int): Int =
+    timeline
+        .filter { entry ->
+            val read = entry.read
+            read != null && read.status == ReadStatus.Finished && entry.date?.year == year
+        }.distinctBy { it.workId }
+        .size
+
 /** A part of the timeline: a month, or "Earlier" ([month] null). */
 data class JournalMonth(
     val month: YearMonth?,

@@ -62,6 +62,8 @@ internal fun StatsStrip(
     expanded: Boolean,
     actions: JournalActions,
     modifier: Modifier = Modifier,
+    /** Distinct books finished in [year]: what the goal counts. */
+    finished: Int = 0,
 ) {
     var goalDialog by rememberSaveable { mutableStateOf(false) }
     val expandLabel = stringResource(if (expanded) R.string.stats_collapse else R.string.stats_expand)
@@ -78,16 +80,31 @@ internal fun StatsStrip(
                     Modifier.weight(1f),
                 )
             }
-            val goal = summary?.goal
-            if (goal != null && goal > 0) {
-                LinearProgressIndicator(
-                    progress = { (summary.booksFinished.toFloat() / goal).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().testTag(JournalTags.GOAL),
-                )
-                Text(
-                    stringResource(R.string.stats_goal, summary.booksFinished.toInt(), goal.toInt()),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+            // The goal shows on the closed card too, or nobody would find it.
+            val goal = summary?.goal?.takeIf { it > 0 }
+            if (goal != null) {
+                val editLabel = stringResource(R.string.stats_edit_goal)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(JournalTags.GOAL_LINE)
+                        .clickable(onClickLabel = editLabel) { goalDialog = true }
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { (finished.toFloat() / goal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().testTag(JournalTags.GOAL),
+                    )
+                    Text(
+                        stringResource(R.string.stats_goal, finished, goal.toInt()),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            } else {
+                TextButton(onClick = { goalDialog = true }, modifier = Modifier.testTag(JournalTags.SET_GOAL)) {
+                    Text(stringResource(R.string.stats_set_goal))
+                }
             }
             if (expanded) {
                 if (stats == null) {
@@ -104,9 +121,6 @@ internal fun StatsStrip(
                         ),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                }
-                TextButton(onClick = { goalDialog = true }, modifier = Modifier.testTag("journal-set-goal")) {
-                    Text(stringResource(if (goal == null) R.string.stats_set_goal else R.string.stats_edit_goal))
                 }
             }
         }

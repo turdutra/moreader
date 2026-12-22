@@ -13,7 +13,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import app.moreader.R
+import app.moreader.data.api.JournalSummaryDto
 import app.moreader.data.journal.ClippedText
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.JournalBook
@@ -54,6 +56,7 @@ class JournalUiTest {
     @get:Rule
     val rule = createComposeRule()
 
+    private val context: android.content.Context = ApplicationProvider.getApplicationContext()
     private val books = (1L..30L).associateWith { JournalBook(it, "Book $it") }
     private val reads =
         books.keys.map {
@@ -269,5 +272,53 @@ class JournalUiTest {
         rule.onNodeWithTag(JournalTags.loadPicture("p1")).performClick()
         rule.onNodeWithText(string(R.string.clipping_image_missing)).assertIsDisplayed()
         assertEquals(listOf(false, true), asked)
+    }
+
+    /** A dialog with a text field never lets the clock rest: it is stepped by hand. */
+    private fun openDialog(click: () -> Unit) {
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        click()
+        repeat(8) {
+            org.robolectric.Shadows
+                .shadowOf(android.os.Looper.getMainLooper())
+                .idle()
+            rule.mainClock.advanceTimeByFrame()
+        }
+    }
+
+    private fun summaryDto(goal: Long?) = JournalSummaryDto(2025, 9, 7, 0, 0.0, 0, goal = goal)
+
+    @Test fun `the closed stats card offers a reading goal`() {
+        var toggled = 0
+        rule.setContent { MoreaderTheme { JournalScreen(state(), actions.copy(onToggleStats = { toggled++ })) } }
+        openDialog { rule.onNodeWithTag(JournalTags.SET_GOAL).performClick() }
+        rule.onNodeWithText(string(R.string.stats_goal_books)).assertIsDisplayed()
+        assertEquals("the button does not open the charts", 0, toggled)
+    }
+
+    @Test fun `the goal counts each book once, and its line opens the dialog`() {
+        // The same book finished twice, and another one.
+        val twice =
+            listOf(
+                JournalRead(1, 1, ReadStatus.Finished, finishedOn = "2025-01-10"),
+                JournalRead(2, 1, ReadStatus.Finished, finishedOn = "2025-03-10"),
+                JournalRead(3, 2, ReadStatus.Finished, finishedOn = "2025-04-10"),
+                JournalRead(4, 3, ReadStatus.Abandoned, finishedOn = "2025-04-10"),
+            )
+        val built = JournalData(buildJournal(twice, emptyMap(), { JournalBook(it, "Book $it") }), emptyList(), books)
+        var toggled = 0
+        rule.setContent {
+            MoreaderTheme {
+                JournalScreen(
+                    JournalState(data = built, year = 2025, summary = summaryDto(30)),
+                    actions.copy(onToggleStats = { toggled++ }),
+                )
+            }
+        }
+        rule.onNodeWithText(context.getString(R.string.stats_goal, 2, 30)).assertIsDisplayed()
+        openDialog { rule.onNodeWithTag(JournalTags.GOAL_LINE).performClick() }
+        rule.onNodeWithText(string(R.string.stats_goal_books)).assertIsDisplayed()
+        assertEquals(0, toggled)
     }
 }

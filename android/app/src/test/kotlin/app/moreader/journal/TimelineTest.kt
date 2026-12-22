@@ -8,6 +8,7 @@ import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.JournalRead
 import app.moreader.data.journal.buildJournal
 import app.moreader.data.journal.filtered
+import app.moreader.data.journal.finishedBooks
 import app.moreader.data.journal.hasReadFor
 import app.moreader.data.journal.months
 import app.moreader.data.journal.target
@@ -196,5 +197,13 @@ class TimelineTest {
                 .single()
                 .matched,
         )
+    }
+
+    @Test fun `a goal counts each book once in the year it was finished, never an unknown date`() {
+        assertEquals(1, journal.finishedBooks(2026))
+        assertEquals(1, journal.finishedBooks(2024))
+        val again = reads + read(16, 1, "2026-06-01")
+        assertEquals(1, buildJournal(again, reviews, { JournalBook(it, "B") }).finishedBooks(2026))
+        assertEquals(0, journal.finishedBooks(1970))
     }
 }
