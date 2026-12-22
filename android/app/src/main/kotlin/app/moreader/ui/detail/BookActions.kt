@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -96,6 +97,7 @@ internal fun BookActions(
      * page is then one line leading there; null keeps the review dialog here (no journal).
      */
     onJournal: ((edit: Boolean) -> Unit)? = null,
+    onClippings: () -> Unit = {},
 ) {
     var dialog by rememberSaveable { mutableStateOf<BookDialog?>(null) }
     // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
@@ -178,6 +180,11 @@ internal fun BookActions(
                     picked = it
                     dialog = BookDialog.PromptReview
                 }
+            }
+        }
+        if (mine != null && mine.clippings > 0 && onJournal != null) {
+            TextButton(onClick = onClippings, modifier = Modifier.testTag(PersonalTags.CLIPPINGS)) {
+                Text(pluralStringResource(R.plurals.clippings_count, mine.clippings, mine.clippings))
             }
         }
         if (clearing && rating != null) {

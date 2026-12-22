@@ -30,9 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,10 +50,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.moreader.R
-import app.moreader.data.journal.ClippingFilter
-import app.moreader.data.journal.ClippingGroup
 import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.filtered
+import app.moreader.data.journal.ofBook
 import app.moreader.data.journal.target
 import app.moreader.data.model.ReadStatus
 import app.moreader.ui.clippings.ClippingPicture
@@ -80,8 +76,8 @@ internal fun Modifier.highlight(on: Boolean): Modifier =
 private const val HIGHLIGHT_MS = 2_500L
 
 /**
- * The Journal (ADR 0023): the search, the Timeline / Clippings switch, then the list. [target] is where a link leads:
- * the list scrolls there, the entry is opened up and marked for a moment (and its editor opened).
+ * The Journal (ADR 0023): the search, then one list of books. [target] is where a link leads: the list scrolls there,
+ * the entry is opened up and marked for a moment (and its editor opened).
  */
 @Composable
 fun JournalScreen(
@@ -95,23 +91,14 @@ fun JournalScreen(
     /** The book of an editor for a book that is not in the journal yet. */
     unlistedBook: app.moreader.data.journal.JournalBook? = null,
 ) {
-    // Followed once, also when the user switches between the timeline and the clippings and back.
+    // Followed once, not again after a rotation.
     var followed by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
         Header(state, actions, onBack)
-        val data = state.data
-        when {
-            data == null -> {
-                CenteredProgress()
-            }
-
-            state.ui.view == JournalView.Timeline -> {
-                Timeline(state, actions, target.takeUnless { followed }, loadImage, unlistedBook) { followed = true }
-            }
-
-            else -> {
-                ClippingWall(state, actions, target.takeUnless { followed }, loadImage) { followed = true }
-            }
+        if (state.data == null) {
+            CenteredProgress()
+        } else {
+            Timeline(state, actions, target.takeUnless { followed }, loadImage, unlistedBook) { followed = true }
         }
     }
     NoteDialog(state, actions)
@@ -125,14 +112,8 @@ private fun Header(
     onBack: (() -> Unit)?,
 ) {
     val ui = state.ui
-    val query = if (ui.view == JournalView.Timeline) ui.filter.query else ui.clippingFilter.query
-    val search: (String) -> Unit = { value ->
-        if (ui.view == JournalView.Timeline) {
-            actions.onFilter(ui.filter.copy(query = value))
-        } else {
-            actions.onClippingFilter(ui.clippingFilter.copy(query = value))
-        }
-    }
+    val query = ui.filter.query
+    val search: (String) -> Unit = { actions.onFilter(ui.filter.copy(query = it)) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
@@ -159,22 +140,6 @@ private fun Header(
             FilterMenu(state, actions)
             OverflowMenu(actions)
         }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            JournalView.entries.forEachIndexed { index, view ->
-                SegmentedButton(
-                    selected = ui.view == view,
-                    onClick = { actions.onView(view) },
-                    shape = SegmentedButtonDefaults.itemShape(index, JournalView.entries.size),
-                    modifier = Modifier.testTag(JournalTags.view(view)),
-                ) {
-                    Text(
-                        stringResource(
-                            if (view == JournalView.Timeline) R.string.journal_view_timeline else R.string.journal_view_clippings,
-                        ),
-                    )
-                }
-            }
-        }
         ActiveFilters(state, actions)
     }
 }
@@ -187,22 +152,10 @@ private fun ActiveFilters(
 ) {
     val ui = state.ui
     val chips = mutableListOf<Pair<String, () -> Unit>>()
-    if (ui.view == JournalView.Timeline) {
-        val f = ui.filter
-        f.year?.let { chips += it.toString() to { actions.onFilter(f.copy(year = null)) } }
-        f.status?.let { chips += statusName(it) to { actions.onFilter(f.copy(status = null)) } }
-        if (f.withReview) chips += stringResource(R.string.journal_with_review) to { actions.onFilter(f.copy(withReview = false)) }
-    } else {
-        val f = ui.clippingFilter
-        f.kind?.let { chips += kindName(it) to { actions.onClippingFilter(f.copy(kind = null)) } }
-        f.workId?.let { id ->
-            val title = state.data
-                ?.book(id)
-                ?.title
-                .orEmpty()
-            chips += title to { actions.onClippingFilter(f.copy(workId = null)) }
-        }
-    }
+    val f = ui.filter
+    f.year?.let { chips += it.toString() to { actions.onFilter(f.copy(year = null)) } }
+    f.status?.let { chips += statusName(it) to { actions.onFilter(f.copy(status = null)) } }
+    if (f.withReview) chips += stringResource(R.string.journal_with_review) to { actions.onFilter(f.copy(withReview = false)) }
     if (chips.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(chips) { (label, remove) ->
@@ -221,16 +174,6 @@ private fun statusName(status: ReadStatus): String =
     stringResource(if (status == ReadStatus.Abandoned) R.string.status_abandoned else R.string.status_finished)
 
 @Composable
-private fun kindName(group: ClippingGroup): String =
-    stringResource(
-        when (group) {
-            ClippingGroup.Quotes -> R.string.journal_kind_quotes
-            ClippingGroup.Images -> R.string.journal_kind_images
-            ClippingGroup.Moments -> R.string.journal_kind_moments
-        },
-    )
-
-@Composable
 private fun FilterMenu(
     state: JournalState,
     actions: JournalActions,
@@ -245,41 +188,19 @@ private fun FilterMenu(
                 open = false
                 change()
             }
-            if (state.ui.view == JournalView.Timeline) {
-                val f = state.ui.filter
-                Item(stringResource(R.string.journal_year_all), f.year == null) { choose { actions.onFilter(f.copy(year = null)) } }
-                state.data?.journal?.years.orEmpty().forEach { year ->
-                    Item(year.toString(), f.year == year) { choose { actions.onFilter(f.copy(year = year)) } }
-                }
-                HorizontalDivider()
-                Item(stringResource(R.string.journal_status_all), f.status == null) { choose { actions.onFilter(f.copy(status = null)) } }
-                listOf(ReadStatus.Finished, ReadStatus.Abandoned).forEach { status ->
-                    Item(statusName(status), f.status == status) { choose { actions.onFilter(f.copy(status = status)) } }
-                }
-                HorizontalDivider()
-                Item(stringResource(R.string.journal_with_review), f.withReview) {
-                    choose { actions.onFilter(f.copy(withReview = !f.withReview)) }
-                }
-            } else {
-                val f = state.ui.clippingFilter
-                Item(stringResource(R.string.journal_kind_all), f.kind == null) { choose { actions.onClippingFilter(f.copy(kind = null)) } }
-                ClippingGroup.entries.forEach { group ->
-                    Item(kindName(group), f.kind == group) { choose { actions.onClippingFilter(f.copy(kind = group)) } }
-                }
-                HorizontalDivider()
-                Item(stringResource(R.string.journal_book_all), f.workId == null) {
-                    choose { actions.onClippingFilter(f.copy(workId = null)) }
-                }
-                val data = state.data
-                data
-                    ?.clippings
-                    ?.map { it.workId }
-                    ?.distinct()
-                    ?.map { data.book(it) }
-                    ?.sortedBy { it.title.lowercase() }
-                    ?.forEach { book ->
-                        Item(book.title, f.workId == book.workId) { choose { actions.onClippingFilter(f.copy(workId = book.workId)) } }
-                    }
+            val f = state.ui.filter
+            Item(stringResource(R.string.journal_year_all), f.year == null) { choose { actions.onFilter(f.copy(year = null)) } }
+            state.data?.journal?.years.orEmpty().forEach { year ->
+                Item(year.toString(), f.year == year) { choose { actions.onFilter(f.copy(year = year)) } }
+            }
+            HorizontalDivider()
+            Item(stringResource(R.string.journal_status_all), f.status == null) { choose { actions.onFilter(f.copy(status = null)) } }
+            listOf(ReadStatus.Finished, ReadStatus.Abandoned).forEach { status ->
+                Item(statusName(status), f.status == status) { choose { actions.onFilter(f.copy(status = status)) } }
+            }
+            HorizontalDivider()
+            Item(stringResource(R.string.journal_with_review), f.withReview) {
+                choose { actions.onFilter(f.copy(withReview = !f.withReview)) }
             }
         }
     }
@@ -345,7 +266,7 @@ private fun Timeline(
 
     val scope = rememberCoroutineScope()
     LaunchedEffect(target, data.journal) {
-        if (target == null || target.clippingId != null) return@LaunchedEffect
+        if (target == null) return@LaunchedEffect
         val entry = data.journal.target(target.readId, target.workId)
         val workId = target.workId
         if (entry != null) {
@@ -407,7 +328,7 @@ private fun Timeline(
                         entry = entry,
                         expanded = entry.key in ui.expanded,
                         editing = ui.editing?.key == entry.key,
-                        clippings = data.clippings.filter { it.workId == entry.workId },
+                        clippings = if (entry.clippings > 0) data.clippings.ofBook(entry.workId) else emptyList(),
                         highlighted = highlighted == entry.key,
                         load = loadImage,
                         actions = actions,
@@ -435,7 +356,7 @@ private fun SectionTitle(text: String) {
 
 /** The note being written for a clipping. Going away keeps the text; "Cancel" asks before it drops it. */
 @Composable
-private fun NoteDialog(
+internal fun NoteDialog(
     state: JournalState,
     actions: JournalActions,
 ) {
@@ -479,51 +400,5 @@ private fun NoteDialog(
             },
             onKeep = { asking = false },
         )
-    }
-}
-
-/** Every clipping across books. */
-@Composable
-private fun ClippingWall(
-    state: JournalState,
-    actions: JournalActions,
-    target: JournalTarget?,
-    loadImage: ClippingImageLoader,
-    onFollowed: () -> Unit,
-) {
-    val data = state.data ?: return
-    val shown = data.clippings.filtered(state.ui.clippingFilter, data::book)
-    val list = rememberLazyListState()
-    var highlighted by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(target, data.clippings.size) {
-        val id = target?.clippingId ?: return@LaunchedEffect
-        val index = data.clippings.indexOfFirst { it.id == id }
-        if (index < 0) return@LaunchedEffect
-        onFollowed()
-        scope.launch {
-            list.scrollToItem(index)
-            highlighted = id
-            delay(HIGHLIGHT_MS)
-            highlighted = null
-        }
-    }
-    if (shown.isEmpty()) {
-        if (state.ui.clippingFilter.active) {
-            MessageState(stringResource(R.string.journal_no_match), null)
-        } else {
-            MessageState(stringResource(R.string.journal_clippings_empty), stringResource(R.string.journal_clippings_empty_body))
-        }
-        return
-    }
-    LazyColumn(
-        state = list,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize().testTag(JournalTags.LIST),
-    ) {
-        items(shown, key = { it.id }) { clipping ->
-            ClippingCard(clipping, data.book(clipping.workId).title, loadImage, actions, highlighted == clipping.id)
-        }
     }
 }

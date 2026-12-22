@@ -29,6 +29,8 @@ data class WorkPersonal(
     /** The device knows about the review / the reads (also their removal): the cached summary is not asked. */
     val reviewKnown: Boolean = false,
     val readsKnown: Boolean = false,
+    /** How many clippings the user has of this book. */
+    val clippings: Int = 0,
 )
 
 data class WorkPersonalActions(
@@ -70,6 +72,7 @@ object PersonalTags {
     const val HISTORY = "personal-history"
     const val JOURNAL = "personal-journal"
     const val OPEN_JOURNAL = "personal-open-journal"
+    const val CLIPPINGS = "personal-clippings"
     const val NOTES = "personal-notes"
 
     fun status(status: ReadStatus) = "personal-status-${status.wire}"

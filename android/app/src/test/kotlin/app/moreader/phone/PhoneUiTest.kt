@@ -186,7 +186,7 @@ class PhoneUiTest {
             onLookUp = { pageCalls += "look up" },
             onRemove = { pageCalls += "remove" },
             onDismissLink = { pageCalls += "dismiss" },
-            onOpenClipping = { pageCalls += "clipping ${it.id}" },
+            onShowClippings = { pageCalls += "clippings" },
         )
 
     private fun quote(id: String) =
@@ -202,16 +202,15 @@ class PhoneUiTest {
         rule.onNodeWithText(row.title).assertIsDisplayed()
         rule.onNodeWithText(row.author).assertIsDisplayed()
         rule.onNodeWithText("EPUB · ${formatBytes(row.bytes)}").assertIsDisplayed()
-        rule.onNodeWithText("“Call me Ishmael”").assertIsDisplayed()
         rule.onNodeWithTag(PhoneBookTags.PRIMARY).performClick()
-        rule.onNodeWithTag(PhoneBookTags.clipping("c1")).performClick()
+        rule.onNodeWithTag(PhoneBookTags.CLIPPINGS).performClick()
         rule.onNodeWithTag(PhoneBookTags.MENU).performClick()
         rule.onNodeWithTag(PhoneBookTags.FINISHED).performClick()
         rule.onNodeWithTag(PhoneBookTags.MENU).performClick()
         rule.onNodeWithTag(PhoneBookTags.LOOK_UP).performClick()
         rule.onNodeWithTag(PhoneBookTags.MENU).performClick()
         rule.onNodeWithTag(PhoneBookTags.REMOVE).performClick()
-        assertEquals("nothing is removed before the confirmation", listOf("primary", "clipping c1", "finished=true", "look up"), pageCalls)
+        assertEquals("nothing is removed before the confirmation", listOf("primary", "clippings", "finished=true", "look up"), pageCalls)
         rule.onNodeWithTag(PhoneBookTags.REMOVE_CONFIRM).performClick()
 
         assertEquals("remove", pageCalls.last())

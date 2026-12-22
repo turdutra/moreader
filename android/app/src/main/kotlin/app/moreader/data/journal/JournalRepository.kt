@@ -141,7 +141,7 @@ class JournalRepository(
                     reads = reads.map(::read),
                     reviews = reviews.associate { it.workId to MyReview(it.ratingHalfStars, it.body) },
                     books = { id -> names[id] ?: JournalBook(id, "") },
-                    clippings = marks.map { ClippedText(it.workId, it.quote, it.note) },
+                    clippings = marks.map { ClippedText(it.workId, it.quote, it.note, it.id, it.createdAt) },
                     progress = positions,
                 )
             JournalData(built, marks, names)

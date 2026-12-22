@@ -109,6 +109,8 @@ fun WorkDetailScreen(
     onIdentify: (() -> Unit)? = null,
     /** The book in the Journal, with the editor open when `edit`; null keeps the review on this page. */
     onJournal: ((edit: Boolean) -> Unit)? = null,
+    /** The page of this book's clippings. */
+    onClippings: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier,
@@ -164,6 +166,7 @@ fun WorkDetailScreen(
                                     offline = state.error == LoadError.Offline,
                                     onRetry = onRetry,
                                     onJournal = onJournal,
+                                    onClippings = onClippings,
                                 )
                             }
                             work.description?.let { Description(it) }

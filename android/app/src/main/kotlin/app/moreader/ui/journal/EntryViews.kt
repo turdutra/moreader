@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -40,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,7 +91,7 @@ private fun dates(entry: JournalEntry): String? {
     }
 }
 
-/** A read in the timeline: cover, dates, stars, the review and the clippings of the book. */
+/** A book in the timeline: cover, dates, stars, the review and the row that opens its clippings. */
 @Composable
 internal fun EntryCard(
     entry: JournalEntry,
@@ -129,7 +128,7 @@ internal fun EntryCard(
                     if (entry.book.authors.isNotEmpty()) {
                         Text(entry.book.authors, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    dates(entry)?.let {
+                    (dates(entry) ?: clippedOn(entry))?.let {
                         Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (entry.read?.status == ReadStatus.Abandoned) {
@@ -178,60 +177,84 @@ internal fun EntryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Actions(entry, expanded, actions)
+                Actions(entry, actions)
             }
-            if (expanded && entry.clippings > 0) Strip(entry.key, clippings, load, actions)
+            entry.matched?.let { id ->
+                clippings.firstOrNull { it.id == id }?.let { MatchedClipping(entry, it, actions) }
+            }
+            if (entry.clippings > 0) ClippingsRow(entry, clippings, load, actions)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Actions(
     entry: JournalEntry,
-    expanded: Boolean,
     actions: JournalActions,
 ) {
-    val write = !entry.hasReview
-    if (!write && entry.clippings == 0) return
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (write) {
-            TextButton(
-                onClick = { actions.onEdit(Editing(entry.key, entry.workId, needsDate = entry.read == null)) },
-                modifier = Modifier.testTag(JournalTags.write(entry.key)),
-            ) { Text(stringResource(R.string.journal_write_review)) }
-        }
-        if (entry.clippings > 0) {
-            TextButton(onClick = { actions.onToggle(entry.key) }, modifier = Modifier.testTag(JournalTags.strip(entry.key))) {
-                Text(stringResource(R.string.journal_clippings_count, entry.clippings) + if (expanded) " ▴" else " ▾")
-            }
-        }
-    }
+    if (entry.hasReview) return
+    TextButton(
+        onClick = { actions.onEdit(Editing(entry.key, entry.workId, needsDate = entry.read == null)) },
+        modifier = Modifier.testTag(JournalTags.write(entry.key)),
+    ) { Text(stringResource(R.string.journal_write_review)) }
 }
 
-/** The clippings of a book, side by side under its entry. */
+/** The date of a book that is here only for its clippings: that of the newest. */
 @Composable
-private fun Strip(
-    key: String,
+private fun clippedOn(entry: JournalEntry): String? {
+    val date = entry.date?.takeIf { entry.read == null } ?: return null
+    val locale = LocalConfiguration.current.locales[0]
+    return stringResource(R.string.journal_dates_clipped, formatDay(date.toString(), DatePrecision.Day, locale))
+}
+
+/** The clipping a search found its words in; a tap shows it among the book's. */
+@Composable
+private fun MatchedClipping(
+    entry: JournalEntry,
+    clipping: Clipping,
+    actions: JournalActions,
+) {
+    val words = listOfNotNull(clipping.quote, clipping.note).joinToString(" · ")
+    Text(
+        stringResource(R.string.journal_matched_clipping, words),
+        Modifier
+            .fillMaxWidth()
+            .testTag(JournalTags.matched(entry.key))
+            .clickable { actions.onOpenClippings(entry.workId, clipping.id) },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** "12 clippings" with up to three small previews; a tap opens that book's clippings. */
+@Composable
+private fun ClippingsRow(
+    entry: JournalEntry,
     clippings: List<Clipping>,
     load: ClippingImageLoader,
     actions: JournalActions,
 ) {
-    LazyRow(Modifier.testTag("${JournalTags.CLIPPINGS}-$key"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(clippings, key = { it.id }) { clipping ->
-            Card(
-                Modifier
-                    .width(200.dp)
-                    .testTag(JournalTags.clipping(clipping.id))
-                    .clickable(enabled = clipping.itemId != null) { actions.onOpenClipping(clipping) },
-            ) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ClippingBody(clipping, load, maxLines = 4)
-                }
-            }
-        }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .testTag(JournalTags.clippingsRow(entry.key))
+            .clickable { actions.onOpenClippings(entry.workId, null) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            pluralStringResource(R.plurals.clippings_count, entry.clippings, entry.clippings),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        clippings.take(PREVIEWS).forEach { ClippingPreview(it, load) }
     }
 }
+
+private const val PREVIEWS = 3
 
 /** What the editor starts from, and what it reports as it is typed into. */
 internal class EditorState(

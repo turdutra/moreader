@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,9 +14,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import app.moreader.R
+import app.moreader.data.journal.ClippedText
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalData
+import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.JournalRead
 import app.moreader.data.journal.buildJournal
 import app.moreader.data.model.ClippingKind
@@ -26,6 +27,8 @@ import app.moreader.data.model.ReadStatus
 import app.moreader.data.sync.MyReview
 import app.moreader.support.string
 import app.moreader.ui.clippings.ClippingPicture
+import app.moreader.ui.journal.BookClippingsScreen
+import app.moreader.ui.journal.ClippingImageLoader
 import app.moreader.ui.journal.Editing
 import app.moreader.ui.journal.JournalActions
 import app.moreader.ui.journal.JournalScreen
@@ -33,7 +36,6 @@ import app.moreader.ui.journal.JournalState
 import app.moreader.ui.journal.JournalTags
 import app.moreader.ui.journal.JournalTarget
 import app.moreader.ui.journal.JournalUi
-import app.moreader.ui.journal.JournalView
 import app.moreader.ui.journal.ReadWhen
 import app.moreader.ui.theme.MoreaderTheme
 import org.junit.Assert.assertEquals
@@ -75,13 +77,22 @@ class JournalUiTest {
         )
 
     private fun state(
-        view: JournalView = JournalView.Timeline,
         editing: Editing? = null,
         clippings: List<Clipping> = listOf(quote),
         reviews: Map<Long, MyReview> = mapOf(2L to MyReview(8, "Loved it")),
     ) = JournalState(
-        ui = JournalUi(view = view, editing = editing, draftReady = editing != null),
-        data = JournalData(buildJournal(reads, reviews, { books[it] ?: JournalBook(it, "") }), clippings, books),
+        ui = JournalUi(editing = editing, draftReady = editing != null),
+        data =
+            JournalData(
+                buildJournal(
+                    reads,
+                    reviews,
+                    { books[it] ?: JournalBook(it, "") },
+                    clippings.map { ClippedText(it.workId, it.quote, it.note, it.id, it.createdAt) },
+                ),
+                clippings,
+                books,
+            ),
         year = 2025,
     )
 
@@ -89,6 +100,7 @@ class JournalUiTest {
     private val saved = mutableListOf<Triple<Long, String, ReadWhen?>>()
     private val opened = mutableListOf<String>()
     private val expanded = mutableListOf<String>()
+    private val pages = mutableListOf<Pair<Long, String?>>()
 
     private val actions =
         JournalActions(
@@ -96,6 +108,7 @@ class JournalUiTest {
             onExpand = { expanded += it },
             onSave = { work, _, body, readWhen -> saved += Triple(work, body, readWhen) },
             onOpenClipping = { opened += it.id },
+            onOpenClippings = { work, clipping -> pages += work to clipping },
         )
 
     private fun show(
@@ -131,17 +144,84 @@ class JournalUiTest {
         assertEquals(listOf(Triple(99L, "Years ago", ReadWhen(null, null) as ReadWhen?)), saved)
     }
 
-    @Test fun `a clipping opens its place from the wall`() {
-        show(state(view = JournalView.Clippings))
-        rule.onNodeWithText("“All that is gold”").assertIsDisplayed()
-        rule.onNodeWithText("Book 3").assertIsDisplayed()
-        rule.onNodeWithTag(JournalTags.clipping("c1")).performClick()
-        assertEquals(listOf("c1"), opened)
-        rule.onNodeWithTag(JournalTags.view(JournalView.Clippings)).assertIsSelected()
+    private fun showBook(
+        clippings: List<Clipping> = listOf(quote),
+        workId: Long? = 3,
+        clippingId: String? = null,
+        ui: JournalUi = JournalUi(),
+        load: ClippingImageLoader = { _, _, _ -> ClippingPicture.Unavailable },
+    ) = rule.setContent {
+        var shown by remember { mutableStateOf(state(clippings = clippings).copy(ui = ui)) }
+        val choosing =
+            actions.copy(
+                onClippingKind = { shown = shown.copy(ui = shown.ui.copy(clippingKind = it)) },
+                onClippingOrder = { shown = shown.copy(ui = shown.ui.copy(clippingOrder = it)) },
+                onDelete = { deleted += it },
+                onEditNote = { noted += it },
+            )
+        MoreaderTheme { BookClippingsScreen(shown, choosing, workId, clippingId = clippingId, loadImage = load) }
     }
 
-    @Test fun `an empty wall says how to fill it`() {
-        show(state(view = JournalView.Clippings, clippings = emptyList()))
+    private val deleted = mutableListOf<String>()
+    private val noted = mutableListOf<String>()
+
+    @Test fun `a card says how many clippings the book has and opens its page`() {
+        show(state(clippings = listOf(quote, quote.copy(id = "c2", createdAt = 2))), JournalTarget(workId = 3))
+        rule.waitForIdle()
+        rule.onNodeWithTag(JournalTags.clippingsRow("read-3")).performClick()
+        assertEquals(listOf(3L to null as String?), pages)
+    }
+
+    @Test fun `a book with only a clipping has a card dated by it`() {
+        // 10 March 2030: newer than every read.
+        val new = quote.copy(id = "new", workId = 77, createdAt = 1_899_331_200)
+        show(state(clippings = listOf(new)))
+        rule.onNodeWithTag(JournalTags.entry("work-77")).assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.clippingsRow("work-77")).performClick()
+        assertEquals(listOf(77L to null as String?), pages)
+    }
+
+    @Test fun `a search says which clipping matched and opens the page at it`() {
+        val found = state().let { it.copy(ui = it.ui.copy(filter = JournalFilter(query = "gold"))) }
+        show(found)
+        rule.onNodeWithTag(JournalTags.matched("read-3")).performClick()
+        assertEquals(listOf(3L to "c1" as String?), pages)
+    }
+
+    @Test fun `a book's page opens its place, edits the note and deletes`() {
+        showBook()
+        rule.onNodeWithText("“All that is gold”").assertIsDisplayed()
+        rule.onNodeWithText("a note").assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.openInBook("c1")).performClick()
+        rule.onNodeWithTag(JournalTags.clippingMenu("c1")).performClick()
+        rule.onNodeWithText(string(R.string.clipping_edit_note)).performClick()
+        rule.onNodeWithTag(JournalTags.clippingMenu("c1")).performClick()
+        rule.onNodeWithText(string(R.string.clipping_delete)).performClick()
+        rule.onNodeWithText(string(R.string.clipping_delete)).performClick()
+        assertEquals(listOf("c1"), opened)
+        assertEquals(listOf("c1"), noted)
+        assertEquals(listOf("c1"), deleted)
+    }
+
+    @Test fun `a book's page narrows by kind`() {
+        val moment = quote.copy(id = "m1", kind = ClippingKind.Moment, quote = null, note = null, positionS = 65.0)
+        showBook(listOf(quote, moment))
+        rule.onNodeWithTag(JournalTags.BOOK_CLIPPINGS_KIND).performClick()
+        rule.onNodeWithText(string(R.string.journal_kind_moments)).performClick()
+        rule.onNodeWithTag(JournalTags.clipping("m1")).assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.clipping("c1")).assertDoesNotExist()
+    }
+
+    @Test fun `a link to one clipping finds its book and marks it`() {
+        val others = (1..20).map { quote.copy(id = "n$it", createdAt = 100L + it) }
+        showBook(others + quote, workId = null, clippingId = "c1")
+        rule.waitForIdle()
+        rule.onNodeWithText("Book 3").assertIsDisplayed()
+        rule.onNodeWithTag(JournalTags.clipping("c1")).assertIsDisplayed()
+    }
+
+    @Test fun `a book's page without clippings says how to make one`() {
+        showBook(emptyList())
         rule.onNodeWithText(string(R.string.journal_clippings_empty)).assertIsDisplayed()
     }
 
@@ -178,33 +258,12 @@ class JournalUiTest {
         assertTrue(saved.single().third?.year != null)
     }
 
-    @Test fun `a link is followed once, also after switching views`() {
-        rule.setContent {
-            var shown by remember { mutableStateOf(state()) }
-            val switching = actions.copy(onView = { shown = shown.copy(ui = shown.ui.copy(view = it)) })
-            MoreaderTheme { JournalScreen(shown, switching, target = JournalTarget(workId = 1, edit = true)) }
-        }
-        rule.waitForIdle()
-        rule.onNodeWithTag(JournalTags.view(JournalView.Clippings)).performClick()
-        rule.onNodeWithTag(JournalTags.view(JournalView.Timeline)).performClick()
-        rule.waitForIdle()
-        assertEquals(1, edited.size)
-    }
-
     @Test fun `a page of a book that is not on the phone is loaded only when asked`() {
         val asked = mutableListOf<Boolean>()
         val page = Clipping("p1", 3, 31, ItemKind.Pdf, ClippingKind.Page, null, null, null, 0, null, null, null, 1)
-        rule.setContent {
-            MoreaderTheme {
-                JournalScreen(
-                    state(view = JournalView.Clippings, clippings = listOf(page)),
-                    actions,
-                    loadImage = { _, _, download ->
-                        asked += download
-                        if (download) ClippingPicture.Unavailable else ClippingPicture.NotHere
-                    },
-                )
-            }
+        showBook(listOf(page)) { _, _, download ->
+            asked += download
+            if (download) ClippingPicture.Unavailable else ClippingPicture.NotHere
         }
         rule.onNodeWithText(string(R.string.clipping_image_not_here)).assertIsDisplayed()
         rule.onNodeWithTag(JournalTags.loadPicture("p1")).performClick()

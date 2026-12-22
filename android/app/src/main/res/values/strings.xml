@@ -513,8 +513,6 @@
     <string name="rule_no">No</string>
     <string name="rule_or">or</string>
     <string name="journal_search">Search your journal</string>
-    <string name="journal_view_timeline">Timeline</string>
-    <string name="journal_view_clippings">Clippings</string>
     <string name="journal_filter">Filter</string>
     <string name="journal_menu">Journal options</string>
     <string name="journal_export">Export as Markdown</string>
@@ -525,7 +523,6 @@
     <string name="journal_kind_quotes">Quotes</string>
     <string name="journal_kind_images">Pages and regions</string>
     <string name="journal_kind_moments">Moments</string>
-    <string name="journal_book_all">All books</string>
     <string name="journal_reading_now">Reading now</string>
     <string name="journal_earlier">Earlier</string>
     <string name="journal_empty_title">Your journal is empty</string>
@@ -543,7 +540,6 @@
     <string name="journal_month">Month</string>
     <string name="journal_year">Year</string>
     <string name="journal_delete_review">Delete review</string>
-    <string name="journal_clippings_count">Clippings (%1$d)</string>
     <string name="journal_dates_range">%1$s – %2$s</string>
     <string name="journal_dates_started">Started %1$s</string>
     <string name="journal_dates_finished">Finished %1$s</string>
@@ -643,7 +639,6 @@
     <string name="phone_book_clippings">Clippings</string>
     <string name="phone_book_no_clippings">Nothing clipped from this book yet.</string>
     <string name="phone_book_gone">This book is not on the phone any more.</string>
-    <string name="phone_clipping_page">Page %1$d</string>
     <string name="phone_add">Add books from this phone</string>
     <string name="phone_importing">Copying to moreader…</string>
     <string name="phone_importing_file">File %1$d of %2$d: %3$s</string>
@@ -707,4 +702,13 @@
     <string name="appearance_close">Close</string>
     <string name="languages_on_account">Chosen for your account</string>
     <string name="setup_model_hint">“Continue” also downloads the translation model of this language.</string>
+    <string name="journal_dates_clipped">Clipped %1$s</string>
+    <string name="journal_matched_clipping">In a clipping: %1$s</string>
+    <plurals name="clippings_count">
+        <item quantity="one">%1$d clipping</item>
+        <item quantity="other">%1$d clippings</item>
+    </plurals>
+    <string name="clippings_title">Clippings</string>
+    <string name="clippings_order_newest">Newest first</string>
+    <string name="clippings_order_book">Book order</string>
 </resources>

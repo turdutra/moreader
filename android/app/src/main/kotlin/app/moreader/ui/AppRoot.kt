@@ -96,7 +96,6 @@ import app.moreader.data.download.OpenBooks
 import app.moreader.data.journal.ClipRefusal
 import app.moreader.data.journal.ClipResult
 import app.moreader.data.journal.Clipping
-import app.moreader.data.journal.ClippingFilter
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalNames
@@ -166,11 +165,12 @@ import app.moreader.ui.identify.IdentifyActions
 import app.moreader.ui.identify.IdentifyScreen
 import app.moreader.ui.identify.IdentifyViewModel
 import app.moreader.ui.identify.forget
+import app.moreader.ui.journal.BookClippingsScreen
 import app.moreader.ui.journal.JournalActions
 import app.moreader.ui.journal.JournalIcons
 import app.moreader.ui.journal.JournalScreen
+import app.moreader.ui.journal.JournalState
 import app.moreader.ui.journal.JournalTarget
-import app.moreader.ui.journal.JournalView
 import app.moreader.ui.journal.JournalViewModel
 import app.moreader.ui.lang.LanguageServices
 import app.moreader.ui.lang.LanguagesActions
@@ -497,11 +497,13 @@ private const val ROUTE_FOLDER = "folder/{id}?kind={kind}"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_JOURNAL = "journal"
 
-/** The journal opened at an entry, a clipping or a book's clippings (from a book page, a reader, the snackbar). */
-private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}&clip={clip}&clippings={clippings}&book={book}"
+/** The journal opened at an entry (from a book page). */
+private const val ROUTE_JOURNAL_LINK = "journal-link?work={work}&edit={edit}"
+
+/** One book's clippings (from the journal, a book page, a reader, the snackbar); work 0: the linked clipping's book. */
+private const val ROUTE_CLIPPINGS = "book-clippings?work={work}&clip={clip}"
 
 /** The "book" of a link that names none (a book from the phone has a negative id, so no small number will do). */
-private const val NO_BOOK = Long.MIN_VALUE
 private const val ROUTE_SERIES_DETAIL = "series/{id}?kind={kind}"
 private const val ROUTE_WORK = "work/{id}"
 private const val ROUTE_BOOK = "book/{id}"
@@ -692,9 +694,9 @@ fun SignedInRoot(
     fun openClippings(
         workId: Long? = null,
         clipping: String? = null,
-    ) = navController.navigate(
-        "journal-link?clippings=true&book=${workId ?: NO_BOOK}&clip=${clipping.orEmpty()}",
-    ) { launchSingleTop = true }
+    ) {
+        navController.navigate("book-clippings?work=${workId ?: 0L}&clip=${clipping.orEmpty()}") { launchSingleTop = true }
+    }
 
     /** A clipping: the reader at the exact spot, or the moment playing. Back returns to where this was tapped. */
     fun openClipping(
@@ -873,7 +875,7 @@ fun SignedInRoot(
                                         onOpenFolder = { navController.navigate("folder/$it") },
                                         onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                         onJournal = ::openJournal,
-                                        onOpenClipping = ::openClipping,
+                                        onClippings = { openClippings(workId = it) },
                                     )
                                 }
                             },
@@ -935,7 +937,7 @@ fun SignedInRoot(
                                 onOpenFolder = { navController.navigate("folder/$it") },
                                 onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                                 onJournal = ::openJournal,
-                                onOpenClipping = ::openClipping,
+                                onClippings = { openClippings(workId = it) },
                             )
                         }
                     }
@@ -955,7 +957,7 @@ fun SignedInRoot(
                             onOpenFolder = { navController.navigate("folder/$it") },
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
                             onJournal = ::openJournal,
-                            onOpenClipping = ::openClipping,
+                            onClippings = { openClippings(workId = it) },
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -1013,6 +1015,7 @@ fun SignedInRoot(
                             onBack = null,
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
+                            onOpenClippings = ::openClippings,
                         )
                     }
                     composable(
@@ -1027,18 +1030,6 @@ fun SignedInRoot(
                                     type = NavType.BoolType
                                     defaultValue = false
                                 },
-                                navArgument("clip") {
-                                    type = NavType.StringType
-                                    defaultValue = ""
-                                },
-                                navArgument("clippings") {
-                                    type = NavType.BoolType
-                                    defaultValue = false
-                                },
-                                navArgument("book") {
-                                    type = NavType.LongType
-                                    defaultValue = NO_BOOK
-                                },
                             ),
                     ) { entry ->
                         val account = deps.account ?: return@composable
@@ -1048,19 +1039,6 @@ fun SignedInRoot(
                                 key = "journal-link-${entry.id}",
                                 factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
                             )
-                        val clip = args.getString("clip").orEmpty().ifEmpty { null }
-                        val clippings = args.getBoolean("clippings")
-                        val book = args.getLong("book", NO_BOOK)
-                        // Once: not again after Back or a rotation, which would undo what the user chose since.
-                        var applied by rememberSaveable { mutableStateOf(false) }
-                        LaunchedEffect(viewModel) {
-                            if (applied) return@LaunchedEffect
-                            applied = true
-                            if (clippings || clip != null) {
-                                viewModel.setView(JournalView.Clippings)
-                                if (book != NO_BOOK) viewModel.setClippingFilter(ClippingFilter(workId = book))
-                            }
-                        }
                         JournalRoute(
                             session,
                             deps,
@@ -1070,11 +1048,42 @@ fun SignedInRoot(
                                 JournalTarget(
                                     workId = args.getLong("work", -1L).takeIf { it >= 0 },
                                     edit = args.getBoolean("edit"),
-                                    clippingId = clip,
                                 ),
                             onBack = { navController.popBackStack() },
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
+                            onOpenClippings = ::openClippings,
+                        )
+                    }
+                    composable(
+                        ROUTE_CLIPPINGS,
+                        arguments =
+                            listOf(
+                                navArgument("work") {
+                                    type = NavType.LongType
+                                    defaultValue = 0L
+                                },
+                                navArgument("clip") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                    ) { entry ->
+                        val account = deps.account ?: return@composable
+                        val args = entry.arguments ?: return@composable
+                        val viewModel: JournalViewModel =
+                            viewModel(
+                                key = "book-clippings-${entry.id}",
+                                factory = viewModelFactory { initializer { journalViewModel(deps, account, createSavedStateHandle()) } },
+                            )
+                        BookClippingsRoute(
+                            deps,
+                            account,
+                            viewModel,
+                            workId = args.getLong("work", 0L).takeIf { it != 0L },
+                            clippingId = args.getString("clip").orEmpty().ifEmpty { null },
+                            onBack = { navController.popBackStack() },
+                            onOpenClipping = ::openClipping,
                         )
                     }
                     composable(ROUTE_DOWNLOADS) {
@@ -1397,18 +1406,12 @@ private fun JournalRoute(
     onBack: (() -> Unit)?,
     onOpenClipping: (Clipping, title: String) -> Unit,
     onOpenBook: (Long) -> Unit,
+    onOpenClippings: (workId: Long, clipping: String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val exporting by viewModel.export.collectAsStateWithLifecycle()
     val unlisted by viewModel.unlisted.collectAsStateWithLifecycle()
-    val context = LocalContext.current.applicationContext
-    val pictures =
-        remember(account) {
-            ClippingPictures(
-                PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local),
-                deps.pictureCache,
-            )
-        }
+    val pictures = rememberClippingPictures(deps, account)
     LaunchedEffect(viewModel) { viewModel.refresh() }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding)) {
@@ -1416,37 +1419,8 @@ private fun JournalRoute(
             JournalScreen(
                 state = state,
                 actions =
-                    JournalActions(
-                        onView = viewModel::setView,
-                        onFilter = viewModel::setFilter,
-                        onClippingFilter = viewModel::setClippingFilter,
-                        onToggle = viewModel::toggle,
-                        onExpand = viewModel::expand,
-                        onToggleStats = viewModel::toggleStats,
-                        onEdit = viewModel::edit,
-                        onCancelEdit = viewModel::cancelEdit,
-                        onSave = viewModel::save,
-                        onDeleteReview = viewModel::deleteReview,
-                        onGoal = viewModel::setGoal,
-                        onNote = viewModel::setNote,
-                        onDelete = viewModel::delete,
-                        onEditNote = viewModel::editNote,
-                        onTypeNote = viewModel::typeNote,
-                        onCloseNote = viewModel::closeNote,
-                        onDiscardNote = viewModel::discardNote,
-                        onDraft = viewModel::draft,
-                        onOpenClipping = { clipping ->
-                            onOpenClipping(
-                                clipping,
-                                state.data
-                                    ?.book(clipping.workId)
-                                    ?.title
-                                    .orEmpty(),
-                            )
-                        },
-                        onOpenBook = onOpenBook,
-                        onExport = viewModel::export,
-                    ),
+                    journalActions(viewModel, state, onOpenClipping)
+                        .copy(onOpenBook = onOpenBook, onOpenClippings = onOpenClippings),
                 target = target,
                 loadImage = pictures::load,
                 onBack = onBack,
@@ -1455,6 +1429,80 @@ private fun JournalRoute(
         }
     }
     ExportDialog(exporting, viewModel::dismissExport)
+}
+
+@Composable
+private fun rememberClippingPictures(
+    deps: SignedInDeps,
+    account: AccountServices,
+): ClippingPictures {
+    val context = LocalContext.current.applicationContext
+    return remember(account) {
+        ClippingPictures(PageImages(context, account.api, deps.pageImageLoader, deps.books, account.local), deps.pictureCache)
+    }
+}
+
+private fun journalActions(
+    viewModel: JournalViewModel,
+    state: JournalState,
+    onOpenClipping: (Clipping, title: String) -> Unit,
+) = JournalActions(
+    onFilter = viewModel::setFilter,
+    onClippingKind = viewModel::setClippingKind,
+    onClippingOrder = viewModel::setClippingOrder,
+    onToggle = viewModel::toggle,
+    onExpand = viewModel::expand,
+    onToggleStats = viewModel::toggleStats,
+    onEdit = viewModel::edit,
+    onCancelEdit = viewModel::cancelEdit,
+    onSave = viewModel::save,
+    onDeleteReview = viewModel::deleteReview,
+    onGoal = viewModel::setGoal,
+    onNote = viewModel::setNote,
+    onDelete = viewModel::delete,
+    onEditNote = viewModel::editNote,
+    onTypeNote = viewModel::typeNote,
+    onCloseNote = viewModel::closeNote,
+    onDiscardNote = viewModel::discardNote,
+    onDraft = viewModel::draft,
+    onOpenClipping = { clipping ->
+        onOpenClipping(
+            clipping,
+            state.data
+                ?.book(clipping.workId)
+                ?.title
+                .orEmpty(),
+        )
+    },
+    onExport = viewModel::export,
+)
+
+@Composable
+private fun BookClippingsRoute(
+    deps: SignedInDeps,
+    account: AccountServices,
+    viewModel: JournalViewModel,
+    workId: Long?,
+    clippingId: String?,
+    onBack: () -> Unit,
+    onOpenClipping: (Clipping, title: String) -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val pictures = rememberClippingPictures(deps, account)
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+        Column(Modifier.padding(padding)) {
+            OfflineLine()
+            BookClippingsScreen(
+                state = state,
+                actions = journalActions(viewModel, state, onOpenClipping),
+                workId = workId,
+                clippingId = clippingId,
+                loadImage = pictures::load,
+                onBack = onBack,
+            )
+        }
+    }
 }
 
 /** The words for a refused save. */
@@ -1873,11 +1921,11 @@ private fun WorkDetailRoute(
     onOpenFolder: (Long) -> Unit,
     onIdentify: (Long) -> Unit,
     onJournal: (workId: Long, edit: Boolean) -> Unit,
-    onOpenClipping: (Clipping, title: String) -> Unit,
+    onClippings: (workId: Long) -> Unit,
 ) {
     // A book from the phone (ADR 0024) has a page of its own.
     if (PhoneIds.isPhone(workId) && account != null) {
-        PhoneBookRoute(account, session, workId, onBack, onRead, onListen, onOpenClipping)
+        PhoneBookRoute(account, session, workId, onBack, onRead, onListen) { onClippings(workId) }
         return
     }
     val viewModel: WorkDetailViewModel =
@@ -1915,6 +1963,7 @@ private fun WorkDetailRoute(
         onOpenFolder = onOpenFolder,
         onIdentify = { onIdentify(workId) },
         onJournal = if (account == null) null else ({ edit -> onJournal(workId, edit) }),
+        onClippings = { onClippings(workId) },
         onRetry = viewModel::retry,
         onBack = onBack,
         onListen = onListen,

@@ -127,6 +127,5 @@ class PortugueseUiTest {
         rule.onNodeWithText("Neste aparelho").assertIsDisplayed()
         rule.onNodeWithText("Nada neste aparelho ainda").assertIsDisplayed()
         assertEquals("Adicionar livros deste celular", context.getString(R.string.phone_add))
-        assertEquals("Página 3", context.getString(R.string.phone_clipping_page, 3))
     }
 }

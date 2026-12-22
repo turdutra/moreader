@@ -522,8 +522,6 @@
     <string name="rule_no">Não</string>
     <string name="rule_or">ou</string>
     <string name="journal_search">Buscar no diário</string>
-    <string name="journal_view_timeline">Linha do tempo</string>
-    <string name="journal_view_clippings">Recortes</string>
     <string name="journal_filter">Filtrar</string>
     <string name="journal_menu">Opções do diário</string>
     <string name="journal_export">Exportar como Markdown</string>
@@ -534,7 +532,6 @@
     <string name="journal_kind_quotes">Citações</string>
     <string name="journal_kind_images">Páginas e trechos</string>
     <string name="journal_kind_moments">Momentos</string>
-    <string name="journal_book_all">Todos os livros</string>
     <string name="journal_reading_now">Lendo agora</string>
     <string name="journal_earlier">Antes</string>
     <string name="journal_empty_title">Seu diário está vazio</string>
@@ -552,7 +549,6 @@
     <string name="journal_month">Mês</string>
     <string name="journal_year">Ano</string>
     <string name="journal_delete_review">Excluir resenha</string>
-    <string name="journal_clippings_count">Recortes (%1$d)</string>
     <string name="journal_dates_range">%1$s – %2$s</string>
     <string name="journal_dates_started">Começou em %1$s</string>
     <string name="journal_dates_finished">Terminou em %1$s</string>
@@ -653,7 +649,6 @@
     <string name="phone_book_clippings">Recortes</string>
     <string name="phone_book_no_clippings">Nada recortado deste livro ainda.</string>
     <string name="phone_book_gone">Este livro não está mais no aparelho.</string>
-    <string name="phone_clipping_page">Página %1$d</string>
     <string name="phone_add">Adicionar livros deste celular</string>
     <string name="phone_importing">Copiando para o moreader…</string>
     <string name="phone_importing_file">Arquivo %1$d de %2$d: %3$s</string>
@@ -720,4 +715,14 @@
     <string name="appearance_close">Fechar</string>
     <string name="languages_on_account">Escolhido na sua conta</string>
     <string name="setup_model_hint">“Continuar” também baixa o modelo de tradução deste idioma.</string>
+    <string name="journal_dates_clipped">Recortado em %1$s</string>
+    <string name="journal_matched_clipping">Num recorte: %1$s</string>
+    <plurals name="clippings_count">
+        <item quantity="one">%1$d recorte</item>
+        <item quantity="many">%1$d recortes</item>
+        <item quantity="other">%1$d recortes</item>
+    </plurals>
+    <string name="clippings_title">Recortes</string>
+    <string name="clippings_order_newest">Mais novos primeiro</string>
+    <string name="clippings_order_book">Ordem do livro</string>
 </resources>

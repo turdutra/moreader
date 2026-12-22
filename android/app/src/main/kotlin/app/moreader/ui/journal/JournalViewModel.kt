@@ -5,7 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.api.JournalSummaryDto
 import app.moreader.data.api.StatsInfoDto
-import app.moreader.data.journal.ClippingFilter
+import app.moreader.data.journal.ClippingGroup
+import app.moreader.data.journal.ClippingOrder
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalData
@@ -31,9 +32,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 
-/** Timeline or all the clippings across books. */
-enum class JournalView { Timeline, Clippings }
-
 /** A review being written or changed. */
 data class Editing(
     /** The entry's key; `work-<id>` for a book with no read. */
@@ -44,10 +42,11 @@ data class Editing(
 )
 
 data class JournalUi(
-    val view: JournalView = JournalView.Timeline,
     val filter: JournalFilter = JournalFilter(),
-    val clippingFilter: ClippingFilter = ClippingFilter(),
-    /** Entries opened up: the whole review and the clippings strip. */
+    /** The kind shown on a book's clippings page; null: all. */
+    val clippingKind: ClippingGroup? = null,
+    val clippingOrder: ClippingOrder = ClippingOrder.Newest,
+    /** Entries opened up: the whole review. */
     val expanded: Set<String> = emptySet(),
     val editing: Editing? = null,
     val statsExpanded: Boolean = false,
@@ -133,15 +132,15 @@ class JournalViewModel(
         repository.refreshStats(year)
     }
 
-    fun setView(view: JournalView) = ui.update { it.copy(view = view) }
-
     fun setFilter(filter: JournalFilter) {
         ui.update { it.copy(filter = filter) }
         val shown = filter.year ?: today().year
         if (shown != refreshedYear) viewModelScope.launch { refreshStats(shown) }
     }
 
-    fun setClippingFilter(filter: ClippingFilter) = ui.update { it.copy(clippingFilter = filter) }
+    fun setClippingKind(kind: ClippingGroup?) = ui.update { it.copy(clippingKind = kind) }
+
+    fun setClippingOrder(order: ClippingOrder) = ui.update { it.copy(clippingOrder = order) }
 
     fun toggle(key: String) = ui.update { it.copy(expanded = if (key in it.expanded) it.expanded - key else it.expanded + key) }
 

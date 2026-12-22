@@ -115,8 +115,12 @@ class WorkDetailViewModel(
                 account.folders.observeFolders(),
                 account.folders.observeFoldersOf(workId),
                 requester.prompt,
-            ) { m, folders, inside, prompt ->
-                m.copy(folders = folders.filter { !it.smart }, inFolders = inside, downloadPrompt = prompt)
+                account.clippings
+                    .observeAll()
+                    .map { all -> all.count { it.workId == workId } }
+                    .distinctUntilChanged(),
+            ) { m, folders, inside, prompt, clippings ->
+                m.copy(folders = folders.filter { !it.smart }, inFolders = inside, downloadPrompt = prompt, clippings = clippings)
             }
         }
 

@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -170,11 +173,54 @@ internal fun ClippingBody(
     }
 }
 
-/** A card of the quotes wall: the clipping, its book, and a menu. A tap opens the book at the spot. */
+/** A small picture of a clipping for a row: the page or region, the first words, or the time. Never downloads. */
+@Composable
+internal fun ClippingPreview(
+    clipping: Clipping,
+    load: ClippingImageLoader,
+) {
+    Box(
+        Modifier
+            .size(width = 56.dp, height = 56.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        val small =
+            when (clipping.kind) {
+                ClippingKind.Quote -> "“${clipping.quote.orEmpty()}”"
+                ClippingKind.Moment -> formatClock(clipping.positionS ?: 0.0)
+                else -> null
+            }
+        if (small != null) {
+            Text(
+                small,
+                Modifier.padding(4.dp),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            val width = with(LocalDensity.current) { 56.dp.roundToPx() }
+            val picture by
+                produceState<ClippingPicture?>(null, clipping.id, clipping.rect, clipping.pageIndex, clipping.itemId) {
+                    val inBook = clipping.itemKind != ItemKind.Comic && clipping.itemKind != ItemKind.Pdf
+                    value = if (inBook) ClippingPicture.Unavailable else load(clipping, width, false)
+                }
+            val ready = picture as? ClippingPicture.Ready
+            if (ready != null) {
+                Image(ready.bitmap.asImageBitmap(), contentDescription = clipping.note, contentScale = ContentScale.Crop)
+            } else {
+                Icon(JournalIcons.Journal, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** A clipping of a book's page: what was kept, its note, and a menu. A tap opens the book at the spot. */
 @Composable
 internal fun ClippingCard(
     clipping: Clipping,
-    title: String,
     load: ClippingImageLoader,
     actions: JournalActions,
     highlighted: Boolean,
@@ -199,14 +245,13 @@ internal fun ClippingCard(
                 Text(gone, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (clipping.itemId != null) {
+                    TextButton(
+                        onClick = { actions.onOpenClipping(clipping) },
+                        modifier = Modifier.testTag(JournalTags.openInBook(clipping.id)),
+                    ) { Text(stringResource(R.string.clipping_open)) }
+                }
+                Spacer(Modifier.weight(1f))
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.testTag(JournalTags.clippingMenu(clipping.id))) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.clipping_menu))
