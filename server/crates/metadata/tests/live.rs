@@ -99,3 +99,25 @@ async fn live_audnexus() {
     let ch = p.chapters("B00FQRCM9O").await.unwrap().expect("chapters");
     assert!(ch.len() > 5);
 }
+
+/// AniList needs no key; only titles are sent.
+#[tokio::test]
+#[ignore = "network"]
+async fn anilist_live() {
+    let anilist = metadata::providers::anilist::AniList::new().unwrap();
+    for title in ["Vinland Saga", "Solo Leveling", "Goodbye, Eri"] {
+        let found = anilist.search(title).await.unwrap();
+        let first = &found[0];
+        println!(
+            "{title}: {} {:?} {:?} {:?} recommendations: {}",
+            first.external_id,
+            first.title,
+            first.authors,
+            first.genres,
+            metadata::providers::anilist::recommendations(first).len()
+        );
+    }
+    let entry = anilist.entry(30642).await.unwrap().unwrap();
+    assert_eq!(entry.external_id, "30642");
+    println!("{:?}", entry.description);
+}
