@@ -1,6 +1,6 @@
 # 0026: Genres and tags from the metadata providers
 
-Status: accepted (2026-12-22), not built yet
+Status: accepted (2026-12-22)
 
 ## Context
 Works have `genres` and `tags`, and the filter language knows both, but only files fill them (comics, MOBI, FB2). All
@@ -28,3 +28,32 @@ places and times; Google Books broad categories; Audnexus Audible's genres. Arth
 - Showing the providers' subjects as they are: codes, other languages and near-duplicates ("Fiction, historical,
   general").
 - Letting users invent genres: tags are for that.
+
+## API
+The contract is `openapi.json`; this is what a client needs to know.
+
+- **Slugs** (44, `domain::genre::GENRES`), each with a name `genre.<slug>` in the catalog:
+  fantasy, science-fiction, dystopian, horror, mystery, thriller, crime, romance,
+  historical-fiction, literary-fiction, classics, adventure, war, western, humor, short-stories,
+  poetry, drama, mythology, young-adult, children, comics, biography, history, true-crime,
+  politics, society, philosophy, psychology, religion, science, mathematics, technology,
+  business, self-help, health, art, music, travel, cooking, nature, sports, essays, education.
+  Show an unknown slug as it is.
+- `WorkDetail.genres` and `SeriesDetail.genres` hold slugs.
+- `GET /api/v1/genres` -> `{items: [{slug, count}]}` and `GET /api/v1/facets` ->
+  `{genres, formats: [{kind, count}], languages: [{code, count}]}`. Both take `q`, `library_id`,
+  `kind`, `filter` and `include_hidden` as the works list does. To count the choices of one group,
+  leave that group's condition out of `filter`. Libraries: `GET /api/v1/libraries/summary`.
+- **Filtering** (works, series `filter`, folders `filter`, smart folders): the filter language.
+  `genre`, `language`, `kind`, `library_id` and `read_status` each take a value or a list (any of
+  them); combine groups with `all`. "Not started" is `read_status: ["unread", "want"]`. Show
+  hidden is `include_hidden=true`; needs review is `{"match_state": "needs_review"}`. Example:
+  `{"all": [{"kind": ["epub","pdf"]}, {"genre": ["fantasy"]}, {"read_status": ["unread","want"]}]}`.
+- **Default filter:** `AccountSettings.library_filter` (`GET/PATCH /api/v1/me/settings`, also in
+  the changes feed): `{formats, genres, statuses, libraries, languages, show_hidden,
+  needs_review}` or null. PATCH sends the whole object, or `null` to remove it. At most 100
+  values of 40 characters per group. Answers leave out genres that are not on the list,
+  libraries you cannot use and, for those who may not identify books, `needs_review`.
+- **Statistics:** `ScopeInfo.genres: [{slug, books}]`, most books first.
+- **Editing:** `PATCH /api/v1/works/{id}` takes `genres` (slugs, at most 5) and `tags` (at most
+  15); both lock like other fields and `unlock` gives them back.

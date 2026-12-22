@@ -117,31 +117,34 @@ fn candidate_from_volume(item: Value) -> Option<Candidate> {
     .map(clean_cover)
     .collect();
 
-    Some(Candidate {
-        provider: NAME.into(),
-        external_id: id,
-        title,
-        subtitle: str_of(&info["subtitle"]),
-        authors: info["authors"]
-            .as_array()
-            .map(|a| a.iter().filter_map(str_of).collect())
-            .unwrap_or_default(),
-        description: info["description"]
-            .as_str()
-            .map(strip_html)
-            .filter(|s| !s.is_empty()),
-        language: info["language"].as_str().and_then(normalize_language),
-        published_year: info["publishedDate"].as_str().and_then(year_of),
-        isbn10,
-        isbn13,
-        page_count: info["pageCount"]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n > 0),
-        cover_urls,
-        raw: item,
-        ..Candidate::default()
-    })
+    Some(
+        Candidate {
+            provider: NAME.into(),
+            external_id: id,
+            title,
+            subtitle: str_of(&info["subtitle"]),
+            authors: info["authors"]
+                .as_array()
+                .map(|a| a.iter().filter_map(str_of).collect())
+                .unwrap_or_default(),
+            description: info["description"]
+                .as_str()
+                .map(strip_html)
+                .filter(|s| !s.is_empty()),
+            language: info["language"].as_str().and_then(normalize_language),
+            published_year: info["publishedDate"].as_str().and_then(year_of),
+            isbn10,
+            isbn13,
+            page_count: info["pageCount"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0),
+            cover_urls,
+            raw: item,
+            ..Candidate::default()
+        }
+        .with_terms(),
+    )
 }
 
 #[async_trait::async_trait]

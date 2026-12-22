@@ -29,7 +29,9 @@ const entry = (id: number, date: string | null): JournalEntry => ({
 	date,
 	work: { id, title: `Book ${id}`, authors: [] },
 	has_review: false,
-	clippings: 0
+	clippings: 0,
+	clipping_previews: [],
+	position: 0
 });
 
 describe('journal URLs', () => {

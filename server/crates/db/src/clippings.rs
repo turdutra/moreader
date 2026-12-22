@@ -7,7 +7,7 @@
 //! then on; an item moved to another work takes its clippings along (migration 0016). The places are checked by the caller; this module stores them. Deleting
 //! keeps a tombstone for the changes feed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use domain::link::fold;
 use sqlx::FromRow;
@@ -229,20 +229,33 @@ pub struct ClippingFilter<'a> {
     pub work_id: Option<i64>,
     /// Words of the quote or the note, without regard to case, accents and punctuation.
     pub q: Option<&'a str>,
+    /// The order of the book (item, then place) instead of newest first.
+    pub book_order: bool,
 }
 
-/// One page of the viewer's clippings, newest first, with how many match in all.
+/// The order of the book: item, then place in it.
+const BOOK_ORDER: &str = "c.work_id, c.item_id,
+     COALESCE(c.page_index, c.position_s,
+              json_extract(c.locator_json, '$.locations.totalProgression'),
+              json_extract(c.locator_json, '$.locations.position')),
+     c.created_at, c.id";
+const NEWEST_FIRST: &str = "c.created_at DESC, c.id DESC";
+
+/// One page of the viewer's clippings, newest first or in the order of the book, with how many
+/// match in all and where the page starts. With `around` (a clipping id) the page is the one
+/// that clipping is on; if the filter leaves it out, `offset` is used.
 pub async fn page(
     db: &Db,
     access: &Access,
     filter: &ClippingFilter<'_>,
     limit: i64,
     offset: i64,
-) -> Result<(i64, Vec<Clipping>)> {
+    around: Option<&str>,
+) -> Result<(i64, i64, Vec<Clipping>)> {
     let q = filter.q.filter(|q| !q.trim().is_empty()).map(fold);
     // A search of punctuation alone folds to nothing and finds nothing.
     if q.as_deref() == Some("") {
-        return Ok((0, Vec::new()));
+        return Ok((0, offset, Vec::new()));
     }
     let from = format!(
         "{FROM} WHERE c.user_id = ?1 AND c.deleted_at IS NULL
@@ -259,8 +272,29 @@ pub async fn page(
         .bind(&q)
         .fetch_one(db.pool())
         .await?;
+    let order = if filter.book_order {
+        BOOK_ORDER
+    } else {
+        NEWEST_FIRST
+    };
+    let mut offset = offset;
+    if let Some(around) = around {
+        let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT c.id {from} ORDER BY {order}"
+        )))
+        .bind(access.user_id)
+        .bind(filter.kind)
+        .bind(filter.work_id)
+        .bind(&q)
+        .fetch_all(db.pool())
+        .await?;
+        if let Some(at) = ids.iter().position(|id| id == around) {
+            let at = i64::try_from(at).unwrap_or(0);
+            offset = at / limit.max(1) * limit.max(1);
+        }
+    }
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} {from} ORDER BY c.created_at DESC, c.id DESC LIMIT ?5 OFFSET ?6"
+        "SELECT {COLUMNS} {from} ORDER BY {order} LIMIT ?5 OFFSET ?6"
     )))
     .bind(access.user_id)
     .bind(filter.kind)
@@ -270,7 +304,7 @@ pub async fn page(
     .bind(offset)
     .fetch_all(db.pool())
     .await?;
-    Ok((total, rows))
+    Ok((total, offset, rows))
 }
 
 /// Every live clipping of the viewer that they may see, by work, item and place (for the export).
@@ -278,11 +312,7 @@ pub async fn all(db: &Db, access: &Access) -> Result<Vec<Clipping>> {
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} {FROM}
          WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}
-         ORDER BY c.work_id, c.item_id,
-             COALESCE(c.page_index, c.position_s,
-                      json_extract(c.locator_json, '$.locations.totalProgression'),
-                      json_extract(c.locator_json, '$.locations.position')),
-             c.created_at, c.id",
+         ORDER BY {BOOK_ORDER}",
         visible(access)
     )))
     .bind(access.user_id)
@@ -291,32 +321,91 @@ pub async fn all(db: &Db, access: &Access) -> Result<Vec<Clipping>> {
     Ok(rows)
 }
 
-/// How many live, visible clippings the viewer has of each work.
-pub async fn count_by_work(db: &Db, access: &Access) -> Result<HashMap<i64, i64>> {
-    let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT c.work_id, COUNT(*) {FROM}
-         WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}
-         GROUP BY c.work_id",
+/// How many previews a card of the Journal has.
+pub const PREVIEWS: i64 = 3;
+
+/// The columns of a preview (the whole text: the caller cuts it).
+const PREVIEW_COLUMNS: &str = "c.id, c.work_id, c.kind, c.quote, c.note, c.item_id,
+    CASE WHEN c.item_id IS NULL THEN NULL ELSE i.kind END AS item_kind, c.page_index,
+    c.rect_x, c.rect_y, c.rect_w, c.rect_h, c.position_s, c.created_at";
+
+/// A clipping as a card of the Journal shows it.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct Preview {
+    pub id: String,
+    pub work_id: i64,
+    pub kind: String,
+    pub quote: Option<String>,
+    pub note: Option<String>,
+    pub item_id: Option<i64>,
+    pub item_kind: Option<String>,
+    pub page_index: Option<i64>,
+    pub rect_x: Option<f64>,
+    pub rect_y: Option<f64>,
+    pub rect_w: Option<f64>,
+    pub rect_h: Option<f64>,
+    pub position_s: Option<f64>,
+    pub created_at: i64,
+}
+
+/// The clippings of one work, in short.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkClippings {
+    pub count: i64,
+    /// The newest [`PREVIEWS`], newest first.
+    pub previews: Vec<Preview>,
+}
+
+#[derive(FromRow)]
+struct Numbered {
+    n: i64,
+    #[sqlx(flatten)]
+    preview: Preview,
+}
+
+/// For every work the viewer has visible clippings of: how many, and the newest ones. One query.
+pub(crate) async fn by_work(db: &Db, access: &Access) -> Result<HashMap<i64, WorkClippings>> {
+    let rows: Vec<Numbered> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM (
+             SELECT {PREVIEW_COLUMNS},
+                 ROW_NUMBER() OVER (PARTITION BY c.work_id ORDER BY {NEWEST_FIRST}) AS rn,
+                 COUNT(*) OVER (PARTITION BY c.work_id) AS n
+             {FROM} WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}
+         ) WHERE rn <= {PREVIEWS} ORDER BY work_id, rn",
         visible(access)
     )))
     .bind(access.user_id)
     .fetch_all(db.pool())
     .await?;
-    Ok(rows.into_iter().collect())
+    let mut map: HashMap<i64, WorkClippings> = HashMap::new();
+    for row in rows {
+        let work = map.entry(row.preview.work_id).or_default();
+        work.count = row.n;
+        work.previews.push(row.preview);
+    }
+    Ok(map)
 }
 
-/// The works with a clipping of the viewer that says `q` (already folded).
-pub(crate) async fn works_saying(db: &Db, access: &Access, q: &str) -> Result<HashSet<i64>> {
-    let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT DISTINCT c.work_id {FROM}
-         WHERE c.user_id = ? AND c.deleted_at IS NULL AND instr(c.search_text, ?) > 0 AND {}",
+/// Per work, the newest clipping of the viewer whose quote or note says `q` (already folded).
+pub(crate) async fn matching_by_work(
+    db: &Db,
+    access: &Access,
+    q: &str,
+) -> Result<HashMap<i64, Preview>> {
+    let rows: Vec<Preview> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM (
+             SELECT {PREVIEW_COLUMNS},
+                 ROW_NUMBER() OVER (PARTITION BY c.work_id ORDER BY {NEWEST_FIRST}) AS rn
+             {FROM} WHERE c.user_id = ? AND c.deleted_at IS NULL
+                 AND instr(c.search_text, ?) > 0 AND {}
+         ) WHERE rn = 1",
         visible(access)
     )))
     .bind(access.user_id)
     .bind(q)
     .fetch_all(db.pool())
     .await?;
-    Ok(ids.into_iter().collect())
+    Ok(rows.into_iter().map(|p| (p.work_id, p)).collect())
 }
 
 /// What to change. `None` keeps a field; for the note `Some(None)` clears it.

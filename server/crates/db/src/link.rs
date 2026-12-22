@@ -21,7 +21,7 @@ use std::path::Path;
 use domain::link::{BookKey, accents, fold, lookup_keys};
 use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
 
-use crate::works::{NewWork, Work, string_array_json};
+use crate::works::{NewWork, Work};
 use crate::{ContributorRole, Db, ItemKind, Result, covers, edit};
 
 /// The name of the one-off pass in `pending_tasks` (migration 0015).
@@ -339,7 +339,7 @@ async fn absorb_tx(
         sqlx::query(
             "UPDATE works SET title = ?, subtitle = ?, description = ?, series_id = ?,
                  series_index = ?, language = ?, isbn = ?, asin = ?, published_year = ?,
-                 age_rating = ?, genres = ?, tags = ? WHERE id = ?",
+                 age_rating = ? WHERE id = ?",
         )
         .bind(&work.title)
         .bind(&work.subtitle)
@@ -351,11 +351,15 @@ async fn absorb_tx(
         .bind(&work.asin)
         .bind(work.published_year)
         .bind(&work.age_rating)
-        .bind(&work.genres)
-        .bind(&work.tags)
         .bind(into)
         .execute(&mut **tx)
         .await?;
+    }
+
+    if everything {
+        let terms: Vec<String> = new.genres.iter().chain(&new.tags).cloned().collect();
+        crate::genres::add_file_terms(tx, into, &terms).await?;
+        crate::genres::recompute(tx, into, now).await?;
     }
 
     for (role, lock) in [
@@ -443,12 +447,6 @@ async fn fill_metadata(
         if work.series_id.is_some() {
             work.series_index = new.series_index;
         }
-    }
-    if work.genre_list().is_empty() {
-        work.genres = string_array_json(&new.genres);
-    }
-    if work.tag_list().is_empty() {
-        work.tags = string_array_json(&new.tags);
     }
     Ok(())
 }
@@ -797,8 +795,6 @@ async fn merge_pair(db: &Db, config_dir: &Path, into: i64, from: i64, now: i64) 
         isbn: donor.isbn.clone(),
         asin: donor.asin.clone(),
         age_rating: donor.age_rating.clone(),
-        genres: donor.genre_list(),
-        tags: donor.tag_list(),
         authors: credits
             .into_iter()
             .filter_map(|(name, role)| {

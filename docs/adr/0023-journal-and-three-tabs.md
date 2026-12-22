@@ -222,3 +222,21 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
   they differ from the default it also offers "Back to default". So books never go missing without a visible reason.
 - Search works within the filter; an empty result offers "Search without filters".
 - The same filter applies to Series and Folders (counts, and the books inside), as the chips did.
+
+### API (amendment of 2026-12-22)
+- `GET /api/v1/me/journal?include_clipped=true` (always send it; without it the answer is as
+  before, for older clients): books with clippings and no read come in `clipped`, a list beside
+  `items`, each with `work`, `date` (day of the newest clipping), `clipped_at`, `review`,
+  `has_review`, `clippings`, `clipping_previews`, `matched_clipping`, `position`. They have no
+  read and no status. `total`, `limit` and `offset` count `items` and `clipped` together; show
+  both as one list ordered by `position`. They are left out of `reviews_without_read`. The
+  `status` filter leaves them out; `year`, `has_review` and `q` apply to them.
+- Every card (`items`, `clipped`, `reading_now`, `reviews_without_read`) has `clippings` (count)
+  and `clipping_previews`: up to three, newest first, `{id, kind, text, note, item_id,
+  item_kind, page_index, rect, position_s, created_at}`. `text` and `note` are excerpts of at
+  most 200 characters.
+- With `q`, `matched_clipping` is the newest clipping of the book whose quote or note matches,
+  its excerpt taken around the match; null when none does.
+- A book's clippings: `GET /api/v1/works/{id}/clippings?sort=newest|book&kind=&q=&limit=&offset=`.
+  For a link to one clipping add `clipping=<id>`: the answer is the page that has it, and
+  `offset` says where that page starts.

@@ -26,6 +26,7 @@ Nested objects; a key is its path (`web.library.noMatches`).
 | Prefix | Used by |
 |--------|---------|
 | `common.*` | both clients: shared words and phrases, `common.serverError.<code>` for the server's error codes |
+| `genre.<slug>` | the genres (ADR 0026); Android through aliases |
 | `reader.*` | the web reader (and Android, through aliases) |
 | `web.*` | the web client |
 | `android.app.*`, `android.reader.*`, `android.comic.*` | that Android module; the last part is the resource name |

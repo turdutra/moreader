@@ -58,7 +58,7 @@ impl ClippingKind {
         }
     }
 
-    fn from_column(text: &str) -> Self {
+    pub(crate) fn from_column(text: &str) -> Self {
         match text {
             "region" => Self::Region,
             "page" => Self::Page,
@@ -66,6 +66,16 @@ impl ClippingKind {
             _ => Self::Quote,
         }
     }
+}
+
+/// The order of a list of clippings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ClippingOrder {
+    #[default]
+    Newest,
+    /// The order of the book: by file, then by place in it.
+    Book,
 }
 
 /// A part of a page, as fractions (0 to 1) of its width and height, from the top left.
@@ -178,7 +188,7 @@ pub struct ClippingPage {
     pub total: i64,
     pub limit: i64,
     pub offset: i64,
-    /// Newest first.
+    /// Newest first, or in the order of the book (`sort=book`).
     pub items: Vec<ClippingEntry>,
 }
 
@@ -483,6 +493,11 @@ pub struct WorkClippingsQuery {
     limit: Option<i64>,
     /// How many to skip (default 0).
     offset: Option<i64>,
+    /// `newest` (default) or `book`.
+    sort: Option<ClippingOrder>,
+    /// A clipping id (from a link): answer with the page that has it (`offset` says where it
+    /// starts). `offset` is then used only if the filters leave the clipping out.
+    clipping: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -498,6 +513,11 @@ pub struct MyClippingsQuery {
     limit: Option<i64>,
     /// How many to skip (default 0).
     offset: Option<i64>,
+    /// `newest` (default) or `book`.
+    sort: Option<ClippingOrder>,
+    /// A clipping id (from a link): answer with the page that has it (`offset` says where it
+    /// starts). `offset` is then used only if the filters leave the clipping out.
+    clipping: Option<String>,
 }
 
 async fn list(
@@ -515,8 +535,17 @@ async fn list(
         kind: query.kind.map(ClippingKind::as_str),
         work_id: query.work_id,
         q: query.q.as_deref(),
+        book_order: query.sort == Some(ClippingOrder::Book),
     };
-    let (total, rows) = clippings::page(&state.db, &user.access, &filter, limit, offset).await?;
+    let (total, offset, rows) = clippings::page(
+        &state.db,
+        &user.access,
+        &filter,
+        limit,
+        offset,
+        query.clipping.as_deref(),
+    )
+    .await?;
     Ok(Json(ClippingPage {
         total,
         limit,
@@ -525,7 +554,7 @@ async fn list(
     }))
 }
 
-/// Your clippings of a book, newest first.
+/// Your clippings of a book, newest first or in the order of the book, by kind.
 #[utoipa::path(
     get, path = "/api/v1/works/{id}/clippings", operation_id = "list_work_clippings", tag = "clippings",
     security(("bearer" = []), ("cookie" = [])),
@@ -550,6 +579,8 @@ pub(crate) async fn of_work(
         q: query.q,
         limit: query.limit,
         offset: query.offset,
+        sort: query.sort,
+        clipping: query.clipping,
     };
     list(&state, &user, query).await
 }
