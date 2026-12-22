@@ -15,6 +15,8 @@ import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
+import app.moreader.data.repo.SimilarBook
+import app.moreader.data.repo.SimilarRepository
 import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
@@ -64,4 +66,13 @@ class AccountServices(
     val settings: AccountSettingsRepository,
     /** The Library's default filter and what it offers; null in tests that need none. */
     val filters: LibraryFilters? = null,
-)
+) {
+    /**
+     * The rows of suggestions already shown (ADR 0027), by book (0: "For you"): a page that is opened again with Back
+     * has its row in the first frame, so its scroll position holds. Used on the main thread only.
+     */
+    val similarShown =
+        object : LinkedHashMap<Long, List<SimilarBook>>() {
+            override fun removeEldestEntry(eldest: Map.Entry<Long, List<SimilarBook>>) = size > SimilarRepository.KEPT_BOOKS
+        }
+}

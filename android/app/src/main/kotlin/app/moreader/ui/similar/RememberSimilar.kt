@@ -13,8 +13,8 @@ import app.moreader.data.repo.SimilarRepository
 import app.moreader.ui.common.LocalOffline
 
 /**
- * The books like [workId], or "For you" when it is null, loaded while the screen that asks is open. Empty until there
- * is an answer; a book from the phone or no account has none.
+ * The books like [workId], or "For you" when it is null, loaded while the screen that asks is open. Until there
+ * is an answer, what this run of the app showed last; a book from the phone or no account has none.
  */
 @Composable
 fun rememberSimilar(
@@ -33,10 +33,13 @@ fun rememberSimilar(
             )
         }
     // New state per account and book: a late answer has nowhere to show on another one.
-    var books by remember(repository, workId) { mutableStateOf(emptyList<SimilarBook>()) }
+    var books by remember(repository, workId) { mutableStateOf(account.similarShown[workId ?: 0].orEmpty()) }
     // Asked again when the server can be reached again.
     LaunchedEffect(repository, workId, LocalOffline.current) {
-        repository.books(workId).collect { books = it }
+        repository.books(workId).collect {
+            books = it
+            account.similarShown[workId ?: 0] = it
+        }
     }
     return books
 }
