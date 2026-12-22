@@ -549,10 +549,7 @@
     <string name="journal_month">Mês</string>
     <string name="journal_year">Ano</string>
     <string name="journal_delete_review">Excluir resenha</string>
-    <string name="journal_dates_range">%1$s – %2$s</string>
     <string name="journal_dates_started">Começou em %1$s</string>
-    <string name="journal_dates_finished">Terminou em %1$s</string>
-    <string name="journal_dates_abandoned">Abandonou em %1$s</string>
     <string name="stats_books">Livros terminados</string>
     <string name="stats_hours">Horas ouvidas</string>
     <string name="stats_pages">Páginas lidas</string>
@@ -799,4 +796,16 @@
     <string name="library_settings_no_filter">Sem filtro</string>
     <string name="library_settings_change">Alterar</string>
     <string name="library_settings_remove">Remover</string>
+    <string name="journal_finished_on">Terminou em %1$s</string>
+    <string name="journal_finished_started">Terminou em %1$s · começou em %2$s</string>
+    <string name="journal_finished_in">Terminou em %1$s</string>
+    <string name="journal_finished_in_started">Terminou em %1$s · começou em %2$s</string>
+    <string name="journal_abandoned_on">Abandonou em %1$s</string>
+    <string name="journal_abandoned_started">Abandonou em %1$s · começou em %2$s</string>
+    <string name="journal_add_finish_date">Informe quando terminou</string>
+    <string name="finish_finished_on_label">Terminou em</string>
+    <string name="finish_started_on_label">Começou em (opcional)</string>
+    <string name="finish_exact_date">Data exata</string>
+    <string name="finish_month_and_year">Só mês e ano</string>
+    <string name="finish_dont_remember">Não lembro</string>
 </resources>

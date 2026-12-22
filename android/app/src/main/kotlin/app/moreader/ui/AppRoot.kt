@@ -1497,6 +1497,7 @@ private fun journalActions(
     onCancelEdit = viewModel::cancelEdit,
     onSave = viewModel::save,
     onDeleteReview = viewModel::deleteReview,
+    onDates = viewModel::saveDates,
     onGoal = viewModel::setGoal,
     onNote = viewModel::setNote,
     onDelete = viewModel::delete,

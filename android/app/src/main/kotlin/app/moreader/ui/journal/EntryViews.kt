@@ -49,6 +49,7 @@ import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalEntry
 import app.moreader.data.journal.ReviewDraft
 import app.moreader.data.journal.WhenRead
+import app.moreader.data.journal.finishForm
 import app.moreader.data.model.ReadStatus
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -75,22 +76,6 @@ internal fun formatDay(
     }
 }
 
-@Composable
-private fun dates(entry: JournalEntry): String? {
-    val read = entry.read ?: return null
-    if (read.precision == DatePrecision.Unknown) return null
-    val locale = LocalConfiguration.current.locales[0]
-    val start = read.startedOn?.let { formatDay(it, read.precision, locale) }
-    val end = read.finishedOn?.let { formatDay(it, read.precision, locale) }
-    return when {
-        start != null && end != null && start != end -> stringResource(R.string.journal_dates_range, start, end)
-        end != null && read.status == ReadStatus.Abandoned -> stringResource(R.string.journal_dates_abandoned, end)
-        end != null -> stringResource(R.string.journal_dates_finished, end)
-        start != null -> stringResource(R.string.journal_dates_started, start)
-        else -> null
-    }
-}
-
 /** A book in the timeline: cover, dates, stars, the review and the row that opens its clippings. */
 @Composable
 internal fun EntryCard(
@@ -106,6 +91,17 @@ internal fun EntryCard(
     /** Set on the entry being edited, once its draft was read. */
     editor: EditorState? = null,
 ) {
+    var editingDates by rememberSaveable(entry.key) { mutableStateOf(false) }
+    if (editingDates) {
+        FinishDatesSheet(
+            finishForm(entry.read, LocalDate.now()),
+            onSave = {
+                editingDates = false
+                actions.onDates(entry.workId, entry.read?.id, it)
+            },
+            onDismiss = { editingDates = false },
+        )
+    }
     Card(
         modifier
             .fillMaxWidth()
@@ -128,11 +124,17 @@ internal fun EntryCard(
                     if (entry.book.authors.isNotEmpty()) {
                         Text(entry.book.authors, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    (dates(entry) ?: clippedOn(entry))?.let {
-                        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (entry.read?.status == ReadStatus.Abandoned) {
-                        Text(stringResource(R.string.status_abandoned), style = MaterialTheme.typography.labelMedium)
+                    dateLine(entry, readingNow)?.let { line ->
+                        Text(
+                            line.text,
+                            Modifier
+                                .testTag(JournalTags.dates(entry.key))
+                                .clickable(enabled = line.editable) { editingDates = true }
+                                .padding(vertical = if (line.editable) 4.dp else 0.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color =
+                                if (line.missing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                     entry.review?.ratingHalfStars?.let {
                         Text(ratingStars(it), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
@@ -197,14 +199,6 @@ private fun Actions(
         onClick = { actions.onEdit(Editing(entry.key, entry.workId, needsDate = entry.read == null)) },
         modifier = Modifier.testTag(JournalTags.write(entry.key)),
     ) { Text(stringResource(R.string.journal_write_review)) }
-}
-
-/** The date of a book that is here only for its clippings: that of the newest. */
-@Composable
-private fun clippedOn(entry: JournalEntry): String? {
-    val date = entry.date?.takeIf { entry.read == null } ?: return null
-    val locale = LocalConfiguration.current.locales[0]
-    return stringResource(R.string.journal_dates_clipped, formatDay(date.toString(), DatePrecision.Day, locale))
 }
 
 /** The clipping a search found its words in; a tap shows it among the book's. */
@@ -406,7 +400,7 @@ private fun Choice(
 }
 
 @Composable
-private fun Dropdown(
+internal fun Dropdown(
     label: String,
     value: String,
     options: List<Pair<Int, String>>,

@@ -3,6 +3,8 @@ package app.moreader.ui.journal
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.ClippingGroup
 import app.moreader.data.journal.ClippingOrder
+import app.moreader.data.journal.FinishForm
+import app.moreader.data.journal.FinishMode
 import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.ReviewDraft
 
@@ -18,6 +20,7 @@ data class JournalActions(
     val onCancelEdit: () -> Unit = {},
     val onSave: (workId: Long, halfStars: Int?, body: String, readWhen: ReadWhen?) -> Unit = { _, _, _, _ -> },
     val onDeleteReview: (workId: Long) -> Unit = {},
+    val onDates: (workId: Long, readId: Long?, form: FinishForm) -> Unit = { _, _, _ -> },
     val onGoal: (year: Int, books: Int?) -> Unit = { _, _ -> },
     val onNote: (id: String, note: String) -> Unit = { _, _ -> },
     val onEditNote: (id: String) -> Unit = {},
@@ -68,6 +71,14 @@ object JournalTags {
     fun edit(key: String) = "journal-edit-$key"
 
     fun write(key: String) = "journal-write-$key"
+
+    fun dates(key: String) = "journal-dates-$key"
+
+    const val DATES_SHEET = "journal-dates-sheet"
+    const val DATES_SAVE = "journal-dates-save"
+    const val DATES_STARTED = "journal-dates-started"
+
+    fun mode(mode: FinishMode) = "journal-dates-${mode.name}"
 
     fun clippingsRow(key: String) = "journal-clippings-row-$key"
 

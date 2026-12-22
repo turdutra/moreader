@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,11 +20,15 @@ import app.moreader.R
 import app.moreader.data.api.JournalSummaryDto
 import app.moreader.data.journal.ClippedText
 import app.moreader.data.journal.Clipping
+import app.moreader.data.journal.DatePrecision
+import app.moreader.data.journal.FinishForm
+import app.moreader.data.journal.FinishMode
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalData
 import app.moreader.data.journal.JournalFilter
 import app.moreader.data.journal.JournalRead
 import app.moreader.data.journal.buildJournal
+import app.moreader.data.journal.finishForm
 import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
@@ -33,6 +38,7 @@ import app.moreader.ui.clippings.ClippingPicture
 import app.moreader.ui.journal.BookClippingsScreen
 import app.moreader.ui.journal.ClippingImageLoader
 import app.moreader.ui.journal.Editing
+import app.moreader.ui.journal.FinishDatesContent
 import app.moreader.ui.journal.JournalActions
 import app.moreader.ui.journal.JournalScreen
 import app.moreader.ui.journal.JournalState
@@ -48,8 +54,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
-@Config(qualifiers = "w411dp-h891dp")
+@Config(qualifiers = "en-rUS-w411dp-h891dp")
 @RunWith(RobolectricTestRunner::class)
 class JournalUiTest {
     // The v2 rule queues coroutine work instead of running it at once; these tests rely on the v1 behaviour.
@@ -325,5 +332,49 @@ class JournalUiTest {
         openDialog { rule.onNodeWithTag(JournalTags.GOAL_LINE).performClick() }
         rule.onNodeWithText(string(R.string.stats_goal_books)).assertIsDisplayed()
         assertEquals(0, toggled)
+    }
+
+    @Test fun `each card says its date in its own words`() {
+        val reads =
+            listOf(
+                JournalRead(1, 1, ReadStatus.Finished, startedOn = "2026-11-01", finishedOn = "2026-11-20"),
+                JournalRead(2, 2, ReadStatus.Finished, finishedOn = "2026-03-01", precision = DatePrecision.Month),
+                JournalRead(3, 3, ReadStatus.Finished, precision = DatePrecision.Unknown),
+                JournalRead(4, 4, ReadStatus.Abandoned, finishedOn = "2026-02-03"),
+                JournalRead(5, 5, ReadStatus.Reading, startedOn = "2026-01-05"),
+            )
+        val built =
+            buildJournal(
+                reads,
+                mapOf(5L to MyReview(8, "so far"), 6L to MyReview(9, "long ago")),
+                { JournalBook(it, "Book $it") },
+            )
+        rule.setContent {
+            MoreaderTheme { JournalScreen(JournalState(data = JournalData(built, emptyList(), books), year = 2026), actions) }
+        }
+
+        fun says(
+            key: String,
+            text: String,
+        ) {
+            rule.onNodeWithTag(JournalTags.LIST).performScrollToNode(hasTestTag(JournalTags.entry(key)))
+            rule.onNodeWithTag(JournalTags.dates(key), useUnmergedTree = true).assertTextEquals(text)
+        }
+        says("read-5", context.getString(R.string.journal_dates_started, "Jan 5, 2026"))
+        says("read-1", context.getString(R.string.journal_finished_started, "Nov 20, 2026", "Nov 1"))
+        says("read-2", context.getString(R.string.journal_finished_in, "March 2026"))
+        says("read-4", context.getString(R.string.journal_abandoned_on, "Feb 3, 2026"))
+        says("read-3", string(R.string.journal_add_finish_date))
+        says("work-6", string(R.string.journal_add_finish_date))
+    }
+
+    @Test fun `the sheet saves the choice`() {
+        val saved = mutableListOf<FinishForm>()
+        val initial = finishForm(null, LocalDate.of(2026, 12, 22))
+        rule.setContent { MoreaderTheme { FinishDatesContent(initial, { saved += it }, today = LocalDate.of(2026, 12, 22)) } }
+        rule.onNodeWithTag(JournalTags.mode(FinishMode.Unknown)).performClick()
+        rule.onNodeWithTag(JournalTags.DATES_STARTED).assertDoesNotExist()
+        rule.onNodeWithTag(JournalTags.DATES_SAVE).performScrollTo().performClick()
+        assertEquals(listOf(initial.copy(mode = FinishMode.Unknown)), saved)
     }
 }

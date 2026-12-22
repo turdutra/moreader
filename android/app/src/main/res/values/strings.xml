@@ -540,10 +540,7 @@
     <string name="journal_month">Month</string>
     <string name="journal_year">Year</string>
     <string name="journal_delete_review">Delete review</string>
-    <string name="journal_dates_range">%1$s – %2$s</string>
     <string name="journal_dates_started">Started %1$s</string>
-    <string name="journal_dates_finished">Finished %1$s</string>
-    <string name="journal_dates_abandoned">Abandoned %1$s</string>
     <string name="stats_books">Books finished</string>
     <string name="stats_hours">Hours listened</string>
     <string name="stats_pages">Pages read</string>
@@ -785,4 +782,16 @@
     <string name="library_settings_no_filter">No filter</string>
     <string name="library_settings_change">Change</string>
     <string name="library_settings_remove">Remove</string>
+    <string name="journal_finished_on">Finished %1$s</string>
+    <string name="journal_finished_started">Finished %1$s · started %2$s</string>
+    <string name="journal_finished_in">Finished in %1$s</string>
+    <string name="journal_finished_in_started">Finished in %1$s · started %2$s</string>
+    <string name="journal_abandoned_on">Abandoned %1$s</string>
+    <string name="journal_abandoned_started">Abandoned %1$s · started %2$s</string>
+    <string name="journal_add_finish_date">Add the date you finished</string>
+    <string name="finish_finished_on_label">Finished on</string>
+    <string name="finish_started_on_label">Started on (optional)</string>
+    <string name="finish_exact_date">Exact date</string>
+    <string name="finish_month_and_year">Month and year only</string>
+    <string name="finish_dont_remember">I don\'t remember</string>
 </resources>

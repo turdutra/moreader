@@ -8,6 +8,7 @@ import app.moreader.data.api.StatsInfoDto
 import app.moreader.data.journal.ClippingGroup
 import app.moreader.data.journal.ClippingOrder
 import app.moreader.data.journal.ClippingRepository
+import app.moreader.data.journal.FinishForm
 import app.moreader.data.journal.JournalBook
 import app.moreader.data.journal.JournalData
 import app.moreader.data.journal.JournalFilter
@@ -195,6 +196,25 @@ class JournalViewModel(
                 } else {
                     shelf.saveReview(workId, halfStars, text)
                 }
+            }
+        }
+    }
+
+    /** The dates typed on a card. A year filter that would hide the card where it moves to is dropped. */
+    fun saveDates(
+        workId: Long,
+        readId: Long?,
+        form: FinishForm,
+    ) {
+        val year = ui.value.filter.year
+        if (year != null && form.finishedOn?.year != year) setFilter(ui.value.filter.copy(year = null))
+        viewModelScope.launch {
+            try {
+                shelf.setReadDates(workId, readId, form)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ui.update { it.copy(saveFailed = true) }
             }
         }
     }
