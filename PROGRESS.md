@@ -413,6 +413,10 @@
   (needs two releases that have the updater). The strings are in `strings.xml` (`update_*`, `menu_check_updates`)
   and need pt-BR.
 
+- 2026-12-22, after v0.2.0 (Arthur's feedback, branch `t3/one-kind-of-tag`): one kind of tag on book and series pages,
+  "On this phone" only as a filter chip, and temporary copies listed there with a clock. Offline, a series
+  with nothing on the phone is dimmed like a book. App only.
+
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
 - GitHub from this machine: `source /home/coder/projects/.toolchains/gh-env.sh`, then `gh …` and

@@ -310,6 +310,9 @@ While offline (with a button in the offline line that turns on "On this phone"),
 phone, downloaded nor cached are dimmed and marked "Not on this phone"; tapping one says
 so at once and still offers its page.
 
+Amended after v0.2.0: the same mark is on a series of which no volume is on the phone (it still opens, to see what is in
+it), and on each volume inside a series.
+
 ### Not testable without a device
 The real behaviour of a captive portal, Private DNS failures, a Tailscale or AdGuard VPN going down, and how quickly
 Android reports network changes.

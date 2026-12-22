@@ -163,19 +163,13 @@ class LibraryRepository(
 
     /**
      * The books that can be opened without the server: downloaded ones, and ebooks still in the cache from reading
-     * them. Emits again when a download changes.
+     * them. Emits again when a download or the cache changes.
      */
     fun onThisPhone(): Flow<Set<Long>> =
-        (downloads?.observeAll() ?: flowOf(emptyList())).map { rows ->
+        combine(downloads?.observeAll() ?: flowOf(emptyList()), BookCache.changes) { rows, _ ->
             val downloaded = rows.filter { it.state == DownloadState.COMPLETE }.map { it.workId }
             val cached =
-                withContext(Dispatchers.IO) {
-                    booksDir
-                        ?.list()
-                        ?.filterNot { it.endsWith(".etag") || it.endsWith(".part") }
-                        ?.mapNotNull { it.substringBefore('-').toLongOrNull() }
-                        .orEmpty()
-                }
+                withContext(Dispatchers.IO) { booksDir?.let(BookCache::items).orEmpty().toList() }
             downloaded.toSet() + if (cached.isEmpty()) emptyList() else dao.worksOfItems(session.serverId, cached)
         }
 
@@ -193,6 +187,19 @@ class LibraryRepository(
                 .filter { it.workId == workId }
                 .firstNotNullOfOrNull { manager.manifest(it.itemId)?.work }
         if (work != null) save(work)
+    }
+
+    /**
+     * The series that [workIds] (books on this phone) are in: what can be read of a series without the server. A
+     * download whose book was never cached says its series in its manifest.
+     */
+    suspend fun seriesOf(workIds: Set<Long>): Set<Long> {
+        val served = workIds.filter { it > 0 }
+        val rows = served.chunked(QUERY_PART).flatMap { dao.seriesOfWorks(session.serverId, it) }
+        val unknown = served - rows.map { it.workId }.toSet()
+        unknown.forEach { restoreFromDownload(it) }
+        val restored = unknown.chunked(QUERY_PART).flatMap { dao.seriesOfWorks(session.serverId, it) }
+        return (rows + restored).mapNotNullTo(HashSet()) { it.seriesId }
     }
 
     /** How many stored books say nothing of their genres (and language): kept before the app knew them. */
@@ -470,6 +477,10 @@ class LibraryRepository(
     companion object {
         const val PAGE_SIZE = 50
         const val CONTINUE_LIMIT = 12
+
+        /** SQLite takes at most 999 values in one query. */
+        private const val QUERY_PART = 500
+
         private const val MATCH_PAGE = 200
     }
 }

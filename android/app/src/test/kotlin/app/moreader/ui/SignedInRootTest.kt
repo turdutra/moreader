@@ -7,8 +7,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -34,7 +32,6 @@ import app.moreader.data.db.ReadEntity
 import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadSettingsStore
 import app.moreader.data.download.DownloadState
-import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.lang.LanguageDownloads
 import app.moreader.data.lang.LanguagePrefs
 import app.moreader.data.lang.LocalDictionaries
@@ -378,14 +375,17 @@ class SignedInRootTest {
         rule.onNodeWithTag(FilterTags.format(ItemKind.Epub)).performScrollTo().performClick()
         rule.onNodeWithTag(FilterTags.APPLY).performClick()
 
-        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).assertIsOff().performClick()
-        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).assertIsOn()
+        fun toggleOnPhone() {
+            rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+            rule.onNodeWithTag(FilterTags.ON_PHONE).performScrollTo().performClick()
+            rule.onNodeWithTag(FilterTags.APPLY).performClick()
+        }
+        toggleOnPhone()
         rule.waitForText("The Phone & the Book")
         rule.onNodeWithText("Dune").assertDoesNotExist()
         rule.onNodeWithText(string(R.string.phone_chip), substring = true).assertExists()
 
-        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).performClick()
-        rule.onNodeWithTag(LibraryTags.ON_PHONE_TOGGLE).assertIsOff()
+        toggleOnPhone()
         rule.onNodeWithTag(FilterTags.LINE).assertIsDisplayed()
         rule.onNodeWithTag(LibraryTags.FILTER).performClick()
         rule.onNodeWithTag(FilterTags.format(ItemKind.Epub)).performScrollTo().assertIsSelected()

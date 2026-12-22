@@ -442,6 +442,7 @@ class AppContainer(
                                 .toString()
                         }
                     },
+                    booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
                 ),
             settings = settings,
             filters =

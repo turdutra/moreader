@@ -141,6 +141,7 @@ class BookRepository(
             target.setLastModified(System.currentTimeMillis())
             trim(keep = target)
         }
+        BookCache.changed()
         return LocalBook(target, format, sourceNameOf(file))
     }
 
@@ -179,7 +180,7 @@ class BookRepository(
     private suspend fun forget(itemId: Long) =
         withContext(Dispatchers.IO) {
             booksDir.listFiles { f -> f.name.startsWith("$itemId-") }?.forEach { it.delete() }
-            Unit
+            BookCache.changed()
         }
 
     /** The position stored on this device, at once. */

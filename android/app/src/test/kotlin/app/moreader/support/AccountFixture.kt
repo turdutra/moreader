@@ -31,6 +31,7 @@ import app.moreader.data.outbox.OutboxTarget
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.Mappers
 import app.moreader.data.sync.AnnotationRepository
 import app.moreader.data.sync.BookmarkRepository
@@ -279,6 +280,7 @@ fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
                                     .toString()
                             }
                         },
+                        booksDir = BookCache.dirFor(context.cacheDir, serverId),
                     )
                 },
             settings = accountSettings,

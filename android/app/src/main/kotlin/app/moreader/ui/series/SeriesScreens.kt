@@ -73,9 +73,11 @@ import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.SourceCredit
+import app.moreader.ui.common.TagChips
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
+import app.moreader.ui.common.seriesNotOnPhone
 import app.moreader.ui.common.volumeChapterLabel
 import app.moreader.ui.detail.Description
 import app.moreader.ui.library.CardSelection
@@ -224,9 +226,11 @@ private fun SeriesCard(
     onClick: () -> Unit,
     selection: CardSelection?,
 ) {
+    val away = seriesNotOnPhone(series.id)
     Column(
         Modifier
             .selectableCard(series.id, selection, onClick)
+            .alpha(if (away) 0.4f else 1f)
             .testTag(SeriesTags.card(series.id)),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -240,7 +244,7 @@ private fun SeriesCard(
                 stringResource(R.string.series_matching_count, matched, series.workCount, matchLabel)
             } else {
                 stringResource(R.string.series_read_count, series.finishedCount, series.workCount)
-            },
+            } + if (away) " · " + stringResource(R.string.not_on_phone) else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -282,6 +286,8 @@ fun SeriesDetailScreen(
     onDownloadAll: (() -> Unit)? = null,
     /** "Identify…" for a comic series, through this volume. */
     onIdentify: ((workId: Long) -> Unit)? = null,
+    /** A tap on a genre: the Library with only that one. */
+    onGenre: ((slug: String) -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -311,7 +317,7 @@ fun SeriesDetailScreen(
             OfflineLine()
             when {
                 series != null -> {
-                    SeriesBody(series, onOpenVolume)
+                    SeriesBody(series, onOpenVolume, onGenre)
                 }
 
                 state.error != null -> {
@@ -363,6 +369,7 @@ private fun SeriesMenu(onIdentify: () -> Unit) {
 private fun SeriesBody(
     series: SeriesDetail,
     onOpenVolume: (SeriesVolume) -> Unit,
+    onGenre: ((String) -> Unit)?,
 ) {
     val target = SeriesOrder.firstUnfinished(series.volumes) ?: SeriesOrder.first(series.volumes)
     val started = SeriesOrder.started(series.volumes)
@@ -391,19 +398,10 @@ private fun SeriesBody(
                         }
                     }
                 }
+                TagChips(series.genres, series.tags, onGenre)
                 series.description?.let {
                     Description(it, lines = 3)
                     series.source?.let { source -> SourceCredit(source) }
-                }
-                if (series.genres.isNotEmpty()) {
-                    Text(series.genres.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                }
-                if (series.tags.isNotEmpty()) {
-                    Text(
-                        series.tags.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 if (target != null) {
                     val name = volumeChapterLabel(target.volumeNumber, target.chapterNumber) ?: target.title

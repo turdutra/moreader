@@ -315,3 +315,7 @@ clipping is. The switch is not shown when no other volume has clippings.
   order. Access as everywhere: 404 for a series the user may not see, nothing of a volume they may not see. A gone
   volume's clippings are included.
 - The app does this from what is stored on the phone, also offline.
+
+## Amendment (2026-12-22, after v0.2.0): "On this phone" is only a filter
+The toggle beside the search field is gone (Arthur did not want the button there). "On this phone" is a chip in the
+Filter sheet; the line of active filters names it, and the offline line still offers it.
