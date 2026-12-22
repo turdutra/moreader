@@ -350,7 +350,7 @@
 - 2026-12-22, also in v0.2.0 (Arthur): "Look up" and "Translate" as two buttons, closed until pressed, explained at
   the first login (amendment of ADR 0020), branches `t3/lookup-translate-web` and `t3/lookup-translate-android`.
 - 2026-12-22, also in v0.2.0 (Arthur): manga metadata from AniList (ADR 0029), on `t3/v020-manga` (after #40).
-- 2026-12-22 06:35 UTC: v0.2.0 released from ca16e6b (image, signed APKs, release notes). All CI green (server, web and
+- 2026-12-22 06:26 UTC: v0.2.0 released from ca16e6b (image, signed APKs, release notes). All CI green (server, web and
   image on 0b51302; only android/ differs after it). Not tried yet: a real phone, the real Hardcover API, manga on a
   real library.
 - 2026-12-22, v0.2.0 complete on `t3/v020-manga` (PR #43, with #29 to #45): tabs, similar books and For you, selecting
