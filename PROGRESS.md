@@ -281,6 +281,10 @@
   copy in localStorage) and Clear; genres and tags on book and series pages and in the editor; books per genre
   in the statistics. Web choices: filter-builder conditions stay as "More conditions" in the dialog (not part of
   a default, nor are tags); the active-filters line also shows "Back to default" when nothing is on.
+  Also in: Sort button and default sorting, gear at the top right, goal on the collapsed card.
+  Planned for v0.1.9, not confirmed: tabs Library, Journal, Menu. Downloaded books only in Library ("On this
+  phone"); Menu > Downloads and storage is one page with running downloads, space used and the settings
+  (no separate downloads tab, so no gear needed there).
 - 2026-12-21 22:05 UTC, v0.1.7: in main: #13/#18 Journal server, #16/#21 web Journal and Library, #17 phone
   books and the new Downloads tab, #20 test helper. Still open and stacked, landing together through #22
   (local-first offline, release candidate): #19 app Journal incl. #15 first-login setup, #23 "On this
