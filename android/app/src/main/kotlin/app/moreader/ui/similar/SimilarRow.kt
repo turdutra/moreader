@@ -45,7 +45,8 @@ object SimilarTags {
     const val SHEET = "similar-sheet"
     const val SEE = "similar-see"
 
-    fun book(book: SimilarBook) = if (book.workId != null) "similar-work-${book.workId}" else "similar-external-${book.externalId}"
+    fun book(book: SimilarBook) =
+        if (book.workId != null) "similar-work-${book.workId}" else "similar-external-${book.provider}-${book.externalId}"
 }
 
 /**
@@ -60,18 +61,21 @@ fun SimilarRow(
     modifier: Modifier = Modifier,
 ) {
     if (books.isEmpty()) return
-    var sheetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxWidth().testTag(SimilarTags.ROW), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         // Not lazy (20 books at most): the row keeps one height while it scrolls, so nothing below it jumps.
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             books.forEach { book ->
-                Tile(book) { if (book.workId != null) onOpenBook(book.workId) else sheetId = book.externalId }
+                Tile(book) { if (book.workId != null) onOpenBook(book.workId) else sheet = book.externalKey }
             }
         }
     }
-    books.firstOrNull { it.externalId != null && it.externalId == sheetId }?.let { ExternalSheet(it) { sheetId = null } }
+    books.firstOrNull { it.externalId != null && it.externalKey == sheet }?.let { ExternalSheet(it) { sheet = null } }
 }
+
+/** Ids of two providers may be the same number. */
+private val SimilarBook.externalKey get() = "$provider/$externalId"
 
 @Composable
 private fun Tile(
@@ -140,7 +144,7 @@ private fun ExternalSheet(
                     },
                     modifier = Modifier.testTag(SimilarTags.SEE),
                 ) {
-                    Text(stringResource(R.string.see_on_hardcover))
+                    Text(stringResource(if (book.provider == "anilist") R.string.see_on_anilist else R.string.see_on_hardcover))
                 }
             }
         }

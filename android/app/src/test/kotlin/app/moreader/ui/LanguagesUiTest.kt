@@ -3,7 +3,12 @@ package app.moreader.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
@@ -34,6 +39,7 @@ import app.moreader.ui.lang.LookupTags
 import app.moreader.ui.lang.ModelRow
 import app.moreader.ui.theme.MoreaderTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,5 +152,29 @@ class LanguagesUiTest {
         }
         rule.onNodeWithText("on this server", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(LookupTags.DOWNLOAD).assertDoesNotExist()
+    }
+
+    private fun said(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(text))
+
+    @Test fun `TalkBack hears loading, the result and a failure from a container that stays`() {
+        var state by mutableStateOf(LookupState(LookupKind.Translation, source = "de", target = "pt"))
+        rule.setContent { MoreaderTheme { LookupContent(state) } }
+        val panel = rule.onNodeWithTag(LookupTags.ROOT)
+        panel.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        panel.assert(said("Loading…"))
+        rule.runOnIdle { state = state.copy(translation = TranslationState.Result(Translation.Done("cão"))) }
+        panel.assert(said("cão"))
+        rule.runOnIdle { state = state.copy(translation = TranslationState.Result(Translation.Failed)) }
+        panel.assert(said("The translation failed."))
+    }
+
+    @Config(qualifiers = "w800dp-h360dp-land")
+    @Test
+    fun `lying down the Download button is beside the text`() {
+        val state = LookupState(LookupKind.Dictionary, dictionary = DictionaryState.NoDictionary("de", onServer = true))
+        rule.setContent { MoreaderTheme { LookupContent(state) } }
+        val text = rule.onNodeWithText("No German dictionary on this phone.").getBoundsInRoot()
+        val button = rule.onNodeWithTag(LookupTags.DOWNLOAD).getBoundsInRoot()
+        assertTrue(button.left >= text.right)
     }
 }

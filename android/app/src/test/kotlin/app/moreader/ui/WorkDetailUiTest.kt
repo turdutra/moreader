@@ -1,8 +1,11 @@
 package app.moreader.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,6 +19,7 @@ import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
+import app.moreader.data.model.MetadataSource
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesRef
@@ -63,6 +67,24 @@ class WorkDetailUiTest {
             WorkItem(10, 1, ItemKind.Epub, 1, false, 0, null, 612),
             WorkItem(11, 1, ItemKind.Audio, 14, false, 0, 7380.0, null),
         )
+
+    @Test fun `a description from AniList says so and links its page`() {
+        val links = mutableListOf<String>()
+        val uris =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    links += uri
+                }
+            }
+        val manga = detail(book).copy(description = "Neo-Tokyo.", source = MetadataSource("AniList", "https://anilist.co/manga/1"))
+        rule.setContent {
+            CompositionLocalProvider(LocalUriHandler provides uris) {
+                MoreaderTheme { WorkDetailScreen(WorkDetailState(manga, false), {}, onBack = {}) }
+            }
+        }
+        rule.onNodeWithText("From AniList").performScrollTo().performClick()
+        assertEquals(listOf("https://anilist.co/manga/1"), links)
+    }
 
     @Test fun `shows title, credits, series, description and the row of buttons`() {
         rule.setContent {

@@ -3,7 +3,7 @@
 	import type { ExternalBook } from '../api/similar';
 	import { joinText } from '../format';
 	import { t } from '../i18n/index.svelte';
-	import { hardcoverUrl, ownCover } from '../similar';
+	import { anilistUrl, hardcoverUrl, ownCover } from '../similar';
 	import Cover from './Cover.svelte';
 	import Modal from './Modal.svelte';
 
@@ -11,7 +11,16 @@
 
 	const cover = $derived(ownCover(book.cover_url));
 	const byline = $derived(joinText(book.authors));
-	const link = $derived(hardcoverUrl(book.url));
+	// Each provider's link only to its own site.
+	const link = $derived.by(() => {
+		const provider = book.provider ?? 'hardcover';
+		if (provider === 'anilist') {
+			const href = anilistUrl(book.url);
+			return href ? { href, label: t('common.seeOnAniList') } : null;
+		}
+		const href = provider === 'hardcover' ? hardcoverUrl(book.url) : null;
+		return href ? { href, label: t('common.seeOnHardcover') } : null;
+	});
 </script>
 
 <Modal title={book.title} {onclose}>
@@ -25,8 +34,8 @@
 			<p class="muted">{t('common.notInLibrary')}</p>
 			{#if link}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- another site -->
-				<a class="btn" href={link} target="_blank" rel="noopener noreferrer">
-					{t('common.seeOnHardcover')}
+				<a class="btn" href={link.href} target="_blank" rel="noopener noreferrer">
+					{link.label}
 				</a>
 			{/if}
 		</div>

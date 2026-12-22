@@ -50,4 +50,7 @@ data class SeriesDetail(
     val coverUrl: String?,
     /** In the server's reading order: by volume, then chapter, then title; specials last. */
     val volumes: List<SeriesVolume>,
+    val description: String? = null,
+    val publishedYear: Int? = null,
+    val source: MetadataSource? = null,
 )

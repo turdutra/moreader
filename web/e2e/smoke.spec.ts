@@ -962,7 +962,8 @@ async function newFolder(page: Page, name: string, inside?: string): Promise<num
 /** An entry of the library's "⋮" menu. */
 async function moreAction(on: Page, name: string | RegExp) {
 	await on.getByRole('button', { name: 'More actions', exact: true }).click();
-	await on.getByRole('menuitem', { name }).click();
+	// "Select" is not "Select all (6)".
+	await on.getByRole('menuitem', { name, exact: typeof name === 'string' }).click();
 }
 
 let comic: { work: number; item: number; title: string } | undefined;

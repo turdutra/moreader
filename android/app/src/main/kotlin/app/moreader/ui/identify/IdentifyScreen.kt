@@ -159,7 +159,7 @@ fun IdentifyScreen(
         AlertDialog(
             onDismissRequest = actions.onDismiss,
             title = { Text(stringResource(R.string.identify_confirm_title)) },
-            text = { Text(stringResource(R.string.identify_confirm_body, candidate.title)) },
+            text = { SeriesWide(state, stringResource(R.string.identify_confirm_body, candidate.title)) },
             confirmButton = {
                 TextButton(onClick = actions.onApply, modifier = Modifier.testTag(IdentifyTags.CONFIRM)) {
                     Text(stringResource(R.string.identify_confirm_use))
@@ -172,7 +172,7 @@ fun IdentifyScreen(
         AlertDialog(
             onDismissRequest = actions.onDismiss,
             title = { Text(stringResource(R.string.identify_none_title)) },
-            text = { Text(stringResource(R.string.identify_none_body)) },
+            text = { SeriesWide(state, stringResource(R.string.identify_none_body)) },
             confirmButton = {
                 TextButton(onClick = actions.onNoMatch, modifier = Modifier.testTag(IdentifyTags.NO_MATCH_CONFIRM)) {
                     Text(stringResource(R.string.identify_none_confirm))
@@ -180,6 +180,18 @@ fun IdentifyScreen(
             },
             dismissButton = { TextButton(onClick = actions.onDismiss) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+/** What a confirmation says, with what else it touches. */
+@Composable
+private fun SeriesWide(
+    state: IdentifyState,
+    body: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(body)
+        if (state.inSeries) Text(stringResource(R.string.identify_series_note))
     }
 }
 
@@ -194,6 +206,7 @@ private fun Form(
     val options = KeyboardOptions(imeAction = ImeAction.Search)
     val search = KeyboardActions(onSearch = { actions.onSearch() })
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.inSeries) Text(stringResource(R.string.identify_series_note))
         OutlinedTextField(
             value = title,
             onValueChange = actions.onTitle,
@@ -212,15 +225,17 @@ private fun Form(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag(IdentifyTags.AUTHOR),
         )
-        OutlinedTextField(
-            value = isbn,
-            onValueChange = actions.onIsbn,
-            label = { Text(stringResource(R.string.identify_field_isbn)) },
-            keyboardOptions = options,
-            keyboardActions = search,
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag(IdentifyTags.ISBN),
-        )
+        if (!state.comic) {
+            OutlinedTextField(
+                value = isbn,
+                onValueChange = actions.onIsbn,
+                label = { Text(stringResource(R.string.identify_field_isbn)) },
+                keyboardOptions = options,
+                keyboardActions = search,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(IdentifyTags.ISBN),
+            )
+        }
         Button(
             onClick = actions.onSearch,
             enabled = !state.busy && !state.saving,
@@ -272,6 +287,7 @@ private fun sourceName(provider: String): String =
         "googlebooks" -> stringResource(R.string.source_googlebooks)
         "hardcover" -> stringResource(R.string.source_hardcover)
         "audnexus" -> stringResource(R.string.source_audnexus)
+        "anilist" -> stringResource(R.string.source_anilist)
         else -> provider
     }
 

@@ -1,5 +1,6 @@
 package app.moreader.data.lang
 
+import android.database.sqlite.SQLiteException
 import app.moreader.data.api.LANGUAGE_CODE
 import app.moreader.data.api.MoreaderApi
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,8 @@ class LocalDictionaries(
             val target = file(language)
             val staged = File(dir, "$language.download")
             try {
+                // The server says "not modified" to the etag of a damaged file for ever, so that one goes first.
+                lock.withLock { if (target.isFile && opened(language) == null) discard(language) }
                 val etag = etagFile(language).takeIf { it.isFile && target.isFile }?.readText()
                 val fetched = api.downloadDictionary(language, staged, etag, onProgress)
                 if (fetched.notModified) return@withContext true
@@ -119,11 +122,33 @@ class LocalDictionaries(
         withContext(Dispatchers.IO) {
             val code = primaryLanguage(language) ?: return@withContext null
             lock.withLock {
-                val dictionary =
-                    open[code] ?: LocalDictionary.open(file(code))?.also { open[code] = it } ?: return@withLock null
-                runCatching { dictionary.lookup(query, target) }.getOrNull()
+                val dictionary = opened(code)
+                if (dictionary == null) {
+                    if (file(code).isFile) discard(code)
+                    return@withLock null
+                }
+                try {
+                    dictionary.lookup(query, target)
+                } catch (_: SQLiteException) {
+                    discard(code)
+                    null
+                } catch (_: RuntimeException) {
+                    null
+                }
             }
         }
+
+    /** The open dictionary of [language], or null when there is no file that opens as one. Under [lock]. */
+    private fun opened(language: String): LocalDictionary? =
+        open[language] ?: LocalDictionary.open(file(language))?.also { open[language] = it }
+
+    /** A file that cannot be read counts as no dictionary, and is fetched whole the next time. Under [lock]. */
+    private fun discard(language: String) {
+        open.remove(language)?.close()
+        file(language).delete()
+        etagFile(language).delete()
+        _installed.value = scan()
+    }
 }
 
 /** `en` of `en-GB` or `EN`; null for text that is no language code. */

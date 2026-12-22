@@ -81,6 +81,14 @@ data class WorkDetail(
     /** Who last identified it and when (unix seconds); the server tells admins only. */
     val identifiedBy: String? = null,
     val identifiedAt: Long? = null,
+    /** Where the description comes from, when it is to be credited. */
+    val source: MetadataSource? = null,
+)
+
+/** "From AniList": the name to show and its https page (ADR 0029). */
+data class MetadataSource(
+    val name: String,
+    val url: String,
 )
 
 data class ContinueItem(

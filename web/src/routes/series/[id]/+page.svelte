@@ -13,8 +13,14 @@
 	import Chips from '../../../lib/components/Chips.svelte';
 	import AppliedChips from '../../../lib/components/library/AppliedChips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
+	import GearIcon from '../../../lib/components/GearIcon.svelte';
+	import IdentifyDialog from '../../../lib/components/IdentifyDialog.svelte';
+	import Menu from '../../../lib/components/Menu.svelte';
+	import SeriesAbout from '../../../lib/components/SeriesAbout.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
+	import { getWork, type WorkDetail } from '../../../lib/api/works';
 	import { errorMessage } from '../../../lib/format';
+	import { session } from '../../../lib/session.svelte';
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { genreName } from '../../../lib/library/genres';
 	import { matchingWorks } from '../../../lib/library/counts';
@@ -26,6 +32,7 @@
 		finishedCount,
 		firstUnfinished,
 		groupSeriesWorks,
+		identifyTarget,
 		isReadable
 	} from '../../../lib/series';
 
@@ -36,6 +43,10 @@
 	/** Works whose "Mark finished" is running. */
 	let busy = $state<Record<number, true>>({});
 	let note = $state<string | null>(null);
+	/** What Identify did. */
+	let identified = $state<string | null>(null);
+	/** The volume being identified; the dialog is open while it is set. */
+	let identifying = $state<WorkDetail | null>(null);
 
 	$effect(() => {
 		const id = Number(page.params.id);
@@ -45,6 +56,8 @@
 		notFound = false;
 		loading = true;
 		note = null;
+		identified = null;
+		identifying = null;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -112,6 +125,37 @@
 			: null;
 	}
 
+	const identifyWork = $derived(
+		series && session.user?.can_identify ? identifyTarget(series.works) : null
+	);
+
+	async function identify() {
+		const id = series?.id;
+		if (!identifyWork) return;
+		note = null;
+		identified = null;
+		try {
+			const detail = await getWork(identifyWork.id);
+			// Not if another series is on screen by now.
+			if (series?.id === id && detail.can_identify) identifying = detail;
+		} catch (e) {
+			note = errorMessage(e);
+		}
+	}
+
+	/** Identify changed the series: show it again, without the spinner. */
+	async function changed(text: string) {
+		identified = text;
+		const id = series?.id;
+		if (id === undefined) return;
+		try {
+			const detail = await getSeries(id);
+			if (series?.id === id) series = detail;
+		} catch (e) {
+			note = errorMessage(e);
+		}
+	}
+
 	async function finish(work: SeriesWork) {
 		busy[work.id] = true;
 		note = null;
@@ -151,6 +195,19 @@
 	<p class="alert" role="alert">{error}</p>
 {:else if series}
 	<article class="series">
+		{#if identifyWork}
+			<div class="corner" data-testid="series-gear">
+				<Menu
+					label={t('web.series.menu')}
+					sections={[{ id: 'mine', items: [{ id: 'identify', label: t('common.identify') }] }]}
+					onselect={() => void identify()}
+					buttonClass="btn secondary gear"
+					end
+				>
+					{#snippet icon()}<GearIcon />{/snippet}
+				</Menu>
+			</div>
+		{/if}
 		<div class="cover">
 			<Cover
 				workId={coverWorkId ?? 0}
@@ -184,6 +241,9 @@
 				label={t('web.series.tags')}
 				href={(tag) => `/?tag=${encodeURIComponent(tag)}`}
 			/>
+			{#key series.id}
+				<SeriesAbout {series} />
+			{/key}
 			{#if goHref}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
 				<a class="btn" href={goHref} data-testid="series-continue">
@@ -194,6 +254,16 @@
 	</article>
 
 	{#if note}<p class="alert" role="alert">{note}</p>{/if}
+	{#if identified}<p class="alert ok" role="status">{identified}</p>{/if}
+
+	{#if identifying}
+		<IdentifyDialog
+			work={identifying}
+			admin={session.user?.role === 'admin'}
+			onchanged={changed}
+			onclose={() => (identifying = null)}
+		/>
+	{/if}
 
 	<AppliedChips
 		filters={isEmpty(filters) ? emptyFilters() : filters}
@@ -219,6 +289,8 @@
 
 <style>
 	.series {
+		/* The gear sits in its top right corner. */
+		position: relative;
 		display: grid;
 		grid-template-columns: minmax(9rem, 14rem) 1fr;
 		gap: 1.5rem 2rem;
@@ -229,10 +301,29 @@
 	@media (max-width: 36rem) {
 		.series {
 			grid-template-columns: 1fr;
+			padding-top: 3rem;
 		}
 
 		.cover {
 			max-width: 12rem;
+		}
+	}
+
+	.corner {
+		position: absolute;
+		top: 0;
+		right: 0;
+	}
+
+	.corner :global(.gear) {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.55rem 0.7rem;
+	}
+
+	@media (min-width: 36.01rem) {
+		.info h1 {
+			padding-right: 3.5rem;
 		}
 	}
 
@@ -243,12 +334,6 @@
 
 	.info p {
 		margin-top: 0;
-	}
-
-	.description {
-		white-space: pre-line;
-		max-width: 65ch;
-		overflow-wrap: anywhere;
 	}
 
 	.works {

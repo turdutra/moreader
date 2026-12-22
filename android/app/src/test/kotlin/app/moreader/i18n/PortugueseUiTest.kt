@@ -85,7 +85,7 @@ class PortugueseUiTest {
         rule.onNodeWithText("Idiomas").assertIsDisplayed()
         rule.onNodeWithText("Idioma do app").assertIsDisplayed()
         rule.onNodeWithText("Traduzir para").assertIsDisplayed()
-        rule.onNodeWithText("Dicionários").assertIsDisplayed()
+        rule.onNodeWithText("Consultar palavras").assertIsDisplayed()
         rule.onNodeWithText("Baixar").assertIsDisplayed()
         rule.onNodeWithTag(LanguagesTags.APP_LANGUAGE).performClick()
         rule.onNodeWithText("English").assertIsDisplayed()

@@ -199,6 +199,7 @@ object ApiSchemas {
             "SimilarBook" to SimilarBookDto.serializer().descriptor,
             "Recommendations" to RecommendationsDto.serializer().descriptor,
             "ExternalBook" to ExternalBookDto.serializer().descriptor,
+            "SourceInfo" to SourceInfoDto.serializer().descriptor,
             "Because" to BecauseDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,

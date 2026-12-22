@@ -66,6 +66,14 @@ class SimilarUiTest {
             url = "https://hardcover.app/books/x",
         )
 
+    @Test fun `a manga suggestion is seen on AniList, apart from the book with the same number`() {
+        val manga = other.copy(provider = "anilist", title = "Monster", url = "https://anilist.co/manga/50")
+        rule.setContent { MoreaderTheme { SimilarRow("Similar books", listOf(other.copy(provider = "hardcover"), manga), {}) } }
+        rule.onNodeWithTag(SimilarTags.book(manga)).performClick()
+        rule.onNodeWithText("See on AniList").assertExists()
+        rule.onNodeWithText("See on Hardcover").assertDoesNotExist()
+    }
+
     @Test fun `the book page shows the row, opens a library book and a sheet for another`() {
         val opened = mutableListOf<Long>()
         val links = mutableListOf<String>()
