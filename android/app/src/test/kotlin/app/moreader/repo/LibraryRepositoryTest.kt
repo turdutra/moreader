@@ -1,8 +1,5 @@
 package app.moreader.repo
 
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import android.content.Context
 import androidx.paging.PagingSource
 import androidx.paging.testing.asSnapshot
@@ -22,8 +19,11 @@ import app.moreader.support.FakeServer
 import app.moreader.support.Json
 import app.moreader.support.TestHttp
 import app.moreader.support.expectThrows
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -81,6 +81,8 @@ data class WorkEntity(
     val addedAt: Long? = null,
     val lastReadAt: Long? = null,
     val publishedYear: Int? = null,
+    /** The first author as the server files it; null when not known. */
+    val authorSort: String? = null,
 )
 
 /** The fields only the detail call returns. */

@@ -100,6 +100,8 @@ data class WorkSummaryDto(
     /** Null from an older server. */
     @SerialName("added_at") val addedAt: Long? = null,
     @SerialName("last_read_at") val lastReadAt: Long? = null,
+    /** The first author's name as the server files it ("Miller, Madeline"). */
+    @SerialName("author_sort") val authorSort: String? = null,
     @SerialName("published_year") val publishedYear: Long? = null,
 )
 

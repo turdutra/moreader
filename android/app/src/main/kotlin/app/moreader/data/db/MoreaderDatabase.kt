@@ -239,6 +239,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     db.execSQL("ALTER TABLE `works` ADD COLUMN `addedAt` INTEGER")
                     db.execSQL("ALTER TABLE `works` ADD COLUMN `lastReadAt` INTEGER")
                     db.execSQL("ALTER TABLE `works` ADD COLUMN `publishedYear` INTEGER")
+                    db.execSQL("ALTER TABLE `works` ADD COLUMN `authorSort` TEXT")
                     // What the opened books already said. Genres are a JSON array of plain words.
                     val detail = "FROM work_details d WHERE d.serverId = works.serverId AND d.workId = works.id"
                     db.execSQL(

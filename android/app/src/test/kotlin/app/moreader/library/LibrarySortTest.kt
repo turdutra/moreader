@@ -68,17 +68,17 @@ class LibrarySortTest {
             book(
                 1,
                 "Ábaco",
-                "Zed",
-                """"added_at":100,"published_year":1990,"my_rating_half_stars":6,"series":{"id":2,"name":"Saga"},"volume_number":2.0""",
+                "Al Young",
+                """"author_sort":"Young, Al","added_at":100,"published_year":1990,"my_rating_half_stars":6,"series":{"id":2,"name":"Saga"},"volume_number":2.0""",
             ),
-            book(2, "banana", "émile", """"added_at":300,"last_read_at":50"""),
+            book(2, "banana", "Zoe émile", """"added_at":300,"last_read_at":50"""),
             book(
                 3,
                 "Cedar",
-                "Anna",
-                """"added_at":200,"published_year":2001,"last_read_at":90,"series":{"id":2,"name":"Saga"},"volume_number":1.0""",
+                "Dan Abbot",
+                """"author_sort":"Abbot, Dan","added_at":200,"published_year":2001,"last_read_at":90,"series":{"id":2,"name":"Saga"},"volume_number":1.0""",
             ),
-            book(4, "delta", "Bo", """"added_at":200,"my_rating_half_stars":9,"series":{"id":1,"name":"atlas"}"""),
+            book(4, "delta", "Bo Dunn", """"added_at":200,"my_rating_half_stars":9,"series":{"id":1,"name":"atlas"}"""),
         )
 
     /** What `GET /works?sort=` answers for [books], by the rules of the API (ADR 0023, "API (sorting)"). */
@@ -86,7 +86,9 @@ class LibrarySortTest {
         mapOf(
             "title" to listOf(1, 2, 3, 4),
             "-title" to listOf(4, 3, 2, 1),
+            // By surname; the server says it for two, the phone derives it for the others.
             "author" to listOf(3, 4, 2, 1),
+            "-author" to listOf(1, 2, 4, 3),
             "added" to listOf(2, 3, 4, 1),
             "-added" to listOf(1, 3, 4, 2),
             "published" to listOf(3, 1, 2, 4),

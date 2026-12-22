@@ -9,6 +9,7 @@ import app.moreader.data.library.FilterFacts
 import app.moreader.data.library.FilterStatus
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.SortValues
+import app.moreader.data.library.authorSort
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
@@ -123,7 +124,7 @@ class LocalBooks(
                 SortValues(
                     id = itemId,
                     title = title,
-                    author = author.ifEmpty { null },
+                    author = author.ifEmpty { null }?.let(::authorSort),
                     addedAt = addedAt / 1000,
                     lastReadAt = (openedAt / 1000).takeIf { it > 0 },
                 ),

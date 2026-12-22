@@ -537,6 +537,7 @@ class MigrationTest {
             assertEquals(true, opened.needsReview)
             assertEquals(1965, opened.publishedYear)
             assertEquals(null, opened.addedAt)
+            assertEquals(null, opened.authorSort)
             val listed = runBlocking { db.library().work(1, 2) }!!
             assertEquals(null, listed.genres)
             assertEquals(false, listed.needsReview)

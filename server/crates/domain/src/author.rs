@@ -128,39 +128,12 @@ mod tests {
 
     #[test]
     fn surname_first() {
-        for (name, want) in [
-            ("Madeline Miller", "Miller, Madeline"),
-            ("  Madeline   Miller ", "Miller, Madeline"),
-            ("J. R. R. Tolkien", "Tolkien, J. R. R."),
-            ("Machado de Assis", "Assis, Machado de"),
-            ("José de Alencar", "Alencar, José de"),
-            ("Carlos Drummond de Andrade", "Andrade, Carlos Drummond de"),
-            ("João da Cruz e Sousa", "Sousa, João da Cruz e"),
-            ("Ursula K. Le Guin", "Le Guin, Ursula K."),
-            ("Daphne du Maurier", "Maurier, Daphne du"),
-            ("Daphne Du Maurier", "Du Maurier, Daphne"),
-            ("Thomas De Quincey", "De Quincey, Thomas"),
-            ("Ludwig van Beethoven", "Beethoven, Ludwig van"),
-            ("Vincent Van der Berg", "Van der Berg, Vincent"),
-            ("Van Morrison", "Morrison, Van"),
-            ("Martin Luther King Jr.", "King, Martin Luther, Jr."),
-            ("Martin Luther King, Jr.", "King, Martin Luther, Jr."),
-            ("Kurt Vonnegut III", "Vonnegut, Kurt, III"),
-            ("Rubem Fonseca Filho", "Fonseca Filho, Rubem"),
-            ("João Cabral de Melo Neto", "Melo Neto, João Cabral de"),
-            ("Antônio Carlos Júnior", "Carlos Júnior, Antônio"),
-            ("Lima Sobrinho", "Sobrinho, Lima"),
-            ("Homer", "Homer"),
-            ("Miller, Madeline", "Miller, Madeline"),
-            ("Oxford University Press", "Oxford University Press"),
-            ("The Brothers Grimm", "The Brothers Grimm"),
-            ("Penn & Teller", "Penn & Teller"),
-            ("Fundação Getúlio Vargas", "Fundação Getúlio Vargas"),
-            ("村上 春樹", "村上 春樹"),
-            ("Лев Толстой", "Лев Толстой"),
-            ("", ""),
-        ] {
-            assert_eq!(author_sort(name), want, "{name}");
+        // Shared with the Android app, which derives the same name for the books on the phone.
+        let table = include_str!("../../../../fixtures/author_sort.json");
+        let cases: serde_json::Value = serde_json::from_str(table).unwrap();
+        for case in cases.as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            assert_eq!(author_sort(name), case["sort"].as_str().unwrap(), "{name}");
         }
     }
 }

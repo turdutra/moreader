@@ -11,6 +11,7 @@ import app.moreader.data.db.ItemEntity
 import app.moreader.data.db.WorkDetailEntity
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.library.SortValues
+import app.moreader.data.library.authorSort
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
@@ -64,6 +65,7 @@ class Mappers(
         addedAt = dto.addedAt,
         lastReadAt = dto.lastReadAt,
         publishedYear = dto.publishedYear?.toInt(),
+        authorSort = dto.authorSort,
     )
 
     fun toEntity(
@@ -181,9 +183,10 @@ class Mappers(
                     id = e.id,
                     title = e.title,
                     author =
-                        contributors(e.contributorsJson)
-                            .firstOrNull { it.role == ContributorRole.Author }
-                            ?.name,
+                        e.authorSort
+                            ?: contributors(e.contributorsJson)
+                                .firstOrNull { it.role == ContributorRole.Author }
+                                ?.let { authorSort(it.name) },
                     addedAt = e.addedAt,
                     lastReadAt = e.lastReadAt,
                     publishedYear = e.publishedYear,

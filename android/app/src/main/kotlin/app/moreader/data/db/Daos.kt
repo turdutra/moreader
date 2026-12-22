@@ -98,19 +98,22 @@ abstract class LibraryDao {
     @Query("SELECT EXISTS(SELECT 1 FROM work_details WHERE serverId = :serverId AND canIdentify = 1)")
     abstract fun observeMayIdentify(serverId: Long): Flow<Boolean>
 
-    /** An answer that does not say a book's genres (an older server) keeps what is known of them and its language. */
+    /**
+     * What an answer does not say is kept from before: a book's details give no dates or filing name, and an older
+     * server no genres at all.
+     */
     @Transaction
     open suspend fun upsertWorks(works: List<WorkEntity>) {
         putWorks(
             works.map { new ->
-                if (new.genres != null) return@map new
-                val old = work(new.serverId, new.id)
+                val old = work(new.serverId, new.id) ?: return@map new
                 new.copy(
-                    genres = old?.genres,
-                    language = new.language ?: old?.language,
-                    addedAt = new.addedAt ?: old?.addedAt,
-                    lastReadAt = new.lastReadAt ?: old?.lastReadAt,
-                    publishedYear = new.publishedYear ?: old?.publishedYear,
+                    genres = new.genres ?: old.genres,
+                    language = if (new.genres == null) new.language ?: old.language else new.language,
+                    addedAt = new.addedAt ?: old.addedAt,
+                    lastReadAt = new.lastReadAt ?: old.lastReadAt,
+                    publishedYear = new.publishedYear ?: old.publishedYear,
+                    authorSort = new.authorSort ?: old.authorSort.takeIf { new.contributorsJson == old.contributorsJson },
                 )
             },
         )
