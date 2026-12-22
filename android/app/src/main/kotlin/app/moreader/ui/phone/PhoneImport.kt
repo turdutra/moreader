@@ -29,7 +29,6 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.contentSources
 
 object PhoneTags {
-    const val ADD = "phone-add"
     const val PROGRESS = "phone-import-progress"
     const val CANCEL = "phone-import-cancel"
     const val RESULT = "phone-import-result"

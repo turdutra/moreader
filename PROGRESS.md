@@ -4,6 +4,10 @@
 - 2026-12-22: ADR 0027 web, on `t3/similar-books-web`: `BookRow` with "Similar books" at the bottom of the book
   page and "For you" in the Journal (after "Reading now"), the dialog of a book that is not in the library. Needs
   the server PR (`t3/similar-books-server`, merged into this branch) first.
+- 2026-12-22: v0.1.9 app, on `t3/android-menu-tab` (ADR 0023, last amendment): the tabs are Library · Journal · Menu.
+  The Library's "On this phone" toggle, the Menu tab (dot for a failed download or a waiting update), "Downloads and
+  storage" and "Books on this phone" replace the Downloads tab and the account button. Not run on a device; version
+  not bumped.
 - 2026-12-22: v0.1.8 Android, on `t3/android-library-journal-filters`: clippings inside the book's Journal card and a
   page of one book's clippings (the Clippings view is gone), Filter button with default filter, genres (book page,
   stats), Sort button and default sorting with a "Library settings" screen, the gear at the top right, the reading
@@ -286,6 +290,9 @@
   (ADR 0028), branches `t3/bulk-select-web` (with the server part) and `t3/bulk-select-android` (after the Menu tab).
 - Versions (Arthur, 2026-12-22): the release after v0.1.8 is v0.2.0. What was planned as v0.1.9 (tabs, similar books,
   selecting many) is v0.2.0; there is no v0.1.9.
+  Ideas Arthur gives while v0.2.0 is being built go into v0.2.0 too.
+- 2026-12-22, also in v0.2.0 (Arthur): a note for every kind of clipping, and clippings of a whole series (last
+  amendment of ADR 0023), branches `t3/clipping-notes-web` (with the server part) and `t3/clipping-notes-android`.
 - 2026-12-22 03:05 UTC: v0.1.8 released from 7c3b065 (image, signed APKs, release notes): Filter button and
   sorting with defaults, genres and tags, clippings inside the book's Journal card, finish dates, gear at the
   top right. All CI green on main and on the tag. The 0.1.7 to 0.1.8 server update was rehearsed on real
