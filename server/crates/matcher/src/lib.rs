@@ -850,6 +850,7 @@ impl Matcher {
     /// Apply `candidate` to the work: the patch of unlocked fields, the provider's record, the new
     /// match state (the stored candidates are no longer needed) and who chose it, all at once;
     /// then the cover.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_candidate(
         &self,
         work: &WorkWithAuthors,

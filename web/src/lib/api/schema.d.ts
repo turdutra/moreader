@@ -1320,7 +1320,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** The series, by name. */
+		/** The series, by name or as `sort` says. */
 		get: operations['list_series'];
 		put?: never;
 		post?: never;
@@ -1794,6 +1794,8 @@ export interface components {
 			/** @description The languages whose dictionaries you want on your devices. */
 			dictionaries: string[];
 			library_filter?: components['schemas']['LibraryFilter'] | null;
+			/** @description The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title. */
+			library_sort?: string | null;
 			/** @description False until the first-login setup was finished or skipped. */
 			setup_done: boolean;
 			/** @description The language to translate into, as a language code (`pt`). */
@@ -4103,6 +4105,8 @@ export interface components {
 			/** @description The whole list, at most 64 language codes. */
 			dictionaries?: string[] | null;
 			library_filter?: components['schemas']['LibraryFilter'] | null;
+			/** @description A works sort (`title`, `author`, `-added`, ...); `null` removes the default. */
+			library_sort?: string | null;
 			setup_done?: boolean | null;
 			/** @description A language code (`pt`, `zh-yue`); `null` forgets the choice. */
 			translation_target?: string | null;
@@ -4354,6 +4358,11 @@ export interface components {
 		};
 		/** @description A work as the list shows it. */
 		WorkSummary: {
+			/**
+			 * Format: int64
+			 * @description When it was added to the library, unix seconds (the `added` sort).
+			 */
+			added_at?: number;
 			/** @description Everyone credited (authors, narrators, translators), in credit order. */
 			authors: components['schemas']['ContributorInfo'][];
 			/**
@@ -4374,6 +4383,11 @@ export interface components {
 			/** @description Language code, e.g. `en` or `pt-br`. */
 			language?: string | null;
 			/**
+			 * Format: int64
+			 * @description When you last read or listened to it, unix seconds (the `last_read` sort); null: never.
+			 */
+			last_read_at?: number | null;
+			/**
 			 * @description The libraries holding at least one item of this work that you may access, ascending. Never
 			 *     lists a library you cannot use.
 			 */
@@ -4391,6 +4405,11 @@ export interface components {
 			 *     identify books are told (ADR 0022): always false for other users.
 			 */
 			needs_review: boolean;
+			/**
+			 * Format: int64
+			 * @description The year it was published (the `published` sort).
+			 */
+			published_year?: number | null;
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
@@ -9308,6 +9327,11 @@ export interface operations {
 				kind?: components['schemas']['ItemKind'];
 				/** @description As on `GET /api/v1/works` (JSON text): only series with a matching work are listed. */
 				filter?: string;
+				/**
+				 * @description `name` (default), `added` (a book added last first) or `last_read` (yours, latest first);
+				 *     a `-` in front reverses it.
+				 */
+				sort?: string;
 			};
 			header?: never;
 			path?: never;
@@ -9961,8 +9985,10 @@ export interface operations {
 				 */
 				filter?: string;
 				/**
-				 * @description `title` (default), `added` (newest first), `series`, `rating` (yours, best first) or
-				 *     `last_read` (yours, latest first); a `-` in front reverses it (`-title`).
+				 * @description `title` (default), `author` (first author), `added` (newest first), `published` (newest
+				 *     year first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);
+				 *     a `-` in front reverses it (`-title`). Works without the value come last either way, ties
+				 *     are by title; case and accents do not matter.
 				 */
 				sort?: string;
 				/** @description Also list the works you hid (marked `hidden`). Default false. */

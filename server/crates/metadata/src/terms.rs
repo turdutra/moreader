@@ -39,15 +39,21 @@ pub fn from_raw(provider: &str, raw: &Value) -> (Vec<String>, Vec<String>) {
     let mut tags = Vec::new();
     match provider {
         crate::providers::openlibrary::NAME => {
-            // A search hit has the singular names; a lookup has the edition and the work.
+            // A search hit has `subject`; a lookup by ISBN keeps the edition and the work (which
+            // write `subjects`, `genres` and places in the singular or the plural); a work
+            // fetched by itself is one record.
             take(&mut genres, &raw["subject"]);
-            take(&mut tags, &raw["subject_place"]);
-            take(&mut tags, &raw["subject_time"]);
-            // A lookup by ISBN keeps the two records; a work fetched by itself is one.
             for record in [raw, &raw["work"], &raw["edition"]] {
                 take(&mut genres, &record["subjects"]);
-                take(&mut tags, &record["subject_places"]);
-                take(&mut tags, &record["subject_times"]);
+                take(&mut genres, &record["genres"]);
+                for key in [
+                    "subject_place",
+                    "subject_places",
+                    "subject_time",
+                    "subject_times",
+                ] {
+                    take(&mut tags, &record[key]);
+                }
             }
         }
         crate::providers::googlebooks::NAME => {

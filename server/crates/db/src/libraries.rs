@@ -207,8 +207,8 @@ pub async fn delete(db: &Db, id: i64) -> Result<DeleteOutcome> {
         // Nor may an account's default filter point at the library that gets this id next.
         sqlx::query(
             "UPDATE user_settings SET library_filter = json_set(library_filter, '$.libraries',
-                 (SELECT json_group_array(value) FROM json_each(library_filter, '$.libraries')
-                  WHERE value <> ?1))
+                 json((SELECT json_group_array(value)
+                       FROM json_each(library_filter, '$.libraries') WHERE value <> ?1)))
              WHERE json_type(library_filter, '$.libraries') = 'array'",
         )
         .bind(id)

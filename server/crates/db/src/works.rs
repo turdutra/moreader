@@ -470,6 +470,10 @@ pub enum SortKey {
     /// By when the viewer last read or listened to it. Most recent first by default; works they
     /// never opened last.
     LastRead,
+    /// By the name of the first author. Ascending by default; works without an author last.
+    Author,
+    /// By the year of publication. Newest first by default; works without a year last.
+    Published,
     /// By position in a series, then title (the OPDS series feed).
     SeriesIndex,
     /// The order of a reading list (`Extra::collection_id`), then title. Not parseable: the
@@ -495,7 +499,7 @@ impl Default for Sort {
 }
 
 impl Sort {
-    /// `title`, `added`, `series`, `rating` or `last_read`, with a `-` in front for the opposite
+    /// `title`, `author`, `added`, `published`, `series`, `rating` or `last_read`, with a `-` in front for the opposite
     /// direction (`-title` is Z to A, `-added` oldest first). Anything else is an error that says
     /// what is accepted.
     pub fn parse(text: &str) -> std::result::Result<Self, String> {
@@ -509,10 +513,12 @@ impl Sort {
             "series" => SortKey::Series,
             "rating" => SortKey::Rating,
             "last_read" => SortKey::LastRead,
+            "author" => SortKey::Author,
+            "published" => SortKey::Published,
             _ => {
                 return Err(format!(
-                    "{text:?} is not a sort. Use title, added, series, rating or last_read, \
-                     optionally with a - in front to reverse it."
+                    "{text:?} is not a sort. Use title, author, added, published, series, rating \
+                     or last_read, optionally with a - in front to reverse it."
                 ));
             }
         };
@@ -539,6 +545,8 @@ pub struct WorkSummary {
     /// It waits for a person to pick its metadata. Always false for a viewer who may not identify
     /// books ([`Access::may_identify`]).
     pub needs_review: bool,
+    /// When the viewer last read or listened to it (unix seconds).
+    pub last_read_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -560,6 +568,16 @@ struct SummaryRow {
     missing: bool,
     hidden: bool,
     needs_review: bool,
+    last_read_at: Option<i64>,
+}
+
+/// SQL: when the viewer last read or listened to the work `w` (unix seconds), or NULL.
+pub(crate) fn last_read_sql(access: &Access, w: &str) -> String {
+    format!(
+        "(SELECT MAX(lp.updated_at) FROM progress lp JOIN items li ON li.id = lp.item_id \
+         WHERE lp.user_id = {} AND li.work_id = {w}.id)",
+        access.user_id
+    )
 }
 
 /// `%text%` for a `LIKE ... ESCAPE '\'`, with the wildcards in `text` made literal.
@@ -767,25 +785,41 @@ fn push_order(
         }
     };
     qb.push(" ORDER BY ");
+    // Every order ends with the title and the id, so that pages do not overlap.
+    const BY_TITLE: &str = "w.title COLLATE folded, w.id";
     match sort.key {
         SortKey::Title => {
             qb.push(format!(
-                "w.title COLLATE NOCASE{}, w.id{}",
+                "w.title COLLATE folded{}, w.id{}",
                 dir(false),
                 dir(false)
             ));
         }
+        SortKey::Author => {
+            let author = "(SELECT au.name FROM work_authors aw JOIN authors au ON au.id = aw.author_id \
+                 WHERE aw.work_id = w.id AND aw.role = 'author' ORDER BY aw.position LIMIT 1)";
+            qb.push(format!(
+                "{author} IS NULL, {author} COLLATE folded{}, {BY_TITLE}",
+                dir(false)
+            ));
+        }
+        SortKey::Published => {
+            qb.push(format!(
+                "w.published_year IS NULL, w.published_year{}, {BY_TITLE}",
+                dir(true)
+            ));
+        }
         SortKey::Added => {
-            qb.push(format!("w.created_at{}, w.id{}", dir(true), dir(true)));
+            qb.push(format!("w.created_at{}, {BY_TITLE}", dir(true)));
         }
         SortKey::Series => {
             let d = dir(false);
             qb.push(format!(
-                "w.series_id IS NULL, s.name COLLATE NOCASE{d}, \
+                "w.series_id IS NULL, s.name COLLATE folded{d}, w.series_id, \
                  (w.volume_number IS NULL AND w.chapter_number IS NULL), \
                  w.volume_number IS NULL, w.volume_number{d}, \
                  w.chapter_number IS NULL, w.chapter_number{d}, \
-                 w.series_index IS NULL, w.series_index{d}, w.title COLLATE NOCASE, w.id"
+                 w.series_index IS NULL, w.series_index{d}, {BY_TITLE}"
             ));
         }
         SortKey::Rating => {
@@ -795,28 +829,21 @@ fn push_order(
                 access.user_id
             );
             qb.push(format!(
-                "{rating} IS NULL, {rating}{}, w.title COLLATE NOCASE, w.id",
+                "{rating} IS NULL, {rating}{}, {BY_TITLE}",
                 dir(true)
             ));
         }
         SortKey::LastRead => {
-            let last = format!(
-                "(SELECT MAX(lp.updated_at) FROM progress lp JOIN items li ON li.id = lp.item_id \
-                 WHERE lp.user_id = {} AND li.work_id = w.id)",
-                access.user_id
-            );
-            qb.push(format!(
-                "{last} IS NULL, {last}{}, w.title COLLATE NOCASE, w.id",
-                dir(true)
-            ));
+            let last = last_read_sql(access, "w");
+            qb.push(format!("{last} IS NULL, {last}{}, {BY_TITLE}", dir(true)));
         }
         SortKey::Collection => {
             qb.push("(SELECT ocw.position FROM collection_works ocw WHERE ocw.collection_id = ")
                 .push_bind(extra.collection_id.unwrap_or(0))
-                .push(" AND ocw.work_id = w.id), w.title COLLATE NOCASE, w.id");
+                .push(" AND ocw.work_id = w.id), w.title COLLATE folded, w.id");
         }
         SortKey::SeriesIndex => {
-            qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE NOCASE, w.id");
+            qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE folded, w.id");
         }
     }
     qb.push(" LIMIT ");
@@ -863,11 +890,13 @@ pub(crate) async fn search_ext(
                 EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
                         AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden,
                 ({may_identify} AND EXISTS (SELECT 1 FROM work_match wm WHERE wm.work_id = w.id
-                        AND wm.state = 'needs_review')) AS needs_review
+                        AND wm.state = 'needs_review')) AS needs_review,
+                {last_read} AS last_read_at
          FROM works w LEFT JOIN series s ON s.id = w.series_id",
         item_cond = access.item_cond("i"),
         user_id = access.user_id,
         may_identify = i64::from(access.may_identify()),
+        last_read = last_read_sql(access, "w"),
     ));
     push_filters(&mut page, access, filter, extra);
     push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
@@ -922,6 +951,7 @@ pub(crate) async fn search_ext(
             missing: row.missing,
             hidden: row.hidden,
             needs_review: row.needs_review,
+            last_read_at: row.last_read_at,
             work: row.work,
         })
         .collect();

@@ -104,9 +104,10 @@ impl LibraryFilter {
     }
 
     /// What of the stored filter applies to this viewer now.
-    fn for_viewer(mut self, access: &Access) -> Self {
+    fn for_viewer(mut self, access: &Access, existing: &[i64]) -> Self {
         self.genres.retain(|g| domain::genre::is_genre(g));
-        self.libraries.retain(|id| access.can_use_library(*id));
+        self.libraries
+            .retain(|id| existing.contains(id) && access.can_use_library(*id));
         self.needs_review &= access.may_identify();
         self
     }
@@ -183,23 +184,36 @@ pub struct AccountSettings {
     pub setup_done: bool,
     /// The default filter of the Library; null: none.
     pub library_filter: Option<LibraryFilter>,
+    /// The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title.
+    pub library_sort: Option<String>,
 }
 
 impl AccountSettings {
     /// The stored settings as this viewer gets them.
-    pub(crate) fn of(s: Settings, access: &Access) -> Self {
-        Self {
+    pub(crate) async fn of(db: &db::Db, s: Settings, access: &Access) -> Result<Self, ApiError> {
+        let existing: Vec<i64> = match &s.library_filter {
+            Some(_) => db::libraries::list(db)
+                .await?
+                .into_iter()
+                .map(|l| l.id)
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok(Self {
+            library_sort: s
+                .library_sort
+                .filter(|sort| db::works::Sort::parse(sort).is_ok()),
             library_filter: s
                 .library_filter
                 .as_deref()
                 .and_then(|json| serde_json::from_str::<LibraryFilter>(json).ok())
-                .map(|f| f.for_viewer(access)),
+                .map(|f| f.for_viewer(access, &existing)),
             ui_language: s.ui_language.as_deref().and_then(UiLanguage::parse),
             appearance: s.appearance.as_deref().and_then(Appearance::parse),
             translation_target: s.translation_target,
             dictionaries: s.dictionaries,
             setup_done: s.setup_done,
-        }
+        })
     }
 }
 
@@ -223,6 +237,10 @@ pub struct UpdateSettingsRequest {
     #[serde(default, deserialize_with = "crate::reviews::double_option")]
     #[schema(value_type = Option<LibraryFilter>)]
     pub library_filter: Option<Option<LibraryFilter>>,
+    /// A works sort (`title`, `author`, `-added`, ...); `null` removes the default.
+    #[serde(default, deserialize_with = "crate::reviews::double_option")]
+    #[schema(value_type = Option<String>)]
+    pub library_sort: Option<Option<String>>,
 }
 
 fn language_code(code: &str) -> Result<(), ApiError> {
@@ -249,10 +267,10 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<AccountSettings>, ApiError> {
-    Ok(Json(AccountSettings::of(
-        settings::get(&state.db, user.id).await?,
-        &user.access,
-    )))
+    let stored = settings::get(&state.db, user.id).await?;
+    Ok(Json(
+        AccountSettings::of(&state.db, stored, &user.access).await?,
+    ))
 }
 
 /// Change some of your settings. Answers with all of them.
@@ -295,21 +313,27 @@ pub(crate) async fn update(
             Some(unique)
         }
     };
+    if let Some(Some(sort)) = &req.library_sort {
+        db::works::Sort::parse(sort).map_err(|m| ApiError::bad_request("invalid_sort", m))?;
+    }
     let patch = Patch {
         ui_language: req.ui_language.map(|v| v.as_str().to_owned()),
         appearance: req.appearance.map(|v| v.as_str().to_owned()),
         translation_target: req.translation_target,
         dictionaries,
         setup_done: req.setup_done,
+        library_sort: req.library_sort,
         library_filter: match req.library_filter {
             None => None,
             Some(None) => Some(None),
             Some(Some(filter)) => Some(Some(
                 serde_json::to_string(&filter.checked()?)
-                    .map_err(|e| ApiError::internal(&e.to_string()))?,
+                    .map_err(|e| ApiError::internal(e.to_string()))?,
             )),
         },
     };
     let saved = settings::update(&state.db, user.id, patch, unix_now()).await?;
-    Ok(Json(AccountSettings::of(saved, &user.access)))
+    Ok(Json(
+        AccountSettings::of(&state.db, saved, &user.access).await?,
+    ))
 }

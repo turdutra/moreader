@@ -80,6 +80,14 @@ impl From<sqlx::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The collation that orders titles and names without regard to case and accents. Only used in
+/// `ORDER BY`: nothing is indexed with it.
+pub(crate) const FOLDED: &str = "folded";
+
+fn folded_order(a: &str, b: &str) -> std::cmp::Ordering {
+    domain::link::fold(a).cmp(&domain::link::fold(b))
+}
+
 /// The migrations in `migrations/`, embedded in the binary.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
@@ -166,6 +174,7 @@ impl Db {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
+            .collation(FOLDED, folded_order)
             // Negative: a size in KiB, not a number of pages. SQLite's default, said out loud.
             .pragma("cache_size", format!("-{CACHE_KIB}"))
             .busy_timeout(Duration::from_secs(5));
@@ -185,7 +194,8 @@ impl Db {
     pub async fn open_in_memory() -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .in_memory(true)
-            .foreign_keys(true);
+            .foreign_keys(true)
+            .collation(FOLDED, folded_order);
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .min_connections(1)

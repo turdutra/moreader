@@ -34,3 +34,6 @@ WHERE EXISTS (SELECT 1 FROM work_genre_sources g WHERE g.work_id = w.id)
 -- The Library's default filter of an account (ADR 0025, 0026), as JSON; NULL: no default.
 ALTER TABLE user_settings ADD COLUMN library_filter TEXT
     CHECK (library_filter IS NULL OR json_valid(library_filter));
+
+-- How the Library is sorted by default on every device (ADR 0023); NULL: by title.
+ALTER TABLE user_settings ADD COLUMN library_sort TEXT;

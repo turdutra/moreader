@@ -156,6 +156,11 @@ const EXACT: &[(&str, &[&str])] = &[
     ("horror tales", &["horror"]),
     ("ghost stories", &["horror"]),
     ("occult fiction", &["horror"]),
+    ("gothic fiction", &["horror"]),
+    ("psychological fiction", &["literary-fiction"]),
+    ("domestic fiction", &["literary-fiction"]),
+    ("bildungsromans", &["literary-fiction"]),
+    ("fantasy poetry", &["fantasy", "poetry"]),
     ("terror", &["horror"]),
     ("mystery", &["mystery"]),
     ("mysteries", &["mystery"]),
@@ -914,6 +919,50 @@ mod tests {
         for (term, want) in cases {
             assert_eq!(genres(term), *want, "{term}");
         }
+    }
+
+    /// The subjects of the fixture books and of the providers' sample records: what each gives.
+    #[test]
+    fn the_fixture_and_sample_subjects() {
+        let cases: &[(&str, &[&str])] = &[
+            // fixtures/library (Project Gutenberg).
+            ("Ravens -- Poetry", &["poetry"]),
+            ("Fantasy poetry, American", &["fantasy", "poetry"]),
+            ("Fantasy fiction", &["fantasy"]),
+            ("Children's stories", &["children"]),
+            ("Imaginary places -- Juvenile fiction", &["children"]),
+            (
+                "Alice (Fictitious character from Carroll) -- Juvenile fiction",
+                &["children"],
+            ),
+            ("Science fiction", &["science-fiction"]),
+            ("Horror tales", &["horror"]),
+            ("Gothic fiction", &["horror"]),
+            ("Scientists -- Fiction", &[]),
+            ("Monsters -- Fiction", &[]),
+            (
+                "Frankenstein, Victor (Fictitious character) -- Fiction",
+                &[],
+            ),
+            (
+                "Frankenstein's monster (Fictitious character) -- Fiction",
+                &[],
+            ),
+            // server/crates/metadata/tests/data.
+            ("Frankenstein (Fictitious character) -- Fiction", &[]),
+            ("Geneva (Switzerland) -- Fiction", &[]),
+            ("Geneva (Switzerland)", &[]),
+            ("Fiction.", &[]),
+            ("Fiction", &[]),
+            ("Literature & Fiction", &[]),
+            ("Classics", &["classics"]),
+            ("Children's Audiobooks", &["children"]),
+            ("Growing Up & Facts of Life", &[]),
+        ];
+        for (term, want) in cases {
+            assert_eq!(genres(term), *want, "{term}");
+        }
+        assert_eq!(cases.iter().filter(|(_, g)| !g.is_empty()).count(), 11);
     }
 
     #[test]

@@ -1800,6 +1800,7 @@ dependencies = [
  "metadata",
  "reqwest",
  "serde_json",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
