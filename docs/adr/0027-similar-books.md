@@ -17,6 +17,8 @@ and Audnexus have nothing. Audible has it, but only in an unofficial API.
 - **Private:** the server asks Hardcover about books only. No rating, review, user name or count of users is sent, and
   the asking is not done per user. Nobody learns of a book in a library they cannot use: it is shown to them like any
   book that is not in the library.
+- **Age limits:** a user with an age limit gets no external suggestions at all, because Hardcover does not say for what
+  age a book is. They see suggestions from their library only, and the cover route answers 404.
 - **Lazy, cached:** a list is fetched when a book page or the suggestions need it, never for the whole library, never
   while a request waits. Stored for 30 days and shared by all users; an empty answer or a failure is remembered too
   (7 days, 1 hour). An old list is shown while a new one is fetched. Matching and identifying go first in the quota.
