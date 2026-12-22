@@ -1,17 +1,14 @@
 package app.moreader.selection
 
 import androidx.lifecycle.SavedStateHandle
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.CountDownLatch
-import kotlinx.coroutines.flow.MutableSharedFlow
-import app.moreader.data.repo.SeriesCache
-import app.moreader.data.api.SeriesPageDto
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.HideRequestDto
+import app.moreader.data.api.SeriesPageDto
 import app.moreader.data.db.HiddenWorkEntity
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SelectionRepository
+import app.moreader.data.repo.SeriesCache
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.support.AccountFixture
@@ -22,6 +19,7 @@ import app.moreader.ui.library.SelectionDialog
 import app.moreader.ui.library.SelectionSearch
 import app.moreader.ui.library.SelectionViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -36,6 +34,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Selecting many (ADR 0028): what "all" is, and hiding and putting in folders, online and offline. */
 @RunWith(RobolectricTestRunner::class)
@@ -202,16 +202,24 @@ class SelectionViewModelTest {
         fake.json(
             "POST",
             "/api/v1/collections",
-            """{"id":100,"name":"To read","kind":"folder","ordered":false,"visibility":"private","owner_id":7,""" +
-                """"owner_name":"arthur","position":0,"work_count":0,"created_at":1,"updated_at":1,"editable":true}""",
+            """{"id":100,"name":"To read","kind":"folder","ordered":false,"visibility":"private","position":0,""" +
+                """"owner":"arthur","mine":true,"created_at":1,"updated_at":1}""",
             201,
         )
-        runBlocking { a.drain() }
+        assertEquals(1, runBlocking { a.drain() }.sent)
 
         model.addToFolder(asked.folders.single())
 
         await { model.message.first { it?.addedTo == "To read" } }
-        assertEquals(listOf(5L), runBlocking { a.db.personal().collectionWorks(1, 100).map { it.workId } })
+        assertEquals(
+            listOf(5L),
+            runBlocking {
+                a.db
+                    .personal()
+                    .collectionWorks(1, 100)
+                    .map { it.workId }
+            },
+        )
     }
 
     @Test fun `offline, a series with a hidden volume and a missing one is not passed as complete`() {

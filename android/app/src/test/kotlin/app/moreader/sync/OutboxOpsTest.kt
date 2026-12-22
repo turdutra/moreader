@@ -386,6 +386,12 @@ class OutboxOpsTest {
 
             assertEquals(0, result.dropped)
             assertEquals(1, result.waiting)
-            assertEquals(listOf(1L, 2L), a.db.personal().collectionWorks(1, 50).map { it.workId })
+            assertEquals(
+                listOf(1L, 2L),
+                a.db
+                    .personal()
+                    .collectionWorks(1, 50)
+                    .map { it.workId },
+            )
         }
 }
