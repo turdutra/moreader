@@ -205,6 +205,9 @@ jobs:
             cp "$apk" "out/moreader-$version-$abi.apk"
           done < <(find release -name 'app-*-release.apk')
           ls out/*.apk >/dev/null
+          # Turns the short names in a crash report back into ours (android/README.md, "Crash reports").
+          mapping=$(find release -name mapping.txt)
+          gzip -9 -c "$mapping" > "out/moreader-$version-mapping.txt.gz"
           # A tag with a suffix (v0.1.5-rc.1) is a test build: a pre-release, never "latest", which is what installed
           # apps update to.
           kind=()
@@ -212,11 +215,11 @@ jobs:
           # Installed apps must never see a release whose APKs are still on their way: a new one stays a draft until both
           # are attached. One that exists already (made by hand) keeps its state.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" out/*.apk --clobber
+            gh release upload "$TAG" out/* --clobber
           else
             gh release create "$TAG" --verify-tag --draft --title "moreader $version" --generate-notes "${kind[@]}"
             # On failure the draft goes (the tag stays), so that running the job again starts afresh.
-            if ! { gh release upload "$TAG" out/*.apk --clobber && gh release edit "$TAG" --draft=false; }; then
+            if ! { gh release upload "$TAG" out/* --clobber && gh release edit "$TAG" --draft=false; }; then
               gh release delete "$TAG" --yes
               exit 1
             fi

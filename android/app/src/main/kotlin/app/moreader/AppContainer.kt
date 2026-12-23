@@ -18,6 +18,7 @@ import app.moreader.audio.ReadAloudController
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.crash.CrashLog
 import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.api.MoreaderApi
@@ -130,6 +131,7 @@ private const val PAGE_CACHE_BYTES = 256L * 1024 * 1024
 /** Hand-wired dependencies of the app (no DI framework: there are few of them). */
 class AppContainer(
     private val context: Context,
+    val crashes: CrashLog = CrashLog(context),
 ) {
     /** Work that must outlive a screen: saving a position when the screen closes, listening time. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -624,6 +626,7 @@ class AppContainer(
 
     init {
         appScope.launch { sessions.restore() }
+        appScope.launch(Dispatchers.IO) { crashes.collectExits() }
         // Signing out (or a revoked session) stops the player and drops what was cached for the account;
         // signing in (or restoring) sends what an earlier run left in the outbox.
         appScope.launch {
@@ -770,5 +773,7 @@ class AppContainer(
             appearance.set(AppAppearance.System)
             dictionaries.clear()
             AnnotationExporter.clear(context.cacheDir)
+            // A message in them can name the server or a file.
+            crashes.clear()
         }
 }

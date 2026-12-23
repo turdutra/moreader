@@ -655,6 +655,9 @@
     <string name="crop_note">Note (optional)</string>
     <string name="menu_update_available">Version %1$s is available</string>
     <string name="menu_check_updates">Check for updates</string>
+    <string name="crash_reports">Crash reports</string>
+    <string name="crash_reports_body">moreader stopped unexpectedly. The reports stay on this phone unless you share them. They can contain the address of your server and names of files.</string>
+    <string name="crash_reports_delete">Delete</string>
     <string name="update_title">Updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">You have the newest version.</string>
