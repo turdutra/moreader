@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-23: crash reports in the Android app, on `android/crash-reports` (Arthur: "sometimes the app crashes"): kept on
+  the phone, Menu > Crash reports to share or delete, `mapping.txt` attached to each release (android/README.md, "Crash
+  reports"). Not run on a device. Next: read the reports from Arthur's phone and fix what they show.
 - 2026-12-22: review of PR #44 fixed on `t3/manga-server`: an age limit cannot lift a series' 18 rating; "Match again"
   keeps a decision when unsure; with `MOREADER_ANILIST=0` stored answers still fill and rate; split, merge, refresh,
   outages and locked values handled. The job spawned with AniList off (`main.rs`) has no test of its own.

@@ -263,6 +263,21 @@ build (minor, patch and N below 100; anything else fails the build). A release c
 release (0.1.5-rc.1 is 104012 on arm64), is published as a GitHub pre-release, is offered to nobody, and is itself
 offered 0.1.5 and later.
 
+## Crash reports
+
+When the app stops unexpectedly it keeps a report on the phone (`app.moreader.crash`, `filesDir/crashes`, the newest 20).
+Nothing is sent by itself: **Menu > Crash reports**, which is there only when there are any, shows the newest one and
+shares all of them as a text file, or deletes them. Signing out deletes them too.
+
+- **Exceptions** are written while the app dies: version, phone, screen (as `book/{id}`, never which book), memory, stack.
+- **Native crashes, "app not responding" and being killed while in use** (out of memory, for one) are read from Android at
+  the next start (Android 11+; the stack of a native crash from Android 12). The memory dumps and log lines Android
+  keeps with a native crash are left out: they can hold a token or a book's text.
+- An exception's message can name the server or a file: read a report before posting it in public.
+
+Release builds have shortened names. Each GitHub release has `moreader-<version>-mapping.txt.gz` from the first one after
+0.2.1; unpack it and run `$ANDROID_HOME/cmdline-tools/latest/bin/retrace mapping.txt report.txt`.
+
 ## Install the debug APK on a phone
 
 1. Get `app-arm64-v8a-debug.apk`: build it (above), or open the latest run of the `ci` workflow on GitHub, scroll to
@@ -372,6 +387,7 @@ app/src/main/kotlin/app/moreader/
   work/                  WorkManager: DownloadWorker + DownloadWaitWorker, foreground-service rules, SyncWorker;
                          JobScheduler: TransferJobService (user-initiated) + BatchTransfer, ItemTransfer shared
   update/                in-app updates from GitHub releases: check, download, verify, PackageInstaller, dialog
+  crash/                 crash reports kept on the phone: exceptions, and what Android noted about earlier runs
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3),
                          ReadAloudController + SessionRouter (whose turn the media session is)
   comic/                 PageSource over the API or over a downloaded comic's files, per-series reader settings

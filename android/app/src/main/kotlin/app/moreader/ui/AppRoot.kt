@@ -89,6 +89,8 @@ import app.moreader.audio.PlaybackPort
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.crash.CrashLog
+import app.moreader.crash.CrashReportsDialog
 import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
@@ -245,6 +247,7 @@ import app.moreader.ui.theme.AppearanceStore
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -252,6 +255,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
@@ -299,6 +303,7 @@ fun AppRoot(container: AppContainer) {
                             appearance = container.appearance,
                             checkForUpdates = { container.updates.checkManually() },
                             updateWaiting = container.updates.waiting,
+                            crashes = container.crashes,
                         )
                     }
                 val account = checkNotNull(deps.account)
@@ -588,6 +593,8 @@ class SignedInDeps(
     val checkForUpdates: (() -> Unit)? = null,
     /** An app update is waiting to be installed. */
     val updateWaiting: Flow<String?> = flowOf(null),
+    /** The crash reports kept on this phone; null in tests that need none. */
+    val crashes: CrashLog? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -724,6 +731,9 @@ fun SignedInRoot(
     val player by deps.playback.state.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    LaunchedEffect(route) {
+        if (route != null) withContext(Dispatchers.IO) { deps.crashes?.visited(route) }
+    }
     val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = player.active && !fullScreen
@@ -1231,6 +1241,10 @@ fun SignedInRoot(
                                 onDismiss = { choosingAppearance = false },
                             )
                         }
+                        var showingCrashes by rememberSaveable { mutableStateOf(false) }
+                        val crashes = deps.crashes
+                        val crashCount = crashes?.count?.collectAsStateWithLifecycle()?.value ?: 0
+                        if (showingCrashes && crashes != null) CrashReportsDialog(crashes, onDismiss = { showingCrashes = false })
                         val options by libraryViewModel.options.collectAsStateWithLifecycle()
                         val downloads = downloadsViewModel?.state?.collectAsStateWithLifecycle()?.value
 
@@ -1250,6 +1264,7 @@ fun SignedInRoot(
                                     onAppearance =
                                         if (account == null || appearance == null) null else ({ choosingAppearance = true }),
                                     onCheckUpdates = deps.checkForUpdates,
+                                    onCrashReports = if (crashCount > 0) ({ showingCrashes = true }) else null,
                                     onSignOut = { signingOut = true },
                                 ),
                         )

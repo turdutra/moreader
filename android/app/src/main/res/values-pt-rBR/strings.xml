@@ -672,6 +672,9 @@
     <string name="crop_note">Nota (opcional)</string>
     <string name="menu_update_available">A versão %1$s está disponível</string>
     <string name="menu_check_updates">Procurar atualizações</string>
+    <string name="crash_reports">Relatórios de falhas</string>
+    <string name="crash_reports_body">O moreader parou inesperadamente. Os relatórios ficam neste aparelho, a menos que você os compartilhe. Eles podem conter o endereço do seu servidor e nomes de arquivos.</string>
+    <string name="crash_reports_delete">Excluir</string>
     <string name="update_title">Atualizações</string>
     <string name="update_checking">Procurando atualizações…</string>
     <string name="update_up_to_date">Você já tem a versão mais recente.</string>
