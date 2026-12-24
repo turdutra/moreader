@@ -6,17 +6,18 @@
 #
 # Usage: rss-check.sh <moreader binary>
 #   RSS_PEAK_MAX_MB  VmHWM when the startup scan has finished (default 80)
-#   RSS_IDLE_MAX_MB  VmRSS a few seconds after the server was used (default 100)
+#   RSS_IDLE_MAX_MB  VmRSS a few seconds after the server was used (default 45)
 #   RSS_PORT         the local port the server listens on (default 18099)
-#   MALLOC_ARENA_MAX as the Dockerfile sets it (default 2; empty leaves glibc's default)
+#   MALLOC_ENV       allocator settings, "NAME=value ..." (default: the MALLOC_* lines of the
+#                    Dockerfile; empty leaves glibc's defaults)
 set -euo pipefail
 
 bin=${1:?usage: rss-check.sh <moreader binary>}
 peak_max=${RSS_PEAK_MAX_MB:-80}
-idle_max=${RSS_IDLE_MAX_MB:-100}
+idle_max=${RSS_IDLE_MAX_MB:-45}
 port=${RSS_PORT:-18099}
-arenas=${MALLOC_ARENA_MAX-2}
 root=$(cd "$(dirname "$0")/.." && pwd)
+malloc_env=${MALLOC_ENV-$(grep -oE '\bMALLOC_[A-Z_]+=[0-9]+' "$root/Dockerfile" | xargs)}
 
 if [ ! -d "$root/fixtures/library" ]; then
     echo "fixtures/library is missing: run 'just fixtures'" >&2
@@ -49,10 +50,7 @@ if [ -d "$root/fixtures/formats" ]; then
 fi
 find "$work/library" -exec touch -d '2 hours ago' {} +
 
-memory_env=()
-if [ -n "$arenas" ]; then
-    memory_env=(MALLOC_ARENA_MAX="$arenas")
-fi
+read -ra memory_env <<<"$malloc_env"
 password=rss-check-password
 # `env -i`: nothing of the caller's environment (provider tokens, other settings) reaches it.
 env -i PATH="$PATH" NO_COLOR=1 RUST_LOG=info "${memory_env[@]}" \
@@ -94,7 +92,7 @@ done
 sleep 5
 idle=$(($(field VmRSS) / 1024))
 
-echo "rss-check: MALLOC_ARENA_MAX=${arenas:-unset} threads=$(field Threads) covers=$covers"
+echo "rss-check: ${malloc_env:-glibc defaults} threads=$(field Threads) covers=$covers"
 echo "rss-check: scan peak VmHWM ${peak} MB (limit ${peak_max}), idle VmRSS after use ${idle} MB (limit ${idle_max})"
 
 if [ "$idle" -gt "$idle_max" ] || [ "$peak" -gt "$peak_max" ]; then

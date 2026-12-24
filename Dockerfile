@@ -32,11 +32,14 @@ RUN mkdir /config-skel
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /moreader /usr/local/bin/moreader
 COPY --from=build --chown=65532:65532 /config-skel /config
-# MALLOC_ARENA_MAX: glibc otherwise keeps a memory pool per thread (up to 8 per core) and hands
-# memory back reluctantly, so the server would stay near its peak after a scan (ADR 0018).
+# MALLOC_*: glibc otherwise keeps a memory pool per thread (up to 8 per core) and, once a big buffer
+# was freed, keeps the next ones up to 32 MiB instead of handing them back, so the server would stay
+# near its peak after a scan, a login or a few covers (ADR 0018). `just rss-check` reads them here.
 ENV MOREADER_BIND=0.0.0.0:8080 \
     MOREADER_CONFIG_DIR=/config \
     MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=1048576 \
+    MALLOC_TRIM_THRESHOLD_=1048576 \
     RUST_LOG=info
 # Never root. compose.yaml overrides this with `user:` (568:568, the TrueNAS "apps" user); any uid
 # works as long as it can write /config and read the libraries.

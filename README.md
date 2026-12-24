@@ -128,8 +128,9 @@ after being used (`just rss-check`, [ADR 0018](docs/adr/0018-deployment-defaults
   than `MOREADER_PAGE_CACHE_MB` is refused (`comic_too_large`): repack it as CBZ or raise the limit.
 - **`mem_limit` (1 GiB in compose.yaml)** is well above normal use and leaves room for the worst
   files: a 7z or RAR may ask for a 256 MiB decoder dictionary.
-- The image sets `MALLOC_ARENA_MAX=2`, without which glibc keeps hundreds of MB after busy moments.
-  Set it too if you run the binary outside the image.
+- The image sets `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=1048576` and
+  `MALLOC_TRIM_THRESHOLD_=1048576` (the last two end in an underscore), without which glibc keeps up
+  to hundreds of MB after busy moments. Set them too if you run the binary outside the image.
 
 ## Accounts and first start
 
