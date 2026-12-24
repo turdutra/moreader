@@ -93,6 +93,44 @@ The fixtures library is small, so the first gate catches a changed baseline (thr
 something loaded whole at startup), not growth with the size of a library; the scanner's own
 memory tests (`ingest/tests/memory.rs`, `scanner/tests/*_memory.rs`) cover that.
 
+### Idle memory (amendment, 2026-12-24)
+
+After a scan, a login, some covers and some comic pages the server held 88 MB of heap, of which 11 MB
+was in use. The rest was free memory that glibc kept: once a big buffer is freed (a password hash
+takes 19 MiB, a decoded cover 4 and more), glibc raises its own limit for giving such buffers back at
+once, up to 32 MiB, and serves the next ones from the heap, where they stay.
+
+**Decisions**
+- `MALLOC_MMAP_THRESHOLD_=1048576` and `MALLOC_TRIM_THRESHOLD_=1048576` in the image. Setting them
+  turns that adjustment off: a buffer of 1 MiB or more always goes back when it is freed. With 128 KiB
+  the server idles less than 1 MB lower, but a scan has five times the page faults.
+- `just rss-check` reads the `MALLOC_*` lines of the Dockerfile, so it measures what the image ships.
+  Its idle limit is **45 MB** instead of 100; with the old settings v0.2.1 took 49 MB there.
+- The covers fetched for the Inbox and for suggested books were kept until the next restart: 48 of
+  them, each up to 8 MiB. Now at most 16 MiB in all, and none for longer than 10 minutes
+  (`matcher/src/cover_cache.rs`).
+
+**Measured** (heap = `RssAnon`; **debug build**, 1500 EPUBs and 30 comics, one run each; the thumbnails
+of 150 covers before, of 60 after: with 150 a run with the first of the two settings alone gave 23 MB)
+
+| | before | after |
+|---|---|---|
+| After the first scan | 20 MB | 16 MB |
+| After signing in | 37 MB | 16 MB |
+| After use, idle | 88 MB (RSS 115) | 24 MB (RSS 51) |
+| Scan, CPU time | 22.9 s | 23.9 s |
+
+Release build on the fixtures in CI: 49 MB idle before, 31 after; kept after serving large pages: 27 MB
+before, 1 after.
+
+**Tried and left out**
+- Closing idle database connections after a minute instead of ten: it frees 4 MB inside the heap, but
+  glibc does not hand such small pieces back, so RSS stays the same; and closing the last connection
+  deletes the WAL file, a write on a disk that could sleep.
+- One arena instead of two: no difference.
+- Calling `malloc_trim` when the server is quiet would give back about 8 MB more (13 with the
+  connections closed). It needs `unsafe`, which the workspace forbids: Arthur decided against it.
+
 ## App updates (amendment, 2026-12-21)
 
 The Android app is side-loaded, so it updates itself from this repository's GitHub releases.

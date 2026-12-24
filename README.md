@@ -118,7 +118,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 ## Memory and limits
 
 The server is meant to share a NAS with other things. On the test fixtures it uses about 30 MB while
-scanning and 40 MB afterwards; CI fails if the scan passes 80 MB or the server holds more than 100 MB
+scanning and afterwards; CI fails if the scan passes 80 MB or the server holds more than 45 MB
 after being used (`just rss-check`, [ADR 0018](docs/adr/0018-deployment-defaults.md)).
 
 - **Comic pages:** a page may be at most 32 MiB. `?width=` scales it down if decoding it fits in
@@ -128,8 +128,9 @@ after being used (`just rss-check`, [ADR 0018](docs/adr/0018-deployment-defaults
   than `MOREADER_PAGE_CACHE_MB` is refused (`comic_too_large`): repack it as CBZ or raise the limit.
 - **`mem_limit` (1 GiB in compose.yaml)** is well above normal use and leaves room for the worst
   files: a 7z or RAR may ask for a 256 MiB decoder dictionary.
-- The image sets `MALLOC_ARENA_MAX=2`, without which glibc keeps hundreds of MB after busy moments.
-  Set it too if you run the binary outside the image.
+- The image sets `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=1048576` and
+  `MALLOC_TRIM_THRESHOLD_=1048576` (the last two end in an underscore), without which glibc keeps up
+  to hundreds of MB after busy moments. Set them too if you run the binary outside the image.
 
 ## Accounts and first start
 

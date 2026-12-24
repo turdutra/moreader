@@ -1,6 +1,11 @@
 # Progress
 
 ## Done
+- 2026-12-24: idle memory of the server, on `server/idle-memory` (ADR 0018, "Idle memory"): the image sets two more
+  glibc variables, so freed buffers go back (heap after use 88 MB -> 24 MB, debug build, 1500 books); covers fetched
+  for the Inbox are kept 10 minutes and 16 MiB at most; `just rss-check` reads the settings from the Dockerfile and
+  its idle limit is 45 MB. In CI (release build): 49 -> 31 MB idle. Not tried on the NAS.
+  `malloc_trim` (8 to 13 MB more) needs `unsafe`: Arthur does not want it.
 - 2026-12-22: review of PR #44 fixed on `t3/manga-server`: an age limit cannot lift a series' 18 rating; "Match again"
   keeps a decision when unsure; with `MOREADER_ANILIST=0` stored answers still fill and rate; split, merge, refresh,
   outages and locked values handled. The job spawned with AniList off (`main.rs`) has no test of its own.
@@ -419,6 +424,8 @@
 
 - 2026-12-22 14:41 UTC: v0.2.1 released from 4b85244 (PR #46; image, signed APKs, notes; all CI green). No migration; the server is
   needed for similar books of a series. Not tried: a real phone, the real Hardcover API.
+
+- 2026-12-24: v0.2.2 prepared from PR #48: less idle memory. No migration, no change in the app.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

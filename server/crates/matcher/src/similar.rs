@@ -353,13 +353,8 @@ impl Matcher {
         } else {
             "similar"
         };
-        let key = (space.to_owned(), book_id.to_string());
-        if let Some(hit) = self
-            .covers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key.0, &key.1)
-        {
+        let key = book_id.to_string();
+        if let Some(hit) = self.covers.get(space, &key) {
             return Ok(Some(hit));
         }
         if space == "similar-anilist" && self.anilist.is_none() {
@@ -368,10 +363,7 @@ impl Matcher {
         admit()?;
         match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes).await {
             Ok(image) => {
-                self.covers
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .put(key, image.clone());
+                self.covers.put(space, &key, image.clone());
                 Ok(Some(image))
             }
             Err(e) => {
