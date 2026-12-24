@@ -120,13 +120,16 @@ of 150 covers before, of 60 after: with 150 a run with the first of the two sett
 | After use, idle | 88 MB (RSS 115) | 24 MB (RSS 51) |
 | Scan, CPU time | 22.9 s | 23.9 s |
 
+Release build on the fixtures in CI: 49 MB idle before, 31 after; kept after serving large pages: 27 MB
+before, 1 after.
+
 **Tried and left out**
 - Closing idle database connections after a minute instead of ten: it frees 4 MB inside the heap, but
   glibc does not hand such small pieces back, so RSS stays the same; and closing the last connection
   deletes the WAL file, a write on a disk that could sleep.
 - One arena instead of two: no difference.
 - Calling `malloc_trim` when the server is quiet would give back about 8 MB more (13 with the
-  connections closed). It needs `unsafe`, which the workspace forbids.
+  connections closed). It needs `unsafe`, which the workspace forbids: Arthur decided against it.
 
 ## App updates (amendment, 2026-12-21)
 

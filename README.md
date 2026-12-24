@@ -118,7 +118,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 ## Memory and limits
 
 The server is meant to share a NAS with other things. On the test fixtures it uses about 30 MB while
-scanning and 40 MB afterwards; CI fails if the scan passes 80 MB or the server holds more than 100 MB
+scanning and afterwards; CI fails if the scan passes 80 MB or the server holds more than 45 MB
 after being used (`just rss-check`, [ADR 0018](docs/adr/0018-deployment-defaults.md)).
 
 - **Comic pages:** a page may be at most 32 MiB. `?width=` scales it down if decoding it fits in
