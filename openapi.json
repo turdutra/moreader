@@ -3475,6 +3475,75 @@
         ]
       }
     },
+    "/api/v1/items/deleted": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Which of these items were deleted from the library?",
+        "description": "For a client with a copy of a book that the server does not find any more. If the book was\ndeleted (ADR 0030; it is in the trash or gone for good), its reader may keep the copy. An id\nthat is not in the answer is of an item that is there, that never existed, or that you may not\nsee (any more): then the copy has to go.",
+        "operationId": "find_deleted_items",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletedItemsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 500 ids (`invalid_items`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}": {
       "get": {
         "tags": [
@@ -12624,6 +12693,38 @@
               "format": "int64"
             },
             "description": "The items to delete: 1 to 100, all of them or none."
+          }
+        }
+      },
+      "DeletedItems": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Those of them that were deleted, ascending."
+          }
+        }
+      },
+      "DeletedItemsRequest": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Items the client has a copy of and the server answered 404 for; at most 500."
           }
         }
       },

@@ -49,3 +49,25 @@ CREATE TABLE trash_files (
     PRIMARY KEY (entry_id, path)
 ) WITHOUT ROWID;
 CREATE INDEX trash_files_file ON trash_files (file_id);
+
+-- Items that are gone for good, deleted or missing for 30 days: a phone that has a copy asks whether
+-- the book was deleted or its user may not see it any more, which are the same 404. Also why an
+-- id is never given to another item: a phone would take that one for its copy.
+CREATE TABLE deleted_items (
+    item_id    INTEGER PRIMARY KEY,
+    -- Who may be told: as for the item. 0 once the library is deleted (then only who may use all).
+    library_id INTEGER NOT NULL,
+    age_rating TEXT,
+    deleted_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TRIGGER items_leave_a_trace
+BEFORE DELETE ON items
+BEGIN
+    INSERT OR REPLACE INTO deleted_items (item_id, library_id, age_rating)
+    SELECT OLD.id, OLD.library_id, w.age_rating FROM works w WHERE w.id = OLD.work_id;
+END;
+CREATE TRIGGER deleted_items_lose_library
+AFTER DELETE ON libraries
+BEGIN
+    UPDATE deleted_items SET library_id = 0 WHERE library_id = OLD.id;
+END;

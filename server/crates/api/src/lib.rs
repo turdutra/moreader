@@ -372,6 +372,7 @@ impl Modify for SecurityAddon {
         settings::update,
         item::get,
         item::by_fingerprint,
+        item::deleted,
         pages::list,
         pages::page,
         works::ids,
@@ -612,6 +613,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/items/by-fingerprint/{fingerprint}",
             get(item::by_fingerprint),
         )
+        .route("/api/v1/items/deleted", post(item::deleted))
         .route("/api/v1/works/merge", post(editing::merge))
         .route("/api/v1/works/link-duplicates", post(link::link_duplicates))
         .route(

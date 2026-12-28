@@ -104,3 +104,6 @@ that were only streamed are not listed: the phone does not hold all of them.
 **Marks on covers** (Arthur, 2026-12-22): everywhere in the Library, in series and in folders, a book on the phone has a
 download arrow on its cover: green when downloaded, yellow (and with a broken line) when it is a temporary copy. No mark:
 not on the phone. A book that is only on the phone keeps its phone badge.
+
+## Amendment (2026-12-28): downloads of deleted books
+A download whose book was deleted on the server becomes a book from the phone (ADR 0030, "Copies on phones").

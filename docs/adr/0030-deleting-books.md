@@ -46,6 +46,8 @@ The server still never edits, renames or sorts files. Deleting through the trash
 ## In the database (migration 0023)
 - `items.trashed_at`. `missing_since` is set with it, so what already copes with missing files copes with these.
 - `trash_entries` and `trash_files`: what was deleted, by whom, when, from where.
+- `deleted_items`: the ids of items that are gone for good, with their library and age rating, for the question above.
+  An id is never given to another item: a phone would take that one for its copy.
 - `db::access`: `item_cond` and `work_cond` leave out what is in the trash. Queries about what a user did (positions in
   the changes feed, clippings, statistics) use `kept_item_cond`, which does not.
 - A file that a scan finds again (the same content, anywhere in the library) takes its item out of the trash. The copy
@@ -59,6 +61,9 @@ The server still never edits, renames or sorts files. Deleting through the trash
   `expires_at` and `can_change` (the library still allows it).
 - `POST /api/v1/trash/{id}/restore` -> `{work_id, item_id}`; `409 path_taken` when another file is there now.
 - `DELETE /api/v1/trash/{id}` and `DELETE /api/v1/trash` (everything): for good, now.
+- `POST /api/v1/items/deleted` `{item_ids}` (at most 500, any user) -> `{item_ids}`: those that were deleted, or were
+  missing for 30 days, and that the user could see otherwise. An item they may not see is left out, like one that never
+  existed.
 
 ## Clients
 - Book page, gear or ⋮ menu: "Delete…", when an item is `deletable`. With several formats the dialog asks which.
@@ -66,8 +71,14 @@ The server still never edits, renames or sorts files. Deleting through the trash
   Empty trash. The last two ask first.
 - The switch is in the library's settings on the web's Admin page.
 - Deleting needs a connection.
-- Copies downloaded to a phone: the phone that deleted the book keeps its copy. Other phones lose theirs the next time
-  they ask the server, as for any book they may no longer see (ADR 0015): the answer is the same 404.
+- **Copies on phones** (Arthur, 2026-12-28), on every phone, also the one that deleted the book:
+  - A book somebody **downloaded** (tapped Download) becomes a book from the phone (ADR 0024): it stays under "On this
+    phone", with its position, highlights and bookmarks, on this phone only.
+  - A **temporary copy** (here only because the book was opened) goes.
+  - Clippings are not copied: they stay in the Journal on the server.
+  - When the server has the book again (restored), the phone book is linked back to it, as ADR 0024 links any.
+  - A book its user may **not see any more** is removed from the phone as before (ADR 0015). Both answer 404, so the app
+    asks `POST /api/v1/items/deleted`. With an older server, without that route, copies are removed as before.
 
 ## Known limits
 - The empty folder of a deleted book stays in the library.

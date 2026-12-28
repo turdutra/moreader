@@ -83,8 +83,11 @@ pub struct FileMove {
 pub async fn insert(db: &Db, new: &NewItem) -> Result<i64> {
     let mut tx = db.pool().begin().await?;
     let (item_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO items (library_id, work_id, kind, root_path, duration_s, pages)
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        // Never the id of an item that was deleted: phones may still have a copy of that one.
+        "INSERT INTO items (id, library_id, work_id, kind, root_path, duration_s, pages)
+         VALUES (1 + MAX(COALESCE((SELECT MAX(id) FROM items), 0),
+                         COALESCE((SELECT MAX(item_id) FROM deleted_items), 0)),
+                 ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(new.library_id)
     .bind(new.work_id)
@@ -201,6 +204,31 @@ pub async fn find_visible_by_fingerprint(
     let found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(fingerprint)
         .fetch_optional(db.pool())
+        .await?;
+    Ok(found)
+}
+
+/// Of these items, the ones that were deleted (they are in the trash, ADR 0030, or gone for good)
+/// and that `access` would see otherwise. An item the viewer may not see is left out, like one
+/// that never existed.
+pub async fn deleted_among(db: &Db, access: &Access, ids: &[i64]) -> Result<Vec<i64>> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    let sql = format!(
+        "SELECT i.id FROM items i WHERE i.id IN (SELECT value FROM json_each(?1))
+           AND i.trashed_at IS NOT NULL AND {}
+         UNION
+         SELECT d.item_id FROM deleted_items d WHERE d.item_id IN (SELECT value FROM json_each(?1))
+           AND {} AND {}
+         ORDER BY 1",
+        access.kept_item_cond("i"),
+        access.library_cond("d.library_id"),
+        access
+            .age_cond("d.age_rating")
+            .unwrap_or_else(|| "1".to_owned()),
+    );
+    let found = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(json)
+        .fetch_all(db.pool())
         .await?;
     Ok(found)
 }

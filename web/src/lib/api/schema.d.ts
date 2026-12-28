@@ -656,6 +656,29 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/deleted': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Which of these items were deleted from the library?
+		 * @description For a client with a copy of a book that the server does not find any more. If the book was
+		 *     deleted (ADR 0030; it is in the trash or gone for good), its reader may keep the copy. An id
+		 *     that is not in the answer is of an item that is there, that never existed, or that you may not
+		 *     see (any more): then the copy has to go.
+		 */
+		post: operations['find_deleted_items'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}': {
 		parameters: {
 			query?: never;
@@ -2794,6 +2817,14 @@ export interface components {
 		DatePrecision: 'day' | 'month' | 'unknown';
 		DeleteItemsRequest: {
 			/** @description The items to delete: 1 to 100, all of them or none. */
+			item_ids: number[];
+		};
+		DeletedItems: {
+			/** @description Those of them that were deleted, ascending. */
+			item_ids: number[];
+		};
+		DeletedItemsRequest: {
+			/** @description Items the client has a copy of and the server answered 404 for; at most 500. */
 			item_ids: number[];
 		};
 		/** @description A signed-in device (session) of the current user. */
@@ -7353,6 +7384,56 @@ export interface operations {
 			};
 			/** @description No such file */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	find_deleted_items: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DeletedItemsRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DeletedItems'];
+				};
+			};
+			/** @description More than 500 ids (`invalid_items`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
 				headers: {
 					[name: string]: unknown;
 				};

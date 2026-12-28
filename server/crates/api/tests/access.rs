@@ -1404,6 +1404,11 @@ const PROBES: &[Probe] = &[
     hidden_admin("POST", "/api/v1/invites", "/api/v1/invites", None),
     hidden_admin("DELETE", "/api/v1/invites/{id}", "/api/v1/invites/1", None),
     admin("GET", "/api/v1/trash", "/api/v1/trash"),
+    exempt(
+        "POST",
+        "/api/v1/items/deleted",
+        "answers with ids only: `deleted_items_are_told_to_who_could_see_them` in tests/trash.rs",
+    ),
     admin("POST", "/api/v1/trash", "/api/v1/trash"),
     admin("DELETE", "/api/v1/trash", "/api/v1/trash"),
     admin("DELETE", "/api/v1/trash/{id}", "/api/v1/trash/1"),

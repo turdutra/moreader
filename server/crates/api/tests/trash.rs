@@ -479,3 +479,82 @@ async fn no_catalogue_shows_what_is_in_the_trash() {
     rig.delete(json!([rig.epub])).await;
     assert_eq!(seen().await, Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn deleted_items_are_told_to_who_could_see_them() {
+    let rig = Rig::new().await;
+    let lib = &rig.lib;
+    let ask = async |token: &str| {
+        let r = lib
+            .app
+            .send(
+                Req::post("/api/v1/items/deleted")
+                    .bearer(token)
+                    .json(json!({"item_ids": [rig.pdf, rig.epub, 9999]})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        r.json["item_ids"].clone()
+    };
+    // Someone without this library, and someone below the age rating of the book.
+    lib.app.create_user(&lib.admin, "outsider", "user").await;
+    lib.app.create_user(&lib.admin, "kid", "user").await;
+    let users = rig.admin(Req::get("/api/v1/users")).await.json;
+    let restrict = async |name: &str, body: Value| {
+        let user = users
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["username"] == name)
+            .unwrap();
+        let uri = format!("/api/v1/users/{}", user["id"]);
+        let r = rig.admin(Req::patch(&uri).json(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        lib.app.token(name, "phone").await
+    };
+    let outsider = restrict(
+        "outsider",
+        json!({"library_access": "some", "library_ids": []}),
+    )
+    .await;
+    let kid = restrict("kid", json!({"max_age_rating": "Teen"})).await;
+    sqlx::query("UPDATE works SET age_rating = 'Mature 17+' WHERE id = ?")
+        .bind(rig.work)
+        .execute(lib.app.db().pool())
+        .await
+        .unwrap();
+
+    assert_eq!(ask(&lib.user).await, json!([]), "both are there");
+    let r = rig.delete(json!([rig.pdf])).await;
+    let entry = r.json["entries"][0]["id"].as_i64().unwrap();
+    // In the trash, and then gone for good.
+    for _ in 0..2 {
+        assert_eq!(ask(&lib.user).await, json!([rig.pdf]));
+        assert_eq!(ask(&lib.admin).await, json!([rig.pdf]));
+        assert_eq!(ask(&outsider).await, json!([]));
+        assert_eq!(ask(&kid).await, json!([]));
+        rig.admin(Req::delete(&format!("/api/v1/trash/{entry}")))
+            .await;
+    }
+    rig.delete(json!([rig.epub])).await;
+    rig.admin(Req::delete("/api/v1/trash")).await;
+    assert_eq!(ask(&lib.user).await, json!([rig.epub, rig.pdf]));
+
+    // Their ids are not given to another book.
+    let work = lib.work("Another", "Ann").await;
+    let (item, _) = lib
+        .item(work, ItemKind::Epub, "other.epub", &[("other.epub", 1)])
+        .await;
+    assert!(item > rig.epub.max(rig.pdf), "{item}");
+
+    let too_many: Vec<i64> = (1..=501).collect();
+    let r = lib
+        .app
+        .send(
+            Req::post("/api/v1/items/deleted")
+                .bearer(&lib.user)
+                .json(json!({"item_ids": too_many})),
+        )
+        .await;
+    assert_eq!(r.error_code(), "invalid_items");
+}
