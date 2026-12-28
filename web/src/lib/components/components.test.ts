@@ -1,13 +1,16 @@
 // Component tests: render on the server side (no DOM needed) and check the HTML.
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
+import type { LoadedItem } from '../bookPage';
 import CandidateCard from './CandidateCard.svelte';
 import AppPasswords from './AppPasswords.svelte';
 import AuthForm from './AuthForm.svelte';
 import Cover from './Cover.svelte';
 import UserSecurity from './UserSecurity.svelte';
 import KindBadge from './KindBadge.svelte';
+import DeleteBookDialog from './DeleteBookDialog.svelte';
 import QuarantineList from './QuarantineList.svelte';
+import TrashList from './TrashList.svelte';
 
 describe('KindBadge', () => {
 	it('says ebook, audiobook or both', () => {
@@ -174,5 +177,75 @@ describe('QuarantineList', () => {
 		expect(html).toContain('Author/&lt;b>.pdf'); // a file name is text, never HTML
 		expect(html).toContain('crashed the scanner');
 		expect(html).toContain('Retry');
+	});
+});
+
+describe('deleting a book', () => {
+	const item = (id: number, kind: string, path: string) =>
+		({
+			item: { id, kind, missing: false, deletable: true },
+			files: [{ id, path, size: 2048, missing: false }],
+			error: null,
+			progress: null
+		}) as unknown as LoadedItem;
+	const dialog = (items: LoadedItem[]) =>
+		render(DeleteBookDialog, {
+			props: { title: 'Dune', items, ondeleted: () => {}, onclose: () => {} }
+		}).body;
+
+	it('names the file of the only format and can be confirmed', () => {
+		const html = dialog([item(1, 'epub', 'Herbert/<Dune>.epub')]);
+		expect(html).toContain('Delete “Dune”?');
+		expect(html).toContain('Herbert/&lt;Dune>.epub');
+		expect(html).toContain('disappears for every user');
+		expect(html).not.toContain('type="radio"');
+		expect(html).toMatch(/<button class="btn danger[^>]*type="submit">/);
+	});
+
+	it('asks what to delete when there are several formats, and chooses nothing', () => {
+		const html = dialog([item(1, 'epub', 'a.epub'), item(2, 'pdf', 'a.pdf')]);
+		expect(html.match(/type="radio"/g)).toHaveLength(3);
+		expect(html).not.toContain('a.pdf');
+		expect(html).toMatch(/<button class="btn danger[^>]*disabled/);
+	});
+});
+
+describe('TrashList', () => {
+	const entry = {
+		id: 1,
+		title: 'Dune',
+		kind: 'epub' as const,
+		library_id: 1,
+		library: 'Books',
+		can_change: true,
+		files: [{ path: 'Dune.epub', size: 2048 }],
+		size: 2048,
+		deleted_at: 1_700_000_000,
+		deleted_by: 'arthur',
+		expires_at: 1_700_000_000 + 30 * 86_400
+	};
+	const list = (over: object) =>
+		render(TrashList, {
+			props: {
+				entries: [{ ...entry, ...over }],
+				now: 1_700_000_000 + 86_400,
+				onrestore: () => {},
+				ondelete: () => {}
+			}
+		}).body;
+
+	it('says what, who and how long, with the two actions', () => {
+		const html = list({});
+		for (const text of ['Dune', 'Books', 'Deleted by arthur', '29 days left', 'Dune.epub'])
+			expect(html).toContain(text);
+		expect(html).toContain('Restore');
+		expect(html).toContain('Delete for good');
+	});
+
+	it('has no actions while the library does not allow them', () => {
+		const html = list({ can_change: false, deleted_by: null });
+		expect(html).toContain('does not allow deleting any more');
+		expect(html).not.toContain('<button');
+		expect(html).not.toContain('days left');
 	});
 });

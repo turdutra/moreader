@@ -28,6 +28,8 @@
 	let items = $state<LoadedItem[]>([]);
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
+	/** The title of the book that was just put in the trash. */
+	let deleted = $state<string | null>(null);
 	let loading = $state(true);
 	let mine = $state<{ hidden: boolean; folders: FolderRef[] }>({ hidden: false, folders: [] });
 
@@ -60,6 +62,7 @@
 		items = [];
 		error = null;
 		notFound = false;
+		deleted = null;
 		loading = true;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
@@ -139,6 +142,12 @@
 
 {#if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
+{:else if deleted !== null}
+	<div class="card" role="status">
+		<h1>{t('common.movedToTrash', { title: deleted })}</h1>
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
+		<p><a href="/admin#trash">{t('common.trash')}</a></p>
+	</div>
 {:else if notFound}
 	<div class="card">
 		<h1>{t('web.book.notFound')}</h1>
@@ -238,6 +247,10 @@
 					send={organise && sendToEreaderEnabled(session.info)}
 					onchanged={reload}
 					onorganised={(state) => (mine = state)}
+					ondeleted={() => {
+						deleted = work?.title ?? '';
+						work = null;
+					}}
 				/>
 			{/key}
 

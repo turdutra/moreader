@@ -190,7 +190,8 @@
 			"is_a_folder": "Este quadrinho é uma pasta de imagens. Pastas só podem ser excluídas à mão.",
 			"path_taken": "Agora há outro arquivo no lugar dele: {detail}",
 			"other_filesystem": "Este arquivo está em outro disco ou dataset que a pasta da biblioteca, então não pode ir para a lixeira.",
-			"trash_files_gone": "Os arquivos não estão mais na pasta da lixeira."
+			"trash_files_gone": "Os arquivos não estão mais na pasta da lixeira.",
+			"partly_in_library": "Uma parte deste livro ainda está na biblioteca. Restaure-o e depois exclua-o de novo."
 		},
 		"books": "{count, plural, one {# livro} other {# livros}}",
 		"addToFolder": "Adicionar à pasta…",
@@ -791,7 +792,9 @@
 			"confirmQuestion": "Excluir {name}?",
 			"onlyEmpty": "Só é possível excluir uma biblioteca vazia",
 			"addHeading": "Adicionar uma biblioteca",
-			"namePlaceholder": "Livros"
+			"namePlaceholder": "Livros",
+			"allowDelete": "Permitir excluir livros",
+			"allowDeleteHint": "Administradores podem então excluir livros desta biblioteca. Os arquivos ficam 30 dias em uma lixeira na pasta dela. O servidor precisa poder gravar na pasta."
 		},
 		"users": {
 			"you": "(você)",

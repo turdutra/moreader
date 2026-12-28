@@ -13,6 +13,7 @@
 	import { t, type MessageKey } from '../i18n/index.svelte';
 	import Quarantine from './Quarantine.svelte';
 	import ScanControl from './ScanControl.svelte';
+	import Trash from './Trash.svelte';
 
 	const KIND_LABELS: Record<LibraryKind, MessageKey> = {
 		mixed: 'common.mixed',
@@ -38,6 +39,7 @@
 	let editRoot = $state('');
 	let editKind = $state<LibraryKind>('mixed');
 	let editLookups = $state(true);
+	let editDelete = $state(false);
 	let editError = $state<string | null>(null);
 	let saving = $state(false);
 
@@ -109,6 +111,7 @@
 		editRoot = library.root;
 		editKind = library.kind_hint ?? 'mixed';
 		editLookups = library.metadata_lookups;
+		editDelete = library.allow_delete ?? false;
 		editError = null;
 		confirming = null;
 	}
@@ -122,7 +125,9 @@
 				name: editName.trim(),
 				root: editRoot.trim(),
 				kind_hint: editKind,
-				metadata_lookups: editLookups
+				metadata_lookups: editLookups,
+				// Only a change: the server tries to write to the folder when it is turned on.
+				allow_delete: editDelete === (library.allow_delete ?? false) ? undefined : editDelete
 			});
 			editing = null;
 			await load();
@@ -186,6 +191,13 @@
 							<label class="check">
 								<input type="checkbox" bind:checked={editLookups} />
 								{t('web.libraries.lookups')}
+							</label>
+							<label class="check">
+								<input type="checkbox" bind:checked={editDelete} />
+								<span>
+									{t('web.libraries.allowDelete')}
+									<span class="muted hint">{t('web.libraries.allowDeleteHint')}</span>
+								</span>
 							</label>
 							<div class="row">
 								<button class="btn small" type="submit" disabled={saving}>
@@ -310,6 +322,7 @@
 </section>
 
 <Quarantine refresh={scans} />
+<Trash enabled={libraries.some((l) => l.allow_delete)} refresh={scans} onchanged={load} />
 
 <style>
 	h3 {
@@ -390,6 +403,10 @@
 		gap: 0.5rem;
 		align-items: baseline;
 		font-size: 0.9rem;
+	}
+
+	.hint {
+		display: block;
 	}
 
 	.fields {

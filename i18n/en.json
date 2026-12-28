@@ -190,7 +190,8 @@
 			"is_a_folder": "This comic is a folder of images. Folders can only be deleted by hand.",
 			"path_taken": "There is another file in its place now: {detail}",
 			"other_filesystem": "This file is on another disk or dataset than the library folder, so it cannot go to the trash.",
-			"trash_files_gone": "The files are not in the trash folder any more."
+			"trash_files_gone": "The files are not in the trash folder any more.",
+			"partly_in_library": "A part of this book is still in the library. Restore it, then delete it again."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -791,7 +792,9 @@
 			"confirmQuestion": "Delete {name}?",
 			"onlyEmpty": "Only an empty library can be deleted",
 			"addHeading": "Add a library",
-			"namePlaceholder": "Books"
+			"namePlaceholder": "Books",
+			"allowDelete": "Allow deleting books",
+			"allowDeleteHint": "Admins can then delete books from this library. The files go to a trash in its folder for 30 days. The server must be able to write to the folder."
 		},
 		"users": {
 			"you": "(you)",

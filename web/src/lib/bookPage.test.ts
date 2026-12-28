@@ -7,6 +7,7 @@ import type { ReadInfo, ReviewInfo } from './api/reviews';
 import type { FileInfo, ItemInfo } from './api/works';
 import {
 	currentStatus,
+	deleteChoices,
 	downloadSections,
 	formatSections,
 	formatsOf,
@@ -33,9 +34,19 @@ const progress = (percent: number, updated_at = 1, position_s?: number): Progres
 const loaded = (
 	id: number,
 	kind: string,
-	extra: { progress?: ProgressInfo; missing?: boolean; files?: FileInfo[] } = {}
+	extra: {
+		progress?: ProgressInfo;
+		missing?: boolean;
+		deletable?: boolean;
+		files?: FileInfo[];
+	} = {}
 ): LoadedItem => ({
-	item: { id, kind, missing: extra.missing ?? false } as ItemInfo,
+	item: {
+		id,
+		kind,
+		missing: extra.missing ?? false,
+		deletable: extra.deletable ?? false
+	} as ItemInfo,
 	files: extra.files ?? [],
 	error: null,
 	progress: extra.progress ?? null
@@ -190,9 +201,53 @@ const gear = (over: Partial<GearState> = {}) =>
 		hidden: false,
 		hasReview: false,
 		formats: 1,
+		deletable: false,
 		quarantined: [],
 		...over
 	});
+
+describe('what can be deleted', () => {
+	const epub = loaded(1, 'epub', { deletable: true, files: [file(1, 'a.epub', 10)] });
+	const audio = loaded(2, 'audio', {
+		deletable: true,
+		files: [file(2, 'a/1.mp3', 100), file(3, 'a/2.mp3', 200), file(4, 'a/3.mp3', 400, true)]
+	});
+
+	it('is the book when it has one format', () => {
+		expect(deleteChoices([epub])).toEqual([
+			{
+				id: 'all',
+				label: 'The whole book',
+				itemIds: [1],
+				whole: true,
+				files: epub.files,
+				size: 10,
+				error: null
+			}
+		]);
+	});
+
+	it('is the book or one of its formats, without the files that are gone', () => {
+		const choices = deleteChoices([audio, epub]);
+		expect(choices.map((c) => [c.id, c.label, c.itemIds, c.whole, c.size])).toEqual([
+			['all', 'The whole book', [2, 1], true, 310],
+			['1', 'EPUB', [1], false, 10],
+			['2', 'Audiobook', [2], false, 300]
+		]);
+	});
+
+	it('is only the format that may be deleted when another may not', () => {
+		const pdf = loaded(3, 'pdf', { files: [file(5, 'a.pdf', 1)] });
+		expect(deleteChoices([epub, pdf]).map((c) => [c.id, c.whole])).toEqual([['1', false]]);
+		expect(deleteChoices([pdf])).toEqual([]);
+	});
+
+	it('says when the files could not be listed', () => {
+		expect(deleteChoices([{ ...epub, files: [], error: 'no network' }])[0].error).toBe(
+			'no network'
+		);
+	});
+});
 
 describe('the gear menu', () => {
 	const labels = (sections: ReturnType<typeof gear>) =>
@@ -247,6 +302,12 @@ describe('the gear menu', () => {
 			label: 'Retry set-aside file',
 			detail: 'bad.pdf'
 		});
+	});
+
+	it('ends with deleting, for an admin, when a format may be deleted', () => {
+		expect(labels(gear({ admin: true, deletable: true })).at(-1)).toBe('Delete…');
+		expect(labels(gear({ admin: true }))).not.toContain('Delete…');
+		expect(labels(gear({ deletable: true }))).not.toContain('Delete…');
 	});
 
 	it('leaves out what an older server does not have', () => {
