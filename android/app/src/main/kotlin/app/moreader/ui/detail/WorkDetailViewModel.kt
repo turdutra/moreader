@@ -1,5 +1,6 @@
 package app.moreader.ui.detail
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.AccountServices
@@ -299,6 +300,14 @@ class WorkDetailViewModel(
                         ?.title
                         .orEmpty()
                 repository.deleteItems(choice.itemIds)
+                // Copies on this phone are dealt with as on every phone (ADR 0030); what fails now is done at a sync.
+                try {
+                    account?.downloads?.checkDeleted(choice.itemIds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("WorkDetail", "the copies stay for the next check", e)
+                }
                 served.update { list -> list.filterNot { it.id in choice.itemIds } }
                 if (choice.wholeBook) repository.forgetWork(workId)
                 deletion.value = null

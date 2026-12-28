@@ -54,3 +54,15 @@ data class EmptiedTrashDto(
     /** Entries that could not be deleted. */
     val kept: Long,
 )
+
+/** `POST /api/v1/items/deleted`: asked after a 404, at most 500 ids. */
+@Serializable
+data class DeletedItemsRequestDto(
+    @SerialName("item_ids") val itemIds: List<Long>,
+)
+
+/** Those of them that were deleted: a copy of one may stay. */
+@Serializable
+data class DeletedItemsDto(
+    @SerialName("item_ids") val itemIds: List<Long>,
+)

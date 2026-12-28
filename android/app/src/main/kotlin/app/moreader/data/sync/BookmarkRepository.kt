@@ -29,7 +29,8 @@ class BookmarkRepository(
 
     private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
 
-    private suspend fun rowOf(id: String) = personal.annotation(serverId, id) ?: personal.annotation(PhoneIds.SERVER_ID, id)
+    /** The phone's first: a book that was a download keeps the ids the server item's rows have (ADR 0030). */
+    private suspend fun rowOf(id: String) = personal.annotation(PhoneIds.SERVER_ID, id) ?: personal.annotation(serverId, id)
 
     fun observe(itemId: Long): Flow<List<Bookmark>> =
         personal.observeBookmarks(ownerOf(itemId), itemId).map { rows ->

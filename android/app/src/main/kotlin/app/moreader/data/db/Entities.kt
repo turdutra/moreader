@@ -448,4 +448,9 @@ data class PhoneBookEntity(
      */
     @ColumnInfo(defaultValue = "0") val linkedServerId: Long = 0,
     @ColumnInfo(defaultValue = "0") val linkedItemId: Long = 0,
+    /**
+     * Set when the book was a download and its item was deleted from the server (ADR 0030): that item, of
+     * [ownerServerId]. It is linked back when the server has it again (0 = not such a book).
+     */
+    @ColumnInfo(defaultValue = "0") val originItemId: Long = 0,
 )

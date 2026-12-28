@@ -89,8 +89,9 @@ class AnnotationRepository(
     /** Whose rows an item's marks are: a book from the phone (ADR 0024) keeps its own, which are never sent. */
     private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
 
+    /** The phone's first: a book that was a download keeps the ids the server item's rows have (ADR 0030). */
     private suspend fun rowOf(id: String): AnnotationEntity? =
-        personal.annotation(serverId, id) ?: personal.annotation(PhoneIds.SERVER_ID, id)
+        personal.annotation(PhoneIds.SERVER_ID, id) ?: personal.annotation(serverId, id)
 
     /** The marks of [itemId] that are not deleted, oldest first. */
     fun observe(

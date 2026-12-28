@@ -232,6 +232,16 @@ class MoreaderApi(
 
     // ---- the trash (ADR 0030) ----
 
+    suspend fun deletedItems(itemIds: List<Long>): DeletedItemsDto =
+        send(
+            Endpoints.findDeletedItems,
+            DeletedItemsDto.serializer(),
+            body = json.encodeToString(DeletedItemsRequestDto.serializer(), DeletedItemsRequestDto(itemIds)),
+        )
+
+    suspend fun itemAnnotations(id: Long): List<BookmarkInfoDto> =
+        get(Endpoints.listItemAnnotations, ListSerializer(BookmarkInfoDto.serializer()), pathArgs = idArg(id))
+
     /** Moves the files of these items to the trash: all of them or none. */
     suspend fun deleteItems(itemIds: List<Long>): TrashListDto =
         send(

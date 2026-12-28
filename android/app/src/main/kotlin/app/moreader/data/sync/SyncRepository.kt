@@ -54,6 +54,8 @@ class SyncRepository(
     /** Sends the outbox; returns how many rows still wait. */
     private val flushOutbox: suspend () -> Int = { 0 },
     private val afterResync: suspend () -> Unit = {},
+    /** Before a resync drops what is stored: deleted books still have their positions and marks here (ADR 0030). */
+    private val beforeResync: suspend () -> Unit = {},
     private val onUnauthorized: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     /** Where the account's settings in the feed go (ADR 0025). */
@@ -73,6 +75,7 @@ class SyncRepository(
                 var resynced = false
                 if (changes.resync) {
                     // Fetch it all again; a `resync` on that answer is not asked for again (nothing is older than 0).
+                    beforeResync()
                     wipeServerData()
                     state = SyncStateEntity(serverId, userId, 0, 0, 0)
                     changes = api.changes(0)
