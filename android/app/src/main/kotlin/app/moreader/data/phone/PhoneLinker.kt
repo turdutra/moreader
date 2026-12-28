@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import app.moreader.audio.AudiobookLoader
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
+import app.moreader.data.api.BookmarkInfoDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.FingerprintMatchDto
 import app.moreader.data.api.ItemDetailDto
@@ -27,8 +28,10 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.sync.AnnotationCreateOp
+import app.moreader.data.sync.AnnotationIdOp
 import app.moreader.data.sync.AnnotationUpdateOp
 import app.moreader.data.sync.BookmarkCreateOp
+import app.moreader.data.sync.BookmarkIdOp
 import app.moreader.data.sync.BookmarkUpdateOp
 import app.moreader.data.sync.ClippingCreateOp
 import app.moreader.data.sync.ClippingIdOp
@@ -119,15 +122,25 @@ class PhoneLinker(
     private val owner = PhoneOwner(writer.serverId, writer.userId)
 
     /**
-     * Looks up the books this account added that still wait for it, while [enabled] (the setting). Stops at the first
-     * sign that the server is not there.
+     * Looks up the books this account added that still wait for it, while [enabled] (the setting), and, whatever the
+     * setting, those that were this server's downloads until it deleted them (ADR 0030). Stops at the first sign that
+     * the server is not there.
      */
     suspend fun checkPending(enabled: suspend () -> Boolean = { true }) {
         for (row in books.all()) {
-            if (!enabled() || !stillSignedIn()) return
-            if (checkNew(PhoneIds.itemId(row.id)) == LinkResult.Offline) return
+            if (!stillSignedIn()) return
+            val itemId = PhoneIds.itemId(row.id)
+            val result =
+                when {
+                    cameFromHere(row) -> link(itemId)
+                    enabled() -> checkNew(itemId)
+                    else -> null
+                }
+            if (result == LinkResult.Offline) return
         }
     }
+
+    private fun cameFromHere(row: PhoneBookEntity) = row.originItemId != 0L && row.owner == owner
 
     /**
      * The check nobody tapped for: only a book that waits for it, and only for the server and user who added it. Null
@@ -175,7 +188,7 @@ class PhoneLinker(
         val listed = api.itemFiles(item.id).filter { !it.missing }
         if (item.kind == ItemKind.Comic) {
             val pages = api.pages(item.id).pages
-            val same = pages.size == local.pages.size && listed.map { it.id } == matches.map { it.fileId }
+            val same = pages.size == local.pages.size && (matches.isEmpty() || listed.map { it.id } == matches.map { it.fileId })
             return if (same) Wanted(emptyList(), pages) else null
         }
         // Every track of an audiobook, the one file of a book.
@@ -185,17 +198,45 @@ class PhoneLinker(
         return if (same) Wanted(files, emptyList()) else null
     }
 
+    /** The item a book was, when the server has it again. */
+    private suspend fun originItem(itemId: Long?): ItemDetailDto? {
+        if (itemId == null) return null
+        return try {
+            api.item(itemId)
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+            null
+        }
+    }
+
     private suspend fun attempt(
         itemId: Long,
         row: PhoneBookEntity,
     ): LinkResult {
-        val matches = row.fingerprints.lines().map { api.itemByFingerprint(it) ?: return LinkResult.NotFound }
-        val item = matches.first().item
+        val origin = row.originItemId.takeIf { cameFromHere(row) }
+        val local = books.manifest(itemId)
+        if (local == null) {
+            // A run that was killed while the download became this book left only its row: the download is the book.
+            if (origin == null || downloads.directory(origin) == null) return LinkResult.Failed
+            books.erase(itemId)
+            return LinkResult.NotFound
+        }
+        val matches: List<FingerprintMatchDto>
+        val item: ItemDetailDto
+        if (row.fingerprints.isEmpty()) {
+            // A comic that was a download has its pages, not the file: only its own item can be it (ids are not reused).
+            item = originItem(origin) ?: return LinkResult.NotFound
+            matches = emptyList()
+        } else {
+            matches = row.fingerprints.lines().map { api.itemByFingerprint(it) ?: return LinkResult.NotFound }
+            item = matches.first().item
+        }
         if (matches.any { it.item.id != item.id } || item.kind.wire != row.kind) return LinkResult.Different
-        val local = books.manifest(itemId) ?: return LinkResult.Failed
         val wanted = wanted(item, local, matches) ?: return LinkResult.Different
         // Asked now, while nothing has moved: a finished book keeps that, unless the server knows it already.
         val finishedThere = row.finished && api.workReads(item.workId).any { it.status == ReadStatus.Finished }
+        // Restored: the marks it had are still the server's, which may have changed or removed them since.
+        val marksThere = if (item.id == origin) api.itemAnnotations(item.id).associateBy { it.id } else null
 
         val there = downloads.row(item.id)?.state == DownloadState.COMPLETE && downloads.directory(item.id) != null
         if (there) {
@@ -220,7 +261,7 @@ class PhoneLinker(
         // Opened while the server was being asked: not moved under the reader, finished by the next try.
         if (isOpen(itemId)) return LinkResult.Busy
         if (!stillSignedIn()) return LinkResult.Failed
-        migrate(itemId, row, item, fileIds(local, matches), finishedThere)
+        migrate(itemId, row, item, fileIds(local, matches), finishedThere, marksThere)
         checkpoint(LinkStep.Migrated)
 
         if (isOpen(itemId)) return LinkResult.Busy
@@ -323,11 +364,20 @@ class PhoneLinker(
         item: ItemDetailDto,
         fileIds: Map<Long, Long>,
         finishedThere: Boolean,
+        marksThere: Map<String, BookmarkInfoDto>?,
     ) {
         db.withTransaction {
             migrateProgress(phoneId, item.id, fileIds)
-            for (mark in personal.annotations(PhoneIds.SERVER_ID, phoneId)) migrateMark(mark, item.id, fileIds)
-            for (clipping in db.journal().clippingsOfItem(PhoneIds.SERVER_ID, phoneId)) migrateClipping(clipping, item)
+            if (marksThere == null) {
+                for (mark in personal.annotations(PhoneIds.SERVER_ID, phoneId)) migrateMark(mark, item.id, fileIds)
+            } else {
+                for (mark in personal.allAnnotations(PhoneIds.SERVER_ID, phoneId)) {
+                    restoreMark(mark, item.id, fileIds, marksThere[mark.id])
+                }
+            }
+            for (clipping in db.journal().clippingsOfItem(PhoneIds.SERVER_ID, phoneId)) {
+                migrateClipping(clipping, item, restored = marksThere != null)
+            }
             if (row.finished && !finishedThere) migrateFinished(row, item)
         }
         writer.wake()
@@ -364,6 +414,8 @@ class PhoneLinker(
     private suspend fun migrateClipping(
         clipping: ClippingEntity,
         item: ItemDetailDto,
+        /** Its highlights kept their ids. */
+        restored: Boolean,
     ) {
         val journal = db.journal()
         val id = UUID.nameUUIDFromBytes("phone:${owner.serverId}:${owner.userId}:clipping:${clipping.id}".toByteArray()).toString()
@@ -382,7 +434,7 @@ class PhoneLinker(
             return
         }
         if (clipping.deleted) return
-        val highlight = clipping.sourceHighlightId?.let(::markId)
+        val highlight = clipping.sourceHighlightId?.let { if (restored) it else markId(it) }
         val moved =
             clipping.copy(
                 serverId = writer.serverId,
@@ -412,6 +464,76 @@ class PhoneLinker(
         )
     }
 
+    /**
+     * A mark of a book whose item is back, under the id the server knows it by, against what the server has now
+     * ([theirs], null: not there). The newer edit wins, and one removed on the phone meanwhile is removed there too.
+     */
+    private suspend fun restoreMark(
+        mark: AnnotationEntity,
+        itemId: Long,
+        fileIds: Map<Long, Long>,
+        theirs: BookmarkInfoDto?,
+    ) {
+        val parsed = runCatching { ApiJson.parseToJsonElement(mark.locatorJson) as? JsonObject }.getOrNull() ?: return
+        val locator = withServerFile(parsed, fileIds)
+        val moved = mark.copy(serverId = writer.serverId, itemId = itemId, locatorJson = locator.toString())
+        val mine = personal.annotation(writer.serverId, mark.id)
+        when {
+            mark.deleted -> {
+                if (theirs == null) {
+                    if (mine != null && !mine.deleted) personal.upsertAnnotation(moved)
+                } else if (mark.updatedAt >= theirs.updatedAt) {
+                    personal.upsertAnnotation(moved)
+                    if (mark.page != null) {
+                        writer.queue(OutboxKinds.BOOKMARK_DELETE, BookmarkIdOp.serializer(), BookmarkIdOp(mark.id))
+                    } else {
+                        writer.queue(OutboxKinds.ANNOTATION_DELETE, AnnotationIdOp.serializer(), AnnotationIdOp(mark.id))
+                    }
+                }
+            }
+
+            theirs == null -> {
+                // Removed elsewhere, or never sent: removed only when the server's removal is the later word.
+                if (mine != null && mine.deleted && mine.updatedAt >= mark.updatedAt) return
+                personal.upsertAnnotation(moved)
+                queueCreate(moved, locator)
+            }
+
+            // The same moment: an unchanged mark has the same text, and [updateMark] leaves it.
+            mark.updatedAt >= theirs.updatedAt -> {
+                updateMark(theirs.toEntity(writer.serverId), mark)
+            }
+
+            else -> {
+                personal.mergeAnnotation(theirs.toEntity(writer.serverId))
+            }
+        }
+    }
+
+    private suspend fun queueCreate(
+        mark: AnnotationEntity,
+        locator: JsonObject,
+    ) {
+        val page = mark.page
+        if (page != null) {
+            val pages = (locator["pages"] as? JsonPrimitive)?.intOrNull ?: page
+            writer.queue(OutboxKinds.BOOKMARK_CREATE, BookmarkCreateOp.serializer(), BookmarkCreateOp(mark.itemId, mark.id, page, pages))
+            mark.note?.let { note ->
+                writer.queue(
+                    OutboxKinds.BOOKMARK_UPDATE,
+                    BookmarkUpdateOp.serializer(),
+                    BookmarkUpdateOp(mark.id, buildJsonObject { put("note", note) }),
+                )
+            }
+        } else {
+            writer.queue(
+                OutboxKinds.ANNOTATION_CREATE,
+                AnnotationCreateOp.serializer(),
+                AnnotationCreateOp(mark.itemId, mark.id, mark.kind, locator, mark.color, mark.note),
+            )
+        }
+    }
+
     private suspend fun migrateMark(
         mark: AnnotationEntity,
         itemId: Long,
@@ -426,25 +548,9 @@ class PhoneLinker(
             return
         }
         val locator = withServerFile(parsed, fileIds)
-        personal.upsertAnnotation(mark.copy(serverId = writer.serverId, id = id, itemId = itemId, locatorJson = locator.toString()))
-        val page = mark.page
-        if (page != null) {
-            val pages = (locator["pages"] as? JsonPrimitive)?.intOrNull ?: page
-            writer.queue(OutboxKinds.BOOKMARK_CREATE, BookmarkCreateOp.serializer(), BookmarkCreateOp(itemId, id, page, pages))
-            mark.note?.let { note ->
-                writer.queue(
-                    OutboxKinds.BOOKMARK_UPDATE,
-                    BookmarkUpdateOp.serializer(),
-                    BookmarkUpdateOp(id, buildJsonObject { put("note", note) }),
-                )
-            }
-        } else {
-            writer.queue(
-                OutboxKinds.ANNOTATION_CREATE,
-                AnnotationCreateOp.serializer(),
-                AnnotationCreateOp(itemId, id, mark.kind, locator, mark.color, mark.note),
-            )
-        }
+        val moved = mark.copy(serverId = writer.serverId, id = id, itemId = itemId, locatorJson = locator.toString())
+        personal.upsertAnnotation(moved)
+        queueCreate(moved, locator)
     }
 
     /** The phone book's mark was changed after it was copied: the later text wins, as everywhere. */

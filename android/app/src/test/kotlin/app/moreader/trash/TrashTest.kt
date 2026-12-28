@@ -1,11 +1,9 @@
 package app.moreader.trash
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import app.moreader.data.api.ApiJson
-import app.moreader.data.api.ItemDetailDto
 import app.moreader.data.api.ItemInfoDto
-import app.moreader.data.download.AdoptResult
-import app.moreader.data.download.DownloadManifest
-import app.moreader.data.download.ManifestFile
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.LibraryRepository
@@ -27,7 +25,9 @@ import app.moreader.ui.trash.TrashViewModel
 import app.moreader.ui.trash.daysLeft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -35,7 +35,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -45,9 +44,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
-/** Deleting books and the trash (ADR 0030): the rules, the book page, the trash screen and the copies on the phone. */
+/** Deleting books and the trash (ADR 0030): the rules, the book page and the trash screen. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Config(application = PlainTestApplication::class)
 @RunWith(RobolectricTestRunner::class)
@@ -68,6 +66,13 @@ class TrashTest {
     }
 
     @After fun tearDown() {
+        runBlocking {
+            for (model in models) {
+                model.viewModelScope.coroutineContext
+                    .job
+                    .cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         a.close()
         fake.stop()
@@ -99,7 +104,12 @@ class TrashTest {
 
     private fun deleteAnswers() = fake.json("POST", "/api/v1/trash", """{"entries":[],"total_size":0}""")
 
-    private fun model() = WorkDetailViewModel(repo, 5, a.services())
+    /** Their scopes collect from the database: they end before it closes. */
+    private val models = mutableListOf<ViewModel>()
+
+    private fun model() = WorkDetailViewModel(repo, 5, a.services()).also { models += it }
+
+    private fun trashModel(onRestored: () -> Unit = {}) = TrashViewModel(repo, onRestored).also { models += it }
 
     private suspend fun WorkDetailViewModel.until(check: (WorkDetailState) -> Boolean) = withTimeout(10_000) { state.first(check) }
 
@@ -205,69 +215,6 @@ class TrashTest {
             )
         }
 
-    private suspend fun download(item: Long) {
-        val source = folder.newFile("source-$item.epub").apply { writeText("a book") }
-        val info = ItemDetailDto(item, 5, "Dune", emptyList(), 1, ItemKind.Epub, 1, false)
-        val file = ManifestFile(item, "Dune/dune.epub", "book.epub", source.length(), "application/epub+zip")
-        val manifest = DownloadManifest(item, 5, "epub", info, files = listOf(file))
-        assertEquals(AdoptResult.Adopted, a.downloads.adopt(manifest, listOf(source to "book.epub"), "Dune", null, null, null))
-    }
-
-    @Test fun `a downloaded copy of a deleted book stays and stays readable`() =
-        runBlocking {
-            deleteAnswers()
-            download(10)
-            val model = model()
-            model.until { it.deleteChoices.isNotEmpty() }
-            model.askDelete()
-            model.until { it.deletion?.files != null }
-            model.confirmDelete()
-            model.until { it.deleted != null }
-
-            fake.json("GET", "/api/v1/items/10/files", """{"error":"not_found","message":"gone"}""", 404)
-            // The server no longer has it: neither the check of access nor the book page takes the copy.
-            assertEquals(emptyList<Long>(), a.downloads.verifyAccess())
-            a.downloads.onWorkGone(5)
-            a.downloads.checkForUpdates()
-            val copy = a.downloads.bookFile(10)
-            assertNotNull(copy)
-            assertEquals("a book", File(copy!!.file.path).readText())
-            assertNotNull(repo.observeWork(5).first())
-        }
-
-    @Test fun `a copy goes as before when the book was not deleted here`() =
-        runBlocking {
-            download(10)
-            assertEquals(listOf(10L), a.downloads.verifyAccess())
-        }
-
-    @Test fun `a refused delete leaves the copy as it was`() =
-        runBlocking {
-            download(10)
-            fake.json("POST", "/api/v1/trash", """{"error":"scan_running","message":"scan"}""", 409)
-            runCatching { repo.deleteItems(listOf(10)) }
-            assertEquals(listOf(10L), a.downloads.verifyAccess())
-        }
-
-    @Test fun `a deleted format stays on the page while its copy is on the phone`() =
-        runBlocking {
-            deleteAnswers()
-            download(10)
-            repo.refreshWork(5)
-            repo.deleteItems(listOf(10))
-            work(item(11, "pdf"))
-            repo.refreshWork(5)
-            assertEquals(
-                setOf(10L, 11L),
-                repo
-                    .observeWork(5)
-                    .first()!!
-                    .items
-                    .map { it.id }
-                    .toSet(),
-            )
-        }
-
     private fun entry(
         id: Long,
         canChange: Boolean = true,
@@ -291,7 +238,7 @@ class TrashTest {
             fake.json("POST", "/api/v1/trash/1/restore", """{"work_id":5,"item_id":10}""")
             fake.json("DELETE", "/api/v1/trash", """{"deleted":1,"kept":1}""")
             var restored = 0
-            val model = TrashViewModel(repo) { restored++ }
+            val model = trashModel { restored++ }
             model.refresh()
             val listed = model.until { it.loaded }
             assertEquals(listOf(true, false), listed.entries.map { it.canChange })
@@ -311,7 +258,7 @@ class TrashTest {
         runBlocking {
             trash(entry(1))
             fake.json("DELETE", "/api/v1/trash/1", """{"error":"library_not_writable","message":"no"}""", 409)
-            val model = TrashViewModel(repo)
+            val model = trashModel()
             model.refresh()
             val listed = model.until { it.loaded }
             model.deleteForever(listed.entries.single())
@@ -322,14 +269,14 @@ class TrashTest {
 
     @Test fun `an older server has no trash, and an unreachable one can be asked again`() =
         runBlocking {
-            val old = TrashViewModel(repo)
+            val old = trashModel()
             old.refresh()
             val answer = old.until { !it.loading }
             assertTrue(answer.unsupported)
             assertNull(answer.error)
 
             fake.broken = Broken.BadGateway
-            val away = TrashViewModel(repo)
+            val away = trashModel()
             away.refresh()
             assertEquals(LoadError.Offline, away.until { !it.loading }.error)
         }

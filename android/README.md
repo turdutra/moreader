@@ -70,9 +70,13 @@ What works now:
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
 - **Deleting and the trash (ADR 0030).** "Delete…" is the last entry of a book's gear when the server says an item is
-  `deletable` (not cached: it needs an answer of the server); "Trash" on the Menu tab, for admins. A copy downloaded on
-  the phone that deleted the book stays (`kept` in its manifest). Other phones still remove their copy when the server
-  answers 404, as for any lost access (ADR 0015): the server does not say which of the two it was.
+  `deletable` (not cached: it needs an answer of the server); "Trash" on the Menu tab, for admins.
+- **Copies of deleted books (ADR 0030).** Before a download is removed for a 404/403, `POST /api/v1/items/deleted`
+  says whether the book was deleted; the same is asked about every download and cached copy after each sync. A deleted
+  complete download becomes a book from the phone (`data/phone/DownloadKeeper`, the reverse of the linker: position,
+  highlights and bookmarks go along, clippings do not); a temporary copy goes; anything not in the answer is removed
+  as before; without an answer nothing changes. Such a book is looked up again at each sync, whatever the setting for
+  new phone books, and linked back once restored. An open one waits until it is closed.
 
 ## Journal, clippings and three tabs (ADR 0023)
 

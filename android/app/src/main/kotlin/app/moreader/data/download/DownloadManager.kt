@@ -1,14 +1,15 @@
 package app.moreader.data.download
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
-import app.moreader.data.api.ItemDetailDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.serverErrorRes
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
 import app.moreader.data.net.NetworkPolicy
+import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.sync.saysFinished
 import kotlinx.coroutines.CancellationException
@@ -217,6 +218,21 @@ interface LocalDownloads {
     suspend fun directory(itemId: Long): File?
 }
 
+/** Where the download of a book the server deleted goes (ADR 0030): the books of the phone. */
+interface DeletedCopies {
+    /**
+     * Makes the complete download of [row] in [dir] a book of the phone, with its position and marks, leaving the
+     * download as it is. False: not now (no room, say); safe to call again.
+     */
+    suspend fun keep(
+        row: DownloadEntity,
+        dir: File,
+    ): Boolean
+
+    /** The server items that became such books for this account: none of their download's files are needed. */
+    suspend fun keptItems(): List<Long>
+}
+
 /**
  * Downloads for offline use of one account (ADR 0015). Items are fetched into
  * `filesDir/downloads/<server>/<user>/<item>/` by background jobs (the [DownloadScheduler]) that call [run]; the
@@ -224,11 +240,12 @@ interface LocalDownloads {
  *
  * Storage limit and free space are checked before anything is queued; a file is checked against the size the server
  * listed when it finishes and against its ETag later ([checkForUpdates]); a download whose item the server no longer
- * shows to this user (404 or 403) is removed ([verifyAccess], [run]).
+ * shows to this user (404 or 403) is removed ([verifyAccess], [run]), unless the server says it was deleted: then a
+ * complete one is kept as a book of the phone ([checkDeleted], ADR 0030).
  */
 class DownloadManager(
     private val filesDir: File,
-    db: MoreaderDatabase,
+    private val db: MoreaderDatabase,
     private val api: MoreaderApi,
     private val fetcher: FileFetcher,
     private val serverId: Long,
@@ -244,6 +261,10 @@ class DownloadManager(
     private val otherBytes: suspend () -> Long = { 0 },
     /** How [adopt] links a file; nothing writes into a downloaded file in place, so a link is as good as a copy. */
     private val hardLink: (from: File, to: File) -> Unit = { from, to -> Files.createLink(to.toPath(), from.toPath()) },
+    /** Null: there are no books of the phone, a deleted book's download is just removed. */
+    private val deletedCopies: DeletedCopies? = null,
+    /** Where the books that were only opened are cached ([BookCache]); those of deleted books go. */
+    private val copiesDir: File? = null,
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
@@ -711,8 +732,13 @@ class DownloadManager(
                 }
 
                 e.status == 404 || e.status == 403 -> {
-                    removeHeld(itemId)
-                    RunResult.AccessLost
+                    // Unfinished, so it goes whether the book was deleted or not; with no answer, nothing changes yet.
+                    if (askDeleted(listOf(itemId)) == null) {
+                        fail(row, DownloadError.NETWORK, retry = true)
+                    } else {
+                        removeHeld(itemId)
+                        RunResult.AccessLost
+                    }
                 }
 
                 e.status in 400..499 && e.status != 408 && e.status != 429 -> {
@@ -990,75 +1016,146 @@ class DownloadManager(
     // ---- access and freshness ----
 
     /**
-     * Removes the downloads whose item the server no longer shows this user (404 or 403): an admin changed the access,
-     * or the file left the library. Stops quietly when the server cannot be reached. Returns the removed item ids.
+     * Asks about every download and removes those whose item the server no longer shows this user (404 or 403): an
+     * admin changed the access, or the file left the library. A deleted book is kept instead ([lost]). Stops quietly
+     * when the server cannot be reached. Returns the removed item ids.
      */
     suspend fun verifyAccess(): List<Long> {
-        val removed = mutableListOf<Long>()
+        val gone = mutableListOf<Long>()
         for (row in dao.all(serverId, userId)) {
             try {
                 api.item(row.itemId)
-                unkeep(listOf(row.itemId)) // restored from the trash
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 if (e.isUnauthorized) {
                     onUnauthorized()
-                    return removed
+                    break
                 }
-                if ((e.status == 404 || e.status == 403) && !isKept(row.itemId)) {
-                    removeLocal(row.itemId)
-                    removed += row.itemId
-                }
+                if (e.status == 404 || e.status == 403) gone += row.itemId
             } catch (_: IOException) {
-                return removed
+                break
+            }
+        }
+        return lost(gone)
+    }
+
+    /** Called when the server answered 404 or 403 for an item the app holds. */
+    suspend fun onItemGone(itemId: Long) {
+        lost(listOf(itemId))
+    }
+
+    /** The server says the work is gone for this user (404): the same for every download of its items. */
+    suspend fun onWorkGone(workId: Long) {
+        lost(dao.all(serverId, userId).filter { it.workId == workId }.map { it.itemId })
+    }
+
+    // ---- deleted books (ADR 0030) ----
+
+    /**
+     * Which of [itemIds] the server deleted; null: it could not say. A server without the route says of none, as
+     * before there was deleting.
+     */
+    private suspend fun askDeleted(itemIds: List<Long>): Set<Long>? =
+        try {
+            itemIds.chunked(ASK_AT_ONCE).flatMapTo(HashSet()) { api.deletedItems(it).itemIds }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+            if (e.status == 404 || e.status == 405) emptySet() else null
+        } catch (_: IOException) {
+            null
+        } catch (_: BadResponseException) {
+            null
+        }
+
+    /**
+     * What happens to downloads the server does not show any more: one of a deleted book becomes a book of the phone,
+     * any other goes (ADR 0015). Without an answer nothing changes. Returns the removed item ids, deleted books not
+     * among them.
+     */
+    private suspend fun lost(itemIds: List<Long>): List<Long> {
+        val rows = dao.all(serverId, userId).filter { it.itemId in itemIds }
+        if (rows.isEmpty()) return emptyList()
+        val deleted = askDeleted(rows.map { it.itemId }) ?: return emptyList()
+        val removed = mutableListOf<Long>()
+        for (row in rows) {
+            if (row.itemId in deleted) {
+                takeDeleted(row.itemId)
+                forgetIfGone(row.itemId, row.workId)
+            } else {
+                removeLocal(row.itemId)
+                removed += row.itemId
             }
         }
         return removed
     }
 
-    /** Called when the server answered 404 or 403 for an item the app holds: its download goes. */
-    suspend fun onItemGone(itemId: Long) {
-        if (dao.get(serverId, userId, itemId) != null && !isKept(itemId)) removeLocal(itemId)
+    /**
+     * Asks the server which of the books on this phone it deleted, and deals with those: a complete download becomes a
+     * book of the phone, an unfinished one and a copy left from opening it go. An open one waits for the next call.
+     * Nothing else is touched: a book this user lost access to is not the business of this question. [only]: just
+     * these items.
+     */
+    suspend fun checkDeleted(only: List<Long>? = null) {
+        clearKept()
+        val rows = dao.all(serverId, userId).associateBy { it.itemId }
+        val copies = withContext(Dispatchers.IO) { copiesDir?.let(BookCache::items).orEmpty() }
+        val here = rows.keys + copies
+        // The other formats of those books too: the stored book goes when none is left.
+        val works = rows.values.map { it.workId } + copies.mapNotNull { db.library().item(serverId, it)?.workId }
+        val beside = works.distinct().flatMap { db.library().itemIdsOf(serverId, it) }
+        val ids = (only?.filter { it in here || it in beside } ?: (here + beside).distinct()).filter { it > 0 }
+        if (ids.isEmpty()) return
+        val deleted = askDeleted(ids) ?: return
+        for (id in ids.filter { it in deleted }) {
+            val row = rows[id]
+            if (row != null) takeDeleted(id)
+            if (id in copies && !isOpen(id)) dropCopy(id)
+            forgetIfGone(id, row?.workId)
+        }
     }
 
-    /** The server says the work is gone for this user (404): every download of its items goes. */
-    suspend fun onWorkGone(workId: Long) {
-        for (row in dao.all(serverId, userId).filter { it.workId == workId && !isKept(it.itemId) }) removeLocal(row.itemId)
-    }
-
-    // ---- copies of deleted books (ADR 0030) ----
-
-    /** Keeps the complete downloads of these items although the server is about to lose them. */
-    suspend fun keep(itemIds: List<Long>) = mark(itemIds, kept = true)
-
-    suspend fun unkeep(itemIds: List<Long>) = mark(itemIds, kept = false)
-
-    /** The items of [workId] whose copy is kept, as they were when they were downloaded. */
-    suspend fun keptItems(workId: Long): List<ItemDetailDto> =
-        dao
-            .all(serverId, userId)
-            .filter { it.workId == workId }
-            .mapNotNull { row ->
-                withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(row.itemId)) }?.takeIf { it.kept }?.item
-            }
-
-    private suspend fun isKept(itemId: Long) = withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(itemId))?.kept == true }
-
-    private suspend fun mark(
-        itemIds: List<Long>,
-        kept: Boolean,
-    ) {
-        for (itemId in itemIds) {
-            if (completeRow(itemId) == null) continue
+    private suspend fun takeDeleted(itemId: Long) {
+        val row = dao.get(serverId, userId, itemId) ?: return
+        // Removal asked for by the user stands, and an unfinished download is no book yet.
+        if (row.removeWhenClosed || deletedCopies == null || directory(itemId) == null) {
+            if (!(row.removeWhenClosed && isOpen(itemId))) removeLocal(itemId)
+            return
+        }
+        if (isOpen(itemId)) return
+        toTheEnd {
             lockOf(itemId).withLock {
-                withContext(Dispatchers.IO) {
-                    val dir = dirOf(itemId)
-                    val manifest = DownloadManifest.read(dir)
-                    if (manifest != null && manifest.kept != kept) manifest.copy(kept = kept).write(dir)
-                }
+                val current = dao.get(serverId, userId, itemId) ?: return@withLock
+                if (closed || !deletedCopies.keep(current, dirOf(itemId)) || isOpen(itemId)) return@withLock
+                removeHeld(itemId)
             }
         }
+    }
+
+    /** Files a removal left behind when the app was killed during it, of books that are the phone's now. */
+    private suspend fun clearKept() {
+        for (itemId in deletedCopies?.keptItems().orEmpty()) {
+            lockOf(itemId).withLock {
+                if (dao.get(serverId, userId, itemId) == null) deleteFiles(itemId)
+            }
+        }
+    }
+
+    private suspend fun dropCopy(itemId: Long) {
+        withContext(Dispatchers.IO) {
+            copiesDir?.listFiles { f -> f.name.startsWith("$itemId-") }?.forEach { it.delete() }
+        }
+        BookCache.changed()
+    }
+
+    /** The stored server book goes once nothing of the item is left here: a download that waits keeps it. */
+    private suspend fun forgetIfGone(
+        itemId: Long,
+        workId: Long?,
+    ) {
+        if (dao.get(serverId, userId, itemId) == null && !isOpen(itemId)) db.library().forgetItem(serverId, itemId, workId)
     }
 
     /**
@@ -1099,6 +1196,7 @@ class DownloadManager(
      */
     suspend fun checkForUpdates(): List<Long> {
         val stale = mutableListOf<Long>()
+        val gone = mutableListOf<Long>()
         val downloaded = dao.all(serverId, userId).filter { it.state == DownloadState.COMPLETE && it.kind != ItemKind.Comic.wire }
         for (row in downloaded) {
             val manifest = manifest(row.itemId) ?: continue
@@ -1109,15 +1207,15 @@ class DownloadManager(
                     changed = manifest.files.any { f -> fetcher.check(api.fileUrl(f.fileId), f.etag) == false }
                 }
                 if (changed) stale += row.itemId
-                unkeep(listOf(row.itemId))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if ((e.status == 404 || e.status == 403) && !isKept(row.itemId)) removeLocal(row.itemId)
+                if (e.status == 404 || e.status == 403) gone += row.itemId
             } catch (_: IOException) {
                 break
             }
         }
+        lost(gone)
         // What is open is not replaced under the reader: the next check finds it again.
         stale.removeAll { isOpen(it) }
         for (id in stale) {
@@ -1140,6 +1238,7 @@ class DownloadManager(
         const val MIN_FREE_BYTES = 100L * 1024 * 1024
         private const val REPORT_BYTES = 256L * 1024
         private const val REPORT_MS = 500L
+        private const val ASK_AT_ONCE = 500
     }
 }
 

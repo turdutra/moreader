@@ -55,6 +55,7 @@ import app.moreader.data.net.forTransfers
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.phone.DownloadKeeper
 import app.moreader.data.phone.DownloadsAndPhoneBooks
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.Media3AudioTags
@@ -108,6 +109,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -316,6 +318,8 @@ class AppContainer(
                 onUnauthorized = onUnauthorized,
                 isOpen = openBooks::isOpen,
                 otherBytes = { phoneBooks.usedBytes() },
+                deletedCopies = DownloadKeeper(phoneBooks, database, session.serverId, session.user.id),
+                copiesDir = BookCache.dirFor(context.cacheDir, session.serverId),
             )
         val finished =
             FinishedDownloads(
@@ -347,6 +351,8 @@ class AppContainer(
                     downloads.verifyAccess()
                     downloads.checkForUpdates()
                 },
+                // What fails here (the disk, say) must not hold the resync back.
+                beforeResync = { runCatching { downloads.checkDeleted() }.onFailure { if (it is CancellationException) throw it } },
                 onUnauthorized = onUnauthorized,
                 settings = settings,
             )
@@ -470,6 +476,8 @@ class AppContainer(
             runCatching { SyncScheduler.onceWhenOnline(context) }
         } else {
             // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
+            // Books the server deleted become books of the phone, and those it has again its own (ADR 0030).
+            runCatching { account.downloads.checkDeleted() }.onFailure { if (it is CancellationException) throw it }
             account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks }
         }
         return result

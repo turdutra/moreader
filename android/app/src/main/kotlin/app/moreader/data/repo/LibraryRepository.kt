@@ -373,41 +373,23 @@ class LibraryRepository(
             val json = ApiJson.encodeToString(SourceInfoDto.serializer(), source)
             db.journal().upsertCache(JournalCacheEntity(session.serverId, sourceKey(dto.id), json, now))
         }
-        // A format that was deleted keeps its place on the page while its copy is on this phone (ADR 0030).
-        val kept =
-            downloads
-                ?.keptItems(dto.id)
-                .orEmpty()
-                .filter { item -> dto.items.none { it.id == item.id } }
         dao.saveWorkDetail(
             mappers.toEntity(dto, now),
             mappers.detailEntity(dto, now),
-            dto.items.map { mappers.itemEntity(dto.id, it) } + kept.map { mappers.itemEntity(dto.id, it) },
+            dto.items.map { mappers.itemEntity(dto.id, it) },
         )
     }
 
     // ---- deleting and the trash (ADR 0030): online only, nothing is queued ----
 
-    /**
-     * Moves the files of these items to the trash. Downloaded copies stay: they are marked first, so that a check
-     * that runs meanwhile does not take them for books this user lost.
-     * @throws java.io.IOException @throws ApiException
-     */
+    /** Moves the files of these items to the trash. @throws java.io.IOException @throws ApiException */
     suspend fun deleteItems(itemIds: List<Long>) {
-        downloads?.keep(itemIds)
-        try {
-            guardedValue { api.deleteItems(itemIds) }
-        } catch (e: ApiException) {
-            downloads?.unkeep(itemIds)
-            throw e
-        }
+        guardedValue { api.deleteItems(itemIds) }
         db.journal().deleteSimilar(session.serverId, session.user.id)
     }
 
-    /** A book that was deleted as a whole leaves what is stored, unless a copy of it stays on this phone. */
-    suspend fun forgetWork(workId: Long) {
-        if (downloads?.keptItems(workId).isNullOrEmpty()) dao.forgetWork(session.serverId, workId)
-    }
+    /** A book that was deleted as a whole leaves what is stored. */
+    suspend fun forgetWork(workId: Long) = dao.forgetWork(session.serverId, workId)
 
     /** @throws java.io.IOException @throws ApiException */
     suspend fun trash(): TrashListDto = guardedValue { api.trash() }

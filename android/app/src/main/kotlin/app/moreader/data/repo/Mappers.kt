@@ -2,7 +2,6 @@ package app.moreader.data.repo
 
 import app.moreader.data.api.ContinueEntryDto
 import app.moreader.data.api.ContributorDto
-import app.moreader.data.api.ItemDetailDto
 import app.moreader.data.api.ItemInfoDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.WorkDetailDto
@@ -140,23 +139,6 @@ class Mappers(
         addedAt = dto.addedAt,
         durationSeconds = dto.durationS,
         pages = dto.pages?.toInt(),
-    )
-
-    /** The item of a downloaded copy the server no longer lists (ADR 0030), as its manifest has it. */
-    fun itemEntity(
-        workId: Long,
-        item: ItemDetailDto,
-    ) = ItemEntity(
-        serverId = serverId,
-        id = item.id,
-        workId = workId,
-        libraryId = item.libraryId,
-        kind = item.kind.wire,
-        filesCount = item.filesCount.toInt(),
-        missing = false,
-        addedAt = 0,
-        durationSeconds = item.durationS,
-        pages = item.pages?.toInt(),
     )
 
     fun continueEntity(

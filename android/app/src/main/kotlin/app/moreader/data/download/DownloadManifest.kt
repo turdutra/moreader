@@ -48,11 +48,6 @@ data class DownloadManifest(
     /** Comics: the width the pages were fetched at (0 = the original). */
     @SerialName("page_width") val pageWidth: Int = 0,
     @SerialName("saved_at") val savedAt: Long = 0,
-    /**
-     * The book was deleted from the server here (ADR 0030): a "not found" for it does not remove this copy. Cleared
-     * once the server shows the item again.
-     */
-    val kept: Boolean = false,
 ) {
     fun write(dir: File) {
         dir.mkdirs()

@@ -234,6 +234,37 @@ abstract class LibraryDao {
         deleteContinueOf(serverId, workId)
     }
 
+    @Query("DELETE FROM items WHERE serverId = :serverId AND id = :itemId")
+    abstract suspend fun deleteItem(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("DELETE FROM continue_entries WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteContinueItem(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("SELECT id FROM items WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun itemIdsOf(
+        serverId: Long,
+        workId: Long,
+    ): List<Long>
+
+    /** An item the server deleted leaves what is stored, and its book with it when it was the last (ADR 0030). */
+    @Transaction
+    open suspend fun forgetItem(
+        serverId: Long,
+        itemId: Long,
+        workId: Long?,
+    ) {
+        val work = item(serverId, itemId)?.workId ?: workId
+        deleteItem(serverId, itemId)
+        deleteContinueItem(serverId, itemId)
+        if (work != null && itemIdsOf(serverId, work).isEmpty()) forgetWork(serverId, work)
+    }
+
     /** The other books of a book's series whose detail is kept here. */
     @Query(
         "SELECT w.id FROM works w JOIN work_details d ON d.serverId = w.serverId AND d.workId = w.id " +
@@ -713,6 +744,13 @@ abstract class PersonalDao {
 
     @Query("SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0 ORDER BY createdAt, id")
     abstract suspend fun annotations(
+        serverId: Long,
+        itemId: Long,
+    ): List<AnnotationEntity>
+
+    /** With the removed ones: a book that changes sides takes those along (ADR 0030). */
+    @Query("SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun allAnnotations(
         serverId: Long,
         itemId: Long,
     ): List<AnnotationEntity>
@@ -1294,6 +1332,17 @@ abstract class PhoneDao {
     abstract suspend fun setLinked(
         id: Long,
         serverId: Long,
+        itemId: Long,
+    )
+
+    @Query(
+        "UPDATE phone_books SET ownerServerId = :serverId, ownerUserId = :userId, originItemId = :itemId, " +
+            "linkedServerId = :serverId, linkedItemId = :itemId WHERE id = :id",
+    )
+    abstract suspend fun setOrigin(
+        id: Long,
+        serverId: Long,
+        userId: Long,
         itemId: Long,
     )
 
