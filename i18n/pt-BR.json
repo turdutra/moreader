@@ -2233,7 +2233,8 @@
 			"server_error_path_taken": "@common.serverError.path_taken",
 			"server_error_other_filesystem": "@common.serverError.other_filesystem",
 			"server_error_trash_files_gone": "@common.serverError.trash_files_gone",
-			"server_error_scan_running": "@common.serverError.scan_running"
+			"server_error_scan_running": "@common.serverError.scan_running",
+			"server_error_partly_in_library": "@common.serverError.partly_in_library"
 		},
 		"reader": {
 			"reader_back": "@common.back",

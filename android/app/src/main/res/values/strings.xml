@@ -901,4 +901,5 @@
     <string name="server_error_other_filesystem">This file is on another disk or dataset than the library folder, so it cannot go to the trash.</string>
     <string name="server_error_trash_files_gone">The files are not in the trash folder any more.</string>
     <string name="server_error_scan_running">A scan is running. Try again when it has finished.</string>
+    <string name="server_error_partly_in_library">A part of this book is still in the library. Restore it, then delete it again.</string>
 </resources>

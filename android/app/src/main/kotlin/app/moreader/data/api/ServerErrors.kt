@@ -44,6 +44,7 @@ fun serverErrorRes(code: String?): Int? =
         "is_a_folder" -> R.string.server_error_is_a_folder
         "other_filesystem" -> R.string.server_error_other_filesystem
         "trash_files_gone" -> R.string.server_error_trash_files_gone
+        "partly_in_library" -> R.string.server_error_partly_in_library
         "scan_running" -> R.string.server_error_scan_running
         else -> null
     }
