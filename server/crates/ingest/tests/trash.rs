@@ -9,7 +9,7 @@ use std::path::Path;
 use common::*;
 use db::access::Access;
 use db::{UserRole, trash as rows};
-use ingest::trash::{self, Error, KEEP_SECS, TRASH_DIR};
+use ingest::trash::{self, Asked, Error, KEEP_SECS, TRASH_DIR};
 
 const T: i64 = 1_000_000;
 
@@ -205,7 +205,9 @@ async fn an_audiobook_goes_as_a_whole_and_its_folder_stays() {
     // The covers that are left are not a comic.
     assert!(rig.scan(T + 1).await.is_noop());
 
-    trash::delete_forever(&rig.env.db, entry.id).await.unwrap();
+    trash::delete_forever(&rig.env.db, entry.id, Asked::ForThisOne)
+        .await
+        .unwrap();
     assert_eq!(rig.on_disk(), left);
     assert_eq!(rig.env.count("items").await, 0);
     assert_eq!(rig.env.count("works").await, 0);
@@ -252,7 +254,7 @@ async fn what_is_30_days_old_is_deleted_for_good_and_the_journal_keeps_the_book(
     assert!(journal[&one.work_id].gone);
     assert_eq!(journal[&one.work_id].kinds, [db::ItemKind::Epub]);
 
-    let expire = |now| trash::delete_expired(&rig.env.db, now);
+    let expire = |now| trash::clean_up(&rig.env.db, now);
     assert_eq!(expire(T + KEEP_SECS).await.unwrap(), 0);
     assert_eq!(expire(T + KEEP_SECS + 1).await.unwrap(), 1);
     let left = rows::list(&rig.env.db).await.unwrap();
@@ -290,16 +292,11 @@ async fn nothing_is_touched_while_the_library_does_not_allow_it() {
         Err(Error::NotAllowed(_))
     ));
     assert!(matches!(
-        trash::delete_forever(&rig.env.db, entry).await,
+        trash::delete_forever(&rig.env.db, entry, Asked::ForThisOne).await,
         Err(Error::NotAllowed(_))
     ));
     let much_later = T + 10 * KEEP_SECS;
-    assert_eq!(
-        trash::delete_expired(&rig.env.db, much_later)
-            .await
-            .unwrap(),
-        0
-    );
+    assert_eq!(trash::clean_up(&rig.env.db, much_later).await.unwrap(), 0);
     ingest::purge_missing(&rig.env.db, much_later)
         .await
         .unwrap();
@@ -372,7 +369,9 @@ async fn deleting_a_linked_file_deletes_the_link_only() {
     let rig = Rig::new(move |root| symlink(link_to, root.join("link.epub")).unwrap()).await;
     let item = rig.item("link.epub").await;
     let entry = rig.delete(item.id, T).await.unwrap()[0];
-    trash::delete_forever(&rig.env.db, entry).await.unwrap();
+    trash::delete_forever(&rig.env.db, entry, Asked::ForThisOne)
+        .await
+        .unwrap();
     assert!(rig.on_disk().is_empty());
     assert!(target.exists());
 }
@@ -454,7 +453,9 @@ async fn a_scan_that_finds_the_file_takes_the_item_out_of_the_trash() {
     assert_eq!(rig.titles().await.len(), 2);
 
     // The copy in the trash can still go, and takes nothing with it.
-    trash::delete_forever(&rig.env.db, entry).await.unwrap();
+    trash::delete_forever(&rig.env.db, entry, Asked::ForThisOne)
+        .await
+        .unwrap();
     assert_eq!(rig.titles().await.len(), 2);
     assert_eq!(
         rig.on_disk(),
@@ -490,7 +491,7 @@ async fn an_unmounted_library_does_not_empty_its_trash() {
     }
     let later = T + KEEP_SECS + 1;
     assert_eq!(
-        trash::delete_expired(&rig.env.db, later).await.unwrap(),
+        trash::clean_up(&rig.env.db, later).await.unwrap(),
         0,
         "an empty folder may be a mount point"
     );
@@ -498,7 +499,7 @@ async fn an_unmounted_library_does_not_empty_its_trash() {
     for name in ["Ann", "Bob", TRASH_DIR] {
         fs::rename(away.path().join(name), rig.path(name)).unwrap();
     }
-    assert_eq!(trash::delete_expired(&rig.env.db, later).await.unwrap(), 1);
+    assert_eq!(trash::clean_up(&rig.env.db, later).await.unwrap(), 1);
 }
 
 #[tokio::test]
@@ -514,7 +515,9 @@ async fn what_is_missing_already_can_be_deleted_too() {
     assert_eq!((back.missing_since, back.trashed_at), (Some(T + 1), None));
 
     let entry = rig.delete(one.id, T + 4).await.unwrap()[0];
-    trash::delete_forever(&rig.env.db, entry).await.unwrap();
+    trash::delete_forever(&rig.env.db, entry, Asked::ForThisOne)
+        .await
+        .unwrap();
     assert_eq!(rig.env.count("works").await, 1);
 }
 
@@ -533,4 +536,230 @@ async fn a_folder_that_cannot_be_written_is_noticed_beforehand() {
     let as_root = fs::write(root.join("probe"), "").is_ok();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(as_root || matches!(r, Err(Error::NotWritable(_))), "{r:?}");
+}
+
+/// An audiobook of two files, one of them already in the trash when the server died.
+async fn half_deleted() -> (Rig, db::items::Item, i64) {
+    let rig = Rig::new(|root| {
+        copy_fixture(MP3_0, root, MP3_0);
+        copy_fixture(MP3_2, root, MP3_2);
+        write_epub(&root.join("Other.epub"), "Other", "Ann", "", false);
+    })
+    .await;
+    let item = rig.item(MP3_DIR).await;
+    let entry = rig.delete(item.id, T).await.unwrap()[0];
+    let dir = rows::get(&rig.env.db, entry).await.unwrap().unwrap().dir;
+    fs::rename(
+        rig.path(&format!("{TRASH_DIR}/{dir}/{MP3_2}")),
+        rig.path(MP3_2),
+    )
+    .unwrap();
+    (rig, item, entry)
+}
+
+#[tokio::test]
+async fn a_deletion_that_stopped_half_way_is_put_back_not_finished() {
+    // `scanned`: a scan has found the file that did not move before the clean-up runs.
+    for scanned in [false, true] {
+        let (rig, item, entry) = half_deleted().await;
+        if scanned {
+            rig.scan(T + 1).await;
+            let live = db::items::get(&rig.env.db, item.id).await.unwrap().unwrap();
+            assert_eq!(live.trashed_at, None);
+        }
+        for asked in [Asked::ForAll, Asked::ForThisOne] {
+            assert!(matches!(
+                trash::delete_forever(&rig.env.db, entry, asked).await,
+                Err(Error::InLibrary(_))
+            ));
+        }
+        assert_eq!(rig.on_disk().len(), 3, "nothing was deleted");
+        // Also when it is long past its 30 days.
+        let later = T + 2 * KEEP_SECS;
+        assert_eq!(trash::clean_up(&rig.env.db, later).await.unwrap(), 0);
+        assert_eq!(rig.on_disk(), ["Other.epub", MP3_0, MP3_2]);
+        assert!(rows::list(&rig.env.db).await.unwrap().is_empty());
+        let back = rig.item(MP3_DIR).await;
+        assert_eq!(
+            (back.id, back.missing_since, back.trashed_at),
+            (item.id, None, None)
+        );
+        assert!(
+            rig.env
+                .files()
+                .await
+                .iter()
+                .all(|f| f.missing_since.is_none())
+        );
+        assert!(rig.scan(later + 1).await.is_noop());
+    }
+}
+
+#[tokio::test]
+async fn files_that_cannot_be_found_are_not_taken_for_deleted() {
+    let rig = Rig::new(two_books).await;
+    let one = rig.item("Ann/One.epub").await;
+    let entry = rig.delete(one.id, T).await.unwrap()[0];
+    // The library is pointed at another folder, which is not empty.
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(elsewhere.path().join("something.txt"), "").unwrap();
+    db::libraries::set_root(
+        &rig.env.db,
+        rig.env.library.id,
+        elsewhere.path().to_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    let later = T + KEEP_SECS + 1;
+    assert_eq!(trash::clean_up(&rig.env.db, later).await.unwrap(), 0);
+    assert!(matches!(
+        trash::delete_forever(&rig.env.db, entry, Asked::ForAll).await,
+        Err(Error::FilesGone)
+    ));
+    assert!(matches!(
+        trash::restore(&rig.env.db, entry, later).await,
+        Err(Error::FilesGone)
+    ));
+    assert_eq!(rows::list(&rig.env.db).await.unwrap().len(), 1);
+    // Deleting that very entry is how to forget it.
+    trash::delete_forever(&rig.env.db, entry, Asked::ForThisOne)
+        .await
+        .unwrap();
+    assert!(rows::list(&rig.env.db).await.unwrap().is_empty());
+    assert_eq!(rig.env.count("items").await, 1);
+}
+
+#[tokio::test]
+async fn an_entry_folder_that_became_a_link_is_not_followed() {
+    let rig = Rig::new(two_books).await;
+    let one = rig.item("Ann/One.epub").await;
+    let entry = rig.delete(one.id, T).await.unwrap()[0];
+    let dir = rows::get(&rig.env.db, entry).await.unwrap().unwrap().dir;
+    let outside = tempfile::tempdir().unwrap();
+    let folder = rig.path(&format!("{TRASH_DIR}/{dir}"));
+    fs::rename(folder.join("Ann"), outside.path().join("Ann")).unwrap();
+    fs::remove_dir(&folder).unwrap();
+    symlink(outside.path(), &folder).unwrap();
+    for asked in [Asked::ForAll, Asked::ForThisOne] {
+        assert!(matches!(
+            trash::delete_forever(&rig.env.db, entry, asked).await,
+            Err(Error::Unsafe(_))
+        ));
+    }
+    assert!(outside.path().join("Ann/One.epub").exists());
+}
+
+#[tokio::test]
+async fn formats_deleted_for_good_one_by_one_leave_the_whole_history() {
+    // The ebook is in a library the reader may use, the audiobook in one they may not.
+    let rig = Rig::new(|root| write_epub(&root.join("One.epub"), "One", "Ann", "", false)).await;
+    let db = &rig.env.db;
+    let ebook = rig.item("One.epub").await;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("one.mp3"), "sound").unwrap();
+    let other = db::libraries::create(db, "Audio", dir.path().to_str().unwrap(), None)
+        .await
+        .unwrap()
+        .id;
+    let change = db::libraries::LibraryUpdate {
+        allow_delete: Some(true),
+        ..Default::default()
+    };
+    db::libraries::update(db, other, &change).await.unwrap();
+    let audio = db::items::insert(
+        db,
+        &db::items::NewItem {
+            library_id: other,
+            work_id: ebook.work_id,
+            kind: db::ItemKind::Audio,
+            root_path: "one.mp3".into(),
+            duration_s: None,
+            pages: None,
+            files: vec![db::items::NewItemFile {
+                path: "one.mp3".into(),
+                fingerprint: "fp-audio".into(),
+                size: 5,
+                track_no: None,
+                duration_s: None,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let reader = db::users::create(db, "reader", "hash", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let review = db::reviews::NewReview {
+        rating_half_stars: Some(8),
+        body: "good".into(),
+    };
+    db::reviews::upsert(db, reader, ebook.work_id, &review, T)
+        .await
+        .unwrap();
+    let only_ebooks = Access {
+        libraries: Some(vec![rig.env.library.id]),
+        ..Access::unrestricted(reader)
+    };
+    let everything = Access::unrestricted(reader);
+    let kinds = async |access: &Access| {
+        let works = db::journal::works(db, access, &[ebook.work_id])
+            .await
+            .unwrap();
+        works.get(&ebook.work_id).map(|w| (w.gone, w.kinds.clone()))
+    };
+    let (epub, sound) = (db::ItemKind::Epub, db::ItemKind::Audio);
+
+    let first = rig.delete(ebook.id, T).await.unwrap()[0];
+    assert_eq!(
+        kinds(&everything).await,
+        Some((false, vec![sound])),
+        "a format in the trash is not one of the book"
+    );
+    let second = rig.delete(audio, T).await.unwrap()[0];
+    assert_eq!(kinds(&everything).await, Some((true, vec![sound, epub])));
+    trash::delete_forever(db, first, Asked::ForThisOne)
+        .await
+        .unwrap();
+    assert_eq!(kinds(&everything).await, Some((true, vec![sound, epub])));
+    assert!(kinds(&only_ebooks).await.is_some());
+    trash::delete_forever(db, second, Asked::ForThisOne)
+        .await
+        .unwrap();
+    assert_eq!(kinds(&everything).await, Some((true, vec![sound, epub])));
+    assert!(kinds(&only_ebooks).await.is_some());
+}
+
+#[tokio::test]
+async fn a_restored_format_forgets_that_the_book_was_going() {
+    let rig = Rig::new(two_books).await;
+    let db = &rig.env.db;
+    let (one, two) = (
+        rig.item("Ann/One.epub").await,
+        rig.item("Bob/Two.epub").await,
+    );
+    db::items::move_to_work(db, two.id, one.work_id, T)
+        .await
+        .unwrap();
+    let review = db::reviews::NewReview {
+        rating_half_stars: Some(8),
+        body: "good".into(),
+    };
+    db::reviews::upsert(db, rig.admin, one.work_id, &review, T)
+        .await
+        .unwrap();
+    let first = rig.delete(one.id, T).await.unwrap()[0];
+    let second = rig.delete(two.id, T).await.unwrap()[0];
+    trash::delete_forever(db, first, Asked::ForThisOne)
+        .await
+        .unwrap();
+    assert_eq!(rig.env.count("gone_work_libraries").await, 1);
+    trash::restore(db, second, T).await.unwrap();
+    assert_eq!(rig.env.count("gone_work_libraries").await, 0);
+    let access = Access::admin(rig.admin);
+    assert!(access.can_access_work(db, one.work_id).await.unwrap());
+    let works = db::journal::works(db, &access, &[one.work_id])
+        .await
+        .unwrap();
+    assert!(!works[&one.work_id].gone);
 }

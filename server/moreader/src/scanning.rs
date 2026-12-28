@@ -202,7 +202,7 @@ pub fn spawn_schedule(
 /// swallows a failure.
 pub async fn purge_once(db: &Db, busy: &Mutex<()>, now: i64) {
     let _busy = busy.lock().await;
-    match ingest::trash::delete_expired(db, now).await {
+    match ingest::trash::clean_up(db, now).await {
         Ok(0) => {}
         Ok(entries) => tracing::info!(entries, "deleted what was in the trash for 30 days"),
         Err(e) => tracing::warn!(error = %e, "cannot empty the trash"),

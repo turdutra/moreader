@@ -1107,28 +1107,27 @@ fn disc_layout(listing: &Listing) -> Option<Vec<(u32, PathBuf)>> {
 }
 
 /// A folder with no subfolders, at least two images and nothing else but housekeeping files
-/// (`ComicInfo.xml`, `Thumbs.db`): one comic made of loose pages. Covers do not count as pages:
-/// they are what is left of a book whose file was deleted.
+/// (`ComicInfo.xml`, `Thumbs.db`): one comic made of loose pages. Not when all of them are covers:
+/// that is what is left of a book whose file was deleted.
 fn is_image_folder(listing: &Listing) -> bool {
     if !listing.subdirs.is_empty() {
         return false;
     }
-    let mut images = 0;
+    let (mut images, mut pages) = (0, 0);
     for file in &listing.files {
         let name = name_lossy(file);
         if crate::archive::is_page_name(&name) {
             let stem = name.rsplit_once('.').map_or(&*name, |(stem, _)| stem);
-            if !["cover", "folder", "front", "back"]
+            let is_cover = ["cover", "folder", "front", "back"]
                 .iter()
-                .any(|c| stem.eq_ignore_ascii_case(c))
-            {
-                images += 1;
-            }
+                .any(|c| stem.eq_ignore_ascii_case(c));
+            images += 1;
+            pages += usize::from(!is_cover);
         } else if !comic::is_folder_junk(&name) {
             return false;
         }
     }
-    images >= 2
+    images >= 2 && pages > 0
 }
 
 /// The names of the folders from `dir` up to (not including) the library root, nearest first.
@@ -2175,5 +2174,26 @@ mod tests {
         let report = scan(&[dir2.path().to_path_buf()]);
         assert_eq!(report.items.len(), 1);
         assert!(report.skipped.is_empty());
+    }
+
+    #[test]
+    fn covers_alone_are_not_a_comic_but_a_cover_and_a_page_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let is_comic = |names: &[&str]| {
+            is_image_folder(&Listing {
+                files: names.iter().map(|n| dir.path().join(n)).collect(),
+                subdirs: Vec::new(),
+            })
+        };
+        assert!(!is_comic(&["cover.jpg", "Folder.jpg"]), "left of a book");
+        assert!(!is_comic(&["001.jpg"]));
+        assert!(is_comic(&["cover.jpg", "001.jpg"]));
+        assert!(is_comic(&[
+            "front.jpg",
+            "back.jpg",
+            "p1.png",
+            "ComicInfo.xml"
+        ]));
+        assert!(!is_comic(&["001.jpg", "002.jpg", "book.epub"]));
     }
 }

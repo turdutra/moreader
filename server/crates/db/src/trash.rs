@@ -34,13 +34,16 @@ pub struct Entry {
 }
 
 /// One file of an [`Entry`].
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrashedFile {
     /// Where it was, relative to the library root.
     pub path: String,
     pub size: i64,
     /// Its row in `item_files`, while there is one.
     pub file_id: Option<i64>,
+    /// That row is still missing at that path: as far as the database knows, the file in the trash
+    /// is the only one.
+    pub only_copy: bool,
 }
 
 /// A file of an item with how it looked when a scan read it.
@@ -89,8 +92,9 @@ pub async fn add(
         return Ok(None);
     }
     let entry_id: i64 = sqlx::query_scalar(
-        "INSERT INTO trash_entries (library_id, item_id, title, kind, dir, trashed_at, trashed_by)
-         SELECT i.library_id, i.id, w.title, i.kind, ?1, ?2, ?3
+        "INSERT INTO trash_entries (library_id, item_id, title, kind, root_path, dir, trashed_at,
+                                    trashed_by)
+         SELECT i.library_id, i.id, w.title, i.kind, i.root_path, ?1, ?2, ?3
          FROM items i JOIN works w ON w.id = i.work_id WHERE i.id = ?4
          RETURNING id",
     )
@@ -149,6 +153,17 @@ pub async fn restore(db: &Db, entry_id: i64, back: &[String], now: i64) -> Resul
     )
     .bind(now)
     .bind(files > 0)
+    .bind(entry_id)
+    .execute(&mut *tx)
+    .await?;
+    // A scan that found only a part of an audiobook took that for the whole. Not when a file of
+    // the item is somewhere else now.
+    sqlx::query(
+        "UPDATE items SET root_path = t.root_path FROM trash_entries t
+         WHERE t.id = ?1 AND items.id = t.item_id AND NOT EXISTS
+             (SELECT 1 FROM item_files f WHERE f.item_id = items.id AND f.missing_since IS NULL
+              AND f.path NOT IN (SELECT path FROM trash_files WHERE entry_id = ?1))",
+    )
     .bind(entry_id)
     .execute(&mut *tx)
     .await?;
@@ -216,19 +231,22 @@ async fn select(db: &Db, only: Option<i64>) -> Result<Vec<Entry>> {
     .bind(only)
     .fetch_all(db.pool())
     .await?;
-    let files: Vec<(i64, String, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT entry_id, path, size, file_id FROM trash_files
-         WHERE ?1 IS NULL OR entry_id = ?1 ORDER BY entry_id, path",
+    let files: Vec<(i64, String, i64, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT t.entry_id, t.path, t.size, t.file_id,
+                COALESCE(f.missing_since IS NOT NULL AND f.path = t.path, 0)
+         FROM trash_files t LEFT JOIN item_files f ON f.id = t.file_id
+         WHERE ?1 IS NULL OR t.entry_id = ?1 ORDER BY t.entry_id, t.path",
     )
     .bind(only)
     .fetch_all(db.pool())
     .await?;
     let mut by_entry: std::collections::HashMap<i64, Vec<TrashedFile>> = Default::default();
-    for (entry, path, size, file_id) in files {
+    for (entry, path, size, file_id, only_copy) in files {
         by_entry.entry(entry).or_default().push(TrashedFile {
             path,
             size,
             file_id,
+            only_copy,
         });
     }
     Ok(rows

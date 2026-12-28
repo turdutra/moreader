@@ -114,6 +114,12 @@ pub(crate) fn all_trashed_sql(w: &str) -> String {
 const ALL_TRASHED: &str = "SELECT ti.work_id FROM items ti WHERE ti.trashed_at IS NOT NULL \
      AND NOT EXISTS (SELECT 1 FROM items tl WHERE tl.work_id = ti.work_id AND tl.trashed_at IS NULL)";
 
+/// A SQL boolean: the item `i` counts as a format of its book. One in the trash does only while the
+/// whole book is there: then it says what the book was.
+pub(crate) fn format_sql(i: &str) -> String {
+    format!("({i}.trashed_at IS NULL OR {i}.work_id IN ({ALL_TRASHED}))")
+}
+
 /// A SQL boolean: to whoever keeps something on the work `w`, its files are gone, for good or in
 /// the trash.
 pub(crate) fn gone_sql(w: &str) -> String {

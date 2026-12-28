@@ -10,6 +10,16 @@ ALTER TABLE libraries ADD COLUMN allow_delete INTEGER NOT NULL DEFAULT 0
 ALTER TABLE items ADD COLUMN trashed_at INTEGER;
 CREATE INDEX items_trashed ON items (work_id) WHERE trashed_at IS NOT NULL;
 
+-- When the formats of a book are deleted for good one by one, `gone_work_libraries` (migration
+-- 0016) already gets a row per format while the others are still in the trash. One that comes back
+-- makes it an ordinary book again.
+CREATE TRIGGER gone_work_returns_on_restore
+AFTER UPDATE OF trashed_at ON items
+WHEN OLD.trashed_at IS NOT NULL AND NEW.trashed_at IS NULL
+BEGIN
+    DELETE FROM gone_work_libraries WHERE work_id = NEW.work_id;
+END;
+
 -- One deleted item. `item_id` is null when the item has been deleted since (its file was found
 -- again somewhere, and went missing later).
 CREATE TABLE trash_entries (
@@ -19,6 +29,8 @@ CREATE TABLE trash_entries (
     -- As they were when it was deleted, for the list.
     title      TEXT    NOT NULL,
     kind       TEXT    NOT NULL,
+    -- `items.root_path`: a scan that finds only some of the files changes it.
+    root_path  TEXT    NOT NULL,
     -- The folder under `.moreader-trash` that holds the files, each under its old path.
     dir        TEXT    NOT NULL CHECK (dir <> '' AND instr(dir, '/') = 0 AND substr(dir, 1, 1) <> '.'),
     trashed_at INTEGER NOT NULL,

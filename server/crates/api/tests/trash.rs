@@ -387,3 +387,95 @@ async fn it_waits_for_a_scan_and_a_restore_asks_for_one() {
         .await;
     assert_eq!(*requests.0.lock().unwrap(), [library]);
 }
+
+#[tokio::test]
+async fn no_catalogue_shows_what_is_in_the_trash() {
+    let rig = Rig::new().await;
+    let lib = &rig.lib;
+    let db = lib.app.db();
+    // A series and a folder with the book, and another book that stays.
+    let series = db::works::series_get_or_create(db, "Dune Saga")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE works SET series_id = ?, series_index = 1 WHERE id = ?")
+        .bind(series)
+        .bind(rig.work)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let folder = lib
+        .app
+        .send(Req::post("/api/v1/collections").bearer(&lib.user).json(
+            json!({"name": "Mine", "kind": "folder", "ordered": false, "visibility": "private"}),
+        ))
+        .await;
+    let folder = folder.json["id"].as_i64().unwrap();
+    let r = lib
+        .app
+        .send(
+            Req::post(&format!("/api/v1/collections/{folder}/works"))
+                .bearer(&lib.user)
+                .json(json!({"work_ids": [rig.work]})),
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.json);
+    let (_, opds) = lib.app.app_password(&lib.user, "reader", "any").await;
+
+    let api = [
+        "/api/v1/works?include_hidden=true".to_owned(),
+        "/api/v1/works?q=dune".into(),
+        "/api/v1/works/ids".into(),
+        "/api/v1/series".into(),
+        "/api/v1/libraries/summary".into(),
+        format!("/api/v1/collections/{folder}/works"),
+    ];
+    let feeds = [
+        "/opds/new",
+        "/opds/authors",
+        "/opds/series",
+        "/opds/search?q=dune",
+    ];
+    let seen = async || {
+        let mut found = Vec::new();
+        for uri in &api {
+            let r = lib.get(uri).await;
+            assert_eq!(r.status, StatusCode::OK, "{uri}: {:?}", r.json);
+            let text = String::from_utf8_lossy(&r.body).into_owned();
+            if text.contains("Dune")
+                || text.contains("\"total\":1")
+                || text.contains("\"work_count\":1")
+            {
+                found.push(uri.clone());
+            }
+        }
+        for uri in feeds {
+            let r = lib.app.send(Req::get(uri).basic("reader", &opds)).await;
+            assert_eq!(r.status, StatusCode::OK, "{uri}");
+            let text = String::from_utf8_lossy(&r.body).into_owned();
+            // The search feed repeats the words that were searched, in small letters.
+            if text.contains("Dune") || text.contains("Herbert") {
+                found.push(uri.to_owned());
+            }
+        }
+        found
+    };
+    assert_eq!(seen().await.len(), 10, "each of them shows the book");
+
+    // One format is left: the book is still there.
+    let r = rig.delete(json!([rig.pdf])).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(seen().await.len(), 10);
+    // It cannot be split from itself, and the one in the trash cannot be split off.
+    for (item, status) in [
+        (rig.epub, StatusCode::CONFLICT),
+        (rig.pdf, StatusCode::NOT_FOUND),
+    ] {
+        let r = rig
+            .admin(Req::post(&format!("/api/v1/items/{item}/split")))
+            .await;
+        assert_eq!(r.status, status, "{:?}", r.json);
+    }
+
+    rig.delete(json!([rig.epub])).await;
+    assert_eq!(seen().await, Vec::<String>::new());
+}

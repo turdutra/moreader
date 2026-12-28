@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use ingest::trash;
+use ingest::trash::{self, Asked};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -81,7 +81,8 @@ pub struct RestoredEntry {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EmptiedTrash {
     pub deleted: u64,
-    /// Entries that could not be deleted (their library does not allow it, or cannot be written).
+    /// Entries that could not be deleted (their library does not allow it or cannot be written, or
+    /// their files cannot be found).
     pub kept: u64,
 }
 
@@ -133,6 +134,12 @@ impl From<trash::Error> for ApiError {
                 format!(
                     "{path} is on another file system (dataset) than the library folder, so it \
                      cannot be moved to the trash."
+                ),
+            ),
+            E::InLibrary(title) => ApiError::conflict(
+                "partly_in_library",
+                format!(
+                    "A part of {title:?} is still in the library. Restore it, then delete it again."
                 ),
             ),
             E::FilesGone => ApiError::conflict(
@@ -309,7 +316,7 @@ pub(crate) async fn restore(
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 404, description = "No such entry", body = ErrorBody),
-        (status = 409, description = "It could not be deleted, see `POST /api/v1/trash`", body = ErrorBody),
+        (status = 409, description = "It could not be deleted: a part of the book is still in the library after a deletion that stopped half way (`partly_in_library`: restore it), or see `POST /api/v1/trash`", body = ErrorBody),
     )
 )]
 pub(crate) async fn delete_forever(
@@ -318,7 +325,7 @@ pub(crate) async fn delete_forever(
     ApiPath(id): ApiPath<i64>,
 ) -> Result<StatusCode, ApiError> {
     alone(&state, move |state| async move {
-        Ok(trash::delete_forever(&state.db, id).await?)
+        Ok(trash::delete_forever(&state.db, id, Asked::ForThisOne).await?)
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -345,7 +352,7 @@ pub(crate) async fn empty(
             kept: 0,
         };
         for entry in db::trash::list(&state.db).await? {
-            match trash::delete_forever(&state.db, entry.id).await {
+            match trash::delete_forever(&state.db, entry.id, Asked::ForAll).await {
                 Ok(_) => done.deleted += 1,
                 Err(e) => {
                     tracing::warn!(title = %entry.title, error = %e, "cannot empty the trash");

@@ -2939,7 +2939,8 @@ export interface components {
 			deleted: number;
 			/**
 			 * Format: int64
-			 * @description Entries that could not be deleted (their library does not allow it, or cannot be written).
+			 * @description Entries that could not be deleted (their library does not allow it or cannot be written, or
+			 *     their files cannot be found).
 			 */
 			kept: number;
 		};
@@ -10516,7 +10517,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description It could not be deleted, see `POST /api/v1/trash` */
+			/** @description It could not be deleted: a part of the book is still in the library after a deletion that stopped half way (`partly_in_library`: restore it), or see `POST /api/v1/trash` */
 			409: {
 				headers: {
 					[name: string]: unknown;

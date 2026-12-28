@@ -36,9 +36,12 @@ The server still never edits, renames or sorts files. Deleting through the trash
   inside the library) is refused.
 - All files of a request move, or none.
 - The database says "in the trash" before a file moves there, and forgets an entry after its files are back or deleted.
-  After a crash in between, the next scan finds a file that did not move and takes the item out of the trash.
+- A deletion that stopped half way (the server died between two files of an audiobook) is put back by the daily
+  clean-up, not finished: an entry with a file that never left its place, or whose book a scan found again without one
+  of its files, is not deleted for good (`409 partly_in_library`).
 - Nothing of this runs beside a scan: a request waits 5 seconds, then answers `409 scan_running`.
-- If the library's folder is empty or not there (not mounted), its trash is not emptied.
+- If the library's folder is empty or not there (not mounted), its trash is not emptied. If none of the files of an entry
+  can be found (the library was pointed at another folder), the entry stays, unless an admin deletes that very one.
 
 ## In the database (migration 0023)
 - `items.trashed_at`. `missing_since` is set with it, so what already copes with missing files copes with these.
@@ -62,7 +65,9 @@ The server still never edits, renames or sorts files. Deleting through the trash
 - A Trash page among the admin tools: title, format, library, size, who and when, days left; Restore, Delete for good,
   Empty trash. The last two ask first.
 - The switch is in the library's settings on the web's Admin page.
-- Deleting needs a connection. Copies downloaded to a phone are not touched.
+- Deleting needs a connection.
+- Copies downloaded to a phone: the phone that deleted the book keeps its copy. Other phones lose theirs the next time
+  they ask the server, as for any book they may no longer see (ADR 0015): the answer is the same 404.
 
 ## Known limits
 - The empty folder of a deleted book stays in the library.

@@ -712,12 +712,23 @@ pub(crate) async fn purge_items(
             .collect::<Vec<_>>()
             .join(",")
     );
+    // Kinds that an earlier time of being gone left behind: the work came back since, which
+    // removed its libraries. (With libraries they are of formats purged a moment ago, below.)
+    sqlx::query(
+        "DELETE FROM gone_work_kinds WHERE work_id IN (SELECT value FROM json_each(?))
+           AND work_id NOT IN (SELECT work_id FROM gone_work_libraries)",
+    )
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
     // Before the items go: the libraries and kinds of the works that are about to become gone
-    // ones (their last items, kept by somebody).
+    // ones (their last items, kept by somebody). Items that stay in the trash do not make a book:
+    // when they are purged too, all of them must have been recorded.
     let becoming_gone = format!(
         "FROM items i
          WHERE {}
-           AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id AND NOT {})
+           AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id
+                           AND k.trashed_at IS NULL AND NOT {})
            AND (EXISTS (SELECT 1 FROM reads r WHERE r.work_id = i.work_id)
                 OR EXISTS (SELECT 1 FROM reviews v WHERE v.work_id = i.work_id)
                 OR EXISTS (SELECT 1 FROM clippings c WHERE c.work_id = i.work_id))",
@@ -730,11 +741,6 @@ pub(crate) async fn purge_items(
     )))
     .execute(&mut *tx)
     .await?;
-    // What an earlier time of being gone left behind.
-    sqlx::query("DELETE FROM gone_work_kinds WHERE work_id IN (SELECT value FROM json_each(?))")
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT OR IGNORE INTO gone_work_kinds (work_id, kind)
          SELECT i.work_id, i.kind {becoming_gone}"

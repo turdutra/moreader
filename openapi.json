@@ -8098,7 +8098,7 @@
             }
           },
           "409": {
-            "description": "It could not be deleted, see `POST /api/v1/trash`",
+            "description": "It could not be deleted: a part of the book is still in the library after a deletion that stopped half way (`partly_in_library`: restore it), or see `POST /api/v1/trash`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12983,7 +12983,7 @@
           "kept": {
             "type": "integer",
             "format": "int64",
-            "description": "Entries that could not be deleted (their library does not allow it, or cannot be written).",
+            "description": "Entries that could not be deleted (their library does not allow it or cannot be written, or\ntheir files cannot be found).",
             "minimum": 0
           }
         }

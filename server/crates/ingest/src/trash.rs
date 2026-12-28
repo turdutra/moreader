@@ -11,8 +11,12 @@
 //!   symlink).
 //! - Files are renamed, never copied and never over another file.
 //! - The database says "in the trash" *before* a file moves there, and forgets an entry only
-//!   *after* its files are back or deleted. If the server dies in between, the next scan finds a
-//!   file that did not move, and takes its item out of the trash; everything else is still listed.
+//!   *after* its files are back or deleted.
+//! - A deletion that stopped half way (the server died) is never finished later: an entry with a
+//!   file that is still in its place, or whose item a scan took out of the trash because of one,
+//!   is not deleted for good but put back, by the daily clean-up or by hand.
+//! - Files that cannot be found are not taken for deleted, unless an admin deletes that very entry:
+//!   the folder of the library may have been changed or not be mounted.
 //!
 //! The caller holds the scan lock: none of this may run beside a scan or another of these.
 
@@ -60,6 +64,10 @@ pub enum Error {
     /// The file is on another file system (dataset) than the library folder.
     #[error("{0} is on another file system than the library folder")]
     OtherFilesystem(String),
+    /// A file of the entry never left its place, or belongs to a book that is in the library
+    /// again: deleting would damage that book.
+    #[error("a part of {0:?} is still in the library")]
+    InLibrary(String),
     /// None of the entry's files are in the trash folder.
     #[error("the files are not in the trash folder any more")]
     FilesGone,
@@ -174,6 +182,25 @@ fn make_trash_dir(root: &Path) -> Result<PathBuf> {
     let dir = root.join(TRASH_DIR);
     std::fs::create_dir(&dir).map_err(|e| io_error(&dir, e))?;
     Ok(dir)
+}
+
+/// The folder of an entry in the trash folder, which must be a real folder; `None` if there is none.
+fn entry_dir(trash: &Path, dir: &str) -> Result<Option<PathBuf>> {
+    let folder = trash.join(dir);
+    match folder.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(Some(folder)),
+        Ok(_) => Err(Error::Unsafe(format!("{TRASH_DIR}/{dir}"))),
+        Err(e) if is_not_found(&e) => Ok(None),
+        Err(e) => Err(io_error(&folder, e)),
+    }
+}
+
+/// Is there anything at the relative path `file` under `base`?
+fn has(base: &Path, file: &str) -> Result<bool> {
+    match walk(base, file, false)? {
+        Some(path) => exists(&path),
+        None => Ok(false),
+    }
 }
 
 /// Remove a folder if it is empty.
@@ -407,25 +434,17 @@ pub async fn restore(db: &Db, entry_id: i64, now: i64) -> Result<Entry> {
     // `(moved, back)`: the files moved now, and all that are where they were.
     let (moved, back) = blocking(move || {
         let root = open_root(&root)?;
-        let Some(trash) = trash_dir(&root)? else {
-            return if files.is_empty() {
-                Ok((Vec::new(), Vec::new()))
-            } else {
-                Err(Error::FilesGone)
-            };
+        let folder = match trash_dir(&root)? {
+            Some(trash) => entry_dir(&trash, &dir)?,
+            None => None,
         };
-        let folder = trash.join(&dir);
         let (mut to_move, mut back) = (Vec::new(), Vec::new());
         for file in &files {
-            let in_trash = match walk(&folder, file, false)? {
-                Some(path) => exists(&path)?,
+            let in_trash = match &folder {
+                Some(folder) => has(folder, file)?,
                 None => false,
             };
-            let in_place = match walk(&root, file, false)? {
-                Some(path) => exists(&path)?,
-                None => false,
-            };
-            match (in_trash, in_place) {
+            match (in_trash, has(&root, file)?) {
                 (true, true) => return Err(Error::PathTaken(file.clone())),
                 (true, false) => to_move.push(file.clone()),
                 // It never left (the server stopped while deleting), or somebody put it back.
@@ -436,7 +455,9 @@ pub async fn restore(db: &Db, entry_id: i64, now: i64) -> Result<Entry> {
         if to_move.is_empty() && back.is_empty() && !files.is_empty() {
             return Err(Error::FilesGone);
         }
-        move_all(&folder, &root, &to_move).map_err(|(e, _)| e)?;
+        if let Some(folder) = &folder {
+            move_all(folder, &root, &to_move).map_err(|(e, _)| e)?;
+        }
         back.extend(to_move.iter().cloned());
         Ok((to_move, back))
     })
@@ -469,37 +490,69 @@ pub async fn restore(db: &Db, entry_id: i64, now: i64) -> Result<Entry> {
     }
 }
 
-/// Delete the files of an entry for good, then its item (see [`db::trash::purge`]). A file that
-/// is not in the trash folder any more counts as deleted.
-pub async fn delete_forever(db: &Db, entry_id: i64) -> Result<Purged> {
+/// Who wants an entry deleted for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// An admin, for this very entry: also when its files are not in the trash folder any more.
+    ForThisOne,
+    /// The daily clean-up, or an admin for everything in the trash.
+    ForAll,
+}
+
+/// Delete the files of an entry for good, then its item (see [`db::trash::purge`]). Of several
+/// files, one that is not in the trash folder any more counts as deleted.
+pub async fn delete_forever(db: &Db, entry_id: i64, asked: Asked) -> Result<Purged> {
     let entry = db::trash::get(db, entry_id).await?.ok_or(Error::NotFound)?;
     let library = library_of(db, entry.library_id).await?;
+    // The item is in the library again, but not with this file.
+    let half_back =
+        entry.item_id.is_some() && !entry.item_trashed && entry.files.iter().any(|f| f.only_copy);
+    if half_back {
+        return Err(Error::InLibrary(entry.title));
+    }
     let (root, dir) = (library.root.clone(), entry.dir.clone());
+    let (title, trashed) = (entry.title.clone(), entry.item_trashed);
     let files: Vec<String> = entry.files.iter().map(|f| f.path.clone()).collect();
     blocking(move || {
         let shown = root;
         let root = open_root(&shown)?;
-        let Some(trash) = trash_dir(&root)? else {
-            // An empty folder may be a mount point without its mount: the files may be back.
-            let empty = std::fs::read_dir(&root)
-                .map_err(|e| io_error(&root, e))?
-                .next()
-                .is_none();
-            return if empty && !files.is_empty() {
-                Err(Error::Unavailable(shown))
-            } else {
-                Ok(())
-            };
+        let empty = std::fs::read_dir(&root)
+            .map_err(|e| io_error(&root, e))?
+            .next()
+            .is_none();
+        if empty && !files.is_empty() {
+            // It may be a mount point without its mount.
+            return Err(Error::Unavailable(shown));
+        }
+        let trash = trash_dir(&root)?;
+        let folder = match &trash {
+            Some(trash) => entry_dir(trash, &dir)?,
+            None => None,
         };
-        let folder = trash.join(&dir);
+        let mut there = Vec::new();
         for file in &files {
+            let in_trash = match &folder {
+                Some(folder) => has(folder, file)?,
+                None => false,
+            };
+            if in_trash {
+                there.push(file.clone());
+            } else if trashed && has(&root, file)? {
+                // It never left.
+                return Err(Error::InLibrary(title));
+            }
+        }
+        if there.is_empty() && !files.is_empty() && asked == Asked::ForAll {
+            return Err(Error::FilesGone);
+        }
+        let (Some(trash), Some(folder)) = (trash, folder) else {
+            return Ok(());
+        };
+        for file in &there {
             let Some(path) = walk(&folder, file, false)? else {
                 continue;
             };
-            match std::fs::remove_file(&path) {
-                Err(e) if !is_not_found(&e) => return Err(io_error(&path, e)),
-                _ => {}
-            }
+            std::fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
         }
         tidy_entry(&trash, &folder, &files);
         Ok(())
@@ -510,23 +563,73 @@ pub async fn delete_forever(db: &Db, entry_id: i64) -> Result<Purged> {
     Ok(purged)
 }
 
-/// Delete for good what has been in the trash for longer than [`KEEP_SECS`] at `now`. Entries of
+/// The daily clean-up. Puts back what was only deleted half way (see the module docs), and deletes
+/// for good what has been in the trash for longer than [`KEEP_SECS`] at `now`. Entries of
 /// libraries that do not allow deleting (any more) wait. A failure is logged and tried again
-/// the next time. Returns how many entries went.
-pub async fn delete_expired(db: &Db, now: i64) -> db::Result<usize> {
+/// the next time. Returns how many entries were deleted.
+pub async fn clean_up(db: &Db, now: i64) -> db::Result<usize> {
     let mut deleted = 0;
     for entry in db::trash::list(db).await? {
-        if entry.trashed_at >= now - KEEP_SECS {
+        if !entry.library_allows {
             continue;
         }
-        match delete_forever(db, entry.id).await {
-            Ok(_) => deleted += 1,
-            Err(Error::NotAllowed(_)) => {}
+        let half = half_deleted(db, &entry).await;
+        let result = match half {
+            Ok(true) => {
+                tracing::warn!(
+                    library = %entry.library_name, title = %entry.title,
+                    "a book was only partly moved to the trash: putting it back"
+                );
+                restore(db, entry.id, now).await.map(|_| false)
+            }
+            Ok(false) if entry.trashed_at < now - KEEP_SECS => {
+                delete_forever(db, entry.id, Asked::ForAll)
+                    .await
+                    .map(|_| true)
+            }
+            Ok(false) => Ok(false),
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(true) => deleted += 1,
+            Ok(false) => {}
             Err(e) => tracing::warn!(
                 library = %entry.library_name, title = %entry.title, error = %e,
-                "cannot empty the trash"
+                "cannot clean up an entry of the trash"
             ),
         }
     }
     Ok(deleted)
+}
+
+/// Is a file of the entry where it was, although its item is in the trash, or is its item in the
+/// library again without one of the files?
+async fn half_deleted(db: &Db, entry: &Entry) -> Result<bool> {
+    if entry.item_id.is_none() {
+        return Ok(false);
+    }
+    if !entry.item_trashed {
+        return Ok(entry.files.iter().any(|f| f.only_copy));
+    }
+    let library = library_of(db, entry.library_id).await?;
+    let dir = entry.dir.clone();
+    let files: Vec<String> = entry.files.iter().map(|f| f.path.clone()).collect();
+    blocking(move || {
+        let root = open_root(&library.root)?;
+        let folder = match trash_dir(&root)? {
+            Some(trash) => entry_dir(&trash, &dir)?,
+            None => None,
+        };
+        for file in &files {
+            let in_trash = match &folder {
+                Some(folder) => has(folder, file)?,
+                None => false,
+            };
+            if !in_trash && has(&root, file)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .await
 }
