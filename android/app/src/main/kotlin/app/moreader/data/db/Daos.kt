@@ -204,6 +204,36 @@ abstract class LibraryDao {
         workId: Long,
     )
 
+    @Query("DELETE FROM works WHERE serverId = :serverId AND id = :workId")
+    abstract suspend fun deleteWork(
+        serverId: Long,
+        workId: Long,
+    )
+
+    @Query("DELETE FROM work_details WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun deleteDetail(
+        serverId: Long,
+        workId: Long,
+    )
+
+    @Query("DELETE FROM continue_entries WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun deleteContinueOf(
+        serverId: Long,
+        workId: Long,
+    )
+
+    /** Everything cached about one book. */
+    @Transaction
+    open suspend fun forgetWork(
+        serverId: Long,
+        workId: Long,
+    ) {
+        deleteWork(serverId, workId)
+        deleteDetail(serverId, workId)
+        deleteItemsOf(serverId, workId)
+        deleteContinueOf(serverId, workId)
+    }
+
     /** The other books of a book's series whose detail is kept here. */
     @Query(
         "SELECT w.id FROM works w JOIN work_details d ON d.serverId = w.serverId AND d.workId = w.id " +

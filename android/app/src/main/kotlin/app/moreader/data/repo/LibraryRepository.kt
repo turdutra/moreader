@@ -7,9 +7,12 @@ import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.CandidateDto
+import app.moreader.data.api.EmptiedTrashDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.RestoredEntryDto
 import app.moreader.data.api.SourceInfoDto
+import app.moreader.data.api.TrashListDto
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.JournalCacheEntity
@@ -356,6 +359,7 @@ class LibraryRepository(
                     it.addedAt,
                     it.durationS,
                     it.pages?.toInt(),
+                    it.deletable,
                 )
             }
         }
@@ -369,12 +373,50 @@ class LibraryRepository(
             val json = ApiJson.encodeToString(SourceInfoDto.serializer(), source)
             db.journal().upsertCache(JournalCacheEntity(session.serverId, sourceKey(dto.id), json, now))
         }
+        // A format that was deleted keeps its place on the page while its copy is on this phone (ADR 0030).
+        val kept =
+            downloads
+                ?.keptItems(dto.id)
+                .orEmpty()
+                .filter { item -> dto.items.none { it.id == item.id } }
         dao.saveWorkDetail(
             mappers.toEntity(dto, now),
             mappers.detailEntity(dto, now),
-            dto.items.map { mappers.itemEntity(dto.id, it) },
+            dto.items.map { mappers.itemEntity(dto.id, it) } + kept.map { mappers.itemEntity(dto.id, it) },
         )
     }
+
+    // ---- deleting and the trash (ADR 0030): online only, nothing is queued ----
+
+    /**
+     * Moves the files of these items to the trash. Downloaded copies stay: they are marked first, so that a check
+     * that runs meanwhile does not take them for books this user lost.
+     * @throws java.io.IOException @throws ApiException
+     */
+    suspend fun deleteItems(itemIds: List<Long>) {
+        downloads?.keep(itemIds)
+        try {
+            guardedValue { api.deleteItems(itemIds) }
+        } catch (e: ApiException) {
+            downloads?.unkeep(itemIds)
+            throw e
+        }
+        db.journal().deleteSimilar(session.serverId, session.user.id)
+    }
+
+    /** A book that was deleted as a whole leaves what is stored, unless a copy of it stays on this phone. */
+    suspend fun forgetWork(workId: Long) {
+        if (downloads?.keptItems(workId).isNullOrEmpty()) dao.forgetWork(session.serverId, workId)
+    }
+
+    /** @throws java.io.IOException @throws ApiException */
+    suspend fun trash(): TrashListDto = guardedValue { api.trash() }
+
+    suspend fun restore(entryId: Long): RestoredEntryDto = guardedValue { api.restoreTrashEntry(entryId) }
+
+    suspend fun deleteForever(entryId: Long) = guardedValue { api.deleteTrashEntry(entryId) }
+
+    suspend fun emptyTrash(): EmptiedTrashDto = guardedValue { api.emptyTrash() }
 
     // ---- identify (ADR 0022): online only, nothing is queued ----
 

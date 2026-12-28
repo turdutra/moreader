@@ -246,7 +246,9 @@ internal fun BookGear(
     onOpenInBrowser: (() -> Unit)?,
     /** Opens "Identify"; null for who may not. */
     onIdentify: (() -> Unit)?,
-    /** The server cannot be reached: "Identify" is off, and opening the menu tries again. */
+    /** Opens "Delete…"; null when nothing of the book can be deleted. */
+    onDelete: (() -> Unit)?,
+    /** The server cannot be reached: "Identify" and "Delete…" are off, and opening the menu tries again. */
     offline: Boolean,
     onRetry: () -> Unit,
     onJournal: ((edit: Boolean) -> Unit)?,
@@ -255,9 +257,16 @@ internal fun BookGear(
     val mine = personal?.takeIf { actions != null }
     val body = mine?.review?.body.orEmpty()
     GearMenu(
-        gearSections(onOpenInBrowser != null, mine != null, mine?.hidden == true, body.isNotBlank(), onIdentify != null),
+        gearSections(
+            onOpenInBrowser != null,
+            mine != null,
+            mine?.hidden == true,
+            body.isNotBlank(),
+            onIdentify != null,
+            onDelete != null,
+        ),
         offline = offline,
-        onOpen = { if (offline && onIdentify != null) onRetry() },
+        onOpen = { if (offline && (onIdentify != null || onDelete != null)) onRetry() },
     ) { entry ->
         when (entry) {
             GearEntry.Folders -> {
@@ -290,6 +299,10 @@ internal fun BookGear(
 
             GearEntry.OpenInBrowser -> {
                 onOpenInBrowser?.invoke()
+            }
+
+            GearEntry.Delete -> {
+                onDelete?.invoke()
             }
         }
     }
@@ -593,6 +606,7 @@ private fun GearEntry.tag() =
         GearEntry.FileDetails -> DetailTags.FILE_DETAILS
         GearEntry.Identify -> DetailTags.IDENTIFY
         GearEntry.OpenInBrowser -> DetailTags.OPEN_IN_BROWSER
+        GearEntry.Delete -> DetailTags.DELETE
     }
 
 private fun GearEntry.title() =
@@ -606,6 +620,7 @@ private fun GearEntry.title() =
         GearEntry.FileDetails -> R.string.gear_file_details
         GearEntry.Identify -> R.string.gear_identify
         GearEntry.OpenInBrowser -> R.string.gear_open_in_browser
+        GearEntry.Delete -> R.string.gear_delete
     }
 
 @Composable
@@ -628,7 +643,7 @@ private fun GearMenu(
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val item: @Composable (GearEntry) -> Unit = { entry ->
-                val needsServer = offline && entry == GearEntry.Identify
+                val needsServer = offline && (entry == GearEntry.Identify || entry == GearEntry.Delete)
                 DropdownMenuItem(
                     text = {
                         TwoLines(

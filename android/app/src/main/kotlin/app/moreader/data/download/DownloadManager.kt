@@ -2,6 +2,7 @@ package app.moreader.data.download
 
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.FileDto
+import app.moreader.data.api.ItemDetailDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.serverErrorRes
 import app.moreader.data.db.DownloadEntity
@@ -997,6 +998,7 @@ class DownloadManager(
         for (row in dao.all(serverId, userId)) {
             try {
                 api.item(row.itemId)
+                unkeep(listOf(row.itemId)) // restored from the trash
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -1004,7 +1006,7 @@ class DownloadManager(
                     onUnauthorized()
                     return removed
                 }
-                if (e.status == 404 || e.status == 403) {
+                if ((e.status == 404 || e.status == 403) && !isKept(row.itemId)) {
                     removeLocal(row.itemId)
                     removed += row.itemId
                 }
@@ -1017,12 +1019,46 @@ class DownloadManager(
 
     /** Called when the server answered 404 or 403 for an item the app holds: its download goes. */
     suspend fun onItemGone(itemId: Long) {
-        if (dao.get(serverId, userId, itemId) != null) removeLocal(itemId)
+        if (dao.get(serverId, userId, itemId) != null && !isKept(itemId)) removeLocal(itemId)
     }
 
     /** The server says the work is gone for this user (404): every download of its items goes. */
     suspend fun onWorkGone(workId: Long) {
-        for (row in dao.all(serverId, userId).filter { it.workId == workId }) removeLocal(row.itemId)
+        for (row in dao.all(serverId, userId).filter { it.workId == workId && !isKept(it.itemId) }) removeLocal(row.itemId)
+    }
+
+    // ---- copies of deleted books (ADR 0030) ----
+
+    /** Keeps the complete downloads of these items although the server is about to lose them. */
+    suspend fun keep(itemIds: List<Long>) = mark(itemIds, kept = true)
+
+    suspend fun unkeep(itemIds: List<Long>) = mark(itemIds, kept = false)
+
+    /** The items of [workId] whose copy is kept, as they were when they were downloaded. */
+    suspend fun keptItems(workId: Long): List<ItemDetailDto> =
+        dao
+            .all(serverId, userId)
+            .filter { it.workId == workId }
+            .mapNotNull { row ->
+                withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(row.itemId)) }?.takeIf { it.kept }?.item
+            }
+
+    private suspend fun isKept(itemId: Long) = withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(itemId))?.kept == true }
+
+    private suspend fun mark(
+        itemIds: List<Long>,
+        kept: Boolean,
+    ) {
+        for (itemId in itemIds) {
+            if (completeRow(itemId) == null) continue
+            lockOf(itemId).withLock {
+                withContext(Dispatchers.IO) {
+                    val dir = dirOf(itemId)
+                    val manifest = DownloadManifest.read(dir)
+                    if (manifest != null && manifest.kept != kept) manifest.copy(kept = kept).write(dir)
+                }
+            }
+        }
     }
 
     /**
@@ -1073,10 +1109,11 @@ class DownloadManager(
                     changed = manifest.files.any { f -> fetcher.check(api.fileUrl(f.fileId), f.etag) == false }
                 }
                 if (changed) stale += row.itemId
+                unkeep(listOf(row.itemId))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if (e.status == 404 || e.status == 403) removeLocal(row.itemId)
+                if ((e.status == 404 || e.status == 403) && !isKept(row.itemId)) removeLocal(row.itemId)
             } catch (_: IOException) {
                 break
             }

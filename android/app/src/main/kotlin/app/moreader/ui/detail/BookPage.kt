@@ -138,6 +138,9 @@ enum class GearEntry {
 
     /** The admin tools live in the web client. */
     OpenInBrowser,
+
+    /** Move files to the trash (ADR 0030); the last entry. */
+    Delete,
 }
 
 /** The one menu of the book: what everyone may do ("Identify" with the permission), then what only an admin sees. */
@@ -153,6 +156,7 @@ fun gearSections(
     hidden: Boolean,
     hasReview: Boolean,
     identify: Boolean = false,
+    delete: Boolean = false,
 ): GearSections {
     val mine =
         buildList {
@@ -165,7 +169,12 @@ fun gearSections(
             add(GearEntry.FileDetails)
             if (identify) add(GearEntry.Identify)
         }
-    return GearSections(mine, if (admin) listOf(GearEntry.OpenInBrowser) else emptyList())
+    val tools =
+        buildList {
+            if (admin) add(GearEntry.OpenInBrowser)
+            if (delete) add(GearEntry.Delete)
+        }
+    return GearSections(mine, tools)
 }
 
 // ---- rating and review ----

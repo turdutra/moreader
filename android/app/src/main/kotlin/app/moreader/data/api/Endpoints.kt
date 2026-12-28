@@ -104,6 +104,13 @@ object Endpoints {
     val putReadingGoal = Endpoint("put_reading_goal", "PUT", "/api/v1/me/reading-goals/{year}")
     val exportMyJournal = Endpoint("export_my_journal", "GET", "/api/v1/me/journal/export.md", setOf("year"))
 
+    // ---- deleting books and the trash (ADR 0030) ----
+    val listTrash = Endpoint("list_trash", "GET", "/api/v1/trash")
+    val deleteItems = Endpoint("delete_items", "POST", "/api/v1/trash")
+    val restoreTrashEntry = Endpoint("restore_trash_entry", "POST", "/api/v1/trash/{id}/restore")
+    val deleteTrashEntry = Endpoint("delete_trash_entry", "DELETE", "/api/v1/trash/{id}")
+    val emptyTrash = Endpoint("empty_trash", "DELETE", "/api/v1/trash")
+
     val all =
         listOf(
             info,
@@ -184,6 +191,11 @@ object Endpoints {
             createPastReadReview,
             putReadingGoal,
             exportMyJournal,
+            listTrash,
+            deleteItems,
+            restoreTrashEntry,
+            deleteTrashEntry,
+            emptyTrash,
         )
 }
 
@@ -203,6 +215,12 @@ object ApiSchemas {
             "ExternalBook" to ExternalBookDto.serializer().descriptor,
             "SourceInfo" to SourceInfoDto.serializer().descriptor,
             "Because" to BecauseDto.serializer().descriptor,
+            "DeleteItemsRequest" to DeleteItemsRequestDto.serializer().descriptor,
+            "TrashedFile" to TrashedFileDto.serializer().descriptor,
+            "TrashEntry" to TrashEntryDto.serializer().descriptor,
+            "TrashList" to TrashListDto.serializer().descriptor,
+            "RestoredEntry" to RestoredEntryDto.serializer().descriptor,
+            "EmptiedTrash" to EmptiedTrashDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,
