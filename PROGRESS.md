@@ -6,8 +6,8 @@
   gear, Trash on the Admin page), Android ("Delete…", Trash on the Menu tab). The server part was reviewed by a second
   agent; its findings are fixed. Not tried: the NAS (ZFS, uid 568, a volume without `:ro`), a real phone; the e2e step
   was not run locally. Decided by Arthur on 2026-12-28: a download of a deleted book
-  becomes a phone book, a temporary copy goes. Server part done (`POST /api/v1/items/deleted`, `deleted_items`);
-  the Android part is being built on `t3/android-book-trash`.
+  becomes a phone book, a temporary copy goes: `POST /api/v1/items/deleted` tells a deleted book from lost access,
+  `data/phone/DownloadKeeper` in the app does it (Room 14), and a restored book is linked back at the next sync.
 - 2026-12-24: idle memory of the server, on `server/idle-memory` (ADR 0018, "Idle memory"): the image sets two more
   glibc variables, so freed buffers go back (heap after use 88 MB -> 24 MB, debug build, 1500 books); covers fetched
   for the Inbox are kept 10 minutes and 16 MiB at most; `just rss-check` reads the settings from the Dockerfile and
