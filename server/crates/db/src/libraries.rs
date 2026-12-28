@@ -18,6 +18,8 @@ pub struct Library {
     pub kind_hint: Option<LibraryKind>,
     /// Whether the books found here may be looked up at the metadata providers.
     pub metadata_lookups: bool,
+    /// Whether the server may move and delete files in this folder (ADR 0030).
+    pub allow_delete: bool,
     pub created_at: i64,
 }
 
@@ -36,6 +38,7 @@ impl FromRow<'_, SqliteRow> for Library {
                     source: Box::new(e),
                 })?,
             metadata_lookups: row.try_get("metadata_lookups")?,
+            allow_delete: row.try_get("allow_delete")?,
             created_at: row.try_get("created_at")?,
         })
     }
@@ -150,6 +153,7 @@ pub struct LibraryUpdate {
     pub root: Option<String>,
     pub kind_hint: Option<LibraryKind>,
     pub metadata_lookups: Option<bool>,
+    pub allow_delete: Option<bool>,
 }
 
 /// Change a library and return it, or `None` if there is no such library. A root that another
@@ -158,13 +162,15 @@ pub async fn update(db: &Db, id: i64, change: &LibraryUpdate) -> Result<Option<L
     let library = sqlx::query_as(
         "UPDATE libraries
          SET name = COALESCE(?1, name), root = COALESCE(?2, root), kind_hint = COALESCE(?3, kind_hint),
-             metadata_lookups = COALESCE(?4, metadata_lookups)
-         WHERE id = ?5 RETURNING *",
+             metadata_lookups = COALESCE(?4, metadata_lookups),
+             allow_delete = COALESCE(?5, allow_delete)
+         WHERE id = ?6 RETURNING *",
     )
     .bind(change.name.as_deref())
     .bind(change.root.as_deref())
     .bind(change.kind_hint.map(LibraryKind::as_str))
     .bind(change.metadata_lookups)
+    .bind(change.allow_delete)
     .bind(id)
     .fetch_optional(db.pool())
     .await?;
@@ -176,11 +182,11 @@ pub async fn update(db: &Db, id: i64, change: &LibraryUpdate) -> Result<Option<L
 pub enum DeleteOutcome {
     Deleted,
     NotFound,
-    /// The library still has items (missing ones count), so it was kept.
+    /// The library still has items (missing ones count) or something in its trash, so it was kept.
     NotEmpty,
 }
 
-/// Delete a library that has no items. Items are never deleted with it (the database refuses:
+/// Delete a library that has no items and nothing in its trash. Items are never deleted with it (the database refuses:
 /// `items.library_id` is `ON DELETE RESTRICT`).
 ///
 /// Its id can be given to the next library, so what gone works and clippings without a file
@@ -190,7 +196,8 @@ pub async fn delete(db: &Db, id: i64) -> Result<DeleteOutcome> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
     let done = sqlx::query(
         "DELETE FROM libraries
-         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM items WHERE library_id = libraries.id)",
+         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM items WHERE library_id = libraries.id)
+           AND NOT EXISTS (SELECT 1 FROM trash_entries WHERE library_id = libraries.id)",
     )
     .bind(id)
     .execute(&mut *tx)

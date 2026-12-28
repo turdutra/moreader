@@ -120,7 +120,7 @@ pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<P
         "SELECT p.* FROM progress p JOIN items i ON i.id = p.item_id
          WHERE p.user_id = ? AND p.changed_at >= ? AND {}
          ORDER BY p.changed_at, p.item_id",
-        access.item_cond("i")
+        access.kept_item_cond("i")
     )))
     .bind(access.user_id)
     .bind(since)

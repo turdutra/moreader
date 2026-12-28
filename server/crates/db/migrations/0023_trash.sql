@@ -1,0 +1,39 @@
+-- ADR 0030: deleting books. A deleted file moves to `.moreader-trash` in its library's folder and
+-- stays there for 30 days.
+
+-- Whether the server may move and delete files in this library's folder. Off until an admin says so.
+ALTER TABLE libraries ADD COLUMN allow_delete INTEGER NOT NULL DEFAULT 0
+    CHECK (allow_delete IN (0, 1));
+
+-- Set while the item is in the trash. Its `missing_since` is set too: the files are not where they
+-- were. `db::access` keeps such items out of every catalogue.
+ALTER TABLE items ADD COLUMN trashed_at INTEGER;
+CREATE INDEX items_trashed ON items (work_id) WHERE trashed_at IS NOT NULL;
+
+-- One deleted item. `item_id` is null when the item has been deleted since (its file was found
+-- again somewhere, and went missing later).
+CREATE TABLE trash_entries (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    library_id INTEGER NOT NULL REFERENCES libraries (id) ON DELETE RESTRICT,
+    item_id    INTEGER REFERENCES items (id) ON DELETE SET NULL,
+    -- As they were when it was deleted, for the list.
+    title      TEXT    NOT NULL,
+    kind       TEXT    NOT NULL,
+    -- The folder under `.moreader-trash` that holds the files, each under its old path.
+    dir        TEXT    NOT NULL CHECK (dir <> '' AND instr(dir, '/') = 0 AND substr(dir, 1, 1) <> '.'),
+    trashed_at INTEGER NOT NULL,
+    trashed_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+    UNIQUE (library_id, dir)
+);
+CREATE INDEX trash_entries_item ON trash_entries (item_id);
+CREATE INDEX trash_entries_user ON trash_entries (trashed_by);
+
+CREATE TABLE trash_files (
+    entry_id INTEGER NOT NULL REFERENCES trash_entries (id) ON DELETE CASCADE,
+    -- Relative to the library folder, as in `item_files`: where it was and goes back to.
+    path     TEXT    NOT NULL CHECK (path <> '' AND substr(path, 1, 1) <> '/'),
+    size     INTEGER NOT NULL,
+    file_id  INTEGER REFERENCES item_files (id) ON DELETE SET NULL,
+    PRIMARY KEY (entry_id, path)
+) WITHOUT ROWID;
+CREATE INDEX trash_files_file ON trash_files (file_id);

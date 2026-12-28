@@ -169,7 +169,7 @@ pub(crate) async fn shelves(db: &Db, access: &Access, ids: &[i64]) -> Result<Has
          JOIN works w ON w.id = g.work_id AND w.gone_at IS NOT NULL
          WHERE g.work_id IN (SELECT value FROM json_each(?1))
          ORDER BY work_id, kind",
-        access.item_cond("i")
+        access.kept_item_cond("i")
     )))
     .bind(&json)
     .fetch_all(db.pool())
@@ -188,8 +188,9 @@ pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64,
     let rows: Vec<(i64, String, bool, bool, String, Option<String>)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT w.id, w.title, EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id),
-                w.gone_at IS NOT NULL, w.genres, w.language
+                {}, w.genres, w.language
          FROM works w WHERE w.id IN (SELECT value FROM json_each(?)) AND {}",
+            crate::access::gone_sql("w"),
             access.own_work_cond("w")
         )))
         .bind(&json)

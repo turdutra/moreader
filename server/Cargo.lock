@@ -1539,6 +1539,7 @@ version = "0.2.2"
 dependencies = [
  "db",
  "domain",
+ "rustix",
  "scanner",
  "sqlx",
  "tempfile",

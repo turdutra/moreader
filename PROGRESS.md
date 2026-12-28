@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-28: ADR 0030, deleting books with a trash, on `feature/delete-books`: server done (migration 0023, `db::trash`,
+  `ingest::trash`, `/api/v1/trash`, `allow_delete` on libraries, `deletable` on items; tests for db, ingest and api run
+  locally). Next: web, Android. Not tried on the NAS (ZFS, uid 568).
 - 2026-12-24: idle memory of the server, on `server/idle-memory` (ADR 0018, "Idle memory"): the image sets two more
   glibc variables, so freed buffers go back (heap after use 88 MB -> 24 MB, debug build, 1500 books); covers fetched
   for the Inbox are kept 10 minutes and 16 MiB at most; `just rss-check` reads the settings from the Dockerfile and

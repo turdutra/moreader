@@ -30,6 +30,14 @@
 //! [`Access::synced_work_cond`] for the changes feed). The library and age rules still apply,
 //! the former to the libraries its files were in.
 //!
+//! # The trash (ADR 0030)
+//! A deleted item (`items.trashed_at`) is in no catalogue either, for admins neither:
+//! [`Access::item_cond`] and [`Access::work_cond`] leave it out, and a work whose items are all in
+//! the trash with it. The trash itself is an admin's page (`db::trash`). To the people who keep
+//! something on such a work it looks like a gone work. Queries about what a user did with an item
+//! (positions, clippings, statistics), not about the book, use [`Access::kept_item_cond`], which
+//! still counts it.
+//!
 //! # The SQL fragments
 //! [`Access::work_cond`], [`Access::item_cond`], [`Access::not_hidden_cond`] and
 //! [`Access::shown_cond`] return a boolean
@@ -95,6 +103,21 @@ pub(crate) fn unrated_sql(col: &str) -> String {
         "({col} IS NULL OR trim({col}) = '' OR lower(trim({col})) IN ({}))",
         sql_list(&unrated_spellings())
     )
+}
+
+/// A SQL boolean: every item of the work `w` is in the trash (ADR 0030; false for a work without
+/// items). The subquery does not depend on `w`: SQLite runs it once, over the few trashed items.
+pub(crate) fn all_trashed_sql(w: &str) -> String {
+    format!("{w}.id IN ({ALL_TRASHED})")
+}
+
+const ALL_TRASHED: &str = "SELECT ti.work_id FROM items ti WHERE ti.trashed_at IS NOT NULL \
+     AND NOT EXISTS (SELECT 1 FROM items tl WHERE tl.work_id = ti.work_id AND tl.trashed_at IS NULL)";
+
+/// A SQL boolean: to whoever keeps something on the work `w`, its files are gone, for good or in
+/// the trash.
+pub(crate) fn gone_sql(w: &str) -> String {
+    format!("({w}.gone_at IS NOT NULL OR {})", all_trashed_sql(w))
 }
 
 /// What one user may see. Load it with [`for_user`] (or [`load`]) once per request and pass it to
@@ -201,16 +224,18 @@ impl Access {
     }
 
     /// A boolean SQL expression: is the `works` row aliased `w` in this user's catalogue (they
-    /// may see it, and it is not a gone one)?
+    /// may see it, and it is not a gone one or in the trash)?
     pub fn work_cond(&self, w: &str) -> String {
-        let mut parts = vec![format!("{w}.gone_at IS NULL")];
+        let mut parts = vec![format!(
+            "{w}.gone_at IS NULL AND {w}.id NOT IN ({ALL_TRASHED})"
+        )];
         if let Some(list) = self.library_list() {
             parts.push(if list.is_empty() {
                 "0".to_owned()
             } else {
                 format!(
                     "EXISTS (SELECT 1 FROM items ai WHERE ai.work_id = {w}.id \
-                     AND ai.library_id IN ({list}))"
+                     AND ai.trashed_at IS NULL AND ai.library_id IN ({list}))"
                 )
             });
         }
@@ -220,7 +245,7 @@ impl Access {
         format!("({})", parts.join(" AND "))
     }
 
-    /// The gone works (`w`) this user keeps something on; `tombstones`: deleted rows count too.
+    /// The gone works (`w`), or those in the trash, this user keeps something on; `tombstones`: deleted rows count too.
     fn kept_cond(&self, w: &str, tombstones: bool) -> String {
         let user = self.user_id;
         let live = if tombstones {
@@ -236,14 +261,16 @@ impl Access {
                 )
             })
             .join(" OR ");
-        let mut parts = vec![format!("{w}.gone_at IS NOT NULL"), format!("({keeps})")];
+        let mut parts = vec![gone_sql(w), format!("({keeps})")];
         if let Some(list) = self.library_list() {
             parts.push(if list.is_empty() {
                 "0".to_owned()
             } else {
                 format!(
-                    "EXISTS (SELECT 1 FROM gone_work_libraries gl WHERE gl.work_id = {w}.id \
-                     AND gl.library_id IN ({list}))"
+                    "(EXISTS (SELECT 1 FROM gone_work_libraries gl WHERE gl.work_id = {w}.id \
+                     AND gl.library_id IN ({list})) \
+                     OR EXISTS (SELECT 1 FROM items gi WHERE gi.work_id = {w}.id \
+                     AND gi.library_id IN ({list})))"
                 )
             });
         }
@@ -275,9 +302,20 @@ impl Access {
         }
     }
 
-    /// A boolean SQL expression: is the `items` row aliased `i` visible (its library is allowed
-    /// and its work's age rating passes)?
+    /// A boolean SQL expression: is the `items` row aliased `i` visible (it is not in the trash,
+    /// its library is allowed and its work's age rating passes)?
     pub fn item_cond(&self, i: &str) -> String {
+        let live = format!("{i}.trashed_at IS NULL");
+        match self.kept_item_cond(i).as_str() {
+            "1" => live,
+            cond => format!("({live} AND {cond})"),
+        }
+    }
+
+    /// [`Self::item_cond`] for what the user did with an item (positions, clippings, listening):
+    /// one in the trash counts, since that is still theirs. Never for a catalogue, nor to open
+    /// the item.
+    pub(crate) fn kept_item_cond(&self, i: &str) -> String {
         let mut parts = Vec::new();
         if let Some(list) = self.library_list() {
             parts.push(if list.is_empty() {
@@ -544,10 +582,15 @@ mod tests {
 
     #[test]
     fn unrestricted_users_get_no_condition() {
-        // Nothing but "not a gone work" (ADR 0023), which is nobody's catalogue.
-        let none = "(w.gone_at IS NULL)";
+        // Nothing but "not a gone work" (ADR 0023) and "not in the trash" (ADR 0030), which are in
+        // nobody's catalogue.
+        let none = format!("(w.gone_at IS NULL AND w.id NOT IN ({ALL_TRASHED}))");
         assert_eq!(Access::unrestricted(1).work_cond("w"), none);
-        assert_eq!(Access::unrestricted(1).item_cond("i"), "1");
+        assert_eq!(
+            Access::unrestricted(1).item_cond("i"),
+            "i.trashed_at IS NULL"
+        );
+        assert_eq!(Access::unrestricted(1).kept_item_cond("i"), "1");
         assert_eq!(Access::admin(1).work_cond("w"), none);
         let mut limited_admin = Access::admin(1);
         limited_admin.libraries = Some(vec![]);
@@ -584,7 +627,7 @@ mod tests {
                 ..Access::unrestricted(1)
             }
             .work_cond("w")
-                == "(w.gone_at IS NULL AND 0)"
+                == format!("(w.gone_at IS NULL AND w.id NOT IN ({ALL_TRASHED}) AND 0)")
         );
         assert!(a.not_hidden_cond("x").contains("hw.user_id = 7"));
     }

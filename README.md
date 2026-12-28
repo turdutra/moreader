@@ -58,7 +58,8 @@ The defaults assume a home NAS that you and your family reach over Tailscale
    a tag such as `v0.1.0` publishes `0.1.0` and `0.1`. [compose.yaml](compose.yaml) is pinned to
    `0.1.0`, so that tag must exist before the first install.
 2. **Datasets.** The container runs as `568:568` (the TrueNAS `apps` user): it needs to read the
-   library datasets and to write the config dataset. It never writes to the libraries.
+   library datasets and to write the config dataset. It never writes to the libraries, unless you
+   allow [deleting books](#deleting-books).
 3. **Install.** Change the image owner and the three host paths in [compose.yaml](compose.yaml), then
    Apps → Discover Apps → ⋮ → Install via YAML.
 4. **Reach it.** The port is published on the NAS's loopback only, so nothing on the LAN can talk to
@@ -200,7 +201,7 @@ How clients sign in (details in `openapi.json`):
 ## Libraries
 
 A *library* is a folder the server reads (a mounted dataset such as `/books`). The server never
-writes to it. Add libraries in one of two ways:
+writes to it, unless you allow [deleting books](#deleting-books) there. Add libraries in one of two ways:
 
 1. **Environment:** `MOREADER_LIBRARIES` is a comma-separated list of `Name=/path` entries, each
    optionally followed by `|ebooks`, `|audiobooks` or `|mixed` (only a hint for the scanner):
@@ -217,10 +218,10 @@ writes to it. Add libraries in one of two ways:
 
 A root must be an absolute path of an existing, readable directory. Two libraries cannot share a
 root or be nested (`409 root_in_use` / `root_overlaps`), because the same book would be found twice.
+
 ### Scanning
 
-The server reads the library folders (read-only: it never writes to, moves or deletes your files)
-and keeps what it finds in the database. Books are recognised by their content, not their path
+The server reads the library folders (a scan never writes to, moves or deletes your files) and keeps what it finds in the database. Books are recognised by their content, not their path
 ([ADR 0004](docs/adr/0004-scanner-content-first.md)): move or rename a file and it keeps its
 ratings and progress.
 
@@ -252,6 +253,22 @@ ratings and progress.
   left without any item; until then putting the file back restores the item with its history.
 - Failures never stop the server: each is logged and shown in `last_error`. Every scan logs a
   one-line summary at `info` level; the details of single files are at `debug`.
+
+### Deleting books
+
+Off by default ([ADR 0030](docs/adr/0030-deleting-books.md)). To let admins delete books from the web and the app:
+
+1. In `compose.yaml`, remove `:ro` from the library's volume and give the container's user (`568`) write
+   permission on the dataset. Take regular snapshots of it: whoever can sign in as an admin can now delete.
+2. On the Admin page, turn on **Allow deleting books** for the library. It is refused if the folder cannot be written.
+
+**Delete…** is then in the menu of a book: one format or all of them. The files move to `.moreader-trash` in the
+library's folder and the book disappears for every user; reads, reviews and clippings stay in their Journals. Under
+**Trash** (Admin) a book can be restored for 30 days, or deleted for good at once, which is what frees the space.
+
+The server only touches files it knows and that have not changed since the last scan. The folder of a deleted book, and
+other files in it, stay. A comic that is a folder of loose images has to be deleted by hand. If you turn the option off
+again, the trash stays as it is. Do not move files into or out of `.moreader-trash` by hand, except to rescue one.
 
 ### One book, several formats
 
@@ -390,7 +407,7 @@ starts.)
 
 ## Folders, hiding and your own organisation
 
-All of this is **per user** and never touches the library folders (they stay read-only).
+All of this is **per user** and never touches the library folders.
 
 - **Hide a work** (`POST /api/v1/me/hidden`, `{"work_ids": [...]}`): it disappears from your grid,
   series pages, Continue row, search, smart folders and OPDS feeds. Other users are not affected.

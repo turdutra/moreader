@@ -13,7 +13,8 @@ The library is not organised consistently: loose PDFs/EPUBs in the root, some bo
 - Low-confidence matches, duplicates and loose audio go to an Inbox screen for review.
 - Files are recognised by a fingerprint (size + hash of first/last 64 KB), so moving or renaming
   keeps ratings, progress and highlights. Missing files are kept for 30 days.
-- The library stays read-only. An optional drop folder + organiser may come in v2.
+- The library stays read-only (2026-12-28: except for deleting books, where an admin allows it, ADR
+  0030). An optional drop folder + organiser may come in v2.
 - *Amendment (2026-12-20), fingerprints:* the fingerprint is `v2:{size}-{blake3}` where the hash
   covers the size and the first and last 64 KB of the file. For files named `.mp3` it is
   `v2:mp3:{size}-{blake3}`: the ID3v2 tag at the start (header size, plus footer if flagged) and

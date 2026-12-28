@@ -1498,6 +1498,67 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/trash': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** What is in the trash. */
+		get: operations['list_trash'];
+		put?: never;
+		/**
+		 * Delete items (books in one format).
+		 * @description Their files move to the trash of their library, where they
+		 *     stay for 30 days. The items disappear for every user at once; what people wrote about the book
+		 *     stays in their Journal. All items are deleted or none. Not while a scan runs.
+		 */
+		post: operations['delete_items'];
+		/** Delete everything in the trash for good, now. */
+		delete: operations['empty_trash'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/trash/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete an entry of the trash for good, now. */
+		delete: operations['delete_trash_entry'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/trash/{id}/restore': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Put an entry of the trash back: its files where they were, and the book in the library with
+		 *     everything everybody had on it.
+		 */
+		post: operations['restore_trash_entry'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/users': {
 		parameters: {
 			query?: never;
@@ -2731,6 +2792,10 @@ export interface components {
 		 * @enum {string}
 		 */
 		DatePrecision: 'day' | 'month' | 'unknown';
+		DeleteItemsRequest: {
+			/** @description The items to delete: 1 to 100, all of them or none. */
+			item_ids: number[];
+		};
 		/** @description A signed-in device (session) of the current user. */
 		DeviceInfo: {
 			/**
@@ -2867,6 +2932,16 @@ export interface components {
 			languages: components['schemas']['DictionaryChoice'][];
 			/** @description Languages offered for translations. */
 			targets: components['schemas']['DictionaryLanguage'][];
+		};
+		/** @description What emptying the trash did. */
+		EmptiedTrash: {
+			/** Format: int64 */
+			deleted: number;
+			/**
+			 * Format: int64
+			 * @description Entries that could not be deleted (their library does not allow it, or cannot be written).
+			 */
+			kept: number;
 		};
 		/** @description A saved e-reader. */
 		EreaderInfo: {
@@ -3120,6 +3195,12 @@ export interface components {
 			 */
 			added_at: number;
 			/**
+			 * @description May you delete it (`POST /api/v1/trash`, ADR 0030): you are an admin, its library allows
+			 *     it, and it is not a comic made of a folder of images. Absent from older servers (means
+			 *     false).
+			 */
+			deletable?: boolean;
+			/**
 			 * Format: double
 			 * @description Total length in seconds (audiobooks).
 			 */
@@ -3310,6 +3391,11 @@ export interface components {
 		/** @description A library folder. */
 		LibraryInfo: {
 			/**
+			 * @description Whether admins may delete books here (ADR 0030): the server then moves and deletes files
+			 *     in the folder. False from older servers.
+			 */
+			allow_delete?: boolean;
+			/**
 			 * Format: int64
 			 * @description Unix seconds.
 			 */
@@ -3318,8 +3404,8 @@ export interface components {
 			id: number;
 			/**
 			 * Format: int64
-			 * @description Items (books in one format) found in it, missing ones included. A library can be deleted
-			 *     only when this is 0.
+			 * @description Items (books in one format) found in it, missing ones and those in the trash included. A
+			 *     library can be deleted only when this is 0.
 			 */
 			item_count: number;
 			kind_hint?: components['schemas']['LibraryKind'] | null;
@@ -3790,6 +3876,16 @@ export interface components {
 			password: string;
 			/** @description Also revoke the user's app passwords (OPDS, KOReader). Default false. */
 			revoke_app_passwords?: boolean;
+		};
+		/** @description The book an entry was restored to. */
+		RestoredEntry: {
+			/** Format: int64 */
+			item_id?: number | null;
+			/**
+			 * Format: int64
+			 * @description Null when the item is not known any more: the scan that follows finds the files again.
+			 */
+			work_id?: number | null;
 		};
 		/** @description A review in the changes feed. */
 		ReviewChange: components['schemas']['ReviewInfo'] & {
@@ -4287,6 +4383,60 @@ export interface components {
 			target: string;
 			translation: string;
 		};
+		/** @description One format of a book in the trash. */
+		TrashEntry: {
+			/**
+			 * @description The library allows it (`allow_delete`): it can be restored or deleted for good. While this
+			 *     is false the entry stays, also past `expires_at`.
+			 */
+			can_change: boolean;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			deleted_at: number;
+			/** @description The name of the admin who deleted it; null when that account is gone. */
+			deleted_by?: string | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds. After this it is deleted for good (once a day).
+			 */
+			expires_at: number;
+			/** @description Empty when the files were missing already. */
+			files: components['schemas']['TrashedFile'][];
+			/** Format: int64 */
+			id: number;
+			kind?: components['schemas']['ItemKind'] | null;
+			library: string;
+			/** Format: int64 */
+			library_id: number;
+			/**
+			 * Format: int64
+			 * @description Bytes, all files together.
+			 */
+			size: number;
+			/** @description The title of the book when it was deleted. */
+			title: string;
+		};
+		/** @description What is in the trash, the last deleted first. */
+		TrashList: {
+			entries: components['schemas']['TrashEntry'][];
+			/**
+			 * Format: int64
+			 * @description Bytes, all entries together.
+			 */
+			total_size: number;
+		};
+		/** @description A file in the trash. */
+		TrashedFile: {
+			/** @description Where it was, relative to the library folder, and where it goes back to. */
+			path: string;
+			/**
+			 * Format: int64
+			 * @description Bytes.
+			 */
+			size: number;
+		};
 		/**
 		 * @description The language of the app.
 		 * @enum {string}
@@ -4359,6 +4509,11 @@ export interface components {
 		};
 		/** @description Fields that are left out stay as they are. */
 		UpdateLibraryRequest: {
+			/**
+			 * @description Allow admins to delete books here. Turning it on is refused when the server cannot write
+			 *     to the folder. While it is off nothing in the folder is changed, its trash included.
+			 */
+			allow_delete?: boolean | null;
 			kind_hint?: components['schemas']['LibraryKind'] | null;
 			/** @description Turn online metadata lookups for this library on or off. */
 			metadata_lookups?: boolean | null;
@@ -8308,7 +8463,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`) */
+			/** @description The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`), or deleting cannot be allowed because the folder cannot be written to (`library_not_writable`, `library_unavailable`) */
 			409: {
 				headers: {
 					[name: string]: unknown;
@@ -10154,6 +10309,273 @@ export interface operations {
 			};
 			/** @description Busy (`server_busy`, `translator_busy`); see `Retry-After` */
 			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_trash: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['TrashList'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_items: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DeleteItemsRequest'];
+			};
+		};
+		responses: {
+			/** @description The new entries of the trash */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['TrashList'];
+				};
+			};
+			/** @description No items, or more than 100 (`invalid_items`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Nothing was deleted: the library does not allow it (`delete_not_allowed`) or cannot be written (`library_not_writable`, `library_unavailable`, `other_filesystem`, `unsafe_path`), a file is not what the last scan saw (`file_missing`, `file_changed`), it is a comic made of a folder of images (`is_a_folder`), or a scan is running (`scan_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	empty_trash: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['EmptiedTrash'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description A scan is running (`scan_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_trash_entry: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Id of the entry */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such entry */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It could not be deleted, see `POST /api/v1/trash` */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	restore_trash_entry: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Id of the entry */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['RestoredEntry'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin (`admin_required`) or CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such entry */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Nothing was changed: another file is in its place (`path_taken`), its files are not in the trash any more (`trash_files_gone`), or see `POST /api/v1/trash` */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

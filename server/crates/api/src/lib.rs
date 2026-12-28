@@ -53,6 +53,7 @@ mod similar;
 mod state;
 mod token;
 mod translate;
+mod trash;
 mod users;
 mod works;
 
@@ -350,6 +351,11 @@ impl Modify for SecurityAddon {
         editing::merge,
         editing::split,
         link::link_duplicates,
+        trash::list,
+        trash::delete_items,
+        trash::restore,
+        trash::delete_forever,
+        trash::empty,
         files::list,
         files::content,
         reviews::get_review,
@@ -428,6 +434,7 @@ impl Modify for SecurityAddon {
         (name = "users", description = "User management (admin only)"),
         (name = "invites", description = "One-time links to create an account (ADR 0021)"),
         (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
+        (name = "trash", description = "Deleting books, and the trash they stay in for 30 days (admin only, ADR 0030)"),
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content"),
         (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
@@ -607,6 +614,14 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/works/merge", post(editing::merge))
         .route("/api/v1/works/link-duplicates", post(link::link_duplicates))
+        .route(
+            "/api/v1/trash",
+            get(trash::list)
+                .post(trash::delete_items)
+                .delete(trash::empty),
+        )
+        .route("/api/v1/trash/{id}", delete(trash::delete_forever))
+        .route("/api/v1/trash/{id}/restore", post(trash::restore))
         .route(
             "/api/v1/works/{id}",
             get(works::get).patch(editing::edit_work),

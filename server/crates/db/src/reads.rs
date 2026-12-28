@@ -489,11 +489,12 @@ pub async fn list(
     .fetch_one(&mut *tx)
     .await?;
     let rows: Vec<ReadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.*, w.title, w.gone_at IS NOT NULL AS gone, w.genres, w.language,
+        "SELECT r.*, w.title, {gone} AS gone, w.genres, w.language,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover
          FROM reads r JOIN works w ON w.id = r.work_id
          WHERE {where_clause}
-         ORDER BY {sort_date} DESC, r.id DESC LIMIT ?4 OFFSET ?5"
+         ORDER BY {sort_date} DESC, r.id DESC LIMIT ?4 OFFSET ?5",
+        gone = crate::access::gone_sql("w")
     )))
     .bind(user_id)
     .bind(status)

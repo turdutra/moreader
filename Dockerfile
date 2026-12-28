@@ -45,7 +45,7 @@ ENV MOREADER_BIND=0.0.0.0:8080 \
 # works as long as it can write /config and read the libraries.
 USER 65532:65532
 EXPOSE 8080
-# The library folders are mounted read-only at /books and /audiobooks; state lives in /config.
+# The library folders are mounted (read-only by default) at /books and /audiobooks; state lives in /config.
 VOLUME ["/config"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["/usr/local/bin/moreader", "healthcheck"]

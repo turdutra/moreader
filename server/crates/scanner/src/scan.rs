@@ -1107,7 +1107,8 @@ fn disc_layout(listing: &Listing) -> Option<Vec<(u32, PathBuf)>> {
 }
 
 /// A folder with no subfolders, at least two images and nothing else but housekeeping files
-/// (`ComicInfo.xml`, `Thumbs.db`): one comic made of loose pages.
+/// (`ComicInfo.xml`, `Thumbs.db`): one comic made of loose pages. Covers do not count as pages:
+/// they are what is left of a book whose file was deleted.
 fn is_image_folder(listing: &Listing) -> bool {
     if !listing.subdirs.is_empty() {
         return false;
@@ -1116,7 +1117,13 @@ fn is_image_folder(listing: &Listing) -> bool {
     for file in &listing.files {
         let name = name_lossy(file);
         if crate::archive::is_page_name(&name) {
-            images += 1;
+            let stem = name.rsplit_once('.').map_or(&*name, |(stem, _)| stem);
+            if !["cover", "folder", "front", "back"]
+                .iter()
+                .any(|c| stem.eq_ignore_ascii_case(c))
+            {
+                images += 1;
+            }
         } else if !comic::is_folder_junk(&name) {
             return false;
         }

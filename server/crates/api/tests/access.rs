@@ -1403,6 +1403,15 @@ const PROBES: &[Probe] = &[
     hidden_admin("GET", "/api/v1/invites", "/api/v1/invites", None),
     hidden_admin("POST", "/api/v1/invites", "/api/v1/invites", None),
     hidden_admin("DELETE", "/api/v1/invites/{id}", "/api/v1/invites/1", None),
+    admin("GET", "/api/v1/trash", "/api/v1/trash"),
+    admin("POST", "/api/v1/trash", "/api/v1/trash"),
+    admin("DELETE", "/api/v1/trash", "/api/v1/trash"),
+    admin("DELETE", "/api/v1/trash/{id}", "/api/v1/trash/1"),
+    admin(
+        "POST",
+        "/api/v1/trash/{id}/restore",
+        "/api/v1/trash/1/restore",
+    ),
     admin(
         "PATCH",
         "/api/v1/libraries/{id}",
