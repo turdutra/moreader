@@ -5,7 +5,9 @@
   `ingest::trash`, `/api/v1/trash`, `allow_delete` on libraries, `deletable` on items), web ("Delete…" in the book's
   gear, Trash on the Admin page), Android ("Delete…", Trash on the Menu tab). The server part was reviewed by a second
   agent; its findings are fixed. Not tried: the NAS (ZFS, uid 568, a volume without `:ro`), a real phone; the e2e step
-  was not run locally. Open question: other phones lose their downloaded copy of a deleted book (ADR 0015).
+  was not run locally. Decided by Arthur on 2026-12-28: a download of a deleted book
+  becomes a phone book, a temporary copy goes. Server part done (`POST /api/v1/items/deleted`, `deleted_items`);
+  the Android part is being built on `t3/android-book-trash`.
 - 2026-12-24: idle memory of the server, on `server/idle-memory` (ADR 0018, "Idle memory"): the image sets two more
   glibc variables, so freed buffers go back (heap after use 88 MB -> 24 MB, debug build, 1500 books); covers fetched
   for the Inbox are kept 10 minutes and 16 MiB at most; `just rss-check` reads the settings from the Dockerfile and
