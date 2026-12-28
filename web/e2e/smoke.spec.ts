@@ -2301,6 +2301,50 @@ test('a new account sees the setup once; its choices follow it to another browse
 	}
 });
 
+test('delete a book once the library allows it, find it in the trash, restore it', async () => {
+	const book = (await listTitles(page.request)).find((w) => /frankenstein/i.test(w.title))!;
+	const openGear = async () => {
+		await page.goto(`/works/${book.id}`);
+		await page.getByRole('button', { name: 'Book menu' }).click();
+	};
+	await openGear();
+	await expect(page.getByRole('menuitem', { name: 'Merge into…' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: 'Delete…' })).toHaveCount(0);
+
+	// --- Allow it ------------------------------------------------------------------------------
+	await page.goto('/admin');
+	const trash = page.getByRole('region', { name: 'Trash' });
+	await expect(page.getByRole('button', { name: 'Edit Books', exact: true })).toBeVisible();
+	await expect(trash).toHaveCount(0);
+	await page.getByRole('button', { name: 'Edit Books', exact: true }).click();
+	await page.getByLabel('Allow deleting books').check();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(trash).toContainText('The trash is empty.');
+
+	// --- Delete it -----------------------------------------------------------------------------
+	await openGear();
+	await page.getByRole('menuitem', { name: 'Delete…' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByTestId('delete-files')).toContainText('Frankenstein.epub');
+	await expect(dialog).toContainText('disappears for every user');
+	await dialog.getByRole('button', { name: 'Move to trash' }).click();
+	await expect(page.getByRole('heading', { name: /is in the trash/ })).toBeVisible();
+	expect((await listTitles(page.request)).some((w) => w.id === book.id)).toBe(false);
+
+	// --- Restore it ----------------------------------------------------------------------------
+	await page.getByRole('link', { name: 'Trash', exact: true }).click();
+	const entry = trash.getByRole('listitem').filter({ hasText: book.title });
+	await expect(entry).toContainText('30 days left');
+	await entry.getByRole('button', { name: /^Delete for good/ }).click();
+	await entry.getByRole('button', { name: 'Cancel' }).click();
+	await entry.getByRole('button', { name: /^Restore/ }).click();
+	await expect(trash).toContainText('is back in the library');
+	await expect(trash).toContainText('The trash is empty.');
+	expect((await listTitles(page.request)).some((w) => w.id === book.id)).toBe(true);
+	await page.goto(`/works/${book.id}`);
+	await expect(page.getByRole('heading', { name: book.title, level: 1 })).toBeVisible();
+});
+
 test('the language can be changed to Portuguese and back', async () => {
 	await page.goto('/settings');
 	await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('pt-BR');

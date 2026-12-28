@@ -32,7 +32,8 @@ propose a new ADR instead.
 - User-visible text lives in `i18n/en.json` and `i18n/pt-BR.json` (run `just i18n`); every change
   ships both languages; see `i18n/README.md` for the syntax and the glossary.
 - `domain` does no IO. Providers, the filesystem and the DB stay behind traits or in their own crates.
-- Library folders are mounted read-only. The server never writes to, moves or deletes book files.
+- Library folders are read-only by default. The server never writes to, moves or deletes book files, with one
+  exception: `ingest::trash` (ADR 0030, a library with `allow_delete`). No other code may change a library folder.
 - Every feature or bug fix comes with a test. Integration tests use the `fixtures/` library.
 - Before saying work is finished: `just lint` and `just test` pass (they include the web client
   checks; `just web-build` first so the server embeds the real UI). Report failures as they are.

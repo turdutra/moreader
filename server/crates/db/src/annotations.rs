@@ -304,7 +304,7 @@ pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<A
         "SELECT a.* FROM annotations a JOIN items i ON i.id = a.item_id
          WHERE a.user_id = ? AND a.updated_at >= ? AND {}
          ORDER BY a.updated_at, a.id",
-        access.item_cond("i")
+        access.kept_item_cond("i")
     )))
     .bind(access.user_id)
     .bind(since)

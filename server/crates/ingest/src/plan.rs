@@ -91,7 +91,7 @@ fn name(path: &str) -> &str {
 /// 2. Otherwise a row with the same fingerprint that is missing, or that is not at its path any
 ///    more (no scanned file has that path and fingerprint): the file moved. Each row is claimed
 ///    once, so two files can swap names. With several candidates (identical copies) the one that
-///    was at the same path, folder or file name wins, then the oldest.
+///    is not in the trash, then was at the same path, folder or file name wins, then the oldest.
 /// 3. Otherwise a row that is at this path but has another fingerprint and was not claimed: the
 ///    file was edited in place.
 /// 4. Otherwise new.
@@ -144,6 +144,7 @@ pub(crate) fn classify(
             .min_by_key(|&r| {
                 let old = rows[r].path.as_str();
                 (
+                    rows[r].item_trashed_at.is_some(),
                     old != entry.path,
                     parent(old) != parent(&entry.path),
                     name(old) != name(&entry.path),
@@ -204,6 +205,7 @@ mod tests {
             inode: None,
             item_root_path: path.into(),
             item_missing_since: missing,
+            item_trashed_at: None,
         }
     }
 

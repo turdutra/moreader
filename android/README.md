@@ -69,6 +69,15 @@ What works now:
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
+- **Deleting and the trash (ADR 0030).** "Delete…" is the last entry of a book's gear when the server says an item is
+  `deletable` (not cached: it needs an answer of the server); "Trash" on the Menu tab, for admins.
+- **Copies of deleted books (ADR 0030).** Before a download is removed for a 404/403, `POST /api/v1/items/deleted`
+  says whether the book was deleted; the same is asked about every download and cached copy after each sync. A deleted
+  complete download becomes a book from the phone (`data/phone/DownloadKeeper`, the reverse of the linker: position,
+  highlights and bookmarks go along, clippings do not); a temporary copy goes; anything not in the answer is removed
+  as before; without an answer nothing changes. Such a book is looked up again at each sync, whatever the setting for
+  new phone books, and linked back once restored. An open one waits until it is closed.
+
 ## Journal, clippings and three tabs (ADR 0023)
 
 - **Tabs:** Library, Journal, Downloads. The Library switches between Books, Series and Folders; each view keeps its

@@ -55,7 +55,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         JournalWorkEntity::class,
         JournalCacheEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -266,6 +266,14 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** A download of a deleted book becomes a phone book and remembers which item it was (ADR 0030). */
+        val MIGRATION_13_14 =
+            object : Migration(13, 14) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `phone_books` ADD COLUMN `originItemId` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -282,6 +290,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

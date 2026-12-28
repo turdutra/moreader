@@ -123,6 +123,8 @@ data class ItemInfoDto(
     @SerialName("added_at") val addedAt: Long,
     @SerialName("duration_s") val durationS: Double? = null,
     val pages: Long? = null,
+    /** May this user delete it (ADR 0030)? False from older servers. */
+    val deletable: Boolean = false,
 )
 
 @Serializable

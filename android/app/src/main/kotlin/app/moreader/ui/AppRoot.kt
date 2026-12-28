@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -149,9 +150,11 @@ import app.moreader.ui.common.LocalSeriesOnPhoneOnly
 import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.NoticeHost
 import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.label
 import app.moreader.ui.common.missingHere
+import app.moreader.ui.detail.DeleteActions
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
 import app.moreader.ui.downloads.DownloadPromptDialog
@@ -242,15 +245,19 @@ import app.moreader.ui.setup.SetupScreen
 import app.moreader.ui.setup.SetupViewModel
 import app.moreader.ui.similar.rememberSimilar
 import app.moreader.ui.theme.AppearanceStore
+import app.moreader.ui.trash.TrashScreen
+import app.moreader.ui.trash.TrashViewModel
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -524,6 +531,7 @@ private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_MENU = "menu"
 private const val ROUTE_STORAGE = "storage"
+private const val ROUTE_TRASH = "trash"
 
 /** The books on this device, opened from "Downloads and storage". */
 private const val ROUTE_DOWNLOADS = "downloads"
@@ -880,6 +888,10 @@ fun SignedInRoot(
         }
     }
 
+    // "… is in the trash": said after the page of the book is gone.
+    val notices = remember { Channel<String>(Channel.BUFFERED) }
+    val noticeFlow = remember(notices) { notices.receiveAsFlow() }
+
     var signingOut by rememberSaveable { mutableStateOf(false) }
     if (signingOut) {
         SignOutDialog(
@@ -973,6 +985,7 @@ fun SignedInRoot(
                                         onClippings = { openClippings(workId = it) },
                                         onGenre = ::filterByGenre,
                                         onOpenSimilar = ::openWork,
+                                        onNotice = { notices.trySend(it) },
                                     )
                                 }
                             },
@@ -1052,6 +1065,7 @@ fun SignedInRoot(
                                 onClippings = { openClippings(workId = it) },
                                 onGenre = ::filterByGenre,
                                 onOpenSimilar = ::openSimilar,
+                                onNotice = { notices.trySend(it) },
                             )
                         }
                     }
@@ -1074,6 +1088,7 @@ fun SignedInRoot(
                             onClippings = { openClippings(workId = it) },
                             onGenre = ::filterByGenre,
                             onOpenSimilar = ::openSimilar,
+                            onNotice = { notices.trySend(it) },
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -1251,8 +1266,12 @@ fun SignedInRoot(
                                         if (account == null || appearance == null) null else ({ choosingAppearance = true }),
                                     onCheckUpdates = deps.checkForUpdates,
                                     onSignOut = { signingOut = true },
+                                    onTrash = if (session.user.role == Role.Admin) go(ROUTE_TRASH) else null,
                                 ),
                         )
+                    }
+                    composable(ROUTE_TRASH) {
+                        TrashRoute(session, libraryViewModel, onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_STORAGE) {
                         val account = deps.account ?: return@composable
@@ -1431,6 +1450,7 @@ fun SignedInRoot(
                         }
                     }
                 }
+                NoticeHost(noticeFlow, Modifier.align(Alignment.BottomCenter))
                 deps.account?.let {
                     FinishedDownloadsHost(it.finished, Modifier.align(Alignment.BottomCenter))
                     ClippingSavedHost(
@@ -2067,6 +2087,7 @@ private fun WorkDetailRoute(
     onClippings: (workId: Long) -> Unit,
     onGenre: (slug: String) -> Unit,
     onOpenSimilar: (Long) -> Unit,
+    onNotice: (String) -> Unit,
 ) {
     // A book from the phone (ADR 0024) has a page of its own.
     if (PhoneIds.isPhone(workId) && account != null) {
@@ -2084,6 +2105,19 @@ private fun WorkDetailRoute(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val noBrowser = stringResource(R.string.detail_no_browser)
+    val resources = LocalResources.current
+    val deleted = state.deleted
+    LaunchedEffect(deleted) {
+        if (deleted == null) return@LaunchedEffect
+        viewModel.deletedShown()
+        library.listChanged()
+        account?.similarShown?.clear()
+        if (deleted.wholeBook) {
+            onNotice(resources.getString(R.string.delete_moved, deleted.title))
+            // Beside the list there is no page to leave: the pane empties.
+            if (onBack != null) onBack() else library.select(null)
+        }
+    }
     WorkDetailScreen(
         state,
         personalActions =
@@ -2125,8 +2159,40 @@ private fun WorkDetailRoute(
             )
         },
         onOpenSeries = onOpenSeries,
+        deleteActions =
+            DeleteActions(
+                onAsk = viewModel::askDelete,
+                onChoose = viewModel::chooseDelete,
+                onConfirm = viewModel::confirmDelete,
+                onDismiss = viewModel::dismissDelete,
+            ),
     )
     ExportDialog(exporting, export::dismiss)
+}
+
+@Composable
+private fun TrashRoute(
+    session: ActiveSession,
+    library: LibraryViewModel,
+    onBack: () -> Unit,
+) {
+    val viewModel: TrashViewModel =
+        viewModel(
+            key = "trash-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory = viewModelFactory { initializer { TrashViewModel(library.repository, library::listChanged) } },
+        )
+    // Each visit shows the trash as it is now.
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    TrashScreen(
+        state,
+        onBack = onBack,
+        onRefresh = viewModel::retry,
+        onRestore = viewModel::restore,
+        onDeleteForever = viewModel::deleteForever,
+        onEmpty = viewModel::emptyTrash,
+        onNoticeShown = viewModel::noticeShown,
+    )
 }
 
 @Composable

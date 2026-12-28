@@ -7,10 +7,10 @@
 use axum::Json;
 use axum::extract::State;
 use db::{covers, items, works};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::error::{ApiError, ApiPath, ErrorBody};
+use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 use crate::session::AuthUser;
 use crate::state::AppState;
 use crate::works::{ContributorInfo, ItemKind};
@@ -122,5 +122,53 @@ pub(crate) async fn by_fingerprint(
         file_id,
         file_size,
         item: detail(db, item_id).await?,
+    }))
+}
+
+/// The most ids one request may ask about.
+const MAX_DELETED_IDS: usize = 500;
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DeletedItemsRequest {
+    /// Items the client has a copy of and the server answered 404 for; at most 500.
+    pub item_ids: Vec<i64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeletedItems {
+    /// Those of them that were deleted, ascending.
+    pub item_ids: Vec<i64>,
+}
+
+/// Which of these items were deleted from the library?
+///
+/// For a client with a copy of a book that the server does not find any more. If the book was
+/// deleted (ADR 0030; it is in the trash or gone for good), its reader may keep the copy. An id
+/// that is not in the answer is of an item that is there, that never existed, or that you may not
+/// see (any more): then the copy has to go.
+#[utoipa::path(
+    post, path = "/api/v1/items/deleted", operation_id = "find_deleted_items", tag = "items",
+    security(("bearer" = []), ("cookie" = [])),
+    request_body = DeletedItemsRequest,
+    responses(
+        (status = 200, body = DeletedItems),
+        (status = 400, description = "More than 500 ids (`invalid_items`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 403, description = "CSRF header missing (`csrf`)", body = ErrorBody),
+    )
+)]
+pub(crate) async fn deleted(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(req): ApiJson<DeletedItemsRequest>,
+) -> Result<Json<DeletedItems>, ApiError> {
+    if req.item_ids.len() > MAX_DELETED_IDS {
+        return Err(ApiError::bad_request(
+            "invalid_items",
+            format!("Ask about at most {MAX_DELETED_IDS} items."),
+        ));
+    }
+    Ok(Json(DeletedItems {
+        item_ids: items::deleted_among(&state.db, &user.access, &req.item_ids).await?,
     }))
 }

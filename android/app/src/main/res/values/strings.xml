@@ -859,4 +859,47 @@
     <string name="finish_month_and_year">Month and year only</string>
     <string name="finish_dont_remember">I don\'t remember</string>
     <string name="filter_unchecked">Some books could not be checked.</string>
+    <string name="gear_delete">Delete…</string>
+    <string name="delete_title">Delete “%1$s”?</string>
+    <string name="delete_which">What to delete</string>
+    <string name="delete_body_book">The files move to the trash, where an admin can restore them for 30 days. The book disappears for every user; reviews, dates and clippings stay in their Journals.</string>
+    <string name="delete_body_format">The files move to the trash, where an admin can restore them for 30 days. This format disappears for every user.</string>
+    <string name="delete_whole_book">The whole book</string>
+    <string name="delete_move_to_trash">Move to trash</string>
+    <string name="delete_moved">“%1$s” is in the trash.</string>
+    <string name="trash_title">Trash</string>
+    <string name="trash_intro">Deleted books stay here for 30 days. Their space on the disk is free only when they are deleted for good.</string>
+    <string name="trash_nothing">The trash is empty.</string>
+    <string name="trash_deleted_by">Deleted by %1$s</string>
+    <plurals name="trash_days_left">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <string name="trash_locked">Its library does not allow deleting any more: it stays here as it is.</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_restored">“%1$s” is back in the library.</string>
+    <string name="trash_delete_forever">Delete for good</string>
+    <string name="trash_delete_forever_title">Delete “%1$s” for good?</string>
+    <string name="trash_delete_forever_body">This cannot be undone.</string>
+    <string name="trash_empty_action">Empty trash</string>
+    <plurals name="trash_empty_title">
+        <item quantity="one">Delete %1$d book for good?</item>
+        <item quantity="other">Delete %1$d books for good?</item>
+    </plurals>
+    <plurals name="trash_empty_kept">
+        <item quantity="one">%1$d could not be deleted and is still here.</item>
+        <item quantity="other">%1$d could not be deleted and are still here.</item>
+    </plurals>
+    <string name="trash_unsupported">Your server is too old for the trash. Update it to use it.</string>
+    <string name="server_error_delete_not_allowed">Deleting books is not allowed in this library.</string>
+    <string name="server_error_library_not_writable">The server may not write to the library folder. Mount it without “read-only” and give the server\'s user write permission.</string>
+    <string name="server_error_library_unavailable">The library folder is not there or empty. Is it mounted?</string>
+    <string name="server_error_unsafe_path">The path of this file leads through a link or out of the library folder, so it was left alone.</string>
+    <string name="server_error_file_changed">A file has changed since the last scan. Scan the library and try again.</string>
+    <string name="server_error_is_a_folder">This comic is a folder of images. Folders can only be deleted by hand.</string>
+    <string name="server_error_path_taken">There is another file in its place now: %1$s</string>
+    <string name="server_error_other_filesystem">This file is on another disk or dataset than the library folder, so it cannot go to the trash.</string>
+    <string name="server_error_trash_files_gone">The files are not in the trash folder any more.</string>
+    <string name="server_error_scan_running">A scan is running. Try again when it has finished.</string>
+    <string name="server_error_partly_in_library">A part of this book is still in the library. Restore it, then delete it again.</string>
 </resources>

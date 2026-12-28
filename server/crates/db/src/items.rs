@@ -27,6 +27,8 @@ pub struct Item {
     pub added_at: i64,
     pub missing_since: Option<i64>,
     pub updated_at: i64,
+    /// When it was put in the trash (ADR 0030); `missing_since` is set too then.
+    pub trashed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
@@ -81,8 +83,11 @@ pub struct FileMove {
 pub async fn insert(db: &Db, new: &NewItem) -> Result<i64> {
     let mut tx = db.pool().begin().await?;
     let (item_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO items (library_id, work_id, kind, root_path, duration_s, pages)
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        // Never the id of an item that was deleted: phones may still have a copy of that one.
+        "INSERT INTO items (id, library_id, work_id, kind, root_path, duration_s, pages)
+         VALUES (1 + MAX(COALESCE((SELECT MAX(id) FROM items), 0),
+                         COALESCE((SELECT MAX(item_id) FROM deleted_items), 0)),
+                 ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(new.library_id)
     .bind(new.work_id)
@@ -199,6 +204,31 @@ pub async fn find_visible_by_fingerprint(
     let found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(fingerprint)
         .fetch_optional(db.pool())
+        .await?;
+    Ok(found)
+}
+
+/// Of these items, the ones that were deleted (they are in the trash, ADR 0030, or gone for good)
+/// and that `access` would see otherwise. An item the viewer may not see is left out, like one
+/// that never existed.
+pub async fn deleted_among(db: &Db, access: &Access, ids: &[i64]) -> Result<Vec<i64>> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    let sql = format!(
+        "SELECT i.id FROM items i WHERE i.id IN (SELECT value FROM json_each(?1))
+           AND i.trashed_at IS NOT NULL AND {}
+         UNION
+         SELECT d.item_id FROM deleted_items d WHERE d.item_id IN (SELECT value FROM json_each(?1))
+           AND {} AND {}
+         ORDER BY 1",
+        access.kept_item_cond("i"),
+        access.library_cond("d.library_id"),
+        access
+            .age_cond("d.age_rating")
+            .unwrap_or_else(|| "1".to_owned()),
+    );
+    let found = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(json)
+        .fetch_all(db.pool())
         .await?;
     Ok(found)
 }
@@ -334,7 +364,7 @@ pub async fn clear_item_missing(db: &Db, item_id: i64, now: i64) -> Result<bool>
     let done = sqlx::query(
         "UPDATE items
          SET updated_at = CASE WHEN missing_since IS NULL THEN updated_at ELSE ?1 END,
-             missing_since = NULL
+             missing_since = NULL, trashed_at = NULL
          WHERE id = ?2",
     )
     .bind(now)
@@ -442,6 +472,7 @@ pub struct LibraryFile {
     pub inode: Option<i64>,
     pub item_root_path: String,
     pub item_missing_since: Option<i64>,
+    pub item_trashed_at: Option<i64>,
 }
 
 /// Every file of a library, missing ones included, oldest first (by id), each with the root path
@@ -449,7 +480,8 @@ pub struct LibraryFile {
 pub async fn library_files(db: &Db, library_id: i64) -> Result<Vec<LibraryFile>> {
     let rows = sqlx::query_as(
         "SELECT f.id, f.item_id, f.path, f.fingerprint, f.missing_since, f.size, f.mtime_ns,
-                f.inode, i.root_path AS item_root_path, i.missing_since AS item_missing_since
+                f.inode, i.root_path AS item_root_path, i.missing_since AS item_missing_since,
+                i.trashed_at AS item_trashed_at
          FROM item_files f JOIN items i ON i.id = f.item_id
          WHERE f.library_id = ? ORDER BY f.id",
     )
@@ -472,10 +504,10 @@ pub async fn live_file_count(db: &Db, item_id: i64) -> Result<i64> {
 
 /// Clear only the missing mark of the item itself (its files keep theirs: some may still be
 /// missing, unlike [`clear_item_missing`]). Does nothing, and does not touch `updated_at`, if the
-/// mark is not set.
+/// mark is not set. A file of it is on disk, so it is not in the trash any more either.
 pub async fn clear_item_missing_mark(db: &Db, item_id: i64, now: i64) -> Result<()> {
     sqlx::query(
-        "UPDATE items SET missing_since = NULL, updated_at = ?
+        "UPDATE items SET missing_since = NULL, trashed_at = NULL, updated_at = ?
          WHERE id = ? AND missing_since IS NOT NULL",
     )
     .bind(now)
@@ -671,21 +703,33 @@ pub struct Purged {
 /// A work that any user has a read, a review or a clipping of (deleted ones included, so that
 /// offline clients still hear of the deletion) is **not** deleted: it stays as a "gone" work
 /// (`works.gone_at`, ADR 0023), in no catalogue, visible to those users from their Journal.
+///
+/// Items in the trash (ADR 0030) are left to [`crate::trash::purge`], which goes with their files.
 pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
-    // The item aliased `{i}` is one to delete.
-    let purgeable = |i: &str| {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let purged = purge_items(&mut tx, |i| {
         format!(
-            "({i}.missing_since IS NOT NULL AND {i}.missing_since < ?1
+            "({i}.missing_since IS NOT NULL AND {i}.missing_since < {cutoff}
+              AND {i}.trashed_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM item_files f
                               WHERE f.item_id = {i}.id AND f.missing_since IS NULL))"
         )
-    };
-    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    })
+    .await?;
+    tx.commit().await?;
+    Ok(purged)
+}
+
+/// Delete the items that `purgeable` selects (SQL over the alias it is given), and the works left
+/// without items, unless somebody keeps something on them: see [`purge_missing`].
+pub(crate) async fn purge_items(
+    tx: &mut sqlx::SqliteConnection,
+    purgeable: impl Fn(&str) -> String,
+) -> Result<Purged> {
     let work_ids: Vec<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT DISTINCT i.work_id FROM items i WHERE {}",
         purgeable("i")
     )))
-    .bind(cutoff)
     .fetch_all(&mut *tx)
     .await?;
     let ids = format!(
@@ -696,12 +740,23 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
             .collect::<Vec<_>>()
             .join(",")
     );
+    // Kinds that an earlier time of being gone left behind: the work came back since, which
+    // removed its libraries. (With libraries they are of formats purged a moment ago, below.)
+    sqlx::query(
+        "DELETE FROM gone_work_kinds WHERE work_id IN (SELECT value FROM json_each(?))
+           AND work_id NOT IN (SELECT work_id FROM gone_work_libraries)",
+    )
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
     // Before the items go: the libraries and kinds of the works that are about to become gone
-    // ones (their last items, kept by somebody).
+    // ones (their last items, kept by somebody). Items that stay in the trash do not make a book:
+    // when they are purged too, all of them must have been recorded.
     let becoming_gone = format!(
         "FROM items i
          WHERE {}
-           AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id AND NOT {})
+           AND NOT EXISTS (SELECT 1 FROM items k WHERE k.work_id = i.work_id
+                           AND k.trashed_at IS NULL AND NOT {})
            AND (EXISTS (SELECT 1 FROM reads r WHERE r.work_id = i.work_id)
                 OR EXISTS (SELECT 1 FROM reviews v WHERE v.work_id = i.work_id)
                 OR EXISTS (SELECT 1 FROM clippings c WHERE c.work_id = i.work_id))",
@@ -712,26 +767,18 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
         "INSERT OR IGNORE INTO gone_work_libraries (work_id, library_id)
          SELECT i.work_id, i.library_id {becoming_gone}"
     )))
-    .bind(cutoff)
     .execute(&mut *tx)
     .await?;
-    // What an earlier time of being gone left behind.
-    sqlx::query("DELETE FROM gone_work_kinds WHERE work_id IN (SELECT value FROM json_each(?))")
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT OR IGNORE INTO gone_work_kinds (work_id, kind)
          SELECT i.work_id, i.kind {becoming_gone}"
     )))
-    .bind(cutoff)
     .execute(&mut *tx)
     .await?;
     let items = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM items WHERE {}",
         purgeable("items")
     )))
-    .bind(cutoff)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -753,6 +800,5 @@ pub async fn purge_missing(db: &Db, cutoff: i64) -> Result<Purged> {
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    tx.commit().await?;
     Ok(Purged { items, works })
 }

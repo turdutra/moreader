@@ -242,6 +242,8 @@ export interface GearState {
 	hasReview: boolean;
 	/** How many formats the book has. */
 	formats: number;
+	/** At least one format may be deleted (admins, ADR 0030). */
+	deletable: boolean;
 	/** Files of this book the scanner set aside (admins). */
 	quarantined: { id: number; path: string }[];
 }
@@ -279,9 +281,56 @@ export function gearSections(state: GearState): MenuSection[] {
 				detail: basename(q.path)
 			});
 		}
+		if (state.deletable) admin.push({ id: 'delete', label: t('common.deleteBook') });
 		sections.push({ id: 'admin', label: t('common.admin'), items: admin });
 	}
 	return sections;
+}
+
+// --- deleting (ADR 0030) --------------------------------------------------------------------------
+
+export interface DeleteChoice {
+	/** `all`, or the item's id. */
+	id: string;
+	label: string;
+	itemIds: number[];
+	/** Nothing of the book is left after it. */
+	whole: boolean;
+	/** The files on disk that move to the trash. */
+	files: FileInfo[];
+	/** Bytes. */
+	size: number;
+	/** Its files could not be listed: do not delete what cannot be shown. */
+	error: string | null;
+}
+
+/**
+ * What of a book may be deleted: the whole book (if every format may), then each format of
+ * several.
+ */
+export function deleteChoices(items: LoadedItem[]): DeleteChoice[] {
+	const choice = (id: string, label: string, of: LoadedItem[]): DeleteChoice => {
+		const files = of.flatMap((i) => i.files.filter((f) => !f.missing));
+		return {
+			id,
+			label,
+			itemIds: of.map((i) => i.item.id),
+			whole: of.length === items.length,
+			files,
+			size: files.reduce((sum, f) => sum + f.size, 0),
+			error: of.find((i) => i.error !== null)?.error ?? null
+		};
+	};
+	const choices: DeleteChoice[] = [];
+	if (items.length > 0 && items.every((i) => i.item.deletable))
+		choices.push(choice('all', t('common.deleteWholeBook'), items));
+	if (items.length > 1)
+		for (const f of formatsOf(items)) {
+			if (!f.item.deletable) continue;
+			const of = items.filter((i) => i.item.id === f.item.id);
+			choices.push(choice(String(f.item.id), f.label, of));
+		}
+	return choices;
 }
 
 // --- rating and review ----------------------------------------------------------------------------

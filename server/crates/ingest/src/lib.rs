@@ -22,7 +22,8 @@
 //! not be read, and everything in [`scanner::ScanReport::skipped`] (a file still being copied, a
 //! symlinked folder, a folder nested too deep) keep their rows exactly as they are, and are
 //! never taken for the origin of a moved file. Nothing is deleted: [`purge_missing`] does that,
-//! 30 days later, when the caller schedules it.
+//! 30 days later, when the caller schedules it. An item that was put in the trash ([`trash`], ADR
+//! 0030) is out of it again when a scan finds one of its files in the library.
 //!
 //! A scan does not open the files that are as they were when last read (ADR 0016): the database
 //! stores their size, modification time and inode. It also does not open the files that crashed
@@ -51,6 +52,7 @@ use scanner::{CoverSource, FileStat, KnownFile, ScanReport, SuspectReason};
 
 pub mod cover;
 mod plan;
+pub mod trash;
 mod work;
 
 pub use cover::{CoverData, CoverError, FsCoverSink};

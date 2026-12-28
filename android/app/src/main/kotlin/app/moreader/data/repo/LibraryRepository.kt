@@ -7,9 +7,12 @@ import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.CandidateDto
+import app.moreader.data.api.EmptiedTrashDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.RestoredEntryDto
 import app.moreader.data.api.SourceInfoDto
+import app.moreader.data.api.TrashListDto
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.JournalCacheEntity
@@ -356,6 +359,7 @@ class LibraryRepository(
                     it.addedAt,
                     it.durationS,
                     it.pages?.toInt(),
+                    it.deletable,
                 )
             }
         }
@@ -375,6 +379,26 @@ class LibraryRepository(
             dto.items.map { mappers.itemEntity(dto.id, it) },
         )
     }
+
+    // ---- deleting and the trash (ADR 0030): online only, nothing is queued ----
+
+    /** Moves the files of these items to the trash. @throws java.io.IOException @throws ApiException */
+    suspend fun deleteItems(itemIds: List<Long>) {
+        guardedValue { api.deleteItems(itemIds) }
+        db.journal().deleteSimilar(session.serverId, session.user.id)
+    }
+
+    /** A book that was deleted as a whole leaves what is stored. */
+    suspend fun forgetWork(workId: Long) = dao.forgetWork(session.serverId, workId)
+
+    /** @throws java.io.IOException @throws ApiException */
+    suspend fun trash(): TrashListDto = guardedValue { api.trash() }
+
+    suspend fun restore(entryId: Long): RestoredEntryDto = guardedValue { api.restoreTrashEntry(entryId) }
+
+    suspend fun deleteForever(entryId: Long) = guardedValue { api.deleteTrashEntry(entryId) }
+
+    suspend fun emptyTrash(): EmptiedTrashDto = guardedValue { api.emptyTrash() }
 
     // ---- identify (ADR 0022): online only, nothing is queued ----
 

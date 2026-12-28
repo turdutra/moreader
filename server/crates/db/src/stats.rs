@@ -97,7 +97,7 @@ pub async fn listening_seconds(db: &Db, access: &Access, from: i64, to: i64) -> 
         "SELECT COALESCE(SUM(ls.seconds), 0) FROM listening_sessions ls
          JOIN items i ON i.id = ls.item_id
          WHERE ls.user_id = ? AND ls.started_at >= ? AND ls.started_at < ? AND {}",
-        access.item_cond("i")
+        access.kept_item_cond("i")
     )))
     .bind(access.user_id)
     .bind(from)
@@ -110,7 +110,7 @@ pub async fn listening_seconds(db: &Db, access: &Access, from: i64, to: i64) -> 
 /// The format of a read, as SQL over `reads r`: its hint, else what the work has (only the items
 /// the viewer may see count).
 fn format_sql(access: &Access) -> String {
-    let item = access.item_cond("i");
+    let item = access.kept_item_cond("i");
     format!(
         "COALESCE(r.format_hint,
     CASE WHEN EXISTS (SELECT 1 FROM items i WHERE i.work_id = r.work_id AND i.kind = 'audio' AND {item})
@@ -260,7 +260,7 @@ async fn scope(
                                    AND i.kind IN ('epub', 'pdf') AND {})), 0)
          FROM finished WHERE format = 'ebook' AND {in_range}",
         finished_cte(access),
-        access.item_cond("i")
+        access.kept_item_cond("i")
     )))
     .bind(user_id)
     .bind(from)

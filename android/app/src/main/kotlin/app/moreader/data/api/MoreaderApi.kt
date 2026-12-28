@@ -230,6 +230,41 @@ class MoreaderApi(
     suspend fun itemFiles(id: Long): List<FileDto> =
         get(Endpoints.listItemFiles, ListSerializer(FileDto.serializer()), pathArgs = idArg(id))
 
+    // ---- the trash (ADR 0030) ----
+
+    suspend fun deletedItems(itemIds: List<Long>): DeletedItemsDto =
+        send(
+            Endpoints.findDeletedItems,
+            DeletedItemsDto.serializer(),
+            body = json.encodeToString(DeletedItemsRequestDto.serializer(), DeletedItemsRequestDto(itemIds)),
+        )
+
+    suspend fun itemAnnotations(id: Long): List<BookmarkInfoDto> =
+        get(Endpoints.listItemAnnotations, ListSerializer(BookmarkInfoDto.serializer()), pathArgs = idArg(id))
+
+    /** Moves the files of these items to the trash: all of them or none. */
+    suspend fun deleteItems(itemIds: List<Long>): TrashListDto =
+        send(
+            Endpoints.deleteItems,
+            TrashListDto.serializer(),
+            patient = true,
+            body = json.encodeToString(DeleteItemsRequestDto.serializer(), DeleteItemsRequestDto(itemIds)),
+        )
+
+    suspend fun trash(): TrashListDto = get(Endpoints.listTrash, TrashListDto.serializer())
+
+    suspend fun restoreTrashEntry(id: Long): RestoredEntryDto =
+        decode(
+            execute(request(Endpoints.restoreTrashEntry, idArg(id), body = ""), client.forTransfers()),
+            RestoredEntryDto.serializer(),
+        )
+
+    suspend fun deleteTrashEntry(id: Long) = sendNoContent(Endpoints.deleteTrashEntry, pathArgs = idArg(id))
+
+    /** Deleting many files takes a while. */
+    suspend fun emptyTrash(): EmptiedTrashDto =
+        decode(execute(request(Endpoints.emptyTrash), client.forTransfers()), EmptiedTrashDto.serializer())
+
     suspend fun chapters(id: Long): List<ChapterDto> =
         get(Endpoints.listItemChapters, ListSerializer(ChapterDto.serializer()), pathArgs = idArg(id))
 

@@ -80,6 +80,11 @@ object DetailTags {
     const val FILE_DETAILS = "detail-file-details"
     const val OPEN_IN_BROWSER = "detail-open-in-browser"
     const val IDENTIFY = "detail-identify"
+    const val DELETE = "detail-delete"
+    const val DELETE_CONFIRM = "detail-delete-confirm"
+
+    fun deleteChoice(index: Int) = "detail-delete-choice-$index"
+
     const val IDENTIFIED_BY = "detail-identified-by"
     const val NEEDS_REVIEW = "detail-needs-review"
     const val SHOW_ALL = "detail-show-all"
@@ -119,6 +124,8 @@ fun WorkDetailScreen(
     /** Books like this one (ADR 0027), below everything else; empty: no row. */
     similar: List<SimilarBook> = emptyList(),
     onOpenSimilar: (workId: Long) -> Unit = {},
+    /** "Delete…" (ADR 0030), offered when the state has something to delete. */
+    deleteActions: DeleteActions? = null,
 ) {
     // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
     val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
@@ -145,6 +152,7 @@ fun WorkDetailScreen(
                                 openDialog = dialog,
                                 onOpenInBrowser = onOpenInBrowser,
                                 onIdentify = onIdentify?.takeIf { work.canIdentify },
+                                onDelete = deleteActions?.onAsk?.takeIf { state.deleteChoices.isNotEmpty() },
                                 offline = state.error == LoadError.Offline,
                                 onRetry = onRetry,
                                 onJournal = onJournal,
@@ -157,6 +165,17 @@ fun WorkDetailScreen(
             }
         },
     ) { padding ->
+        val deletion = state.deletion
+        if (deletion != null && deleteActions != null) {
+            DeleteBookDialog(
+                state.work
+                    ?.summary
+                    ?.title
+                    .orEmpty(),
+                deletion,
+                deleteActions,
+            )
+        }
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (state.refreshing && state.work != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             val work = state.work
