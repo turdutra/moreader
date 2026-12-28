@@ -69,6 +69,11 @@ What works now:
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
 
+- **Deleting and the trash (ADR 0030).** "Delete…" is the last entry of a book's gear when the server says an item is
+  `deletable` (not cached: it needs an answer of the server); "Trash" on the Menu tab, for admins. A copy downloaded on
+  the phone that deleted the book stays (`kept` in its manifest). Other phones still remove their copy when the server
+  answers 404, as for any lost access (ADR 0015): the server does not say which of the two it was.
+
 ## Journal, clippings and three tabs (ADR 0023)
 
 - **Tabs:** Library, Journal, Downloads. The Library switches between Books, Series and Folders; each view keeps its

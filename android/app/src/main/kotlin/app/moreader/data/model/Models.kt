@@ -57,6 +57,8 @@ data class WorkItem(
     val addedAt: Long,
     val durationSeconds: Double?,
     val pages: Int?,
+    /** May this user delete it (ADR 0030)? Only a fresh answer of the server says so: it is not cached. */
+    val deletable: Boolean = false,
 )
 
 data class WorkDetail(
