@@ -3,8 +3,8 @@
 ## Done
 - 2026-12-29: efficiency of the server, on `audit/server-performance` (ADR 0031, migration 0024): lists read indexes
   made for them, titles are folded once, one step per page instead of the whole library, web client and JSON compressed.
-  20,000 books, release build: the Library 398 -> 28 ms, by "last read" 17.7 s -> 37 ms, the series of one library
-  19 s -> 60 ms, 65 s -> 4 s of CPU for the same use, heap after it 48 -> 27 to 38 MB. Same answers: 2,688 answers of
+  20,000 books, release build: the Library 409 -> 28 ms, by "last read" 17 s -> 37 ms, the series of one library
+  19 s -> 0.05 s (8,000 books), 64 s -> 4 s of CPU for the same use, heap after it 48 -> 27 to 38 MB. Same answers: 2,688 answers of
   the old and the new server compared, none differs. `api/tests/large_library.rs` measures it (by hand). Not tried: the
   NAS, Arthur's library (the first start fills the sort keys: 2 to 3 s for 20,000 books). Log:
   `logs/perf-server.md`, with what was rejected and proposals (versioned cover URLs, KOReader hashes in the background).

@@ -45,20 +45,20 @@ pages can be made again. The WAL gathers 16 MB, not 4, before it is copied into 
 
 | | before | after |
 |---|---|---|
-| Library, by title | 398 | 28 |
-| Library, by title, far down | 11,109 | 35 |
-| Library, newest first | 9,040 | 34 |
-| Library, by last read | 17,674 | 37 |
-| Library, a search | 300 | 46 |
-| Library, a genre | 394 | 40 |
-| The ids of everything (select all) | 606 | 22 |
-| Facets of the filter sheet | 265 | 76 |
-| Series, by name / by last read | 133 / 9,561 | 32 / 43 |
-| Series of one library (8,000 works) | 19,525 | 60 |
-| A smart folder | 575 | 41 |
-| Similar books / recommendations | 188 / 323 | 123 / 196 |
-| Journal / statistics / clippings | 215 / 164 / 79 | 52 / 69 / 9 |
-| OPDS, all books | 433 | 45 |
+| Library, by title | 409 | 28 |
+| Library, by title, far down | 10,955 | 35 |
+| Library, newest first | 8,692 | 34 |
+| Library, by last read | 16,945 | 37 |
+| Library, a search | 298 | 46 |
+| Library, a genre | 404 | 40 |
+| The ids of everything (select all) | 641 | 22 |
+| Facets of the filter sheet | 277 | 76 |
+| Series, by name / by last read | 141 / 8,323 | 32 / 43 |
+| Series of one library (8,000 works) | 19,525 | 36 to 62 |
+| A smart folder | 381 | 41 |
+| Similar books / recommendations | 190 / 310 | 123 / 196 |
+| Journal / statistics / clippings | 234 / 153 / 63 | 52 / 69 / 9 |
+| OPDS, all books | 438 | 45 |
 
 Over HTTP, the same 55 requests (five times what the first screens ask): 64 s of CPU before, 4 s after; heap after them
 48 MB before, 27 to 38 after. The first page of the web client: 380 KB before, 113 KB with Brotli. The answers are the
