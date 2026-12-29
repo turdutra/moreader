@@ -1,6 +1,14 @@
 # Progress
 
 ## Done
+- 2026-12-29: second safety audit of the Android app, on `audit/android-safety-2` (the owner: did the speed work break anything?).
+  It did not lose places or books, but some of it was fragile, now fixed with tests: a book that was fetched in parts is on the disk
+  before it counts as one, is no longer called broken by a late answer, and leaves no file behind; an EPUB with an odd zip no longer
+  waits for ever; a jump (read aloud, a link, a search result) right after a tapped turn stays where it went; a comic that is in
+  another book, or longer, than the phone knew is shown as what it is and keeps its place; a full phone no longer ends the app while
+  Continue is made ready, and is named as the reason instead of the server. Shelves (#73): "Select all" and series cards take what is
+  listed, also while a change waits and with "On this phone"; a default filter is not kept with a shelf the server does not know.
+  Tests whose clock nobody moved use a real one. Not tried on a phone. Rules to keep: `android/README.md`, "Standing firm".
 - 2026-12-29: second Android speed audit, on `audit/android-speed-2` (ADR 0035; the owner: "opening books seems slow").
   Timed on a phone first, with a test app beside the real one (`assemblePerf`, timing marks) and `android/tools/perf.py`:
   the server is 185 ms away, and nearly all the time was waiting. Requests no longer wait for the acknowledgement of the
