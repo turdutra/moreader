@@ -21,7 +21,7 @@
 //! | `author`, `narrator` | a name (case and accents folded, exact) or an author id | credited in that role |
 //! | `series` | a name or a series id | the work is in that series |
 //! | `genre` | a genre slug or a list | it has one of the genres (ADR 0026) |
-//! | `tag` | a string | it is in the work's tags (ASCII case ignored) |
+//! | `tag` | a string or a list | it has one of the tags (ASCII case ignored) |
 //! | `language` | a code or a list, `en` also matches `en-GB` | the work's language |
 //! | `age_rating` | a rating (`"Teen"`: that rank), `{"max": "Teen"}` or `"unrated"` | ComicInfo age rating, on the ordered scale |
 //! | `read_status` | `unread want reading finished abandoned` or a list | the status of *your* latest read |
@@ -29,7 +29,7 @@
 //! | `finished_on` | `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}` (either may be left out) | *you* finished it in that period |
 //! | `added_at` | the same | when it was added to the library (UTC days, both ends included) |
 //! | `has_progress` | `true` / `false` | *you* have a position in some item of it |
-//! | `in_collection` | a folder id (yours or a shared one; not a smart folder) | it is in that folder |
+//! | `in_collection` | a folder id or a list (yours or shared ones; no smart folder) | it is in one of those folders |
 //! | `text` | words | every word is in the title, subtitle or a credited name |
 //! | `match_state` | `unmatched auto_matched needs_review confirmed no_match` or a list | where it is in metadata matching (**only for who may identify books**, ADR 0022: refused for others, and matches nothing for them) |
 //!
@@ -145,7 +145,8 @@ pub enum Cond {
     Series(Who),
     /// Genre slugs; any of them (an unknown value matches nothing).
     Genre(Vec<String>),
-    Tag(String),
+    /// Tags; any of them.
+    Tag(Vec<String>),
     /// Language codes; any of them.
     Language(Vec<String>),
     AgeRating(AgeTest),
@@ -160,7 +161,8 @@ pub enum Cond {
         to: Option<String>,
     },
     HasProgress(bool),
-    InCollection(i64),
+    /// Folder ids; in any of them.
+    InCollection(Vec<i64>),
     Text(String),
     /// Where the work is in metadata matching. Admins only (see [`check_references`]).
     MatchState(Vec<MatchState>),
@@ -248,11 +250,30 @@ impl Filter {
     pub fn collection_ids(&self) -> Vec<i64> {
         let mut out = Vec::new();
         self.walk(&mut |c| {
-            if let Cond::InCollection(id) = c {
-                out.push(*id);
+            if let Cond::InCollection(ids) = c {
+                out.extend(ids);
             }
         });
         out
+    }
+
+    /// The one folder the filter keeps to: its only `in_collection` condition at the top level (on
+    /// its own or in the outermost `all`), with one folder. What `sort=shelf` goes by.
+    pub fn top_shelf(&self) -> Option<i64> {
+        let list = match self {
+            Self::All(list) => list.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        let mut found = list.iter().filter_map(|f| match f {
+            Self::Cond(Cond::InCollection(ids)) => Some(ids),
+            _ => None,
+        });
+        match (found.next(), found.next()) {
+            (Some(ids), None) => ids
+                .split_first()
+                .and_then(|(first, rest)| rest.iter().all(|id| id == first).then_some(*first)),
+            _ => None,
+        }
     }
 
     /// Does the filter ask about metadata matching (only for who may identify books)?
@@ -492,7 +513,7 @@ fn parse_cond(field: &str, v: &Value, path: &str) -> Result<Cond, FilterError> {
         "narrator" => Cond::Narrator(who_of(v, path)?),
         "series" => Cond::Series(who_of(v, path)?),
         "genre" => Cond::Genre(many(v, path, text_of)?),
-        "tag" => Cond::Tag(text_of(v, path)?),
+        "tag" => Cond::Tag(many(v, path, text_of)?),
         "language" => Cond::Language(many(v, path, |v, p| {
             let s = text_of(v, p)?;
             if !s
@@ -575,7 +596,7 @@ fn parse_cond(field: &str, v: &Value, path: &str) -> Result<Cond, FilterError> {
             Value::Bool(b) => Cond::HasProgress(*b),
             _ => return err(path, "Expected true or false."),
         },
-        "in_collection" => Cond::InCollection(id_of(v, path)?),
+        "in_collection" => Cond::InCollection(many(v, path, id_of)?),
         "text" => Cond::Text(text_of(v, path)?),
         "match_state" => Cond::MatchState(many(v, path, |v, p| {
             let s = text_of(v, p)?.to_lowercase();
@@ -641,11 +662,34 @@ fn json_list<T: Clone + Into<Value>>(items: &[T]) -> String {
     Value::Array(items.iter().cloned().map(Into::into).collect()).to_string()
 }
 
-/// `w.id IN (the works with a tag that, in lower case, ...`, to be completed and closed. The tags are
-/// in the index `works_shelf`, not in the one lists read (`works_browse`), so they are looked
-/// through once and apart.
-const TAGGED: &str = "w.id IN (SELECT tw.id FROM works tw INDEXED BY works_shelf, \
-     json_each(tw.tags) ft WHERE lower(ft.value)";
+/// Up to this many tags are looked for as text in the stored list, which is several times faster
+/// than taking every list apart; for more, taking them apart once is.
+const MAX_TAGS_AS_TEXT: usize = 4;
+
+/// `w.id IN (the works with one of these tags)`, ASCII case ignored. The tags are in the index
+/// `works_shelf`, not in the one lists read (`works_browse`), so they are looked through once and
+/// apart.
+fn push_tagged(qb: &mut QueryBuilder<Sqlite>, tags: &[String]) {
+    qb.push("w.id IN (SELECT tw.id FROM works tw INDEXED BY works_shelf");
+    if tags.len() <= MAX_TAGS_AS_TEXT {
+        qb.push(" WHERE 0");
+        for tag in tags {
+            // The list is JSON as `string_array_json` writes it: without its brackets and between
+            // commas, `,"tag",` is in it exactly when the tag is one of its strings (a quote inside
+            // a string has a backslash before it).
+            qb.push(" OR instr(',' || lower(trim(tw.tags, '[]')) || ',', ',' || lower(")
+                .push_bind(Value::from(tag.as_str()).to_string())
+                .push(") || ',')");
+        }
+        qb.push(")");
+    } else {
+        qb.push(
+            ", json_each(tw.tags) ft WHERE lower(ft.value) IN (SELECT lower(value) FROM json_each(",
+        )
+        .push_bind(json_list(tags))
+        .push(")))");
+    }
+}
 
 fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
     let me = viewer.user_id;
@@ -699,20 +743,12 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             .push_bind(json_list(&slugs))
             .push(")))");
             if !words.is_empty() {
-                qb.push(" OR ")
-                    .push(TAGGED)
-                    .push(" IN (SELECT value FROM json_each(")
-                    .push_bind(Value::from(words).to_string())
-                    .push(")))");
+                qb.push(" OR ");
+                push_tagged(qb, &words);
             }
             qb.push(")");
         }
-        Cond::Tag(t) => {
-            qb.push(TAGGED)
-                .push(" = lower(")
-                .push_bind(t.clone())
-                .push("))");
-        }
+        Cond::Tag(tags) => push_tagged(qb, tags),
         Cond::Language(codes) => {
             qb.push("(0");
             for code in codes {
@@ -804,15 +840,16 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
                 if *want { "" } else { "NOT " }
             ));
         }
-        Cond::InCollection(id) => {
+        Cond::InCollection(ids) => {
             qb.push(format!(
                 "w.id IN (SELECT fcw.work_id FROM collection_works fcw JOIN collections fc \
                  ON fc.id = fcw.collection_id \
                  WHERE fcw.deleted_at IS NULL AND fc.deleted_at IS NULL AND fc.kind = 'folder' \
-                 AND (fc.user_id = {me} OR fc.visibility = 'shared') AND fcw.collection_id = "
+                 AND (fc.user_id = {me} OR fc.visibility = 'shared') \
+                 AND fcw.collection_id IN (SELECT value FROM json_each("
             ))
-            .push_bind(*id)
-            .push(")");
+            .push_bind(json_list(ids))
+            .push(")))");
         }
         Cond::Text(text) => {
             qb.push("(1");
@@ -852,27 +889,33 @@ pub async fn check_references(
             "Filtering by match state needs the permission to identify books.",
         ));
     }
-    for id in filter.collection_ids() {
-        let row: Option<(String, i64, String)> = sqlx::query_as(
-            "SELECT kind, user_id, visibility FROM collections WHERE id = ? AND deleted_at IS NULL",
-        )
-        .bind(id)
-        .fetch_optional(db.pool())
-        .await?;
-        match row {
-            Some((kind, owner, visibility))
-                if owner == viewer.user_id || visibility == "shared" =>
-            {
-                if kind == "smart" {
-                    return Ok(err(
-                        "in_collection",
-                        format!(
-                            "Folder {id} is a smart folder; only a normal folder can be used here."
-                        ),
-                    ));
-                }
+    let ids = filter.collection_ids();
+    if ids.is_empty() {
+        return Ok(Ok(()));
+    }
+    // One query, however many folders the filter names.
+    let found: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, kind FROM collections
+         WHERE deleted_at IS NULL AND (user_id = ? OR visibility = 'shared')
+           AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(viewer.user_id)
+    .bind(json_list(&ids))
+    .fetch_all(db.pool())
+    .await?;
+    let kinds: std::collections::HashMap<i64, String> = found.into_iter().collect();
+    for id in ids {
+        match kinds.get(&id).map(String::as_str) {
+            Some("folder") => {}
+            Some(_) => {
+                return Ok(err(
+                    "in_collection",
+                    format!(
+                        "Folder {id} is a smart folder; only a normal folder can be used here."
+                    ),
+                ));
             }
-            _ => {
+            None => {
                 return Ok(err(
                     "in_collection",
                     format!("There is no folder {id} you can use."),

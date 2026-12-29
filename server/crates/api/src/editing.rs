@@ -16,7 +16,7 @@ use utoipa::ToSchema;
 
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 use crate::serve::open_in_root;
-use crate::session::AdminUser;
+use crate::session::{AdminUser, AuthUser};
 use crate::state::{AppState, unix_now};
 use crate::works::{WorkDetail, load_detail};
 
@@ -94,6 +94,47 @@ pub struct WorkEdit {
     /// `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
     /// `narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request.
     pub unlock: Option<Vec<String>>,
+}
+
+impl WorkEdit {
+    /// Does the edit name genres or tags (to set or to unlock) and nothing else? Only that is for
+    /// who may identify books (ADR 0036).
+    fn only_genres_and_tags(&self) -> bool {
+        // Spelled out: a new field has to be decided here.
+        let Self {
+            title,
+            subtitle,
+            description,
+            series,
+            language,
+            isbn,
+            asin,
+            published_year,
+            authors,
+            narrators,
+            reading_direction,
+            genres,
+            tags,
+            unlock,
+        } = self;
+        let others = title.is_some()
+            || subtitle.is_some()
+            || description.is_some()
+            || series.is_some()
+            || language.is_some()
+            || isbn.is_some()
+            || asin.is_some()
+            || published_year.is_some()
+            || authors.is_some()
+            || narrators.is_some()
+            || reading_direction.is_some();
+        !others
+            && (genres.is_some() || tags.is_some() || unlock.is_some())
+            && unlock
+                .iter()
+                .flatten()
+                .all(|f| matches!(f.as_str(), "genres" | "tags"))
+    }
 }
 
 fn invalid(message: impl Into<String>) -> ApiError {
@@ -241,11 +282,12 @@ pub(crate) fn build_patch(req: WorkEdit) -> Result<(WorkPatch, Vec<String>), Api
                 return Err(invalid("A tag can have at most 60 characters."));
             }
             if !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                // Stop at once: the list is compared with every further tag.
+                if tags.len() == domain::genre::MAX_TAGS {
+                    return Err(invalid("A book has at most 15 tags."));
+                }
                 tags.push(tag.to_owned());
             }
-        }
-        if tags.len() > domain::genre::MAX_TAGS {
-            return Err(invalid("A book has at most 15 tags."));
         }
         patch.tags = Some(tags);
     }
@@ -261,6 +303,9 @@ pub(crate) fn build_patch(req: WorkEdit) -> Result<(WorkPatch, Vec<String>), Api
 
 /// Edit a work by hand. Every field that is set becomes locked, so metadata matching leaves it
 /// alone from now on (`unlock` hands fields back). Answers with the work as it is now.
+///
+/// Admins only, except that who may identify books (ADR 0022) may send `genres`, `tags` and
+/// `unlock` of those two, with nothing else, for a book they can see.
 #[utoipa::path(
     patch, path = "/api/v1/works/{id}", operation_id = "edit_work", tag = "metadata",
     security(("bearer" = []), ("cookie" = [])),
@@ -271,15 +316,24 @@ pub(crate) fn build_patch(req: WorkEdit) -> Result<(WorkPatch, Vec<String>), Api
         (status = 400, description = "A value is not valid (`invalid_request`, `invalid_isbn`, `invalid_asin`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
-        (status = 404, description = "No such work", body = ErrorBody),
+        (status = 404, description = "No such work, or one you cannot see", body = ErrorBody),
     )
 )]
 pub(crate) async fn edit_work(
     State(state): State<AppState>,
-    admin: AdminUser,
+    user: AuthUser,
     ApiPath(id): ApiPath<i64>,
     ApiJson(req): ApiJson<WorkEdit>,
 ) -> Result<Json<WorkDetail>, ApiError> {
+    if !user.is_admin() {
+        // First: a book they cannot see answers like one that is not there, whatever is asked.
+        if !user.access.can_access_work(&state.db, id).await? {
+            return Err(crate::access::no_such_work());
+        }
+        if !(user.access.may_identify() && req.only_genres_and_tags()) {
+            return Err(ApiError::admin_required());
+        }
+    }
     let direction = req.reading_direction;
     let (patch, unlock) = build_patch(req)?;
     if let Some(direction) = direction
@@ -292,9 +346,13 @@ pub(crate) async fn edit_work(
     if !edit::apply(&state.db, id, &patch, &lock, &unlock, unix_now()).await? {
         return Err(ApiError::not_found("No such work."));
     }
-    // A comic moved to another series is filled from that one's match.
-    state.trigger_matching();
-    Ok(Json(load_detail(&state.db, &admin.access, id).await?))
+    if user.is_admin() {
+        // A comic moved to another series is filled from that one's match.
+        state.trigger_matching();
+    } else {
+        tracing::info!(user = user.id, work = id, "genres or tags corrected");
+    }
+    Ok(Json(load_detail(&state.db, &user.access, id).await?))
 }
 
 fn image_mime(format: ImageFormat) -> Option<&'static str> {

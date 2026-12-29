@@ -5,6 +5,7 @@
 use axum::Json;
 use axum::extract::State;
 use db::library::{self, Entry};
+use db::works::{Sort, SortKey, WorkFilter};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -30,6 +31,25 @@ pub struct LibraryEntry {
     pub series: Option<SeriesSummary>,
 }
 
+/// Puts `filter` in the order of its shelf, if `sort=shelf` asked for it.
+fn shelf_sort(filter: &mut WorkFilter, reverse: Option<bool>) -> Result<(), ApiError> {
+    let Some(reverse) = reverse else {
+        return Ok(());
+    };
+    if filter.expr.as_ref().and_then(|f| f.top_shelf()).is_none() {
+        return Err(ApiError::bad_request(
+            "invalid_sort",
+            "sort=shelf needs a filter with exactly one shelf: {\"in_collection\": id}, on its own \
+             or in the outermost \"all\".",
+        ));
+    }
+    filter.sort = Some(Sort {
+        key: SortKey::Collection,
+        reverse,
+    });
+    Ok(())
+}
+
 /// One page of the books and series.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct LibraryPage {
@@ -49,22 +69,27 @@ pub struct LibraryPage {
 /// name (`title`), the author of its first matching book (`author`), its newest matching book
 /// (`added`, `published`), your best rating (`rating`) or your latest read (`last_read`);
 /// `series` lists the series by name, then the other books by title.
+///
+/// `shelf` needs exactly one folder in the filter (`in_collection`, on its own or in the outermost
+/// `all`) and lists its books in the folder's order, every one as a book, without series entries.
 #[utoipa::path(
     get, path = "/api/v1/library", operation_id = "list_library", tag = "works",
     security(("bearer" = []), ("cookie" = [])),
     params(ListWorksQuery),
     responses(
         (status = 200, body = LibraryPage),
-        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 400, description = "Bad query parameter (`invalid_request`, `invalid_sort`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
     )
 )]
 pub(crate) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
-    ApiQuery(query): ApiQuery<ListWorksQuery>,
+    ApiQuery(mut query): ApiQuery<ListWorksQuery>,
 ) -> Result<Json<LibraryPage>, ApiError> {
-    let (filter, limit, offset) = page_filter(&state, &user, query).await?;
+    let shelf = query.take_shelf_sort();
+    let (mut filter, limit, offset) = page_filter(&state, &user, query).await?;
+    shelf_sort(&mut filter, shelf)?;
     let page = library::search(&state.db, &user.access, &filter, limit, offset).await?;
 
     // The books of the page get the viewer's marks together.
@@ -105,16 +130,18 @@ pub(crate) async fn list(
     params(WorkIdsQuery),
     responses(
         (status = 200, body = IdList),
-        (status = 400, description = "Bad query parameter (`invalid_request`)", body = ErrorBody),
+        (status = 400, description = "Bad query parameter (`invalid_request`, `invalid_sort`)", body = ErrorBody),
         (status = 401, description = "Not signed in", body = ErrorBody),
     )
 )]
 pub(crate) async fn ids(
     State(state): State<AppState>,
     user: AuthUser,
-    ApiQuery(query): ApiQuery<WorkIdsQuery>,
+    ApiQuery(mut query): ApiQuery<WorkIdsQuery>,
 ) -> Result<Json<IdList>, ApiError> {
-    let filter = work_filter(&state, &user, query).await?;
+    let shelf = query.take_shelf_sort();
+    let mut filter = work_filter(&state, &user, query).await?;
+    shelf_sort(&mut filter, shelf)?;
     Ok(Json(
         library::ids(&state.db, &user.access, &filter).await?.into(),
     ))

@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
+  and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,
+  `sort=shelf`, `features.shelves`. Not run: web checks, `just android-test`, crates other than `db` and `api`.
+  Next: web client and Android.
 - 2026-12-29: books and series in one list, Android (ADR 0034, no migration): with a server that says
   `features.library_entries` the Library is Books · Folders and series are cards among the books, also offline, on "On
   this phone" and with books from the phone (`data/library/LibraryEntries.kt`). Selecting counts books. Older servers

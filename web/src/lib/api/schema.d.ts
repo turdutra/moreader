@@ -459,7 +459,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** The genres, formats and languages of the books you can see, with counts. */
+		/** The genres, formats, languages and tags of the books you can see, and your folders, with counts. */
 		get: operations['get_facets'];
 		put?: never;
 		post?: never;
@@ -520,11 +520,12 @@ export interface paths {
 		/**
 		 * Check a filter without saving it, and count what it matches for you.
 		 * @description Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,
-		 *     `series` (a name or an id), `genre`, `tag`, `language`, `age_rating` (`"Teen"`,
+		 *     `series` (a name or an id), `genre`, `tag` (these two and `language` also take a list: any of
+		 *     them), `language`, `age_rating` (`"Teen"`,
 		 *     `{"max": "Teen"}` or `"unrated"`), `read_status` (`unread want reading finished abandoned`),
 		 *     `rating` (`{"min": 1..10, "max": 1..10}` in half stars, or `"none"`), `finished_on` and
 		 *     `added_at` (`{"from": "2026-01-01", "to": "2026-12-31"}`), `has_progress`, `in_collection`
-		 *     (a folder id) and `text`. Combine them with `{"all": [...]}` and `{"any": [...]}`. A bad
+		 *     (a folder id or a list) and `text`. Combine them with `{"all": [...]}` and `{"any": [...]}`. A bad
 		 *     filter is answered with `valid: false`, not an HTTP error.
 		 */
 		post: operations['validate_filter'];
@@ -999,6 +1000,9 @@ export interface paths {
 		 *     name (`title`), the author of its first matching book (`author`), its newest matching book
 		 *     (`added`, `published`), your best rating (`rating`) or your latest read (`last_read`);
 		 *     `series` lists the series by name, then the other books by title.
+		 *
+		 *     `shelf` needs exactly one folder in the filter (`in_collection`, on its own or in the outermost
+		 *     `all`) and lists its books in the folder's order, every one as a book, without series entries.
 		 */
 		get: operations['list_library'];
 		put?: never;
@@ -1804,6 +1808,8 @@ export interface paths {
 		/**
 		 * Edit a work by hand. Every field that is set becomes locked, so metadata matching leaves it
 		 *     alone from now on (`unlock` hands fields back). Answers with the work as it is now.
+		 * @description Admins only, except that who may identify books (ADR 0022) may send `genres`, `tags` and
+		 *     `unlock` of those two, with nothing else, for a book they can see.
 		 */
 		patch: operations['edit_work'];
 		trace?: never;
@@ -3066,6 +3072,13 @@ export interface components {
 			formats: components['schemas']['FormatCount'][];
 			genres: components['schemas']['GenreCount'][];
 			languages: components['schemas']['LanguageCount'][];
+			/** @description Your own normal folders, by name, also those with a count of 0. Always sent, as `tags`. */
+			shelves?: components['schemas']['ShelfCount'][];
+			/**
+			 * @description At most 50, most books first. Always sent; optional here because older servers do not have
+			 *     it.
+			 */
+			tags?: components['schemas']['TagCount'][];
 		};
 		/** @description Optional features, switched on by the server's configuration. */
 		Features: {
@@ -3080,6 +3093,12 @@ export interface components {
 			 *     the SMTP environment variables.
 			 */
 			send_to_ereader: boolean;
+			/**
+			 * @description Shelves (ADR 0036): `tags` and `shelves` in the facets and in the default filter, lists in
+			 *     `tag` and `in_collection`, `sort=shelf`, and correcting genres and tags without being an
+			 *     admin. Always sent; optional here because older servers do not have it.
+			 */
+			shelves?: boolean;
 			/**
 			 * @description `POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always
 			 *     sent; optional here because older servers do not have it (absent means false).
@@ -3477,8 +3496,15 @@ export interface components {
 			libraries?: number[];
 			/** @description Only for who may identify books; false for everyone else. */
 			needs_review?: boolean;
+			/**
+			 * @description Folder ids (your own or shared normal folders). Always in the answers of a server that has
+			 *     shelves; a `PATCH` without it keeps what is stored.
+			 */
+			shelves?: number[];
 			show_hidden?: boolean;
 			statuses?: components['schemas']['FilterStatus'][];
+			/** @description As `shelves`. */
+			tags?: string[];
 		};
 		/** @description A library folder. */
 		LibraryInfo: {
@@ -4373,6 +4399,17 @@ export interface components {
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. */
 			username: string;
 		};
+		/** @description One of your folders and how many of the matching books are in it. */
+		ShelfCount: {
+			/** Format: int64 */
+			count: number;
+			/** Format: int64 */
+			id: number;
+			/** @description As stored. With `parent_id`, clients can show the path of a folder inside another. */
+			name: string;
+			/** Format: int64 */
+			parent_id?: number | null;
+		};
 		/** @description The answer of `POST /api/v1/me/hidden/remove`. */
 		ShowResponse: {
 			/**
@@ -4468,6 +4505,13 @@ export interface components {
 			year: number;
 			/** @description Every year from your first to your last finished read, also those with none. */
 			years: components['schemas']['YearCount'][];
+		};
+		/** @description A tag and how many books have it. */
+		TagCount: {
+			/** Format: int64 */
+			count: number;
+			/** @description As the `tag` filter takes it (ASCII case ignored). */
+			tag: string;
 		};
 		/** @description An author and how many of their books you finished. */
 		TopAuthor: {
@@ -6844,6 +6888,11 @@ export interface operations {
 				filter?: string;
 				/** @description As on `GET /api/v1/works`. Default false. */
 				include_hidden?: boolean;
+				/**
+				 * @description `GET /api/v1/facets` only: name the tags that contain this (case, accents and punctuation
+				 *     ignored), not only the most used.
+				 */
+				tag_q?: string;
 			};
 			header?: never;
 			path?: never;
@@ -7097,6 +7146,11 @@ export interface operations {
 				filter?: string;
 				/** @description As on `GET /api/v1/works`. Default false. */
 				include_hidden?: boolean;
+				/**
+				 * @description `GET /api/v1/facets` only: name the tags that contain this (case, accents and punctuation
+				 *     ignored), not only the most used.
+				 */
+				tag_q?: string;
 			};
 			header?: never;
 			path?: never;
@@ -8764,7 +8818,8 @@ export interface operations {
 				 * @description `title` (default), `author` (first author), `added` (newest first), `published` (newest
 				 *     year first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);
 				 *     a `-` in front reverses it (`-title`). Works without the value come last either way, ties
-				 *     are by title; case and accents do not matter.
+				 *     are by title; case and accents do not matter. `GET /api/v1/library` also takes `shelf`
+				 *     (`-shelf`): the order of the one folder in the filter.
 				 */
 				sort?: string;
 				/** @description Also list the works you hid (marked `hidden`). Default false. */
@@ -8784,7 +8839,7 @@ export interface operations {
 					'application/json': components['schemas']['LibraryPage'];
 				};
 			};
-			/** @description Bad query parameter (`invalid_request`) */
+			/** @description Bad query parameter (`invalid_request`, `invalid_sort`) */
 			400: {
 				headers: {
 					[name: string]: unknown;
@@ -8834,7 +8889,7 @@ export interface operations {
 					'application/json': components['schemas']['IdList'];
 				};
 			};
-			/** @description Bad query parameter (`invalid_request`) */
+			/** @description Bad query parameter (`invalid_request`, `invalid_sort`) */
 			400: {
 				headers: {
 					[name: string]: unknown;
@@ -11277,7 +11332,8 @@ export interface operations {
 				 * @description `title` (default), `author` (first author), `added` (newest first), `published` (newest
 				 *     year first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);
 				 *     a `-` in front reverses it (`-title`). Works without the value come last either way, ties
-				 *     are by title; case and accents do not matter.
+				 *     are by title; case and accents do not matter. `GET /api/v1/library` also takes `shelf`
+				 *     (`-shelf`): the order of the one folder in the filter.
 				 */
 				sort?: string;
 				/** @description Also list the works you hid (marked `hidden`). Default false. */
@@ -11564,7 +11620,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description No such work */
+			/** @description No such work, or one you cannot see */
 			404: {
 				headers: {
 					[name: string]: unknown;

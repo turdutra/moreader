@@ -85,7 +85,9 @@ async fn populate(db: &Db, works: i64) {
              CASE r % 6 WHEN 0 THEN '[\"fantasy\",\"adventure\"]' WHEN 1 THEN '[\"history\"]'
                  WHEN 2 THEN '[\"science-fiction\",\"fantasy\",\"horror\"]' WHEN 3 THEN '[\"poetry\"]'
                  WHEN 4 THEN '[\"mystery\",\"thriller\"]' ELSE '[]' END,
-             json_array('tag ' || (r % 300), 'tag ' || (i % 211), 'Tag ' || (r % 17)),
+             (SELECT json_group_array(CASE k.i % 3 WHEN 0 THEN 'tag ' || ((r + k.i * 31) % 300)
+                 WHEN 1 THEN 'tag ' || ((i + k.i * 17) % 2111) ELSE 'Tag ' || ((r + k.i) % 17) END)
+              FROM n k WHERE k.i <= 5 + i % 11),
              1600000000 + i * 1000, 1600000000 + i * 1000
          FROM w"
             .to_owned(),
@@ -162,6 +164,12 @@ async fn populate(db: &Db, works: i64) {
             .to_owned(),
         "INSERT INTO collection_works (collection_id, work_id, position)
          SELECT c.i, w.i, w.i FROM n c JOIN w ON w.i % 400 = c.i WHERE c.i <= 20"
+            .to_owned(),
+        // A long reading list: one book in ten.
+        "INSERT INTO collections (id, user_id, name, kind, ordered, position, visibility)
+         VALUES (30, 2, 'Long', 'folder', 1, 30, 'shared')"
+            .to_owned(),
+        "INSERT INTO collection_works (collection_id, work_id, position) SELECT 30, i, r FROM w WHERE i % 10 = 4"
             .to_owned(),
         "DROP TABLE w".to_owned(),
         "DROP TABLE n".to_owned(),
@@ -340,6 +348,33 @@ async fn timings() {
         ("library/ids", "/api/v1/library/ids".to_owned()),
         ("facets", "/api/v1/facets".to_owned()),
         ("genres", "/api/v1/genres".to_owned()),
+        ("facets, tag_q", "/api/v1/facets?tag_q=tag%2012".to_owned()),
+        (
+            "facets, a tag",
+            format!("/api/v1/facets?filter={}", encoded(r#"{"tag":"tag 3"}"#)),
+        ),
+        ("works, a tag", filter(r#"{"tag":"tag 3"}"#)),
+        (
+            "library, tags",
+            format!(
+                "/api/v1/library?limit=60&filter={}",
+                encoded(r#"{"tag":["tag 3","tag 1000"]}"#)
+            ),
+        ),
+        (
+            "library, a long shelf in order",
+            format!(
+                "/api/v1/library?limit=60&sort=shelf&filter={}",
+                encoded(r#"{"in_collection":30}"#)
+            ),
+        ),
+        (
+            "library/ids, a long shelf",
+            format!(
+                "/api/v1/library/ids?sort=shelf&filter={}",
+                encoded(r#"{"in_collection":30}"#)
+            ),
+        ),
         ("series", "/api/v1/series?limit=60".to_owned()),
         (
             "series, last read",

@@ -228,7 +228,7 @@ async fn filters_take_several_genres_and_languages_and_count_only_what_is_seen()
     assert!(titles(r#"{"genre": "no-such"}"#, &access).await.is_empty());
 
     access.libraries = Some(vec![open]);
-    let facets = works::facets(&db, &access, &WorkFilter::default())
+    let facets = works::facets(&db, &access, &WorkFilter::default(), None)
         .await
         .unwrap();
     let genres: Vec<(&str, i64)> = facets.genres.iter().map(|(g, n)| (&**g, *n)).collect();

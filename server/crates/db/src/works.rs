@@ -5,6 +5,7 @@
 //! share a name. Until author disambiguation exists (phase 3), [`insert`] reuses an author when
 //! exactly one author has the same key and creates a new one otherwise.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use sqlx::FromRow;
@@ -768,7 +769,24 @@ pub struct Facets {
     pub formats: Vec<(ItemKind, i64)>,
     /// Primary language code (`en` for `en-GB`) and works.
     pub languages: Vec<(String, i64)>,
+    /// Tag and works, most works first, at most [`MAX_FACET_TAGS`].
+    pub tags: Vec<(String, i64)>,
+    /// The viewer's own normal folders, by name, also those with no matching work.
+    pub shelves: Vec<ShelfCount>,
 }
+
+/// A normal folder and how many of the works that match are in it.
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct ShelfCount {
+    pub id: i64,
+    pub name: String,
+    pub parent_id: Option<i64>,
+    #[sqlx(default)]
+    pub count: i64,
+}
+
+/// The most tags [`facets`] names.
+pub const MAX_FACET_TAGS: usize = 50;
 
 /// Counts by value, most works first.
 fn ranked(counts: HashMap<String, i64>) -> Vec<(String, i64)> {
@@ -837,11 +855,158 @@ fn chosen_libraries(filter: &WorkFilter) -> Vec<i64> {
     out
 }
 
-/// The genres, formats and languages of the works that match, under the same rules as
-/// [`search`].
-pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Facets> {
-    let (genres, languages) = genres_and_languages(db, access, filter).await?;
+/// The tag lists of the works that match. The tags are in `works_shelf`, not in the index of the
+/// lists: the ids come from that one, the tags of each from this one.
+fn tags_query(access: &Access, filter: &WorkFilter) -> sqlx::QueryBuilder<sqlx::Sqlite> {
+    let mut qb = sqlx::QueryBuilder::new(format!(
+        "SELECT tw.tags FROM works tw INDEXED BY works_shelf \
+         WHERE tw.tags <> '[]' AND tw.id IN (SELECT w.id FROM {BROWSE}"
+    ));
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(")");
+    qb
+}
 
+/// How many of these tag lists have each tag, the [`MAX_FACET_TAGS`] most used first. Tags are the
+/// same as the `tag` condition takes them (ASCII case ignored), under their most used spelling.
+/// With `tag_q`, only those that contain it (case, accents and punctuation ignored).
+fn count_tags(lists: &[String], tag_q: Option<&str>) -> Vec<(String, i64)> {
+    // By spelling first: there are far fewer of those than tags to count.
+    let mut spellings: HashMap<Cow<'_, str>, i64> = HashMap::new();
+    for list in lists {
+        // As they stand in the list, copied only when JSON escaped something in one.
+        let tags: Vec<Cow<'_, str>> = match serde_json::from_str::<Vec<&str>>(list) {
+            Ok(tags) => tags.into_iter().map(Cow::Borrowed).collect(),
+            Err(_) => parse_string_array(list)
+                .into_iter()
+                .map(Cow::Owned)
+                .collect(),
+        };
+        for (i, tag) in tags.iter().enumerate() {
+            if tags[..i].iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                continue;
+            }
+            match spellings.get_mut(tag.as_ref()) {
+                Some(works) => *works += 1,
+                None => {
+                    spellings.insert(tag.clone(), 1);
+                }
+            }
+        }
+    }
+    // Total, and the count and text of the most used spelling.
+    let mut merged: HashMap<String, (i64, i64, String)> = HashMap::new();
+    for (tag, works) in spellings {
+        let tag = tag.into_owned();
+        let entry = merged.entry(tag.to_ascii_lowercase()).or_default();
+        entry.0 += works;
+        if works > entry.1 || (works == entry.1 && tag < entry.2) {
+            entry.1 = works;
+            entry.2 = tag;
+        }
+    }
+    let wanted = tag_q.map(domain::link::fold);
+    let counts = merged
+        .into_values()
+        .filter(|(_, _, tag)| {
+            wanted
+                .as_deref()
+                .is_none_or(|w| domain::link::fold(tag).contains(w))
+        })
+        .map(|(works, _, tag)| (tag, works))
+        .collect();
+    let mut list = ranked(counts);
+    list.truncate(MAX_FACET_TAGS);
+    list
+}
+
+/// How many works of each of these folders match.
+fn shelf_counts_query(
+    access: &Access,
+    filter: &WorkFilter,
+    shelves: String,
+) -> sqlx::QueryBuilder<sqlx::Sqlite> {
+    // Each book of a folder is looked up by its id: the folders hold fewer books than the library.
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT cw.collection_id, COUNT(*) FROM collection_works cw \
+         CROSS JOIN works w ON w.id = cw.work_id AND cw.deleted_at IS NULL \
+         AND cw.collection_id IN (SELECT value FROM json_each(",
+    );
+    qb.push_bind(shelves).push("))");
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" GROUP BY cw.collection_id");
+    qb
+}
+
+/// The viewer's own normal folders with how many of the works that match each holds.
+async fn shelf_counts(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Vec<ShelfCount>> {
+    let mut shelves: Vec<ShelfCount> = sqlx::query_as(
+        "SELECT id, name, parent_id FROM collections
+         WHERE user_id = ? AND deleted_at IS NULL AND kind = 'folder'
+         ORDER BY name COLLATE NOCASE, id",
+    )
+    .bind(access.user_id)
+    .fetch_all(db.pool())
+    .await?;
+    if shelves.is_empty() {
+        return Ok(shelves);
+    }
+    let ids: Vec<i64> = shelves.iter().map(|s| s.id).collect();
+    let ids = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
+    let counts: Vec<(i64, i64)> = shelf_counts_query(access, filter, ids)
+        .build_query_as()
+        .fetch_all(db.pool())
+        .await?;
+    let counts: HashMap<i64, i64> = counts.into_iter().collect();
+    for shelf in &mut shelves {
+        shelf.count = counts.get(&shelf.id).copied().unwrap_or(0);
+    }
+    Ok(shelves)
+}
+
+/// The genres, formats, languages and tags of the works that match, and how many of them are in
+/// each of the viewer's folders, under the same rules as [`search`].
+pub async fn facets(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+    tag_q: Option<&str>,
+) -> Result<Facets> {
+    // Each reads all that matches: side by side, they take as long as the slowest.
+    let ((genres, languages), formats, tags, shelves) = tokio::try_join!(
+        genres_and_languages(db, access, filter),
+        format_counts(db, access, filter),
+        tag_counts(db, access, filter, tag_q),
+        shelf_counts(db, access, filter),
+    )?;
+    Ok(Facets {
+        genres,
+        formats,
+        languages,
+        tags,
+        shelves,
+    })
+}
+
+async fn tag_counts(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+    tag_q: Option<&str>,
+) -> Result<Vec<(String, i64)>> {
+    let lists: Vec<String> = tags_query(access, filter)
+        .build_query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+    Ok(count_tags(&lists, tag_q))
+}
+
+/// The formats of the works that match, with counts.
+async fn format_counts(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+) -> Result<Vec<(ItemKind, i64)>> {
     let mut qb = sqlx::QueryBuilder::new(format!(
         "SELECT fi.kind, COUNT(DISTINCT w.id) FROM {BROWSE} CROSS JOIN items fi ON fi.work_id = w.id AND {}",
         access.item_of_visible_work_cond("fi")
@@ -860,14 +1025,10 @@ pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Fac
     qb.push(" GROUP BY fi.kind ORDER BY fi.kind");
     let kinds: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
 
-    Ok(Facets {
-        genres,
-        formats: kinds
-            .into_iter()
-            .filter_map(|(k, n)| Some((k.parse().ok()?, n)))
-            .collect(),
-        languages,
-    })
+    Ok(kinds
+        .into_iter()
+        .filter_map(|(k, n)| Some((k.parse().ok()?, n)))
+        .collect())
 }
 
 /// What the order of [`push_order`] looks at besides the work `w`: goes after `FROM works w`.
@@ -954,7 +1115,10 @@ fn push_order(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, sort: Sort) {
             "lr.read_at IS NULL, lr.read_at{}, {BY_TITLE}",
             dir(true)
         )),
-        SortKey::Collection => qb.push(format!("ocw.position, {BY_TITLE}")),
+        SortKey::Collection => {
+            let d = dir(false);
+            qb.push(format!("ocw.position{d}, w.sort_title{d}, w.id{d}"))
+        }
         SortKey::SeriesIndex => qb.push(format!(
             "w.series_index IS NULL, w.series_index, {BY_TITLE}"
         )),
@@ -1009,7 +1173,7 @@ fn ids_query(
 }
 
 /// The ids of one page of the works that match, and how many match in all.
-async fn page_of_ids(
+pub(crate) async fn page_of_ids(
     conn: &mut sqlx::SqliteConnection,
     access: &Access,
     filter: &WorkFilter,
@@ -1327,6 +1491,7 @@ pub(crate) mod plan_tests {
             r#"{"series": "Earthsea"}"#,
             r#"{"genre": ["fantasy", "a word"]}"#,
             r#"{"tag": "wizards"}"#,
+            r#"{"tag": ["wizards", "dragons"]}"#,
             r#"{"language": "en"}"#,
             r#"{"age_rating": {"max": "Teen"}}"#,
             r#"{"age_rating": "unrated"}"#,
@@ -1338,6 +1503,7 @@ pub(crate) mod plan_tests {
             r#"{"has_progress": true}"#,
             r#"{"has_progress": false}"#,
             r#"{"in_collection": 3}"#,
+            r#"{"in_collection": [3, 4]}"#,
             r#"{"text": "left hand"}"#,
             r#"{"match_state": "needs_review"}"#,
             r#"{"any": [{"tag": "a"}, {"text": "b"}, {"has_progress": true}]}"#,
@@ -1382,6 +1548,36 @@ pub(crate) mod plan_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_tags_and_shelves_of_the_facets_read_indexes_only() {
+        let db = Db::open_in_memory().await.unwrap();
+        for access in viewers() {
+            let filter = WorkFilter::default();
+            let query = tags_query(&access, &filter);
+            let steps = plan(&db, query.sql().as_str()).await;
+            assert!(browses(&steps), "{steps:#?}");
+            assert_no_scans(&steps, "tags");
+            let query = shelf_counts_query(&access, &filter, "[1]".into());
+            let steps = plan(&db, query.sql().as_str()).await;
+            // From the folders to their books by id: nothing is read from end to end.
+            for start in [
+                "SEARCH cw USING PRIMARY KEY (collection_id=?",
+                "SEARCH w USING INTEGER PRIMARY KEY",
+            ] {
+                assert!(
+                    steps.iter().any(|s| s.what.starts_with(start)),
+                    "{steps:#?}"
+                );
+            }
+            assert!(
+                !steps
+                    .iter()
+                    .any(|s| s.what.starts_with("SCAN w") || s.what.starts_with("SCAN cw")),
+                "{steps:#?}"
+            );
         }
     }
 
