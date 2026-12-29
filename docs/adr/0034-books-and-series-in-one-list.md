@@ -1,6 +1,6 @@
 # 0034: Books and series in one list
 
-Status: accepted (2026-12-29; the owner asked for it). Server and web built; Android not yet.
+Status: accepted (2026-12-29; the owner asked for it). Server, web and Android built.
 
 ## Context
 The Library of ADR 0023 has a "Series" view next to "Books". Its books are the same books, listed a second way, with
@@ -57,3 +57,14 @@ viewer may see. No migration.
   measured by `api/tests/large_library.rs`.
 - `total` counts cards, so it changes with the filter in another way than the number of books: clients show
   `work_total` where they mean books.
+
+## On Android
+The phone lists cards of its own (the stored library shown first and offline, "On this phone", its own books among the
+server's), so it has the rule too, in one place: `data/library/LibraryEntries.kt`, tested against the orders of
+`server/crates/api/tests/library_entries.rs`. A change of the rule changes both.
+
+- The server's page does not list the books of its series cards. The app fetches them behind the list (`GET /works` with
+  `{"any": [{"series": id}, ...]}`, once a run for each series that comes by), so that the stored library can put them
+  together. A series whose books were not fetched yet is not on a card offline.
+- Selecting a series card selects its matching books: `GET /library/ids` narrowed to that series.
+- With a server without `features.library_entries` the app keeps Books · Series · Folders.

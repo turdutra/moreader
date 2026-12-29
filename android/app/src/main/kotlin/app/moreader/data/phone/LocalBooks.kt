@@ -204,18 +204,22 @@ class LocalBooks(
         fun WorkSummary.matches(
             query: String,
             filter: LibraryFilter,
+            inSeriesName: Boolean = false,
         ): Boolean {
             // Hidden books are left out before this (see [onThisPhone]); a phone book cannot be hidden.
             if (facts != null && !filter.copy(showHidden = true).matches(facts)) return false
             val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
             if (words.isEmpty()) return true
-            val text = Mappers.searchText(title, subtitle, contributors.map { it.name })
+            val names = contributors.map { it.name } + listOfNotNull(series?.name.takeIf { inSeriesName })
+            val text = Mappers.searchText(title, subtitle, names)
             return words.all { it in text }
         }
 
         fun List<WorkSummary>.matching(
             query: String,
             filter: LibraryFilter = LibraryFilter.NONE,
-        ) = filter { it.matches(query, filter) }
+            /** A word may also be in the name of the book's series, as in the Library of cards (ADR 0034). */
+            inSeriesName: Boolean = false,
+        ) = filter { it.matches(query, filter, inSeriesName) }
     }
 }

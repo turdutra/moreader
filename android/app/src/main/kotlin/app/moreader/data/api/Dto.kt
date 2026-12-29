@@ -21,6 +21,14 @@ data class ServerInfoDto(
     val name: String,
     val version: String,
     @SerialName("setup_required") val setupRequired: Boolean,
+    /** Absent from older servers. */
+    val features: FeaturesDto? = null,
+)
+
+@Serializable
+data class FeaturesDto(
+    /** Books and series come in one list (ADR 0034). */
+    @SerialName("library_entries") val libraryEntries: Boolean = false,
 )
 
 @Serializable
@@ -296,6 +304,29 @@ data class SeriesSummaryDto(
     @SerialName("finished_count") val finishedCount: Long,
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("cover_work_id") val coverWorkId: Long? = null,
+    /** How many of its books match the search and filter; absent from older servers. */
+    @SerialName("matching_count") val matchingCount: Long? = null,
+    /** The formats of its books; absent from servers that do not say. */
+    val kinds: List<ItemKind> = emptyList(),
+)
+
+/** `GET /library` (ADR 0034): books and series in one list. */
+@Serializable
+data class LibraryPageDto(
+    /** Cards in all. */
+    val total: Long,
+    /** Books that match in all, those inside series cards included. */
+    @SerialName("work_total") val workTotal: Long,
+    val limit: Long,
+    val offset: Long,
+    val items: List<LibraryEntryDto>,
+)
+
+/** One card: exactly one of the two is there. */
+@Serializable
+data class LibraryEntryDto(
+    val work: WorkSummaryDto? = null,
+    val series: SeriesSummaryDto? = null,
 )
 
 @Serializable

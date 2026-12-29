@@ -5,7 +5,10 @@ import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.READING_ORDER
 import app.moreader.data.library.SeriesSort
+import app.moreader.data.library.groupEntries
+import app.moreader.data.library.ofSeries
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.LocalBooks.Companion.matching
 import app.moreader.data.phone.PhoneIds
@@ -55,13 +58,7 @@ class SelectionRepository(
                 api.workIds(query, filter.serverFilter(), filter.showHidden, wire).ids
             } ?: library.cachedIds(query, filter, sort)
         return withContext(Dispatchers.Default) {
-            // What was hidden or unticked here may not have reached the server yet.
-            val out =
-                if (filter.showHidden) {
-                    emptySet()
-                } else {
-                    hidden.hiddenIds() + visibility?.observeExcludedWorkIds()?.first().orEmpty()
-                }
+            val out = leftOut(filter)
             val phone =
                 source
                     ?.phoneBooks()
@@ -72,6 +69,75 @@ class SelectionRepository(
             server.filterNot { it in out } + phone
         }
     }
+
+    /**
+     * The books of the Library of cards (ADR 0034) under this search and filter, a series' together, phone books at the
+     * end.
+     */
+    suspend fun entryBookIds(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+    ): List<Long> {
+        val words = query.orEmpty()
+        val source = local
+        if (filter.onPhone && source != null) {
+            return withContext(Dispatchers.Default) {
+                val here =
+                    source
+                        .onThisPhone(filter.showHidden)
+                        .first()
+                        .matching(words, filter, inSeriesName = true)
+                groupEntries(here.map { it.sorting }, sort).flatMap { it.bookIds }
+            }
+        }
+        val server =
+            orNull {
+                val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
+                api.libraryIds(query, filter.serverFilter(), filter.showHidden, wire).ids
+            } ?: library.cachedEntryIds(query, filter, sort)
+        return withContext(Dispatchers.Default) {
+            val out = leftOut(filter)
+            val phone =
+                source
+                    ?.phoneBooks()
+                    ?.first()
+                    ?.matching(words, filter)
+                    ?.map { it.id }
+                    .orEmpty()
+            server.filterNot { it in out } + phone
+        }
+    }
+
+    /** The books a series card stands for under this search and filter. */
+    suspend fun seriesBooks(
+        query: String?,
+        filter: LibraryFilter,
+        seriesId: Long,
+    ): List<Long> {
+        val source = local
+        if (filter.onPhone && source != null) {
+            return withContext(Dispatchers.Default) {
+                source
+                    .onThisPhone(filter.showHidden)
+                    .first()
+                    .matching(query.orEmpty(), filter, inSeriesName = true)
+                    .map { it.sorting }
+                    .filter { it.seriesId == seriesId }
+                    .sortedWith(READING_ORDER)
+                    .map { it.id }
+            }
+        }
+        val server =
+            orNull { api.libraryIds(query, filter.ofSeries(seriesId), filter.showHidden, null).ids }
+                ?: library.cachedSeriesBooks(query, filter, seriesId)
+        val out = leftOut(filter)
+        return server.filterNot { it in out }
+    }
+
+    /** What was hidden or unticked here may not have reached the server yet. */
+    private suspend fun leftOut(filter: LibraryFilter): Set<Long> =
+        if (filter.showHidden) emptySet() else hidden.hiddenIds() + visibility?.observeExcludedWorkIds()?.first().orEmpty()
 
     /** The series of the Series view; with a filter, those with a book it leaves. */
     suspend fun seriesIds(

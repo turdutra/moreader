@@ -17,7 +17,7 @@ data class SeriesRef(
 )
 
 data class WorkSummary(
-    val id: Long,
+    override val id: Long,
     val title: String,
     val subtitle: String?,
     val contributors: List<Contributor>,
@@ -37,9 +37,11 @@ data class WorkSummary(
     val sortValues: SortValues? = null,
     /** Listed from the device, and only there since it was opened: the copy goes when newer ones take its place. */
     val temporary: Boolean = false,
-) {
+) : LibraryCard {
+    override val cardKey: Any get() = id
+
     /** [sortValues], or at least the title. */
-    val sorting: SortValues get() = sortValues ?: SortValues(id, title)
+    override val sorting: SortValues get() = sortValues ?: SortValues(id, title)
 
     fun credited(role: ContributorRole): List<Contributor> = contributors.filter { it.role == role }
 
