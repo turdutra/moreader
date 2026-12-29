@@ -1,6 +1,13 @@
 # Progress
 
 ## Done
+- 2026-12-29: second Android speed audit, on `audit/android-speed-2` (ADR 0035, proposed; the owner: "opening books seems slow").
+  Timed on a phone first, with a test app beside the real one (`assemblePerf`, timing marks) and `android/tools/perf.py`:
+  the server is 185 ms away, and nearly all the time was waiting. Requests no longer wait for the acknowledgement of the
+  one before; an EPUB opens while the rest of it arrives; a comic opens from what the phone knows, its page before the list, the
+  neighbours and the thumbnails; a book is no longer parsed twice; screens fade in 150 ms, tabs not at all. How to measure:
+  `android/README.md`, "Measuring on a phone". Unit tests pass; the times after it are not measured yet. Log:
+  `logs/perf-android-2.md`. For the owner: fetching the first page when a book is looked at; PDFs in parts (a page view of our own).
 - 2026-12-29: Android, offline changes (ADR 0015, amendment 4; Arthur said yes to both): one change the server fails on
   holds back only its own kind, and a change is given up only after the server failed on it for 30 days, with a dialog,
   never for its age. While the server is away the whole queue pauses instead of being read every second. Room version 15.
