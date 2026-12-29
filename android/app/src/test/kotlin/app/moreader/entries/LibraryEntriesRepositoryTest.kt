@@ -188,13 +188,16 @@ class LibraryEntriesRepositoryTest {
 
     @Test fun `the server's cards are shown as it says, and the books of its series are stored`() {
         serverLibrary()
-        val cards = await { repo.entries(null).asSnapshot() }
+        // The books are stored while the list is open: leaving it ends that, and the next time it is asked again.
+        val cards =
+            await {
+                repo.entries(null).asSnapshot {
+                    while (a.db.library().work(1, 3) == null) kotlinx.coroutines.delay(20)
+                }
+            }
         assertEquals("[Dark Tower] Emma", names(cards))
         val series = cards.first() as SeriesEntry
         assertEquals(listOf(3, 2, 1), listOf(series.workCount, series.matchingCount, series.finishedCount))
-        await {
-            while (a.db.library().work(1, 3) == null) kotlinx.coroutines.delay(20)
-        }
         val asked = fake.requests.first { it.url.encodedPath == "/api/v1/works" }
         assertEquals("""{"any":[{"series":9}]}""", asked.url.queryParameter("filter"))
         assertEquals("true", asked.url.queryParameter("include_hidden"))
