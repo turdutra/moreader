@@ -229,6 +229,30 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
   when the phone is next idle and charging; without one it compiles only what was used until then. The rules are written
   by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
 
+## Standing firm
+
+What keeps the app running and the user's data whole when something goes wrong, and is easy to undo by accident (audit of
+2026-12-29):
+
+- **A change is on the phone and queued, or neither.** Whatever writes Room and the outbox does it in
+  `SyncWriter.together`, which also reads the row it changes. The app can be killed between any two lines.
+- **A server's answer is old by the time it is stored.** Whether something of ours waits is asked in the transaction that
+  stores the answer, not before the request. A position that waits is never replaced, and a later one of this phone never
+  gives way to an earlier one (`ProgressStore`, `OutboxHandlers.putProgress`).
+- **The process that draws web views can go at any time.** Android takes it back when memory is short. A web view whose
+  client does not answer `onRenderProcessGone` then takes the app with it; Readium's do not, so the reader wraps them
+  (`feature/reader/web/WebViews.kt`) and builds the page again where it was. A new `WebView` needs an answer too.
+- **`appScope` survives an exception**, writes it to the crash reports and goes on. The collectors that live as long as the
+  app use `collectAll`: one value that fails must not be the last they see. This is a net, not a way to handle errors.
+- **`BadResponseException` is not an `IOException`.** A server of another version answers JSON the app cannot read; whoever
+  catches the one almost always wants the other.
+- **Settings files** come from `preferencesFile` (a damaged one starts over, it does not stop the app) and, but for the
+  token, through `ForgivingPreferences`.
+- **Signing out** takes the token first and the session last, and is finished at the next start if it was cut short. A
+  token that got lost is not a sign-out and costs nobody their data (`TokenStore.cleared`). What was asked for a login is
+  stored only while `SessionManager.isCurrent`.
+- **Lists are keyed by id**, and two rows with one id end the app: what comes in pages goes through `distinctBy`.
+
 ## Release build and signing
 
 `assembleRelease` runs R8 (minify + shrink resources) with `app/proguard-rules.pro` (kotlinx.serialization, Room,
