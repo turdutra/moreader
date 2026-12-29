@@ -139,7 +139,7 @@ async fn a_range_gives_206_with_content_range() {
 #[tokio::test]
 async fn small_and_long_answers_have_the_same_bytes_and_headers() {
     let lib = Library::new().await;
-    let bytes: Vec<u8> = (0..200_000u32).map(|n| (n * 7 >> 4) as u8).collect();
+    let bytes: Vec<u8> = (0..200_000u32).map(|n| ((n * 7) >> 4) as u8).collect();
     lib.write("long.epub", &bytes);
     let work = lib.work("Long", "Someone").await;
     let (_, files) = lib
