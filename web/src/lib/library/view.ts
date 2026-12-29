@@ -1,32 +1,30 @@
-// The Library's three views (Books · Series · Folders, ADR 0023): the URL state
-// (`?view=series&q=&format=audio`), what each view remembers while the app runs and the last view
+// The Library's two views (Books · Folders, ADR 0023 and 0034): the URL state
+// (`?view=folders&q=&format=audio`), what each view remembers while the app runs and the last view
 // kept across restarts. The filters are shared by the views (`filters.ts`). Pure (storage is passed
 // in).
 import { buildQuery, SORT_PATTERN } from '../url';
 import { filterQuery, type LibraryFilters } from './filters';
-import { parseSort, SERIES_SORTS } from './sort';
 
-export type LibraryView = 'books' | 'series' | 'folders';
-export const VIEWS: readonly LibraryView[] = ['books', 'series', 'folders'];
+export type LibraryView = 'books' | 'folders';
+export const VIEWS: readonly LibraryView[] = ['books', 'folders'];
 
 export interface ViewState {
 	view: LibraryView;
 	q: string;
-	/** A sort of the view's own, `-` in front to reverse (Books and Series). */
+	/** The sort of the books, `-` in front to reverse. */
 	sort: string | null;
 }
 
 export function parseView(value: string | null): LibraryView {
-	return value === 'series' || value === 'folders' ? value : 'books';
+	return value === 'folders' ? value : 'books';
 }
 
 export function parseViewState(search: { get(name: string): string | null }): ViewState {
 	const view = parseView(search.get('view'));
-	const sort = search.get('sort') ?? '';
-	const known =
-		view === 'books'
-			? SORT_PATTERN.test(sort)
-			: view === 'series' && parseSort(sort, SERIES_SORTS) !== null;
+	let sort = search.get('sort') ?? '';
+	// An old address of the Series view: what was its name is the title now.
+	if (search.get('view') === 'series') sort = sort.replace(/^(-?)name$/, '$1title');
+	const known = view === 'books' && SORT_PATTERN.test(sort);
 	return { view, q: (search.get('q') ?? '').trim(), sort: known ? sort : null };
 }
 

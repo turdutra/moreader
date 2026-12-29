@@ -1,11 +1,15 @@
 <script lang="ts">
-	// A grid of books with what ADR 0014 and 0028 add to each: selecting, hide / unhide and "Add to
+	// A grid of books (and, in the Library, series cards between them; ADR 0034) with what ADR 0014 and 0028 add to each: selecting, hide / unhide and "Add to
 	// folder" in the card menu. The page owns the list; this changes it (through `onchange`) and
 	// says what happened (through `onnote` / `onerror`).
+	import type { Snippet } from 'svelte';
+	import type { SeriesSummary } from '../api/comics';
+	import type { LibraryEntry } from '../api/library';
 	import { hideWorks, unhideWork, type OrganisedWork } from '../api/organise';
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import type { Selection } from '../library/selection.svelte';
+	import { entryKey } from '../library/entries';
 	import { afterHiddenChange } from '../organise/hidden';
 	import AddToFolderDialog from './AddToFolderDialog.svelte';
 	import WorkCard from './WorkCard.svelte';
@@ -13,6 +17,11 @@
 	interface Props {
 		works: OrganisedWork[];
 		total: number;
+		/** The cards in order, series among them; `works` are the book cards in it. */
+		entries?: LibraryEntry[];
+		seriesCard?: Snippet<[SeriesSummary]>;
+		/** Instead of picking the book itself in `selection` (ranges may cross series cards). */
+		onpickwork?: (work: OrganisedWork, on: boolean, range: boolean) => void;
 		/** Hidden works are in the list (marked) rather than gone. */
 		showHidden: boolean;
 		/** Show the card menus (the server has folders and hiding). */
@@ -26,8 +35,22 @@
 		onerror: (text: string) => void;
 	}
 
-	let { works, total, showHidden, menu, selection, onremove, onchange, onnote, onerror }: Props =
-		$props();
+	let {
+		works,
+		total,
+		entries,
+		seriesCard,
+		onpickwork,
+		showHidden,
+		menu,
+		selection,
+		onremove,
+		onchange,
+		onnote,
+		onerror
+	}: Props = $props();
+
+	const cards = $derived<LibraryEntry[]>(entries ?? works.map((work) => ({ work })));
 
 	let adding = $state<OrganisedWork | null>(null);
 
@@ -62,19 +85,23 @@
 </script>
 
 <ul class="grid">
-	{#each works as work (work.id)}
+	{#each cards as entry (entryKey(entry))}
 		<li>
-			<WorkCard
-				{work}
-				{menu}
-				selecting={selection?.active}
-				selected={selection?.ids.has(work.id)}
-				onpick={selection ? pick : undefined}
-				onhide={hide}
-				onunhide={unhide}
-				onadd={(w) => (adding = w)}
-				{onremove}
-			/>
+			{#if entry.series}
+				{@render seriesCard?.(entry.series)}
+			{:else if entry.work}
+				<WorkCard
+					work={entry.work}
+					{menu}
+					selecting={selection?.active}
+					selected={selection?.ids.has(entry.work.id)}
+					onpick={selection ? (onpickwork ?? pick) : undefined}
+					onhide={hide}
+					onunhide={unhide}
+					onadd={(w) => (adding = w)}
+					{onremove}
+				/>
+			{/if}
 		</li>
 	{/each}
 </ul>

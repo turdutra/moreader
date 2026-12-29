@@ -247,8 +247,6 @@ export const en = {
 	'common.reads': '{count, plural, one {# read} other {# reads}}',
 	'common.goToLibrary': 'Go to the library',
 	'common.searchSeries': 'Search series',
-	'common.searchSeriesPlaceholder': 'Search series…',
-	'common.seriesCount': '{count, plural, one {# series} other {# series}}',
 	'common.noSeries': 'No series yet',
 	'common.readingDirection': 'Reading direction',
 	'common.seriesOne': 'Series',
@@ -402,7 +400,7 @@ export const en = {
 	'web.layout.redirecting': 'Redirecting…',
 	'web.pageTitle.suffix': '{page} · moreader',
 	'web.library.searchLabel': 'Search title, author or series',
-	'web.library.searchPlaceholder': 'Search title or author…',
+	'web.library.searchPlaceholder': 'Search title, author or series…',
 	'web.library.needsReviewCount': 'Needs review ({count})',
 	'web.library.select': 'Select',
 	'web.library.doneSelecting': 'Done selecting',
@@ -490,13 +488,10 @@ export const en = {
 	'web.series.continuePercent': 'Continue {name} ({percent}%)',
 	'web.series.continueWith': 'Continue with {name}',
 	'web.series.start': 'Start {name}',
-	'web.series.noMatches': 'No matches',
-	'web.series.noMatchesBody': 'No series fits this search.',
-	'web.series.emptyBody': 'Comics and manga, and books that belong to a series, are grouped here after a scan.',
 	'web.series.readCount': '{count, plural, one {# read} other {# read}}',
 	'web.series.notFound': 'Series not found',
 	'web.series.removed': 'It may have been removed from the library.',
-	'web.series.back': '← Series',
+	'web.series.back': '← Library',
 	'web.series.ageRating': 'Age rating',
 	'web.series.genres': 'Genres',
 	'web.series.tags': 'Tags',
@@ -1551,8 +1546,6 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.reads': '{count, plural, one {# leitura} other {# leituras}}',
 	'common.goToLibrary': 'Ir para a biblioteca',
 	'common.searchSeries': 'Buscar séries',
-	'common.searchSeriesPlaceholder': 'Buscar séries…',
-	'common.seriesCount': '{count, plural, one {# série} other {# séries}}',
 	'common.noSeries': 'Ainda não há séries',
 	'common.readingDirection': 'Direção de leitura',
 	'common.seriesOne': 'Série',
@@ -1706,7 +1699,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.layout.redirecting': 'Redirecionando…',
 	'web.pageTitle.suffix': '{page} · moreader',
 	'web.library.searchLabel': 'Buscar por título, autor ou série',
-	'web.library.searchPlaceholder': 'Buscar título ou autor…',
+	'web.library.searchPlaceholder': 'Buscar título, autor ou série…',
 	'web.library.needsReviewCount': 'Precisam de revisão ({count})',
 	'web.library.select': 'Selecionar',
 	'web.library.doneSelecting': 'Concluir seleção',
@@ -1794,13 +1787,10 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.series.continuePercent': 'Continuar {name} ({percent}%)',
 	'web.series.continueWith': 'Continuar com {name}',
 	'web.series.start': 'Começar {name}',
-	'web.series.noMatches': 'Nada encontrado',
-	'web.series.noMatchesBody': 'Nenhuma série corresponde a esta busca.',
-	'web.series.emptyBody': 'Quadrinhos, mangás e livros que fazem parte de uma série são agrupados aqui depois de uma varredura.',
 	'web.series.readCount': '{count, plural, one {# lido} other {# lidos}}',
 	'web.series.notFound': 'Série não encontrada',
 	'web.series.removed': 'Pode ter sido removida da biblioteca.',
-	'web.series.back': '← Séries',
+	'web.series.back': '← Biblioteca',
 	'web.series.ageRating': 'Classificação etária',
 	'web.series.genres': 'Gêneros',
 	'web.series.tags': 'Etiquetas',
@@ -2644,7 +2634,6 @@ export interface MessageArgs {
 	'common.stars': 'count';
 	'common.starsFraction': 'value';
 	'common.reads': 'count';
-	'common.seriesCount': 'count';
 	'common.yourRating': 'title';
 	'common.starsOfFive': 'stars';
 	'common.byline': 'title' | 'author';

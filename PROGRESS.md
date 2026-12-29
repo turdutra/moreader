@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-29: books and series in one list, web (ADR 0034): the Library is Books · Folders; a series card (a book card
+  with covers stacked behind it) stands among the books, selecting it selects its matching books, and the Series view,
+  its sorting and its texts are gone. `?view=series` and `/series` open Books. Unit tests and the browser smoke test
+  pass. Next: Android.
 - 2026-12-29: books and series in one list, server (ADR 0034, on `feature/library-entries-server`; no migration):
   `GET /api/v1/library` and `/library/ids`, `features.library_entries`. The old routes are unchanged. 20,000 books,
   release build: a page 36 to 73 ms, select all 100 ms. Next: web client and Android drop the "Series" tab.

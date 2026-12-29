@@ -3,15 +3,17 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { onMount, untrack } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
-	import { ageRatings, type OrganisedWork } from '../lib/api/organise';
-	import { listWorks } from '../lib/api/works';
+	import type { SeriesSummary } from '../lib/api/comics';
+	import { listLibrary, listLibraryIds, type LibraryEntry } from '../lib/api/library';
+	import { ageRatings } from '../lib/api/organise';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
 	import FolderDialog from '../lib/components/FolderDialog.svelte';
 	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
 	import FoldersView from '../lib/components/library/FoldersView.svelte';
-	import SeriesView from '../lib/components/library/SeriesView.svelte';
+	import SeriesCard from '../lib/components/library/SeriesCard.svelte';
 	import SelectionMenu from '../lib/components/library/SelectionMenu.svelte';
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
@@ -30,6 +32,7 @@
 		filterCount,
 		filtersJson,
 		filtersText,
+		filterQuery,
 		isEmpty,
 		parseFilters,
 		sameFilters,
@@ -50,8 +53,17 @@
 	import SortMenu from '../lib/components/library/SortMenu.svelte';
 	import { sum, unhideMany } from '../lib/library/actions';
 	import { facetChoices, reviewCount } from '../lib/library/facets';
-	import { Selection } from '../lib/library/selection.svelte';
-	import { effectiveSort, SERIES_SORTS, sortText, WORK_SORTS } from '../lib/library/sort';
+	import { MAX_SELECTED, Selection } from '../lib/library/selection.svelte';
+	import {
+		appendEntries,
+		entryKey,
+		entryWorks,
+		seriesCountText,
+		withWorks
+	} from '../lib/library/entries';
+	import { SeriesBooks } from '../lib/library/seriesBooks.svelte';
+	import { effectiveSort, sortText, WORK_SORTS } from '../lib/library/sort';
+	import { buildQuery } from '../lib/url';
 
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
@@ -98,6 +110,12 @@
 			}
 			viewMemory.remember(current);
 			saveLastView(storage(), current.view);
+			// An old address of the Series view: its books are in the one list now.
+			if (page.url.searchParams.get('view') === 'series') {
+				if (named) applied.filters = named;
+				replace(hrefOf(current, filters));
+				return;
+			}
 			// An address that names filters is the choice from now on; one that does not is filled in,
 			// so that a link or a reload keeps what is on.
 			if (named) applied.filters = named;
@@ -119,8 +137,11 @@
 	let searchInput: HTMLInputElement | undefined = $state();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
 
-	let works = $state<OrganisedWork[]>([]);
+	let entries = $state<LibraryEntry[]>([]);
+	/** How many cards there are, and how many books they stand for. */
 	let total = $state(0);
+	let workTotal = $state(0);
+	const works = $derived(entryWorks(entries));
 	let loading = $state(true);
 	let loadingMore = $state(false);
 	let error = $state<string | null>(null);
@@ -129,7 +150,7 @@
 	let actionError = $state<string | null>(null);
 	let generation = 0; // answers of an older filter are dropped
 
-	const hasMore = $derived(works.length < total);
+	const hasMore = $derived(entries.length < total);
 	const isAdmin = $derived(session.user?.role === 'admin');
 	const mayIdentify = $derived(session.user?.can_identify === true);
 	/** "Needs review" is only for those who may identify. */
@@ -138,15 +159,9 @@
 	);
 	const count = $derived(organise ? filterCount(usable) : 0);
 	const filtered = $derived(here.q !== '' || count > 0);
-	// The sort of the view: the address, else the one chosen before, else (books) the default.
-	const sortFields = $derived(view === 'series' ? SERIES_SORTS : WORK_SORTS);
+	// The sort of the books: the address, else the one chosen before, else the default.
 	const sort = $derived(
-		effectiveSort(
-			sortFields,
-			here.sort,
-			viewMemory.recall(view).sort,
-			view === 'books' ? defaultSort() : null
-		)
+		effectiveSort(WORK_SORTS, here.sort, viewMemory.recall('books').sort, defaultSort())
 	);
 	const sortValue = $derived(sortText(sort));
 	/** What the list depends on: another value means another list. */
@@ -203,7 +218,7 @@
 	async function load(chosen: LibraryFilters, q: string, sort: string | null, offset: number) {
 		const mine = generation;
 		try {
-			const result = await listWorks({
+			const result = await listLibrary({
 				q,
 				filter: organise ? filtersText(chosen) : undefined,
 				sort: organise ? (sort ?? undefined) : undefined,
@@ -212,8 +227,9 @@
 				offset
 			});
 			if (mine !== generation) return;
-			works = offset === 0 ? result.items : [...works, ...result.items];
+			entries = offset === 0 ? result.items : appendEntries(entries, result.items);
 			total = result.total;
+			workTotal = result.work_total;
 			error = null;
 		} catch (e) {
 			if (mine !== generation) return;
@@ -230,16 +246,9 @@
 	const selection = new Selection();
 	/** Goes up when books were hidden, shown or put in a folder. */
 	let version = $state(0);
-	let seriesTotal = $state<number | null>(null);
 	const selectionTotal = $derived(
 		// While what was typed is not searched yet, "Select all" would take the list before it.
-		searchText.trim() !== here.q
-			? null
-			: view === 'series'
-				? seriesTotal
-				: loading || error
-					? null
-					: total
+		searchText.trim() !== here.q || loading || error ? null : workTotal
 	);
 	const selectQuery = $derived({
 		q: here.q,
@@ -258,6 +267,84 @@
 		untrack(() => selection.seen(list));
 	});
 
+	// Series cards (ADR 0034): selecting one selects its matching books.
+	const seriesBooks = new SeriesBooks();
+	/** Ticks whose books are still being asked for. */
+	const pending = new SvelteMap<number, boolean>();
+	let picking: Promise<void> | null = null;
+
+	/** The query for the matching books of one series. */
+	const insideSeries = (id: number) => ({
+		...selectQuery,
+		filter: JSON.stringify(filtersJson(usable, [{ series: id }]))
+	});
+
+	// While selecting, the cards say whether their books are in.
+	$effect(() => {
+		const list = entries;
+		if (!selection.active) return;
+		if (!list.some((e) => e.series && !seriesBooks.get(e.series.id))) return;
+		untrack(
+			() =>
+				void seriesBooks.learn(list, () => listLibraryIds(selectQuery).then((found) => found.ids))
+		);
+	});
+
+	function put(ids: number[], on: boolean) {
+		if (!on) selection.remove(ids);
+		else if (!selection.add(ids))
+			actionError = t('web.library.selectionLimit', { count: MAX_SELECTED });
+	}
+
+	/** Tick or untick a card, or on a shift-click everything up to the card ticked before. */
+	function pickCard(key: string, on: boolean, range: boolean) {
+		const keys = new Set(selection.span(key, range ? entries.map(entryKey) : undefined));
+		const chosen = entries.filter((e) => keys.has(entryKey(e)));
+		const known = chosen.map((e) => (e.series ? seriesBooks.get(e.series.id) : [e.work!.id]));
+		// At once where nothing has to be asked for, and in the order of the clicks.
+		if (!picking && known.every((ids) => ids !== undefined)) {
+			put(known.flat() as number[], on);
+			return;
+		}
+		const epoch = selection.epoch;
+		const asked = listKey;
+		for (const e of chosen) if (e.series) pending.set(e.series.id, on);
+		const next: Promise<void> = (picking ?? Promise.resolve())
+			.then(async () => {
+				const ids: number[] = [];
+				for (const [i, e] of chosen.entries()) {
+					const books =
+						known[i] ??
+						(await seriesBooks.of(e.series!.id, () =>
+							listLibraryIds(insideSeries(e.series!.id)).then((found) => found.ids)
+						));
+					ids.push(...books);
+				}
+				if (epoch === selection.epoch && asked === listKey) put(ids, on);
+			})
+			.catch((e) => {
+				actionError = errorMessage(e);
+			})
+			.finally(() => {
+				if (picking !== next) return;
+				picking = null;
+				pending.clear();
+			});
+		picking = next;
+	}
+
+	/** How much of a series card is selected. */
+	function picked(series: SeriesSummary): { selected: boolean; partial: boolean } {
+		const wanted = pending.get(series.id);
+		if (wanted !== undefined) return { selected: wanted, partial: false };
+		const books = seriesBooks.get(series.id) ?? [];
+		const chosen = books.filter((id) => selection.ids.has(id)).length;
+		const all = books.length > 0 && chosen === books.length;
+		return { selected: all, partial: chosen > 0 && !all };
+	}
+
+	const carry = $derived(buildQuery(filterQuery(usable)));
+
 	function say(text: string, undo?: number[]) {
 		note = { text, undo: undo?.length ? undo : undefined };
 		actionError = null;
@@ -266,6 +353,7 @@
 	/** Read the list, the counts and the folders again, keeping what is shown until then. */
 	function changed() {
 		version += 1;
+		seriesBooks.clear();
 		void refreshFolders();
 		if (view !== 'books') return;
 		generation += 1;
@@ -296,8 +384,9 @@
 
 	function reload() {
 		generation += 1;
-		works = [];
+		entries = [];
 		total = 0;
+		workTotal = 0;
 		loading = true;
 		loadingMore = false;
 		void load(usable, here.q, sortValue, 0);
@@ -313,6 +402,7 @@
 			// "Undo" stays: it is about what was done, not about this list.
 			if (!note?.undo) note = null;
 			actionError = null;
+			seriesBooks.clear();
 			if (view === 'books') reload();
 		});
 	});
@@ -325,7 +415,7 @@
 	function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
 		loadingMore = true;
-		void load(usable, here.q, sortValue, works.length);
+		void load(usable, here.q, sortValue, entries.length);
 	}
 
 	function navigate(patch: Partial<ViewState>) {
@@ -385,35 +475,28 @@
 		<!-- Not a form: the ⋮ menu in it opens dialogs that have one. -->
 		<div class="search" role="search">
 			<label class="visually-hidden" for="search">
-				{view === 'series'
-					? t('common.searchSeries')
-					: view === 'folders'
-						? t('web.library.searchFolders')
-						: t('web.library.searchLabel')}
+				{view === 'folders' ? t('web.library.searchFolders') : t('web.library.searchLabel')}
 			</label>
 			<input
 				id="search"
 				type="search"
-				placeholder={view === 'series'
-					? t('common.searchSeriesPlaceholder')
-					: view === 'folders'
-						? t('web.library.searchFoldersPlaceholder')
-						: t('web.library.searchPlaceholder')}
+				placeholder={view === 'folders'
+					? t('web.library.searchFoldersPlaceholder')
+					: t('web.library.searchPlaceholder')}
 				autocomplete="off"
 				bind:this={searchInput}
 				bind:value={searchText}
 				oninput={onSearchInput}
 			/>
 			{#if view === 'books' && !loading && !error}
-				<span class="count muted" role="status">{t('common.books', { count: total })}</span>
+				<span class="count muted" role="status">{t('common.books', { count: workTotal })}</span>
 			{/if}
-			{#if organise && view !== 'folders'}
+			{#if organise && view === 'books'}
 				<SelectionMenu
 					{selection}
-					{view}
 					query={selectQuery}
 					total={selectionTotal}
-					listKey={JSON.stringify([view, listKey])}
+					{listKey}
 					onnote={say}
 					onerror={(text) => (actionError = text)}
 					onchanged={changed}
@@ -432,25 +515,21 @@
 				>
 					{count > 0 ? t('web.library.filterCount', { count }) : t('web.library.filter')}
 				</button>
-				{#if view !== 'folders'}
+				{#if view === 'books'}
 					<SortMenu
-						fields={sortFields}
+						fields={WORK_SORTS}
 						{sort}
 						onchoose={(value) => navigate({ sort: value })}
-						ondefault={view === 'books' ? (value) => void chooseLibrarySort(value) : undefined}
+						ondefault={(value) => void chooseLibrarySort(value)}
 						isDefault={sortText(sort) === (defaultSort() ?? 'title')}
 					/>
 				{/if}
 			{/if}
 		</div>
 
-		{#if selection.active && view !== 'folders'}
+		{#if selection.active && view === 'books'}
 			<div class="selection" role="region" aria-label={t('web.library.selection')}>
-				<span role="status">
-					{view === 'series'
-						? t('common.seriesSelected', { count: selection.ids.size })
-						: t('common.selected', { count: selection.ids.size })}
-				</span>
+				<span role="status">{t('common.selected', { count: selection.ids.size })}</span>
 				<button
 					class="btn secondary small"
 					type="button"
@@ -503,18 +582,7 @@
 	</div>
 {/if}
 
-{#if view === 'series'}
-	<SeriesView
-		filter={here}
-		filters={usable}
-		sort={sortValue}
-		onclearsearch={clearSearch}
-		onclearfilters={() => apply(emptyFilters())}
-		selection={organise ? selection : undefined}
-		{version}
-		ontotal={(found) => (seriesTotal = found)}
-	/>
-{:else if view === 'folders'}
+{#if view === 'folders'}
 	{#if organise}<FoldersView filter={here} filters={usable} {libraries} />{/if}
 {:else if error}
 	<p class="alert" role="alert">{error}</p>
@@ -522,7 +590,7 @@
 {:else}
 	{#if loading}
 		<p class="muted" role="status">{t('common.loading')}</p>
-	{:else if works.length === 0}
+	{:else if entries.length === 0}
 		<div class="card empty" data-testid="empty">
 			{#if filtered}
 				<h2>{t('web.library.noMatches')}</h2>
@@ -544,15 +612,30 @@
 			{/if}
 		</div>
 	{:else}
+		{#snippet seriesCard(series: SeriesSummary)}
+			<SeriesCard
+				{series}
+				count={seriesCountText(series, usable, here.q !== '')}
+				{carry}
+				selecting={selection.active}
+				{...picked(series)}
+				onpick={organise ? (on, range) => pickCard(`s${series.id}`, on, range) : undefined}
+			/>
+		{/snippet}
 		<WorkGrid
 			{works}
+			{entries}
+			{seriesCard}
 			{total}
+			onpickwork={(work, on, range) => pickCard(`w${work.id}`, on, range)}
 			showHidden={usable.showHidden}
 			menu={organise}
 			selection={organise ? selection : undefined}
 			onchange={(list) => {
-				works = list.works;
+				workTotal -= works.length - list.works.length;
+				entries = withWorks(entries, list.works);
 				total = list.total;
+				seriesBooks.clear();
 			}}
 			onnote={(text) => say(text)}
 			onerror={(text) => (actionError = text)}

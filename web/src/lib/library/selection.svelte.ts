@@ -1,4 +1,5 @@
-// What is selected in the Library (ADR 0028): works in the Books view, series in the Series view.
+// The books selected in the Library or a folder (ADR 0028). A series card stands for several of them
+// (ADR 0034).
 // It stays while the search and the filters change; the page ends it on leaving the view.
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
@@ -12,8 +13,8 @@ export class Selection {
 	started = $state(false);
 	/** Whether each work seen in a list is hidden, to offer "Unhide". */
 	readonly #hidden = new SvelteMap<number, boolean>();
-	/** The last one ticked, where a shift-click range starts. */
-	#anchor: number | null = null;
+	/** The card ticked last, where a shift-click range starts. */
+	#anchor: number | string | null = null;
 	/** Another number after every `clear` and `stop`: what was asked for before is void. */
 	epoch = 0;
 
@@ -32,18 +33,23 @@ export class Selection {
 	}
 
 	/**
-	 * Tick or untick one. With `range` (the ids as the list shows them, on a shift-click),
-	 * everything between it and the one ticked before goes the same way.
+	 * The cards a tick on `key` is about. With `range` (the keys as the list shows them, on a
+	 * shift-click), everything between it and the one ticked before.
 	 */
+	span<K extends number | string>(key: K, range?: readonly K[]): K[] {
+		const from = range && this.#anchor !== null ? range.indexOf(this.#anchor as K) : -1;
+		const to = range?.indexOf(key) ?? -1;
+		this.#anchor = key;
+		return range && from >= 0 && to >= 0
+			? range.slice(Math.min(from, to), Math.max(from, to) + 1)
+			: [key];
+	}
+
+	/** Tick or untick one book, or with `range` everything up to the one ticked before. */
 	pick(id: number, on: boolean, range?: readonly number[]): boolean {
-		let ids = [id];
-		const from = range && this.#anchor !== null ? range.indexOf(this.#anchor) : -1;
-		const to = range?.indexOf(id) ?? -1;
-		if (range && from >= 0 && to >= 0)
-			ids = range.slice(Math.min(from, to), Math.max(from, to) + 1);
-		this.#anchor = id;
+		const ids = this.span(id, range);
 		if (on) return this.add(ids);
-		for (const one of ids) this.ids.delete(one);
+		this.remove(ids);
 		return true;
 	}
 

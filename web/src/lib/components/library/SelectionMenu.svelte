@@ -1,10 +1,10 @@
 <script lang="ts">
-	// The ⋮ menu at the end of the Library's search row, for Books and for Series, and what its
-	// entries do with the selection (ADR 0028).
+	// The ⋮ menu at the end of the Library's search row and what its entries do with the selected
+	// books (ADR 0028).
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
-	import { hideMany, selectAll, sum, unhideMany, worksOf } from '../../library/actions';
-	import type { SelectQuery, SelectView } from '../../library/actions';
+	import { hideMany, selectAll, sum, unhideMany } from '../../library/actions';
+	import type { SelectQuery } from '../../library/actions';
 	import { MAX_SELECTED, type Selection } from '../../library/selection.svelte';
 	import type { MenuSection } from '../../bookPage';
 	import AddToFolderDialog from '../AddToFolderDialog.svelte';
@@ -13,9 +13,8 @@
 
 	interface Props {
 		selection: Selection;
-		view: SelectView;
 		query: SelectQuery;
-		/** How many match the search; null while that is not known. */
+		/** How many books match the search; null while that is not known. */
 		total: number | null;
 		/** Another value means another search: an answer to the old one is dropped. */
 		listKey: string;
@@ -25,7 +24,7 @@
 		onchanged: () => void;
 	}
 
-	let { selection, view, query, total, listKey, onnote, onerror, onchanged }: Props = $props();
+	let { selection, query, total, listKey, onnote, onerror, onchanged }: Props = $props();
 
 	let busy = $state(false);
 	let confirming = $state.raw<number[] | null>(null);
@@ -35,8 +34,7 @@
 
 	const showHidden = $derived(query.includeHidden === true);
 	const selected = $derived(selection.ids.size);
-	// For series only the server knows which works are hidden.
-	const mayUnhide = $derived(view === 'books' ? selection.mayHaveHidden(showHidden) : showHidden);
+	const mayUnhide = $derived(selection.mayHaveHidden(showHidden));
 
 	const sections = $derived.by<MenuSection[]>(() => {
 		const all = {
@@ -65,12 +63,10 @@
 	const partly = (done: number, of: number, error: unknown) =>
 		t('web.library.partly', { done, total: of, error: errorMessage(error) });
 
-	/** The works of what is selected, or null (nothing to do, or it was said why). */
-	async function works(includeHidden: boolean): Promise<number[] | null> {
-		const asked = view;
-		const ids = await worksOf(view, [...selection.ids], includeHidden);
-		if (asked !== view || selection.ids.size === 0) return null;
-		if (ids.length <= MAX_SELECTED) return ids;
+	/** The selected books, or null (nothing to do, or it was said why). */
+	function works(): number[] | null {
+		if (selection.ids.size === 0) return null;
+		if (selection.ids.size <= MAX_SELECTED) return [...selection.ids];
 		onerror(tooMany());
 		return null;
 	}
@@ -94,7 +90,7 @@
 		earlier = done.error === undefined ? null : { epoch: selection.epoch, ids: newly };
 		if (done.done.length > 0) onchanged();
 		if (done.error === undefined) selection.stop();
-		else if (view === 'books') selection.remove(done.done);
+		else selection.remove(done.done);
 		// The note first: an error must stay next to its Undo.
 		if (done.error === undefined || newly.length > 0)
 			onnote(t('common.hiddenMany', { count: newly.length }), newly);
@@ -102,7 +98,7 @@
 	}
 
 	async function unhide() {
-		const ids = await works(true);
+		const ids = works();
 		if (!ids) return;
 		const done = await unhideMany(ids);
 		if (done.done.length > 0) onchanged();
@@ -110,7 +106,7 @@
 			selection.stop();
 			onnote(t('common.shownMany', { count: sum(done.results) }));
 		} else {
-			if (view === 'books') selection.remove(done.done);
+			selection.remove(done.done);
 			onerror(partly(done.done.length, ids.length, done.error));
 		}
 	}
@@ -123,17 +119,17 @@
 		else if (id === 'all')
 			await run(async () => {
 				const asked = listKey;
-				const done = await selectAll(selection, view, query, () => asked === listKey);
+				const done = await selectAll(selection, query, () => asked === listKey);
 				if (done === 'limit') onerror(tooMany());
 			});
 		else if (id === 'add')
 			await run(async () => {
-				const ids = await works(showHidden);
+				const ids = works();
 				if (ids?.length) adding = ids;
 			});
 		else if (id === 'hide')
 			await run(async () => {
-				const ids = await works(false);
+				const ids = works();
 				if (!ids) return;
 				if (ids.length > 1) confirming = ids;
 				else await hide(ids);
@@ -177,7 +173,7 @@
 			onnote(message);
 		}}
 		onpartial={(done, message) => {
-			if (view === 'books') selection.remove(done);
+			selection.remove(done);
 			onchanged();
 			onerror(message);
 		}}

@@ -200,7 +200,7 @@
 </svelte:head>
 
 <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path -->
-<p><a href={viewMemory.href('series', applied.filters)}>{t('web.series.back')}</a></p>
+<p><a href={viewMemory.href('books', applied.filters)}>{t('web.series.back')}</a></p>
 
 {#if loading}
 	<p class="muted" role="status">{t('common.loading')}</p>
