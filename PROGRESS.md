@@ -1,6 +1,13 @@
 # Progress
 
 ## Done
+- 2026-12-29: Android efficiency audit, on `audit/android-performance`: the stored library is sorted once and off the main
+  thread, unchanged rows are not written, answers are parsed on OkHttp's thread, overlapping syncs share a round,
+  positions reach the server at most once a minute (ADR 0032, proposed), comics and book pages ask in parallel, the
+  player no longer recomposes the app, page bitmaps go when a comic closes, baseline profile. Rules to keep:
+  `android/README.md`, "Speed and memory". No schema change. Not run on a device: frame times, RAM and battery are
+  estimates; the full test, lint and release builds are left to CI. Proposals for the server: compress JSON, and a
+  position write that names the row it replaces.
 - 2026-12-28: ADR 0030, deleting books with a trash, on `feature/delete-books`: server (migration 0023, `db::trash`,
   `ingest::trash`, `/api/v1/trash`, `allow_delete` on libraries, `deletable` on items), web ("Delete…" in the book's
   gear, Trash on the Admin page), Android ("Delete…", Trash on the Menu tab). The server part was reviewed by a second
