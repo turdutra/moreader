@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -225,10 +226,13 @@ class WorkDetailViewModel(
     init {
         refresh()
         viewModelScope.launch {
-            repository.reachability
-                ?.recoveries
-                ?.drop(1)
-                ?.collect { refresh() }
+            // On a tablet the page of every book tapped lives on beside the list. When the server is back only the one
+            // on screen asks it again; the others do when they are shown.
+            val shown = refresh.subscriptionCount.map { it > 0 }.distinctUntilChanged()
+            repository.reachability?.recoveries?.drop(1)?.collectLatest {
+                shown.first { it }
+                refresh()
+            }
         }
     }
 
