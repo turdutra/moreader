@@ -2,6 +2,7 @@ package app.moreader.data.repo
 
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.BadResponseException
+import app.moreader.data.download.isNoSpace
 import app.moreader.data.net.CleartextNotAllowedException
 import java.io.IOException
 
@@ -9,6 +10,9 @@ import java.io.IOException
 sealed interface LoadError {
     /** No connection to the server (or no answer in time). */
     data object Offline : LoadError
+
+    /** The phone is full: what the server sent could not be stored. */
+    data object NoSpace : LoadError
 
     /** Plain http:// to a host the user has not confirmed. */
     data class CleartextBlocked(
@@ -45,7 +49,7 @@ fun Throwable.toLoadError(): LoadError =
         }
 
         is IOException -> {
-            LoadError.Offline
+            if (isNoSpace()) LoadError.NoSpace else LoadError.Offline
         }
 
         is app.moreader.audio.NoAudioFilesException -> {

@@ -72,6 +72,8 @@ class ArrivingBook(
     private val finish: suspend (part: File, etag: String) -> File,
     private val pausesMs: List<Long> = listOf(1_000, 2_000, 5_000, 10_000),
     private val chunkBytes: Long = CHUNK_BYTES,
+    /** Returns when what was written is on the disk, not only on its way to it. */
+    private val toDisk: (RandomAccessFile) -> Unit = { it.channel.force(true) },
 ) : ArrivingFile {
     private val job = SupervisorJob(parent.coroutineContext.job)
     private val scope = CoroutineScope(parent.coroutineContext + job + Dispatchers.IO)
@@ -108,6 +110,9 @@ class ArrivingBook(
     @Volatile
     private var etag: String? = null
     private val out: RandomAccessFile
+
+    /** What its file is called until it is whole. */
+    val fileName: String get() = part.name
 
     override val waiting: StateFlow<Int> = _waiting
     override val trouble: StateFlow<Boolean> = _trouble
@@ -237,6 +242,13 @@ class ArrivingBook(
         }
         await(Span(0, size))
         val tag = etag.orEmpty()
+        // The file had its full length from the first moment: after a phone that went dead nobody could tell zeros from a book.
+        // Before anything calls it one, its bytes are on the disk.
+        try {
+            toDisk(out)
+        } catch (e: IOException) {
+            return end(NotStoredException(e))
+        }
         withContext(NonCancellable) {
             moving.withLock {
                 closeQuietly()
@@ -283,23 +295,29 @@ class ArrivingBook(
                 continue
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: BookChangedException) {
-                return end(e)
-            } catch (e: NotStoredException) {
-                return end(e)
-            } catch (e: IOException) {
+            } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (!pageShown.value) return end(e)
-            } catch (e: ApiException) {
-                val passing = e.status >= 500 || e.status == 429 || e.status == 408
-                if (!passing || !pageShown.value) return end(e)
-            } catch (e: RuntimeException) {
-                return end(e) // nothing that asking again would mend
+                // Another request brought it meanwhile (small gaps are fetched along): what came of this one does not matter
+                // any more, and all of the book may be here and moved already.
+                if (isHere(rest)) continue
+                if (!passes(e)) return end(e)
             }
             _trouble.value = true
             delay(pausesMs[minOf(tries++, pausesMs.lastIndex)])
         }
     }
+
+    /** Whether to ask again after [why]: the network and the server come back, once a page is on screen it is waited for. */
+    private fun passes(why: Exception): Boolean =
+        when (why) {
+            is BookChangedException, is NotStoredException -> false
+
+            is IOException -> pageShown.value
+
+            is ApiException -> pageShown.value && (why.status >= 500 || why.status == 429 || why.status == 408)
+
+            else -> false // nothing that asking again would mend
+        }
 
     private fun end(why: Exception) {
         _failure.compareAndSet(null, why)
@@ -324,8 +342,9 @@ class ArrivingBook(
                 .build()
         answer(client.newCall(request)) { response ->
             if (response.code != 206) {
-                // The server's error, or the whole file: a server (or a box in between) that knows no ranges.
-                if (response.isSuccessful) throw BookChangedException("no part, but HTTP ${response.code}")
+                // The server's error, or the whole file: a server (or a box in between) that knows no ranges. A range that
+                // does not fit (416): the file is shorter by now.
+                if (response.isSuccessful || response.code == 416) throw BookChangedException("no part, but HTTP ${response.code}")
                 throw response.asApiException()
             }
             check(response, span)

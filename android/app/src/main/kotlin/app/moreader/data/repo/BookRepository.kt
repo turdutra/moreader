@@ -92,6 +92,9 @@ class BookRepository(
         /** The books that are being read while they are on their way, by the same key. */
         val arriving = ConcurrentHashMap<String, ArrivingBook>()
 
+        /** The names of their files, from before there is one. */
+        val arrivingFiles: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
         const val ARRIVING = ".arriving.part"
     }
 
@@ -141,18 +144,20 @@ class BookRepository(
         val part = File("${target.path}.${System.nanoTime()}$ARRIVING")
         val book =
             withContext(Dispatchers.IO) {
+                arrivingFiles += part.name
                 // Left behind by a process that ended: with holes nobody knows of any more.
-                val used = arriving.keys.map { it.substringAfterLast('/') + "-" }
-                booksDir.listFiles { f -> f.name.endsWith(ARRIVING) && used.none(f.name::startsWith) }?.forEach { it.delete() }
+                booksDir.listFiles { f -> f.name.endsWith(ARRIVING) && f.name !in arrivingFiles }?.forEach { it.delete() }
                 ArrivingBook(api.transfers(), api.fileUrl(file.id), part, file.size, scope, finish = {
                     done,
                     etag,
                     ->
                     keep(done, target, etag)
-                })
+                }).also { book ->
+                    arriving[key(itemId)] = book
+                    // In here: a reader that is left at this moment never gets it, and its file must go all the same.
+                    scope.coroutineContext.job.invokeOnCompletion { leave(itemId, book) }
+                }
             }
-        arriving[key(itemId)] = book
-        scope.coroutineContext.job.invokeOnCompletion { arriving.remove(key(itemId), book) }
         return LocalBook(target, format, sourceNameOf(file), book)
     }
 
@@ -162,6 +167,7 @@ class BookRepository(
         book: ArrivingBook,
     ) {
         arriving.remove(key(itemId), book)
+        arrivingFiles -= book.fileName
         book.close()
     }
 

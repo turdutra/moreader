@@ -85,6 +85,7 @@ class ReaderViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private var visiting = false
+    private var visited = false
 
     /** While visiting: a position reported before this time is the user's own turn. */
     private var turningUntil = 0L
@@ -157,7 +158,8 @@ class ReaderViewModel(
             try {
                 // A book on the device opens at once, at the place stored here: nothing waits for the network.
                 val here = timed({ "book.here" }) { repository.onDevice(itemId, kind) }
-                val spot = visit?.invoke()
+                // The book may be opened again while it is read (see [watchArrival]): a visit that is over stays over.
+                val spot = if (visited) null else visit?.invoke()
                 visiting = spot != null
                 val (book, asked) = if (here != null) here to null else fetch(format, spot)
                 val row = timed({ "book.begin" }) { repository.startReading(itemId) }
@@ -322,6 +324,7 @@ class ReaderViewModel(
         if (visiting) {
             opened = _returnTo.value
             moved = false
+            visited = true
         }
         visiting = false
         _returnTo.value = null
