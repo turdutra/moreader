@@ -7,18 +7,22 @@
 	import { listLibrarySummaries, type LibrarySummary } from '../lib/api/libraries';
 	import type { SeriesSummary } from '../lib/api/comics';
 	import { listLibrary, listLibraryIds, type LibraryEntry } from '../lib/api/library';
-	import { ageRatings } from '../lib/api/organise';
+	import { ageRatings, removeCollectionWork, type OrganisedWork } from '../lib/api/organise';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
-	import FolderDialog from '../lib/components/FolderDialog.svelte';
-	import LibraryTabs from '../lib/components/LibraryTabs.svelte';
-	import FoldersView from '../lib/components/library/FoldersView.svelte';
+	import SaveFilterDialog from '../lib/components/library/SaveFilterDialog.svelte';
 	import SeriesCard from '../lib/components/library/SeriesCard.svelte';
 	import SelectionMenu from '../lib/components/library/SelectionMenu.svelte';
+	import ShelfOrder from '../lib/components/library/ShelfOrder.svelte';
 	import WorkGrid from '../lib/components/WorkGrid.svelte';
 	import { errorMessage } from '../lib/format';
 	import { t } from '../lib/i18n/index.svelte';
-	import { loadFolders, organisationOn, refreshFolders } from '../lib/organise/folders.svelte';
+	import {
+		folders,
+		loadFolders,
+		organisationOn,
+		refreshFolders
+	} from '../lib/organise/folders.svelte';
 	import { session } from '../lib/session.svelte';
 	import {
 		applied,
@@ -39,20 +43,14 @@
 		type LibraryFilters
 	} from '../lib/library/filters';
 	import { filterLabels } from '../lib/library/labels';
-	import {
-		loadLastView,
-		parseViewState,
-		saveLastView,
-		viewHref,
-		viewMemory,
-		VIEWS,
-		type LibraryView,
-		type ViewState
-	} from '../lib/library/view';
+	import { parseViewState, viewHref, viewMemory, type ViewState } from '../lib/library/view';
 	import { chooseLibrarySort } from '../lib/account.svelte';
 	import SortMenu from '../lib/components/library/SortMenu.svelte';
 	import { sum, unhideMany } from '../lib/library/actions';
-	import { facetChoices, reviewCount } from '../lib/library/facets';
+	import { facetChoices, findTags, NO_CHOICES, reviewCount } from '../lib/library/facets';
+	import { remember, usesOf } from '../lib/library/remember';
+	import { orderedShelf, shelfName } from '../lib/library/shelves';
+	import { added, type Uses } from '../lib/library/uses';
 	import { MAX_SELECTED, Selection } from '../lib/library/selection.svelte';
 	import {
 		appendEntries,
@@ -62,32 +60,18 @@
 		withWorks
 	} from '../lib/library/entries';
 	import { SeriesBooks } from '../lib/library/seriesBooks.svelte';
-	import { effectiveSort, sortText, WORK_SORTS } from '../lib/library/sort';
+	import { effectiveSort, SHELF_SORTS, sortText, WORK_SORTS } from '../lib/library/sort';
 	import { buildQuery } from '../lib/url';
 
 	const PAGE_SIZE = 48;
 	const SEARCH_DELAY_MS = 300;
 
-	// The view, the search and the filters live in the URL (?view=&q=&format=&genre=&...) so that
-	// they survive reloads and can be shared. Each view remembers its own search while the app
-	// runs; the filters are shared.
+	// The search, the sort and the filters live in the URL (?q=&shelf=&format=&genre=&...) so that
+	// they survive reloads and can be shared.
 	const here = $derived(parseViewState(page.url.searchParams));
-	const view = $derived(here.view);
 	/** What the address says, then what was applied, then the account's default. */
 	const filters = $derived(currentFilters(page.url.searchParams));
 	const fallback = $derived(defaultFilters());
-
-	function storage(): Storage | null {
-		try {
-			return typeof localStorage === 'undefined' ? null : localStorage;
-		} catch {
-			return null;
-		}
-	}
-
-	// Just started (nothing remembered) on the bare library: back to the view of last time.
-	const startView =
-		viewMemory.last === null && page.url.search === '' ? loadLastView(storage()) : 'books';
 
 	/** An address of the library with these filters. */
 	function hrefOf(next: ViewState, chosen: LibraryFilters): string {
@@ -103,34 +87,18 @@
 		const current = here;
 		const named = parseFilters(page.url.searchParams);
 		untrack(() => {
-			if (startView !== 'books' && viewMemory.last === null) {
-				viewMemory.remember({ view: startView, q: '', sort: null });
-				replace(hrefOf(viewMemory.recall(startView), filters));
-				return;
-			}
 			viewMemory.remember(current);
-			saveLastView(storage(), current.view);
-			// An old address of the Series view: its books are in the one list now.
-			if (page.url.searchParams.get('view') === 'series') {
-				if (named) applied.filters = named;
-				replace(hrefOf(current, filters));
-				return;
-			}
 			// An address that names filters is the choice from now on; one that does not is filled in,
 			// so that a link or a reload keeps what is on.
 			if (named) applied.filters = named;
-			else if (!isEmpty(filters) || (applied.filters && defaultFilters()))
+			// An old address of the Series or Folders view: the one list now.
+			if (page.url.searchParams.has('view')) replace(hrefOf(current, filters));
+			else if (!named && (!isEmpty(filters) || (applied.filters && defaultFilters())))
 				replace(hrefOf(current, filters));
 		});
 	});
 
-	const hrefs = $derived(
-		Object.fromEntries(
-			VIEWS.map((v) => [v, hrefOf(v === here.view ? here : viewMemory.recall(v), filters)])
-		) as Record<LibraryView, string>
-	);
-
-	/** Folders, hiding and custom filters exist on this server (an older one has none of it). */
+	/** Shelves, hiding and custom filters exist (false until `/info` is read). */
 	const organise = $derived(organisationOn());
 
 	let searchText = $state(untrack(() => here.q));
@@ -159,9 +127,12 @@
 	);
 	const count = $derived(organise ? filterCount(usable) : 0);
 	const filtered = $derived(here.q !== '' || count > 0);
+	/** The one reading list in the filter, whose own order can be shown. */
+	const listShelf = $derived(orderedShelf(usable, folders.list));
+	const sortFields = $derived(listShelf === null ? WORK_SORTS : SHELF_SORTS);
 	// The sort of the books: the address, else the one chosen before, else the default.
 	const sort = $derived(
-		effectiveSort(WORK_SORTS, here.sort, viewMemory.recall('books').sort, defaultSort())
+		effectiveSort(sortFields, here.sort, viewMemory.recall().sort, defaultSort())
 	);
 	const sortValue = $derived(sortText(sort));
 	/** What the list depends on: another value means another list. */
@@ -179,34 +150,48 @@
 	});
 	const libraryName = (id: number) => libraries.find((l) => l.id === id)?.name ?? `#${id}`;
 
-	const labels = $derived(filterLabels(usable, libraryName));
+	const labels = $derived(filterLabels(usable, libraryName, (id) => shelfName(folders.list, id)));
+	/** My order with nothing else narrowing: the list can be put in order. */
+	const reordering = $derived(
+		listShelf !== null && sort.field === 'shelf' && !sort.reversed && here.q === '' && count === 1
+	);
+	/** The one shelf of mine in the filter: its cards can be taken off it. */
+	const oneShelf = $derived.by(() => {
+		if (usable.shelves.length !== 1) return null;
+		const found = folders.list.find((f) => f.id === usable.shelves[0]);
+		return found?.mine && found.kind === 'folder' ? found : null;
+	});
 	const defaultDiffers = $derived(fallback !== null && !sameFilters(fallback, filters));
 
 	// The filter dialog and the other dialogs.
 	let dialogOpen = $state(false);
 	/** How many books need review, for the choice in the dialog (null: not offered). */
 	let toReview = $state<number | null>(null);
-	/** The filter a new smart folder starts with. */
-	let smartFilter = $state.raw<unknown>(undefined);
+	/** The filter that is being saved. */
+	let saving = $state.raw<unknown>(undefined);
 
 	// The choices of the dialog. A group is counted without its own condition, so that another of
 	// its choices can still be added.
-	let genres = $state<{ slug: string; count: number }[]>([]);
-	let languages = $state<string[]>([]);
+	let choices = $state.raw(NO_CHOICES);
+	let shelfUses = $state.raw<Uses>({});
+	let genreUses = $state.raw<Uses>({});
 	let asked = 0;
 
 	async function countFacets(chosen: LibraryFilters) {
 		const mine = ++asked;
 		try {
 			const found = await facetChoices(chosen, here.q, usable.custom);
-			if (mine !== asked) return;
-			({ genres, languages } = found);
+			if (mine === asked) choices = found;
 		} catch {
 			// The dialog still has what is chosen.
 		}
 	}
 
 	function openDialog() {
+		shelfUses = usesOf('shelf');
+		genreUses = usesOf('genre');
+		// A shelf may have gone on another device: a saved filter that names it must not be applied.
+		void refreshFolders();
 		dialogOpen = true;
 		if (!mayIdentify) return;
 		reviewCount(usable).then(
@@ -255,11 +240,6 @@
 		filter: organise ? filtersText(usable) : undefined,
 		sort: sortValue,
 		includeHidden: usable.showHidden
-	});
-
-	$effect(() => {
-		void view;
-		untrack(() => selection.stop());
 	});
 
 	$effect(() => {
@@ -355,7 +335,6 @@
 		version += 1;
 		seriesBooks.clear();
 		void refreshFolders();
-		if (view !== 'books') return;
 		generation += 1;
 		loadingMore = false;
 		void load(usable, here.q, sortValue, 0);
@@ -394,7 +373,7 @@
 
 	// A new filter starts a new list.
 	$effect(() => {
-		void [listKey, organise, view];
+		void [listKey, organise];
 		untrack(() => {
 			// Back/forward changed the URL: show it in the box, unless the user is typing there.
 			if (searchInput !== document.activeElement && searchText.trim() !== here.q)
@@ -403,14 +382,27 @@
 			if (!note?.undo) note = null;
 			actionError = null;
 			seriesBooks.clear();
-			if (view === 'books') reload();
+			reload();
 		});
 	});
 
-	// Folders are needed by the "Add to folder" dialogs: ask once the server is known to have them.
+	// The shelves name the filters: ask once the server is known to have them, and again on every
+	// visit, as another device may have changed them.
 	$effect(() => {
-		if (organise) void loadFolders();
+		if (organise) untrack(() => void loadFolders(true));
 	});
+
+	async function takeOff(work: OrganisedWork) {
+		if (!oneShelf) return;
+		try {
+			await removeCollectionWork(oneShelf.id, work.id);
+			say(t('web.shelfOrder.gone', { title: work.title }));
+			selection.remove([work.id]);
+			changed();
+		} catch (e) {
+			actionError = errorMessage(e);
+		}
+	}
 
 	function loadMore() {
 		if (loading || loadingMore || !hasMore) return;
@@ -428,10 +420,13 @@
 	}
 
 	/** Use these filters until the app is closed (or others are applied). */
-	function apply(chosen: LibraryFilters, patch: Partial<ViewState> = {}) {
+	function apply(chosen: LibraryFilters) {
+		// What this reader filters by is offered first.
+		remember('shelf', added(usable.shelves, chosen.shelves));
+		remember('genre', added(usable.genres, chosen.genres));
 		applied.filters = chosen;
 		dialogOpen = false;
-		replace(hrefOf({ ...here, ...patch }, chosen));
+		replace(hrefOf(here, chosen));
 	}
 
 	function applyAsDefault(chosen: LibraryFilters) {
@@ -444,9 +439,9 @@
 		navigate({ q: '' });
 	}
 
-	function saveSmart(chosen: LibraryFilters) {
+	function save(chosen: LibraryFilters) {
 		dialogOpen = false;
-		smartFilter = filtersJson(chosen) ?? undefined;
+		saving = filtersJson(chosen) ?? undefined;
 	}
 
 	// Infinite scroll: load the next page when the sentinel comes into view.
@@ -474,24 +469,20 @@
 	<div class="top">
 		<!-- Not a form: the ⋮ menu in it opens dialogs that have one. -->
 		<div class="search" role="search">
-			<label class="visually-hidden" for="search">
-				{view === 'folders' ? t('web.library.searchFolders') : t('web.library.searchLabel')}
-			</label>
+			<label class="visually-hidden" for="search">{t('web.library.searchLabel')}</label>
 			<input
 				id="search"
 				type="search"
-				placeholder={view === 'folders'
-					? t('web.library.searchFoldersPlaceholder')
-					: t('web.library.searchPlaceholder')}
+				placeholder={t('web.library.searchPlaceholder')}
 				autocomplete="off"
 				bind:this={searchInput}
 				bind:value={searchText}
 				oninput={onSearchInput}
 			/>
-			{#if view === 'books' && !loading && !error}
+			{#if !loading && !error}
 				<span class="count muted" role="status">{t('common.books', { count: workTotal })}</span>
 			{/if}
-			{#if organise && view === 'books'}
+			{#if organise && !reordering}
 				<SelectionMenu
 					{selection}
 					query={selectQuery}
@@ -504,9 +495,8 @@
 			{/if}
 		</div>
 
-		<div class="bar">
-			<LibraryTabs active={view} {hrefs} folders={organise} />
-			{#if organise}
+		{#if organise}
+			<div class="bar">
 				<button
 					class="btn secondary small"
 					type="button"
@@ -515,19 +505,17 @@
 				>
 					{count > 0 ? t('web.library.filterCount', { count }) : t('web.library.filter')}
 				</button>
-				{#if view === 'books'}
-					<SortMenu
-						fields={WORK_SORTS}
-						{sort}
-						onchoose={(value) => navigate({ sort: value })}
-						ondefault={(value) => void chooseLibrarySort(value)}
-						isDefault={sortText(sort) === (defaultSort() ?? 'title')}
-					/>
-				{/if}
-			{/if}
-		</div>
+				<SortMenu
+					fields={sortFields}
+					{sort}
+					onchoose={(value) => navigate({ sort: value })}
+					ondefault={sort.field === 'shelf' ? undefined : (value) => void chooseLibrarySort(value)}
+					isDefault={sortText(sort) === (defaultSort() ?? 'title')}
+				/>
+			</div>
+		{/if}
 
-		{#if selection.active && view === 'books'}
+		{#if selection.active}
 			<div class="selection" role="region" aria-label={t('web.library.selection')}>
 				<span role="status">{t('common.selected', { count: selection.ids.size })}</span>
 				<button
@@ -562,7 +550,7 @@
 	</p>
 {/if}
 
-{#if view === 'books' && !filtered}
+{#if !filtered}
 	{#key version}<ContinueRow />{/key}
 {/if}
 
@@ -582,8 +570,12 @@
 	</div>
 {/if}
 
-{#if view === 'folders'}
-	{#if organise}<FoldersView filter={here} filters={usable} {libraries} />{/if}
+{#if reordering && listShelf !== null}
+	<ShelfOrder
+		shelfId={listShelf}
+		name={shelfName(folders.list, listShelf) ?? ''}
+		onchanged={changed}
+	/>
 {:else if error}
 	<p class="alert" role="alert">{error}</p>
 	<p><button class="btn secondary" onclick={reload}>{t('common.retry')}</button></p>
@@ -631,6 +623,7 @@
 			showHidden={usable.showHidden}
 			menu={organise}
 			selection={organise ? selection : undefined}
+			onremove={oneShelf ? takeOff : undefined}
 			onchange={(list) => {
 				workTotal -= works.length - list.works.length;
 				entries = withWorks(entries, list.works);
@@ -654,26 +647,26 @@
 	<FilterDialog
 		initial={usable}
 		{libraries}
-		{genres}
-		{languages}
+		{choices}
+		folders={folders.list}
+		{shelfUses}
+		{genreUses}
 		onchange={(chosen) => void countFacets(chosen)}
+		findTags={(chosen, text) => findTags(chosen, here.q, usable.custom, text)}
 		ageRatings={ageRatings(session.info)}
 		{toReview}
 		onapply={(chosen) => apply(chosen)}
 		ondefault={applyAsDefault}
-		onsmart={saveSmart}
+		onsave={save}
 		onclose={() => (dialogOpen = false)}
 	/>
 {/if}
 
-{#if smartFilter !== undefined}
-	<FolderDialog
-		presetKind="smart"
-		presetFilter={smartFilter}
-		{libraries}
-		ageRatings={ageRatings(session.info)}
-		onclose={() => (smartFilter = undefined)}
-		onsaved={(saved) => say(t('web.library.savedSmart', { name: saved.name }))}
+{#if saving !== undefined}
+	<SaveFilterDialog
+		filter={saving}
+		onclose={() => (saving = undefined)}
+		onsaved={(name) => say(t('web.library.savedFilter', { name }))}
 	/>
 {/if}
 

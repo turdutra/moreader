@@ -7,7 +7,7 @@
 	import type { SelectQuery } from '../../library/actions';
 	import { MAX_SELECTED, type Selection } from '../../library/selection.svelte';
 	import type { MenuSection } from '../../bookPage';
-	import AddToFolderDialog from '../AddToFolderDialog.svelte';
+	import AddToShelfDialog from '../AddToShelfDialog.svelte';
 	import Menu from '../Menu.svelte';
 	import ConfirmHideDialog from './ConfirmHideDialog.svelte';
 
@@ -20,7 +20,7 @@
 		listKey: string;
 		onnote: (text: string, undo?: number[]) => void;
 		onerror: (text: string) => void;
-		/** Something was hidden, shown or put in a folder. */
+		/** Something was hidden, shown or put on a shelf. */
 		onchanged: () => void;
 	}
 
@@ -50,7 +50,7 @@
 			{
 				id: 'actions',
 				items: [
-					{ id: 'add', label: t('common.addToFolder') },
+					{ id: 'add', label: t('common.addToShelf') },
 					{ id: 'hide', label: t('common.hide') },
 					...(mayUnhide ? [{ id: 'unhide', label: t('common.unhide') }] : [])
 				]
@@ -163,12 +163,12 @@
 {/if}
 
 {#if adding}
-	<AddToFolderDialog
+	<AddToShelfDialog
 		workIds={adding}
 		what={t('common.books', { count: adding.length })}
 		onclose={() => (adding = null)}
 		ondone={(message) => {
-			// The dialog reads the folders again; the list itself did not change.
+			// The dialog reads the shelves again; the list itself did not change.
 			selection.stop();
 			onnote(message);
 		}}

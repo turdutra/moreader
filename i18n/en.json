@@ -31,7 +31,6 @@
 		"remove": "Remove",
 		"edit": "Edit",
 		"add": "Add",
-		"create": "Create",
 		"rename": "Rename",
 		"move": "Move",
 		"done": "Done",
@@ -195,7 +194,6 @@
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
-		"saveSmartFolder": "Save as smart folder…",
 		"clearSearch": "Clear search",
 		"loadMore": "Load more",
 		"loadingMore": "Loading more…",
@@ -221,7 +219,6 @@
 		"volume": "Vol. {number}",
 		"chapter": "Ch. {number}",
 		"matchedByUser": "Matched by you",
-		"comicOrManga": "Comic or manga",
 		"unread": "Unread",
 		"endOfChapterShort": "End of chapter",
 		"unknownPlace": "Unknown place",
@@ -294,14 +291,10 @@
 		"file": "File",
 		"sendTo": "Send to",
 		"sendToEreaderTitle": "Send to e-reader",
-		"folder": "Folder",
 		"newFolder": "New folder",
 		"topLevel": "Top level",
 		"open": "Open",
 		"deleteReview": "Delete review",
-		"descriptionOptional": "Description (optional)",
-		"noFolders": "No folders yet.",
-		"loadingFolders": "Loading your folders…",
 		"color": {
 			"yellow": "yellow",
 			"green": "green",
@@ -335,7 +328,6 @@
 		"rightToLeft": "Right to left",
 		"fit": "Fit",
 		"readerTitle": "Reader",
-		"folderTitle": "Folder",
 		"libraryNone": "No libraries to pick.",
 		"identifiedBy": "Identified by {name} · {date}",
 		"deletedUser": "a deleted user",
@@ -398,7 +390,40 @@
 		"deleteForeverBody": "This cannot be undone.",
 		"emptyTrash": "Empty trash",
 		"emptyTrashTitle": "{count, plural, one {Delete # book for good?} other {Delete # books for good?}}",
-		"emptyTrashKept": "{count, plural, one {# could not be deleted and is still here.} other {# could not be deleted and are still here.}}"
+		"emptyTrashKept": "{count, plural, one {# could not be deleted and is still here.} other {# could not be deleted and are still here.}}",
+		"shelves": "Shelves",
+		"shelf": "Shelf",
+		"newShelf": "New shelf",
+		"newShelfOption": "New shelf…",
+		"newShelfName": "Name of the new shelf",
+		"noShelves": "No shelves yet.",
+		"addToShelf": "Add to shelf",
+		"deleteShelfQuestion": "Delete “{name}”? Its books stay in the library.",
+		"deleteShelfInside": "What is inside it stays too: {names}.",
+		"deleteFilterQuestion": "Delete “{name}”? No book changes.",
+		"deleteNamed": "Delete {name}",
+		"renameNamed": "Rename {name}",
+		"removeNamed": "Remove {name}",
+		"keepMyOrder": "Keep my order (reading list)",
+		"myOrder": "My order",
+		"savedFilters": "Saved filters",
+		"saveThisFilter": "Save this filter",
+		"tags": "Tags",
+		"location": "Location",
+		"choose": "Choose",
+		"more": "More",
+		"less": "Less",
+		"moreCount": "{count} more",
+		"findTag": "Find a tag",
+		"noTagFound": "No tag found.",
+		"newTag": "New tag",
+		"tagsUpTo": "Tags (up to {max})",
+		"genresAndTags": "Genres and tags",
+		"editGenresAndTags": "Edit genres and tags",
+		"changesForEveryone": "This changes the book for everyone.",
+		"asFound": "As found",
+		"shelfNotDeleted": "Nothing was deleted. {error}",
+		"savedFilterShelfGone": "A shelf in “{name}” is gone, so the filter was not applied."
 	},
 	"web": {
 		"language": {
@@ -433,19 +458,9 @@
 			"addLibrary": "Add a library",
 			"emptyTitle": "No books yet",
 			"emptyBody": "Ask an administrator to add a library.",
-			"savedSmart": "Saved the smart folder “{name}”.",
 			"sorts": {
-				"titleAz": "Title A to Z",
-				"titleZa": "Title Z to A",
-				"newest": "Newest first",
-				"oldest": "Oldest first",
-				"rating": "My rating",
-				"lastRead": "Last read",
-				"series": "Series order"
+				"rating": "My rating"
 			},
-			"searchFolders": "Search folders",
-			"searchFoldersPlaceholder": "Search folders…",
-			"lockedRule": "A rule of this smart folder",
 			"seriesAudio": "{count} of {total} as audiobook",
 			"seriesComic": "{count} of {total} as comic",
 			"seriesEbook": "{count} of {total} as ebook",
@@ -458,13 +473,11 @@
 			"noFilters": "No filters",
 			"backToDefault": "Back to default",
 			"searchUnfiltered": "Search without filters",
-			"helpClear": "Clear empties the choices here; nothing changes until you apply.",
-			"helpDefault": "Make default: the Library opens like this on all your devices.",
-			"notInDefault": "Tags and extra conditions aren’t kept in the default.",
+			"notInDefault": "Extra conditions aren’t kept in the default.",
 			"selection": "Selection",
 			"selectionLimit": "A selection holds at most {count} books.",
 			"partly": "{done} of {total} books done. {error}",
-			"viewOptions": "View options"
+			"savedFilter": "Saved the filter “{name}”."
 		},
 		"badge": {
 			"both": "both",
@@ -479,7 +492,7 @@
 			"hiddenBadge": "Hidden",
 			"select": "Select {title}",
 			"actionsFor": "Actions for {title}",
-			"removeFromFolder": "Remove from this folder"
+			"removeFromShelf": "Remove from this shelf"
 		},
 		"continue": {
 			"reading": "Reading",
@@ -487,10 +500,6 @@
 			"progress": "Progress",
 			"listenTo": "Continue listening to {title}",
 			"read": "Continue reading {title}"
-		},
-		"tabs": {
-			"libraryView": "Library view",
-			"books": "Books"
 		},
 		"book": {
 			"splitFormat": "Split format…",
@@ -504,8 +513,6 @@
 			"translatedBy": "Translated by {names}",
 			"volume": "Volume {number}",
 			"chapter": "Chapter {number}",
-			"languageYear": "Language and year",
-			"inFolders": "In my folders:",
 			"hiddenNow": "Hidden from your library. Show hidden books in the library filters to find it again.",
 			"backNow": "Back in your library.",
 			"clearGroup": "Confirm clearing the rating",
@@ -545,7 +552,6 @@
 			"fieldFinishedOn": "I finished it",
 			"fieldAddedAt": "Added to the library",
 			"fieldHasProgress": "I have started it",
-			"fieldInFolder": "In folder",
 			"unknownFormat": "unknown format.",
 			"notLibraryId": "not a library id.",
 			"unknownStatus": "unknown status.",
@@ -556,7 +562,7 @@
 			"notDateRange": "not a date range.",
 			"notDate": "not a date.",
 			"notBoolean": "not true or false.",
-			"notFolderId": "not a folder id.",
+			"notFolderId": "not a shelf id.",
 			"conditionNotObject": "A condition is not an object.",
 			"conditionManyFields": "A condition has more than one field.",
 			"unknownField": "Unknown field \"{field}\".",
@@ -575,7 +581,7 @@
 			"pickDate": "Pick a start or an end date.",
 			"dateFormat": "Dates look like 2026-01-31.",
 			"dateOrder": "The start date is after the end.",
-			"pickFolder": "Pick a folder.",
+			"pickFolder": "Pick a shelf.",
 			"typeSomething": "Type something to look for.",
 			"maxCharacters": "At most {max} characters.",
 			"maxConditions": "At most {max} conditions.",
@@ -588,7 +594,11 @@
 			"range": "{label}: {from} to {to}",
 			"from": "{label}: from {from}",
 			"until": "{label}: until {to}",
-			"valueNo": "{label}: no"
+			"valueNo": "{label}: no",
+			"editShelves": "Edit shelves",
+			"editSaved": "Edit saved filters",
+			"noSaved": "No saved filters yet.",
+			"fieldOnShelf": "On shelf"
 		},
 		"access": {
 			"allLibraries": "All libraries",
@@ -622,20 +632,7 @@
 			"failed": "Could not send the file."
 		},
 		"tree": {
-			"noSuch": "That folder does not exist.",
-			"notYours": "This folder is not yours to move.",
-			"intoItself": "A folder cannot go into itself.",
-			"intoChild": "A folder cannot go into one of its own subfolders.",
-			"pickOwn": "Pick one of your own folders.",
-			"smartNoChildren": "A smart folder cannot hold folders.",
-			"tooDeep": "Folders go at most {max} levels deep.",
-			"sharedBy": "shared by {owner}",
-			"someone": "someone",
-			"smart": "smart",
-			"list": "list",
-			"folders": "Folders",
-			"closeNamed": "Close {name}",
-			"openNamed": "Open {name}"
+			"smartNoChildren": "A smart folder cannot hold folders."
 		},
 		"metadata": {
 			"titleEmpty": "The title cannot be empty.",
@@ -1055,40 +1052,8 @@
 		"stars": {
 			"keys": "/ 5 — Enter saves"
 		},
-		"folderDialog": {
-			"addedAlreadyOne": "{what} is already in {folder}.",
-			"addedAlreadyMany": "{what} are already in {folder}.",
-			"addedOne": "Added {what} to {folder}.",
-			"addedMany": "Added {books} to {folder}.",
-			"addedManySome": "Added {books} to {folder} ({count} already there).",
-			"theFolder": "the folder",
-			"addTitle": "Add {what} to a folder",
-			"alreadyIn": "(already in)",
-			"newOption": "New folder…",
-			"newName": "Name of the new folder",
-			"editTitle": "Edit “{name}”",
-			"kind": "Kind",
-			"kindFolder": "Folder: books I put in it",
-			"kindList": "Reading list: books in an order I choose",
-			"kindSmart": "Smart folder: books that match a filter",
-			"inside": "Inside",
-			"readingList": "Reading list (keep my order)",
-			"visibility": "Who can see it",
-			"private": "Only me",
-			"shared": "Every user of this server, read-only",
-			"filter": "Filter"
-		},
-		"move": {
-			"title": "Move “{name}” to…",
-			"place": "New place"
-		},
 		"workFolders": {
-			"title": "Folders of “{title}”",
-			"none": "No folder yet.",
-			"holding": "Folders that hold this book",
-			"createAndAdd": "Create and add",
-			"added": "Added to {name}.",
-			"removed": "Removed from {name}."
+			"added": "Added to {name}."
 		},
 		"comic": {
 			"removeHere": "Remove the bookmark on this page",
@@ -1117,39 +1082,6 @@
 			"goTo": "Go to page {page}",
 			"webtoonLabel": "Comic pages, vertical scroll",
 			"noPages": "This comic has no pages the server can read."
-		},
-		"folders": {
-			"unavailable": "This server does not have folders yet. Update it to use them.",
-			"hide": "Hide folders",
-			"show": "Show folders",
-			"intro": "Folders, reading lists and smart folders are only your way of sorting the library: they never change the files. Pick one on the left, or make a new one."
-		},
-		"folder": {
-			"defaultOrder": "Default order",
-			"myOrder": "My order",
-			"gone": "“{title}” is no longer in this folder.",
-			"notFound": "Folder not found",
-			"notFoundBody": "It may have been deleted, or it is no longer shared with you.",
-			"back": "Back to folders",
-			"smartBadge": "smart folder",
-			"listBadge": "reading list",
-			"sharedBadge": "shared",
-			"byOwner": "by {owner} · read-only",
-			"moveTo": "Move to…",
-			"confirmGroup": "Confirm deleting {name}",
-			"confirmQuestion": "Delete “{name}”? Its books stay in the library.",
-			"matchingAll": "Shows books matching all of:",
-			"matchingAny": "Shows books matching any of:",
-			"emptyTitle": "Nothing here yet",
-			"emptySmart": "No book matches this filter right now.",
-			"emptyFolder": "Add books from the library: use “Select” there, or the “…” menu on a book.",
-			"openLibrary": "Open the library",
-			"readingOrder": "{name}, in reading order",
-			"hiddenBadge": "hidden",
-			"moveUp": "Move {title} up",
-			"moveDown": "Move {title} down",
-			"showingFirst": "Showing the first {shown} of {total}.",
-			"moved": "{title} moved to position {position} of {total}"
 		},
 		"builder": {
 			"invalid": "The filter is not valid.",
@@ -1186,8 +1118,8 @@
 			"started": "Started",
 			"haveStarted": "I have started it",
 			"notStarted": "I have not started it",
-			"folder": "Folder",
-			"pickFolder": "Pick a folder…",
+			"folder": "Shelf",
+			"pickFolder": "Pick a shelf…",
 			"sharedOwner": "shared",
 			"add": "Add a condition",
 			"addOption": "Add a condition…",
@@ -1339,13 +1271,39 @@
 			"lowest": "lowest first",
 			"useDefault": "Use as default",
 			"buttonLabel": "Sort: {field}, {direction}",
-			"option": "{field}, {direction}"
+			"option": "{field}, {direction}",
+			"listOrder": "first to last",
+			"listReversed": "last to first"
 		},
 		"librarySettings": {
 			"defaultSort": "Default sorting",
 			"defaultFilter": "Default filter",
 			"none": "None",
 			"change": "Change…"
+		},
+		"shelfOrder": {
+			"label": "{name}, in my order",
+			"empty": "No books on this shelf.",
+			"gone": "“{title}” is no longer on this shelf.",
+			"moveUp": "Move {title} up",
+			"moveDown": "Move {title} down",
+			"showingFirst": "Showing the first {shown} of {total}.",
+			"moved": "{title} moved to position {position} of {total}"
+		},
+		"shelfDialog": {
+			"addedAlreadyOne": "{what} is already on {shelf}.",
+			"addedAlreadyMany": "{what} are already on {shelf}.",
+			"addedOne": "Added {what} to {shelf}.",
+			"addedMany": "Added {books} to {shelf}.",
+			"addedManySome": "Added {books} to {shelf} ({count} already there).",
+			"theShelf": "the shelf",
+			"addTitle": "Add {what} to a shelf",
+			"alreadyOn": "(already on it)"
+		},
+		"workShelves": {
+			"title": "Shelves of “{title}”",
+			"added": "Added to {name}.",
+			"removed": "Removed from {name}."
 		}
 	},
 	"reader": {

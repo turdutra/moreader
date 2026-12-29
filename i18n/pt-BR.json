@@ -31,7 +31,6 @@
 		"remove": "Remover",
 		"edit": "Editar",
 		"add": "Adicionar",
-		"create": "Criar",
 		"rename": "Renomear",
 		"move": "Mover",
 		"done": "Concluído",
@@ -195,7 +194,6 @@
 		},
 		"books": "{count, plural, one {# livro} other {# livros}}",
 		"addToFolder": "Adicionar à pasta…",
-		"saveSmartFolder": "Salvar como pasta inteligente…",
 		"clearSearch": "Limpar busca",
 		"loadMore": "Carregar mais",
 		"loadingMore": "Carregando mais…",
@@ -221,7 +219,6 @@
 		"volume": "Vol. {number}",
 		"chapter": "Cap. {number}",
 		"matchedByUser": "Confirmado por você",
-		"comicOrManga": "Quadrinho ou mangá",
 		"unread": "Não lido",
 		"endOfChapterShort": "Fim do capítulo",
 		"unknownPlace": "Local desconhecido",
@@ -294,14 +291,10 @@
 		"file": "Arquivo",
 		"sendTo": "Enviar para",
 		"sendToEreaderTitle": "Enviar para o leitor",
-		"folder": "Pasta",
 		"newFolder": "Nova pasta",
 		"topLevel": "Raiz",
 		"open": "Abrir",
 		"deleteReview": "Excluir resenha",
-		"descriptionOptional": "Descrição (opcional)",
-		"noFolders": "Ainda não há pastas.",
-		"loadingFolders": "Carregando suas pastas…",
 		"color": {
 			"yellow": "amarelo",
 			"green": "verde",
@@ -335,7 +328,6 @@
 		"rightToLeft": "Da direita para a esquerda",
 		"fit": "Ajuste",
 		"readerTitle": "Leitor",
-		"folderTitle": "Pasta",
 		"libraryNone": "Não há bibliotecas para escolher.",
 		"identifiedBy": "Identificado por {name} · {date}",
 		"deletedUser": "um usuário excluído",
@@ -398,7 +390,40 @@
 		"deleteForeverBody": "Isso não pode ser desfeito.",
 		"emptyTrash": "Esvaziar a lixeira",
 		"emptyTrashTitle": "{count, plural, one {Excluir # livro de vez?} other {Excluir # livros de vez?}}",
-		"emptyTrashKept": "{count, plural, one {# não pôde ser excluído e continua aqui.} other {# não puderam ser excluídos e continuam aqui.}}"
+		"emptyTrashKept": "{count, plural, one {# não pôde ser excluído e continua aqui.} other {# não puderam ser excluídos e continuam aqui.}}",
+		"shelves": "Estantes",
+		"shelf": "Estante",
+		"newShelf": "Nova estante",
+		"newShelfOption": "Nova estante…",
+		"newShelfName": "Nome da nova estante",
+		"noShelves": "Nenhuma estante ainda.",
+		"addToShelf": "Adicionar à estante",
+		"deleteShelfQuestion": "Excluir “{name}”? Os livros continuam na biblioteca.",
+		"deleteShelfInside": "O que está dentro dela também continua: {names}.",
+		"deleteFilterQuestion": "Excluir “{name}”? Nenhum livro muda.",
+		"deleteNamed": "Excluir {name}",
+		"renameNamed": "Renomear {name}",
+		"removeNamed": "Remover {name}",
+		"keepMyOrder": "Manter minha ordem (lista de leitura)",
+		"myOrder": "Minha ordem",
+		"savedFilters": "Filtros salvos",
+		"saveThisFilter": "Salvar este filtro",
+		"tags": "Etiquetas",
+		"location": "Local",
+		"choose": "Escolher",
+		"more": "Mais",
+		"less": "Menos",
+		"moreCount": "Mais {count}",
+		"findTag": "Procurar etiqueta",
+		"noTagFound": "Nenhuma etiqueta encontrada.",
+		"newTag": "Nova etiqueta",
+		"tagsUpTo": "Etiquetas (até {max})",
+		"genresAndTags": "Gêneros e etiquetas",
+		"editGenresAndTags": "Editar gêneros e etiquetas",
+		"changesForEveryone": "Isto muda o livro para todos.",
+		"asFound": "Como encontrado",
+		"shelfNotDeleted": "Nada foi excluído. {error}",
+		"savedFilterShelfGone": "Uma estante de “{name}” não existe mais; o filtro não foi aplicado."
 	},
 	"web": {
 		"language": {
@@ -433,19 +458,9 @@
 			"addLibrary": "Adicionar biblioteca",
 			"emptyTitle": "Ainda não há livros",
 			"emptyBody": "Peça a um administrador para adicionar uma biblioteca.",
-			"savedSmart": "Pasta inteligente “{name}” salva.",
 			"sorts": {
-				"titleAz": "Título de A a Z",
-				"titleZa": "Título de Z a A",
-				"newest": "Mais novos primeiro",
-				"oldest": "Mais antigos primeiro",
-				"rating": "Minha avaliação",
-				"lastRead": "Lidos recentemente",
-				"series": "Ordem na série"
+				"rating": "Minha avaliação"
 			},
-			"searchFolders": "Buscar pastas",
-			"searchFoldersPlaceholder": "Buscar pastas…",
-			"lockedRule": "Uma regra desta pasta inteligente",
 			"seriesAudio": "{count} de {total} em audiolivro",
 			"seriesComic": "{count} de {total} em quadrinhos",
 			"seriesEbook": "{count} de {total} em e-book",
@@ -458,13 +473,11 @@
 			"noFilters": "Sem filtros",
 			"backToDefault": "Voltar ao padrão",
 			"searchUnfiltered": "Buscar sem filtros",
-			"helpClear": "Limpar esvazia as escolhas aqui; nada muda até você aplicar.",
-			"helpDefault": "Tornar padrão: a Biblioteca abre assim em todos os seus aparelhos.",
-			"notInDefault": "Etiquetas e condições extras não ficam no padrão.",
+			"notInDefault": "Condições extras não ficam no padrão.",
 			"selection": "Seleção",
 			"selectionLimit": "Uma seleção tem no máximo {count} livros.",
 			"partly": "{done} de {total} livros concluídos. {error}",
-			"viewOptions": "Opções de exibição"
+			"savedFilter": "Filtro “{name}” salvo."
 		},
 		"badge": {
 			"both": "ambos",
@@ -479,7 +492,7 @@
 			"hiddenBadge": "Oculto",
 			"select": "Selecionar {title}",
 			"actionsFor": "Ações de {title}",
-			"removeFromFolder": "Remover desta pasta"
+			"removeFromShelf": "Tirar desta estante"
 		},
 		"continue": {
 			"reading": "Lendo",
@@ -487,10 +500,6 @@
 			"progress": "Progresso",
 			"listenTo": "Continuar ouvindo {title}",
 			"read": "Continuar lendo {title}"
-		},
-		"tabs": {
-			"libraryView": "Modo da biblioteca",
-			"books": "Livros"
 		},
 		"book": {
 			"splitFormat": "Separar formato…",
@@ -504,8 +513,6 @@
 			"translatedBy": "Traduzido por {names}",
 			"volume": "Volume {number}",
 			"chapter": "Capítulo {number}",
-			"languageYear": "Idioma e ano",
-			"inFolders": "Nas minhas pastas:",
 			"hiddenNow": "Ocultado da sua biblioteca. Para encontrá-lo, mostre os ocultos nos filtros da biblioteca.",
 			"backNow": "De volta à sua biblioteca.",
 			"clearGroup": "Confirmar remoção da avaliação",
@@ -545,7 +552,6 @@
 			"fieldFinishedOn": "Data em que terminei",
 			"fieldAddedAt": "Adicionado à biblioteca",
 			"fieldHasProgress": "Já comecei",
-			"fieldInFolder": "Na pasta",
 			"unknownFormat": "formato desconhecido.",
 			"notLibraryId": "não é um id de biblioteca.",
 			"unknownStatus": "status desconhecido.",
@@ -556,7 +562,7 @@
 			"notDateRange": "não é um intervalo de datas.",
 			"notDate": "não é uma data.",
 			"notBoolean": "não é verdadeiro nem falso.",
-			"notFolderId": "não é um id de pasta.",
+			"notFolderId": "não é o identificador de uma estante.",
 			"conditionNotObject": "Uma condição não é um objeto.",
 			"conditionManyFields": "Uma condição tem mais de um campo.",
 			"unknownField": "Campo desconhecido \"{field}\".",
@@ -575,7 +581,7 @@
 			"pickDate": "Escolha uma data inicial ou final.",
 			"dateFormat": "As datas têm o formato 2026-01-31.",
 			"dateOrder": "A data inicial é posterior à final.",
-			"pickFolder": "Escolha uma pasta.",
+			"pickFolder": "Escolha uma estante.",
 			"typeSomething": "Digite algo para buscar.",
 			"maxCharacters": "No máximo {max} caracteres.",
 			"maxConditions": "No máximo {max} condições.",
@@ -588,7 +594,11 @@
 			"range": "{label}: de {from} a {to}",
 			"from": "{label}: a partir de {from}",
 			"until": "{label}: até {to}",
-			"valueNo": "{label}: não"
+			"valueNo": "{label}: não",
+			"editShelves": "Editar estantes",
+			"editSaved": "Editar filtros salvos",
+			"noSaved": "Nenhum filtro salvo ainda.",
+			"fieldOnShelf": "Na estante"
 		},
 		"access": {
 			"allLibraries": "Todas as bibliotecas",
@@ -622,20 +632,7 @@
 			"failed": "Não foi possível enviar o arquivo."
 		},
 		"tree": {
-			"noSuch": "Essa pasta não existe.",
-			"notYours": "Você não pode mover esta pasta.",
-			"intoItself": "Uma pasta não pode entrar em si mesma.",
-			"intoChild": "Uma pasta não pode entrar em uma das próprias subpastas.",
-			"pickOwn": "Escolha uma das suas pastas.",
-			"smartNoChildren": "Uma pasta inteligente não pode conter pastas.",
-			"tooDeep": "As pastas podem ter no máximo {max} níveis.",
-			"sharedBy": "compartilhada por {owner}",
-			"someone": "alguém",
-			"smart": "inteligente",
-			"list": "lista",
-			"folders": "Pastas",
-			"closeNamed": "Fechar {name}",
-			"openNamed": "Abrir {name}"
+			"smartNoChildren": "Uma pasta inteligente não pode conter pastas."
 		},
 		"metadata": {
 			"titleEmpty": "O título não pode ficar vazio.",
@@ -1055,40 +1052,8 @@
 		"stars": {
 			"keys": "/ 5 — Enter salva"
 		},
-		"folderDialog": {
-			"addedAlreadyOne": "{what} já está em {folder}.",
-			"addedAlreadyMany": "{what} já estão em {folder}.",
-			"addedOne": "{what} adicionado a {folder}.",
-			"addedMany": "{books} adicionados a {folder}.",
-			"addedManySome": "{books} adicionados a {folder} ({count} já estavam lá).",
-			"theFolder": "a pasta",
-			"addTitle": "Adicionar {what} a uma pasta",
-			"alreadyIn": "(já está)",
-			"newOption": "Nova pasta…",
-			"newName": "Nome da nova pasta",
-			"editTitle": "Editar “{name}”",
-			"kind": "Tipo",
-			"kindFolder": "Pasta: os livros que eu colocar nela",
-			"kindList": "Lista de leitura: livros na ordem que eu escolher",
-			"kindSmart": "Pasta inteligente: livros que atendem a um filtro",
-			"inside": "Dentro de",
-			"readingList": "Lista de leitura (manter minha ordem)",
-			"visibility": "Quem pode ver",
-			"private": "Só eu",
-			"shared": "Todos os usuários deste servidor, somente leitura",
-			"filter": "Filtro"
-		},
-		"move": {
-			"title": "Mover “{name}” para…",
-			"place": "Novo local"
-		},
 		"workFolders": {
-			"title": "Pastas de “{title}”",
-			"none": "Ainda não há pasta.",
-			"holding": "Pastas que contêm este livro",
-			"createAndAdd": "Criar e adicionar",
-			"added": "Adicionado a {name}.",
-			"removed": "Removido de {name}."
+			"added": "Adicionado a {name}."
 		},
 		"comic": {
 			"removeHere": "Remover o marcador desta página",
@@ -1117,39 +1082,6 @@
 			"goTo": "Ir para a página {page}",
 			"webtoonLabel": "Páginas do quadrinho, rolagem vertical",
 			"noPages": "Este quadrinho não tem páginas que o servidor consiga ler."
-		},
-		"folders": {
-			"unavailable": "Este servidor ainda não tem pastas. Atualize-o para usá-las.",
-			"hide": "Ocultar pastas",
-			"show": "Mostrar pastas",
-			"intro": "Pastas, listas de leitura e pastas inteligentes são só o seu jeito de organizar a biblioteca: elas nunca alteram os arquivos. Escolha uma à esquerda ou crie uma nova."
-		},
-		"folder": {
-			"defaultOrder": "Ordem padrão",
-			"myOrder": "Minha ordem",
-			"gone": "“{title}” não está mais nesta pasta.",
-			"notFound": "Pasta não encontrada",
-			"notFoundBody": "Ela pode ter sido excluída ou não está mais compartilhada com você.",
-			"back": "Voltar às pastas",
-			"smartBadge": "pasta inteligente",
-			"listBadge": "lista de leitura",
-			"sharedBadge": "compartilhada",
-			"byOwner": "de {owner} · somente leitura",
-			"moveTo": "Mover para…",
-			"confirmGroup": "Confirmar exclusão de {name}",
-			"confirmQuestion": "Excluir “{name}”? Os livros continuam na biblioteca.",
-			"matchingAll": "Mostra livros que atendem a todas:",
-			"matchingAny": "Mostra livros que atendem a qualquer uma:",
-			"emptyTitle": "Ainda não há nada aqui",
-			"emptySmart": "Nenhum livro corresponde a este filtro agora.",
-			"emptyFolder": "Adicione livros pela biblioteca: use “Selecionar” lá ou o menu “…” de um livro.",
-			"openLibrary": "Abrir a biblioteca",
-			"readingOrder": "{name}, na ordem de leitura",
-			"hiddenBadge": "oculto",
-			"moveUp": "Mover {title} para cima",
-			"moveDown": "Mover {title} para baixo",
-			"showingFirst": "Mostrando os primeiros {shown} de {total}.",
-			"moved": "{title} movido para a posição {position} de {total}"
 		},
 		"builder": {
 			"invalid": "O filtro não é válido.",
@@ -1186,8 +1118,8 @@
 			"started": "Iniciado",
 			"haveStarted": "Já comecei",
 			"notStarted": "Ainda não comecei",
-			"folder": "Pasta",
-			"pickFolder": "Escolha uma pasta…",
+			"folder": "Estante",
+			"pickFolder": "Escolha uma estante…",
 			"sharedOwner": "compartilhada",
 			"add": "Adicionar uma condição",
 			"addOption": "Adicionar condição…",
@@ -1339,13 +1271,39 @@
 			"lowest": "piores primeiro",
 			"useDefault": "Usar como padrão",
 			"buttonLabel": "Ordenar: {field}, {direction}",
-			"option": "{field}, {direction}"
+			"option": "{field}, {direction}",
+			"listOrder": "do primeiro ao último",
+			"listReversed": "do último ao primeiro"
 		},
 		"librarySettings": {
 			"defaultSort": "Ordenação padrão",
 			"defaultFilter": "Filtro padrão",
 			"none": "Nenhum",
 			"change": "Alterar…"
+		},
+		"shelfOrder": {
+			"label": "{name}, na minha ordem",
+			"empty": "Nenhum livro nesta estante.",
+			"gone": "“{title}” não está mais nesta estante.",
+			"moveUp": "Mover {title} para cima",
+			"moveDown": "Mover {title} para baixo",
+			"showingFirst": "Mostrando os primeiros {shown} de {total}.",
+			"moved": "{title} movido para a posição {position} de {total}"
+		},
+		"shelfDialog": {
+			"addedAlreadyOne": "{what} já está em {shelf}.",
+			"addedAlreadyMany": "{what} já estão em {shelf}.",
+			"addedOne": "{what} adicionado a {shelf}.",
+			"addedMany": "{books} adicionados a {shelf}.",
+			"addedManySome": "{books} adicionados a {shelf} ({count} já estavam lá).",
+			"theShelf": "a estante",
+			"addTitle": "Adicionar {what} a uma estante",
+			"alreadyOn": "(já está nela)"
+		},
+		"workShelves": {
+			"title": "Estantes de “{title}”",
+			"added": "Adicionado a {name}.",
+			"removed": "Removido de {name}."
 		}
 	},
 	"reader": {

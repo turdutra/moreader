@@ -1,6 +1,14 @@
 # Progress
 
 ## Done
+- 2026-12-29: shelves, web client (ADR 0036, on `feature/shelves-web`): the Library is one list, the Folders view and
+  tree are gone, the Filter dialog is one list (saved filters, shelves, status, format as Ebook/Audiobook/Comic, genre,
+  tags, language, location), a book's page has shelves and correctable genres and tags, "My order" for a reading list,
+  old folder addresses redirect. Choices the ADR leaves open: whether a shelf keeps an order is set where it is renamed
+  ("Edit shelves"); folder descriptions and sharing are no longer shown (the data stays); deleting a folder that has
+  others inside moves them to the top first, so that it never deletes another shelf; a saved filter naming a gone
+  shelf is not applied. Unit tests and the browser test (40 steps) pass. Not run: `just test`,
+  `just android-test`. Next: Android.
 - 2026-12-29: the first page and the first bytes, server, on `audit/server-first-page` (ADR 0037, proposed; no migration, the
   API unchanged): a comic is listed from its directory alone and what that says is kept in the page cache, a 7z or RAR
   sends each page as soon as it is unpacked, heavy PNG pages become JPEGs also at the same size, pages go before thumbnails, answers are

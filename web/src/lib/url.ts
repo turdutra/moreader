@@ -17,8 +17,8 @@ export function buildQuery(params: Record<string, QueryValue>): string {
 	return text === '' ? '' : `?${text}`;
 }
 
-/** The sort keys of the works list (ADR 0014), each also with a `-` in front. */
-export const SORT_PATTERN = /^-?(title|author|added|published|series|rating|last_read)$/;
+/** The sort keys of the works list and of the Library (`shelf`, ADR 0036), each also reversed. */
+export const SORT_PATTERN = /^-?(title|author|added|published|series|rating|last_read|shelf)$/;
 
 /**
  * A `?next=` value that is safe to navigate to: a path on this site. Anything else (another

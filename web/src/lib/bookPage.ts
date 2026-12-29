@@ -234,7 +234,7 @@ export interface GearState {
 	admin: boolean;
 	/** The viewer may identify this book (ADR 0022): admins, and users with the permission. */
 	identify: boolean;
-	/** The server has folders and hiding (ADR 0014). */
+	/** The server has hiding (ADR 0014). */
 	organise: boolean;
 	/** The server has highlights and notes (ADR 0020). */
 	annotations: boolean;
@@ -255,10 +255,8 @@ export interface GearState {
  */
 export function gearSections(state: GearState): MenuSection[] {
 	const mine: MenuItem[] = [];
-	if (state.organise) {
-		mine.push({ id: 'folders', label: t('common.foldersMenu') });
+	if (state.organise)
 		mine.push({ id: 'hide', label: state.hidden ? t('common.unhide') : t('common.hide') });
-	}
 	mine.push({
 		id: 'review',
 		label: state.hasReview ? t('common.editReview') : t('common.writeReview')

@@ -257,7 +257,6 @@ describe('the gear menu', () => {
 		const sections = gear({ formats: 3, quarantined: [{ id: 1, path: 'x.pdf' }] });
 		expect(sections.map((s) => s.id)).toEqual(['mine']);
 		expect(labels(sections)).toEqual([
-			'Folders…',
 			'Hide from my library',
 			'Write a review…',
 			'Notes and highlights…',
@@ -278,7 +277,6 @@ describe('the gear menu', () => {
 			['admin', 'Admin']
 		]);
 		expect(labels(sections)).toEqual([
-			'Folders…',
 			'Unhide',
 			'Edit review…',
 			'Notes and highlights…',

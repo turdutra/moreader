@@ -1,6 +1,6 @@
 <script lang="ts">
 	// A grid of books (and, in the Library, series cards between them; ADR 0034) with what ADR 0014 and 0028 add to each: selecting, hide / unhide and "Add to
-	// folder" in the card menu. The page owns the list; this changes it (through `onchange`) and
+	// shelf" in the card menu. The page owns the list; this changes it (through `onchange`) and
 	// says what happened (through `onnote` / `onerror`).
 	import type { Snippet } from 'svelte';
 	import type { SeriesSummary } from '../api/comics';
@@ -11,7 +11,7 @@
 	import type { Selection } from '../library/selection.svelte';
 	import { entryKey } from '../library/entries';
 	import { afterHiddenChange } from '../organise/hidden';
-	import AddToFolderDialog from './AddToFolderDialog.svelte';
+	import AddToShelfDialog from './AddToShelfDialog.svelte';
 	import WorkCard from './WorkCard.svelte';
 
 	interface Props {
@@ -28,7 +28,7 @@
 		menu: boolean;
 		/** Gives the cards tick boxes. */
 		selection?: Selection;
-		/** In a folder: take a work out of it. */
+		/** Filtered by one shelf: take a work off it. */
 		onremove?: (work: OrganisedWork) => void;
 		onchange: (list: { works: OrganisedWork[]; total: number }) => void;
 		onnote: (text: string) => void;
@@ -107,7 +107,7 @@
 </ul>
 
 {#if adding}
-	<AddToFolderDialog
+	<AddToShelfDialog
 		workIds={[adding.id]}
 		what="“{adding.title}”"
 		onclose={() => (adding = null)}
