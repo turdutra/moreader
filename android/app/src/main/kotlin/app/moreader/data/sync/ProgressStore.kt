@@ -13,12 +13,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Reading and listening positions, offline first (ADR 0015). A position is written to Room at once and sent right
  * away; when the server cannot be reached the send becomes a `progress_put` row of the outbox (one per item: only the
  * latest counts) which the background sender delivers. A `409` is the server's "I hold a newer one": its row replaces
  * ours and the caller is told ([PutProgressResult.Stale]).
+ *
+ * While somebody reads or listens the positions come through [keep], which stores each one but sends at most one a
+ * minute (ADR 0032); [settle] sends the last one when they stop.
  */
 class ProgressStore(
     private val api: MoreaderApi,
@@ -26,9 +30,13 @@ class ProgressStore(
     private val writer: SyncWriter,
     private val rule: PositionRule,
     private val reachability: Reachability? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val onUnauthorized: () -> Unit = {},
 ) {
     private val serverId get() = writer.serverId
+
+    /** When each item's position was last sent (milliseconds). */
+    private val sentAt = ConcurrentHashMap<Long, Long>()
 
     /** Whose row an item's position is: a book from the phone (ADR 0024) has its own, which is never sent. */
     private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
@@ -43,10 +51,57 @@ class ProgressStore(
         itemId: Long,
         body: PutProgressRequestDto,
     ): PutProgressResult {
+        store(itemId, body)
+        return sendStored(itemId, body)
+    }
+
+    /**
+     * [put] for a position that is one of many: stored and queued like any other, but the server is told at most once
+     * in [SEND_EVERY_MS]. Every send is two requests, and one for each comic page or every 15 seconds of an audiobook
+     * would keep a mobile radio from ever going back to sleep. What is held back goes with [settle], with whatever else
+     * the outbox sends, or by itself a little later.
+     */
+    suspend fun keep(
+        itemId: Long,
+        body: PutProgressRequestDto,
+    ): PutProgressResult {
+        store(itemId, body)
+        val since = clock() - (sentAt[itemId] ?: return sendStored(itemId, body))
+        // A negative time: the clock was set back.
+        if (since !in 0 until SEND_EVERY_MS) return sendStored(itemId, body)
+        // The next position after the pause sends itself; this is for a reader who stays on one page.
+        writer.wakeIn(SEND_EVERY_MS - since + SEND_SLACK_MS)
+        return PutProgressResult.Saved(body.asRow(itemId))
+    }
+
+    /** The reader or the player paused or closed: sends the position that waits. Null when none does. */
+    suspend fun settle(itemId: Long): PutProgressResult? {
+        if (!unsent(itemId)) return null
+        // While one waits, the stored row is that one: nothing from the server replaces it.
+        val row = local(itemId) ?: return null
+        return sendStored(itemId, PutProgressRequestDto(row.locator, row.percent, row.updatedAt, row.positionS))
+    }
+
+    /** The outbox has sent the waiting position of [itemId]. */
+    fun onSent(itemId: Long) {
+        sentAt[itemId] = clock()
+    }
+
+    private suspend fun store(
+        itemId: Long,
+        body: PutProgressRequestDto,
+    ) {
+        personal.upsertProgress(body.asRow(itemId).toEntity(ownerOf(itemId)))
+        if (!PhoneIds.isPhone(itemId)) queue(itemId, body)
+    }
+
+    private suspend fun sendStored(
+        itemId: Long,
+        body: PutProgressRequestDto,
+    ): PutProgressResult {
         val local = body.asRow(itemId)
-        personal.upsertProgress(local.toEntity(ownerOf(itemId)))
         if (PhoneIds.isPhone(itemId)) return PutProgressResult.Saved(local)
-        queue(itemId, body)
+        onSent(itemId)
         return try {
             val moved = rule.movedBy(rule.serverRow(itemId), local)
             if (moved != null) hold(moved) else send(itemId, body, body, again = true)
@@ -239,4 +294,11 @@ class ProgressStore(
     suspend fun local(itemId: Long): ProgressInfoDto? = personal.progress(ownerOf(itemId), itemId)?.toDto()
 
     fun observe(itemId: Long): Flow<ProgressInfoDto?> = personal.observeProgress(ownerOf(itemId), itemId).map { it?.toDto() }
+
+    private companion object {
+        const val SEND_EVERY_MS = 60_000L
+
+        /** Longer than the pause between two positions of an audiobook, so that those send themselves. */
+        const val SEND_SLACK_MS = 30_000L
+    }
 }

@@ -17,9 +17,10 @@ fun interface ProgressSink {
 }
 
 /**
- * Saves the position of one item without flooding the server: at most one `PUT` per [intervalMs]
+ * Saves the position of one item without flooding whoever stores it: at most one `put` per [intervalMs]
  * (15 seconds for audio) while positions keep coming, and at once on [flush] (pause, stop, leaving
- * the screen). Only the latest position matters, so a waiting one is replaced, never queued.
+ * the screen). Only the latest position matters, so a waiting one is replaced, never queued. The app's store keeps
+ * most of them on the phone for a while before it tells the server ([settle]).
  *
  * - `409` (another device is further): the server's row is reported to [onStale] and the position is
  *   not sent again, the newer one on the server wins.
@@ -34,6 +35,8 @@ class ProgressSaver(
     private val retryMs: Long = DEFAULT_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onStale: (ProgressInfoDto) -> Unit = {},
+    /** Sends what the store has not sent yet ([app.moreader.data.sync.ProgressStore.settle]); null: nothing. */
+    private val settle: suspend () -> PutProgressResult? = { null },
 ) {
     private var pending: PutProgressRequestDto? = null
     private var lastSentAt: Long? = null
@@ -48,11 +51,20 @@ class ProgressSaver(
         schedule(wait)
     }
 
-    /** Sends the waiting position now (and nothing if there is none). */
+    /** Sends the waiting position now, and what was stored without being sent (nothing if there is neither). */
     suspend fun flush() {
         timer?.cancel()
         timer = null
         sendPending()
+        sending.withLock {
+            try {
+                (settle() as? PutProgressResult.Stale)?.let { onStale(it.current) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Refused for good: the next position is another try.
+            }
+        }
     }
 
     private fun schedule(waitMs: Long) {

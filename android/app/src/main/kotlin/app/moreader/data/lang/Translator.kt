@@ -59,4 +59,7 @@ interface Translator {
         source: String,
         target: String,
     ): Translation
+
+    /** Gives back the memory of a model that is loaded; the next translation loads it again. */
+    fun release() {}
 }

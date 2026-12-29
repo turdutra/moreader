@@ -1,6 +1,6 @@
 # 0031: Speed on a large library
 
-Status: proposed (2026-12-29); accepted when its pull request is merged
+Status: accepted (2026-12-29)
 
 ## Context
 The server had only been timed with small libraries. With 20,000 books (release build, 82 MB database) every list of

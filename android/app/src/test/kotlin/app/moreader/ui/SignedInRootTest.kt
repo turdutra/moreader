@@ -2,6 +2,9 @@ package app.moreader.ui
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -80,9 +83,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +96,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** The signed-in app on a scripted server: phone navigation and the tablet's list-detail layout. */
 @RunWith(RobolectricTestRunner::class)
@@ -254,6 +260,47 @@ class SignedInRootTest {
 
         rule.onNodeWithTag("work-2").performClick()
         rule.waitForText("About Emma.")
+    }
+
+    @OptIn(InternalComposeTracingApi::class)
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a playing book redraws its bar and not the app around it`() {
+        playback.mutable.value =
+            PlayerUiState(itemId = 5, title = "Playing", status = PlayerStatus.Ready, playing = true, totalS = 3_600.0)
+        show()
+        rule.waitForText("Emma")
+        val composed = CopyOnWriteArrayList<String>()
+        rule.runOnIdle {
+            Composer.setTracer(
+                object : CompositionTracer {
+                    override fun isTraceInProgress() = true
+
+                    override fun traceEventStart(
+                        key: Int,
+                        dirty1: Int,
+                        dirty2: Int,
+                        info: String,
+                    ) {
+                        composed += info.substringBefore(' ')
+                    }
+
+                    override fun traceEventEnd() = Unit
+                },
+            )
+        }
+        try {
+            for (tick in 1..20) {
+                playback.mutable.update { it.copy(positionS = tick / 2.0) }
+                rule.waitForIdle()
+            }
+        } finally {
+            rule.runOnIdle { Composer.setTracer(null) }
+        }
+        val ours = composed.filter { it.startsWith("app.moreader.") }
+        println("recomposed in 20 ticks: ${composed.size} composables, ${ours.size} of the app: ${ours.groupingBy { it }.eachCount()}")
+        assertTrue("the bar follows the position", ours.any { "MiniPlayer" in it })
+        assertEquals(emptyList<String>(), ours.filter { "SignedInRoot" in it || "LibraryScaffold" in it || "WorkGrid" in it })
     }
 
     /** The offline services of one login on the scripted server (also what the tests below put into Room). */

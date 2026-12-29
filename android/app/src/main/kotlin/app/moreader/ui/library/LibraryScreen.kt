@@ -304,6 +304,9 @@ fun OfflineBanner(
     }
 }
 
+/** The content type of a book in a grid: only such a card is recycled for the next one. */
+private const val CARD = "book"
+
 @Composable
 private fun WorkGrid(
     works: LazyPagingItems<WorkSummary>,
@@ -321,16 +324,15 @@ private fun WorkGrid(
     // hold indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be
     // shorter by the time they run (a refresh), and is only asked for an item that is still in it.
     val snapshot = works.itemSnapshotList
+    val complete = snapshot.isEmpty() || works.loadState.append.endOfPaginationReached
+    // Kept between recompositions (a selection, a hidden book, leaving the top): it goes through the whole list.
     val entries =
-        if (phoneBooks.isEmpty()) {
-            null
-        } else {
-            mixEntries(
-                (0 until snapshot.size).map { snapshot[it]?.sorting ?: SortValues(0, "") },
-                phoneBooks,
-                sort,
-                complete = snapshot.isEmpty() || works.loadState.append.endOfPaginationReached,
-            )
+        remember(snapshot, phoneBooks, sort, complete) {
+            if (phoneBooks.isEmpty()) {
+                null
+            } else {
+                mixEntries((0 until snapshot.size).map { snapshot[it]?.sorting ?: SortValues(0, "") }, phoneBooks, sort, complete)
+            }
         }
     // Books that land above the first one on screen move it down: Compose keeps following that item. A list that was at
     // its top stays there.
@@ -338,7 +340,7 @@ private fun WorkGrid(
         gridState,
     ) { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
     val wasAtTop = atTop
-    val places = entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.id }
+    val places = remember(entries, snapshot) { entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.id } }
     LaunchedEffect(places) { if (wasAtTop) gridState.requestScrollToItem(0) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
@@ -349,13 +351,13 @@ private fun WorkGrid(
         modifier = Modifier.fillMaxSize().testTag(LibraryTags.GRID),
     ) {
         if (continueItems.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "continue") {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "continue", contentType = "continue") {
                 // While selecting, a tap here selects too.
                 ContinueRow(continueItems, if (selection?.active == true) selection.onToggle else onOpenWork)
             }
         }
         if (entries == null) {
-            items(count = works.itemCount, key = works.itemKey { it.id }) { index ->
+            items(count = works.itemCount, key = works.itemKey { it.id }, contentType = { CARD }) { index ->
                 works[index]?.let { work ->
                     WorkCard(
                         work,
@@ -373,6 +375,7 @@ private fun WorkGrid(
                     val e = entries[position]
                     e.phone?.id ?: snapshot.getOrNull(e.index)?.id ?: (Long.MIN_VALUE + e.index)
                 },
+                contentType = { CARD },
             ) { position ->
                 val entry = entries[position]
                 // Only asked for (which loads more pages near it) while it is still in the live list.

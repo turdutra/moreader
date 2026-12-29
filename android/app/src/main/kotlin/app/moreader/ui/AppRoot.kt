@@ -45,6 +45,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,9 +88,10 @@ import app.moreader.AccountServices
 import app.moreader.AppContainer
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
-import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.crash.CrashLog
+import app.moreader.crash.CrashReportsDialog
 import app.moreader.data.account.SettingsChange
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.download.DownloadSettingsStore
@@ -250,6 +252,7 @@ import app.moreader.ui.trash.TrashViewModel
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -259,6 +262,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Loading, onboarding or the signed-in app, depending on the stored session. */
@@ -306,6 +310,7 @@ fun AppRoot(container: AppContainer) {
                             appearance = container.appearance,
                             checkForUpdates = { container.updates.checkManually() },
                             updateWaiting = container.updates.waiting,
+                            crashes = container.crashes,
                         )
                     }
                 val account = checkNotNull(deps.account)
@@ -596,6 +601,8 @@ class SignedInDeps(
     val checkForUpdates: (() -> Unit)? = null,
     /** An app update is waiting to be installed. */
     val updateWaiting: Flow<String?> = flowOf(null),
+    /** The crash reports kept on this phone; null in tests that need none. */
+    val crashes: CrashLog? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -648,7 +655,7 @@ fun SignedInRoot(
     val seriesListViewModel: SeriesListViewModel =
         viewModel(
             key = "series-list-${session.serverId}-${session.user.id}-${session.signedInAt}",
-            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository) } },
+            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository, started = false) } },
         )
     val foldersViewModel: FoldersViewModel? =
         deps.account?.let { account ->
@@ -729,12 +736,18 @@ fun SignedInRoot(
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
-    val player by deps.playback.state.collectAsStateWithLifecycle()
+    // Only whether there is a book: the player's state changes twice a second while it plays, and what is read here
+    // recomposes the whole app.
+    val player = deps.playback.state.collectAsStateWithLifecycle()
+    val playerActive by remember(player) { derivedStateOf { player.value.active } }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    LaunchedEffect(route) {
+        if (route != null) withContext(Dispatchers.IO) { deps.crashes?.visited(route) }
+    }
     val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
-    val showMini = player.active && !fullScreen
+    val showMini = playerActive && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
     // Asked once, before the first download; every screen that can start one goes through it.
     val notificationPrompt = rememberNotificationPrompt()
@@ -751,6 +764,11 @@ fun SignedInRoot(
     // Leaving the Library ends the selection.
     LaunchedEffect(route) {
         if (route != null && route != ROUTE_LIBRARY) selectionViewModel?.clear()
+    }
+
+    // The decoded pages (up to 15% of the heap) are only for a comic that is open; the disk keeps their files.
+    LaunchedEffect(route) {
+        if (route != null && route != ROUTE_READER) deps.pageImageLoader.memoryCache?.clear()
     }
 
     // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
@@ -899,7 +917,11 @@ fun SignedInRoot(
             onSignOut = { removePhoneBooks ->
                 scope.launch {
                     if (removePhoneBooks) {
-                        if (player.itemId?.let(PhoneIds::isPhone) == true) deps.playback.close()
+                        if (deps.playback.state.value.itemId
+                                ?.let(PhoneIds::isPhone) == true
+                        ) {
+                            deps.playback.close()
+                        }
                         deps.account?.phoneBooks?.deleteAll()
                     }
                     onSignOut()
@@ -1246,6 +1268,10 @@ fun SignedInRoot(
                                 onDismiss = { choosingAppearance = false },
                             )
                         }
+                        var showingCrashes by rememberSaveable { mutableStateOf(false) }
+                        val crashes = deps.crashes
+                        val crashCount = crashes?.count?.collectAsStateWithLifecycle()?.value ?: 0
+                        if (showingCrashes && crashes != null) CrashReportsDialog(crashes, onDismiss = { showingCrashes = false })
                         val options by libraryViewModel.options.collectAsStateWithLifecycle()
                         val downloads = downloadsViewModel?.state?.collectAsStateWithLifecycle()?.value
 
@@ -1265,6 +1291,7 @@ fun SignedInRoot(
                                     onAppearance =
                                         if (account == null || appearance == null) null else ({ choosingAppearance = true }),
                                     onCheckUpdates = deps.checkForUpdates,
+                                    onCrashReports = if (crashCount > 0) ({ showingCrashes = true }) else null,
                                     onSignOut = { signingOut = true },
                                     onTrash = if (session.user.role == Role.Admin) go(ROUTE_TRASH) else null,
                                 ),
@@ -1303,7 +1330,6 @@ fun SignedInRoot(
                         PlayerRoute(
                             session,
                             deps,
-                            player,
                             onClose = { navController.popBackStack() },
                             onShowClippings = { openClippings(workId = it) },
                         )
@@ -1461,12 +1487,9 @@ fun SignedInRoot(
                 }
             }
             if (showMini) {
-                MiniPlayer(
-                    state = player,
-                    onToggle = deps.playback::toggle,
+                MiniPlayerRoute(
+                    deps.playback,
                     onOpen = { navController.navigate(ROUTE_PLAYER) { launchSingleTop = true } },
-                    onClose = deps.playback::close,
-                    onRetry = { player.itemId?.let { deps.playback.open(it, play = true) } },
                     modifier = if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                 )
             }
@@ -1876,15 +1899,33 @@ private fun exportViewModel(
         factory = viewModelFactory { initializer { ExportViewModel(account?.exporter) } },
     )
 
+/** The bar of the loaded book. It reads the player's state itself, so that only this follows its position. */
+@Composable
+private fun MiniPlayerRoute(
+    playback: PlaybackPort,
+    onOpen: () -> Unit,
+    modifier: Modifier,
+) {
+    val player by playback.state.collectAsStateWithLifecycle()
+    MiniPlayer(
+        state = player,
+        onToggle = playback::toggle,
+        onOpen = onOpen,
+        onClose = playback::close,
+        onRetry = { player.itemId?.let { playback.open(it, play = true) } },
+        modifier = modifier,
+    )
+}
+
 /** The full player with the bookmarks of the book that is loaded. */
 @Composable
 private fun PlayerRoute(
     session: ActiveSession,
     deps: SignedInDeps,
-    player: PlayerUiState,
     onClose: () -> Unit,
     onShowClippings: (workId: Long?) -> Unit,
 ) {
+    val player by deps.playback.state.collectAsStateWithLifecycle()
     val account = deps.account
     val itemId = player.itemId
     val scope = rememberCoroutineScope()
@@ -2479,6 +2520,8 @@ private fun SeriesLibraryView(
     LaunchedEffect(seriesSort) { series.setSort(seriesSort) }
     LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
+    // After the order and the filter are set, so that it is asked for once.
+    LaunchedEffect(series) { series.shown() }
     SeriesListScreen(
         state =
             if (filter.showHidden || hiddenHere.isEmpty()) {

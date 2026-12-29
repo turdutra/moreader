@@ -38,6 +38,8 @@ class MenuActions(
     val onLibraries: (() -> Unit)?,
     val onAppearance: (() -> Unit)?,
     val onCheckUpdates: (() -> Unit)?,
+    /** Only when there are reports. */
+    val onCrashReports: (() -> Unit)? = null,
     val onSignOut: () -> Unit,
     /** The trash (ADR 0030), for admins. */
     val onTrash: (() -> Unit)? = null,
@@ -83,6 +85,7 @@ fun MenuScreen(
                     },
                 )
             }
+            actions.onCrashReports?.let { Row(R.string.crash_reports, it) }
             Row(R.string.menu_sign_out, actions.onSignOut)
         }
     }

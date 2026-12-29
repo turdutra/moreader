@@ -112,7 +112,7 @@ class ReaderViewModel(
     private var format: BookFormat? = null
 
     private val saver =
-        ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> send(position) }
+        ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> taken(position, repository.keep(itemId, position)) }
 
     init {
         open()
@@ -254,8 +254,14 @@ class ReaderViewModel(
     /** Where a rebuilt reader opens: where it was, else where the book was opened. */
     fun resumeAt(start: BookPosition?): BookPosition? = shown ?: start
 
-    /** The screen paused or closed: save now. */
-    fun flush() = saver.flush()
+    /** The screen paused or closed: save now, and tell the server what it was not told yet. */
+    fun flush() {
+        val saving = saver.flush()
+        saves.launch {
+            saving?.join()
+            mine?.let { taken(it, repository.settle(itemId)) }
+        }
+    }
 
     override fun onCleared() {
         (load.value as? ReaderLoad.Ready)?.let { onLeave(it.book.file.path) }
@@ -298,8 +304,12 @@ class ReaderViewModel(
         _newer.value = null
     }
 
-    private suspend fun send(position: BookPosition): Boolean =
-        when (val outcome = repository.save(itemId, position)) {
+    /** What saving [position] came to; false: try again. */
+    private suspend fun taken(
+        position: BookPosition,
+        outcome: SaveOutcome,
+    ): Boolean =
+        when (outcome) {
             SaveOutcome.Saved -> {
                 true
             }

@@ -79,6 +79,22 @@ class OutboxRunnerTest {
             assertEquals(listOf("a", "a"), seen.toList())
         }
 
+    @Test fun `a later look at the queue is put off by asking again`() =
+        runBlocking {
+            val outbox = Outbox(db.outbox())
+            val runner = runner(outbox)
+            online.set(true)
+            runner.start()
+            delay(100) // the loop looked at an empty queue and sleeps
+            outbox.enqueue(1, 7, "k", "a")
+            runner.kickIn(300)
+            delay(200)
+            runner.kickIn(300)
+            delay(200)
+            assertEquals("the first wait was dropped", emptyList<String>(), seen.toList())
+            until { seen.toList() == listOf("a") }
+        }
+
     @Test fun `sign-out can drain what is left right now`() =
         runBlocking {
             val outbox = Outbox(db.outbox())

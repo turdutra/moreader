@@ -243,10 +243,33 @@ class BookRepository(
         position: BookPosition,
         notBefore: Long = 0,
     ): SaveOutcome =
+        outcome {
+            val request = request(position, notBefore)
+            if (progress != null) progress.put(itemId, request) else api.putProgress(itemId, request)
+        }
+
+    /** [save] for the positions of a reader who reads on: on the phone at once, at the server a little later (ADR 0032). */
+    suspend fun keep(
+        itemId: Long,
+        position: BookPosition,
+    ): SaveOutcome =
+        outcome {
+            val request = request(position)
+            if (progress != null) progress.keep(itemId, request) else api.putProgress(itemId, request)
+        }
+
+    /** The reader paused or closed: sends what [keep] held back, if anything. */
+    suspend fun settle(itemId: Long): SaveOutcome = outcome { progress?.settle(itemId) }
+
+    private fun request(
+        position: BookPosition,
+        notBefore: Long = 0,
+    ) = PutProgressRequestDto(position.toJson(), position.percent, maxOf(clock(), notBefore))
+
+    private suspend fun outcome(save: suspend () -> PutProgressResult?): SaveOutcome =
         try {
-            val request = PutProgressRequestDto(position.toJson(), position.percent, maxOf(clock(), notBefore))
-            when (val result = guarded { if (progress != null) progress.put(itemId, request) else api.putProgress(itemId, request) }) {
-                is PutProgressResult.Saved -> SaveOutcome.Saved
+            when (val result = guarded(save)) {
+                null, is PutProgressResult.Saved -> SaveOutcome.Saved
                 is PutProgressResult.Stale -> SaveOutcome.Newer(result.current)
             }
         } catch (e: IOException) {

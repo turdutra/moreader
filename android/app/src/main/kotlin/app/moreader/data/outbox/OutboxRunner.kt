@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,6 +27,7 @@ class OutboxRunner(
     private val forceNext = AtomicBoolean(false)
     private val running = Mutex()
     private var loop: Job? = null
+    private var later: Job? = null
 
     /** Starts the loop (once). */
     fun start() {
@@ -56,6 +58,17 @@ class OutboxRunner(
     fun kick(ignoreBackoff: Boolean = false) {
         if (ignoreBackoff) forceNext.set(true)
         wake.trySend(Unit)
+    }
+
+    /** [kick] in [delayMs], instead of the one asked for before. A phone that sleeps is not woken for it. */
+    @Synchronized
+    fun kickIn(delayMs: Long) {
+        later?.cancel()
+        later =
+            scope.launch {
+                delay(delayMs)
+                kick()
+            }
     }
 
     /**

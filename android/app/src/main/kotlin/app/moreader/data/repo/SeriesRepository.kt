@@ -50,7 +50,7 @@ class SeriesCache(
         key: String,
         serializer: KSerializer<T>,
         value: T,
-    ) = dao.upsertCache(JournalCacheEntity(serverId, key, ApiJson.encodeToString(serializer, value), clock()))
+    ) = dao.putCache(JournalCacheEntity(serverId, key, ApiJson.encodeToString(serializer, value), clock()))
 }
 
 /**

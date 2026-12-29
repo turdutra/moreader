@@ -21,9 +21,10 @@ class SyncWorker(
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val container = (applicationContext as MoreaderApplication).container
-        val account = container.awaitAccount() ?: return Result.success()
-        return when (account.sync.sync()) {
-            is SyncResult.Done -> Result.success()
+        container.awaitAccount() ?: return Result.success()
+        // The process this job started syncs as it starts: that round is this one.
+        return when (container.syncSoon()) {
+            is SyncResult.Done, null -> Result.success()
             SyncResult.Offline -> Result.retry()
             is SyncResult.Failed -> Result.success() // the next period tries again
         }

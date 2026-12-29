@@ -8,6 +8,13 @@
   the old and the new server compared, none differs. `api/tests/large_library.rs` measures it (by hand). Not tried: the
   NAS, Arthur's library (the first start fills the sort keys: 2 to 3 s for 20,000 books). Log:
   `logs/perf-server.md`, with what was rejected and proposals (versioned cover URLs, KOReader hashes in the background).
+- 2026-12-29: Android efficiency audit, on `audit/android-performance`: the stored library is sorted once and off the main
+  thread, unchanged rows are not written, answers are parsed on OkHttp's thread, overlapping syncs share a round,
+  positions reach the server at most once a minute (ADR 0032), comics and book pages ask in parallel, the
+  player no longer recomposes the app, page bitmaps go when a comic closes, baseline profile. Rules to keep:
+  `android/README.md`, "Speed and memory". No schema change. Not run on a device: frame times, RAM and battery are
+  estimates; the full test, lint and release builds are left to CI. Proposals for the server: compress JSON, and a
+  position write that names the row it replaces.
 - 2026-12-28: ADR 0030, deleting books with a trash, on `feature/delete-books`: server (migration 0023, `db::trash`,
   `ingest::trash`, `/api/v1/trash`, `allow_delete` on libraries, `deletable` on items), web ("Delete…" in the book's
   gear, Trash on the Admin page), Android ("Delete…", Trash on the Menu tab). The server part was reviewed by a second
@@ -20,6 +27,9 @@
   for the Inbox are kept 10 minutes and 16 MiB at most; `just rss-check` reads the settings from the Dockerfile and
   its idle limit is 45 MB. In CI (release build): 49 -> 31 MB idle. Not tried on the NAS.
   `malloc_trim` (8 to 13 MB more) needs `unsafe`: Arthur does not want it.
+- 2026-12-23: crash reports in the Android app, on `android/crash-reports` (Arthur: "sometimes the app crashes"): kept on
+  the phone, Menu > Crash reports to share or delete, `mapping.txt` attached to each release (android/README.md, "Crash
+  reports"). Not run on a device. Next: read the reports from Arthur's phone and fix what they show.
 - 2026-12-22: review of PR #44 fixed on `t3/manga-server`: an age limit cannot lift a series' 18 rating; "Match again"
   keeps a decision when unsure; with `MOREADER_ANILIST=0` stored answers still fill and rate; split, merge, refresh,
   outages and locked values handled. The job spawned with AniList off (`main.rs`) has no test of its own.

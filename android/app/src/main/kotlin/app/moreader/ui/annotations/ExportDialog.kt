@@ -38,11 +38,12 @@ private const val MARKDOWN = "text/markdown"
 fun shareIntent(
     context: Context,
     file: File,
+    type: String = MARKDOWN,
 ): Intent {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
     val send =
         Intent(Intent.ACTION_SEND)
-            .setType(MARKDOWN)
+            .setType(type)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
