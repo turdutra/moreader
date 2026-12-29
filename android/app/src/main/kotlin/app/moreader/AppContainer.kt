@@ -229,6 +229,7 @@ class AppContainer(
             onHiddenSent = hidden::onSent,
             onFolderCreated = folders::onCreated,
             journal = db.journal(),
+            onProgressSent = progress::onSent,
         ).all()
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
@@ -301,7 +302,8 @@ class AppContainer(
 
     private fun buildAccount(session: ActiveSession): AccountServices {
         val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
-        val writer = SyncWriter(outbox, session.serverId, session.user.id) { outboxRunner.kick() }
+        val writer =
+            SyncWriter(outbox, session.serverId, session.user.id, kickIn = { outboxRunner.kickIn(it) }) { outboxRunner.kick() }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
         val downloads =
@@ -380,7 +382,7 @@ class AppContainer(
                     writer,
                     PositionRule(api, database.journal(), session.serverId),
                     reachability,
-                    onUnauthorized,
+                    onUnauthorized = onUnauthorized,
                 ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer, transaction = { database.withTransaction { it() } }),

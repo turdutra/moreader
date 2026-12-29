@@ -9,6 +9,7 @@ class SyncWriter(
     private val outbox: Outbox,
     val serverId: Long,
     val userId: Long,
+    private val kickIn: (delayMs: Long) -> Unit = {},
     private val kick: () -> Unit = {},
 ) {
     suspend fun <T> queue(
@@ -41,4 +42,7 @@ class SyncWriter(
 
     /** Wakes the sender again: rows queued inside a database transaction are only there once it has ended. */
     fun wake() = kick()
+
+    /** [wake] in [delayMs]; asking again starts the wait over. */
+    fun wakeIn(delayMs: Long) = kickIn(delayMs)
 }

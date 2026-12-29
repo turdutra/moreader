@@ -119,8 +119,9 @@ class ComicViewModel(
     private val saver =
         ProgressSaver(
             scope = saveScope,
-            sink = { body -> if (progress != null) progress.put(itemId, body) else api.putProgress(itemId, body) },
-            // The reader already debounces (2 s): every report goes out at once.
+            sink = { body -> if (progress != null) progress.keep(itemId, body) else api.putProgress(itemId, body) },
+            settle = { progress?.settle(itemId) },
+            // The reader already debounces (2 s): every report is stored at once.
             intervalMs = 0,
             retryMs = RETRY_MS,
             clock = clock,
@@ -347,6 +348,11 @@ class ComicViewModel(
         if (!moved && page == openedPage) return
         moved = true
         saver.offer(ProgressBodies.comic(page, pages, clock() / 1000))
+    }
+
+    /** The reader paused or closed: the server is told the last page now (ADR 0032). */
+    fun leave() {
+        saveScope.launch { saver.flush() }
     }
 
     companion object {

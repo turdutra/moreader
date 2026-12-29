@@ -71,8 +71,8 @@ class PlaybackSession(
  * - **One timeline:** the files are concatenated into a single media item
  *   ([ConcatenatingMediaSource2]) with the durations the server knows, so the position, the duration,
  *   seeking and the system seek bar are all on the whole book, as in the web player.
- * - Position is saved every 15 s while playing and at once on pause, end and close ([ProgressSaver],
- *   409 aware); listening time goes out in chunks with a client id, through the app-wide persistent
+ * - Position is stored every 15 s while playing, and sent once a minute and at once on pause, end and close
+ *   ([ProgressSaver], 409 aware, ADR 0032); listening time goes out in chunks with a client id, through the app-wide persistent
  *   [ListeningOutbox], so a chunk survives going offline, switching books and the process dying.
  *
  * Everything here runs on the main thread, like the player.
@@ -299,7 +299,8 @@ class PlaybackManager(
         saver =
             ProgressSaver(
                 scope = appScope,
-                sink = { body -> progressStore?.put(loaded.itemId, body) ?: api.putProgress(loaded.itemId, body) },
+                sink = { body -> progressStore?.keep(loaded.itemId, body) ?: api.putProgress(loaded.itemId, body) },
+                settle = { progressStore?.settle(loaded.itemId) },
                 // Another device is further: the place is on the phone, the send waits for the answer.
                 onStale = { current ->
                     offered = current
