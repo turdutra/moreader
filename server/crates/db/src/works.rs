@@ -187,8 +187,8 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     let (work_id,): (i64,) = sqlx::query_as(
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language, isbn, asin,
                             volume_number, chapter_number, reading_direction, age_rating, genres, tags,
-                            title_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                            title_key, sort_title)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&new.title)
     .bind(&new.subtitle)
@@ -205,6 +205,7 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind("[]")
     .bind("[]")
     .bind(domain::link::title_key(&new.title))
+    .bind(crate::sort_key(&new.title))
     .fetch_one(&mut *tx)
     .await?;
 
@@ -353,26 +354,9 @@ pub async fn count(db: &Db) -> Result<i64> {
 /// [`domain::normalize_name`] (case, Unicode form and spacing are ignored); the first spelling is
 /// kept. If several series already share the key, the oldest is returned.
 pub async fn series_get_or_create(db: &Db, name: &str) -> Result<i64> {
-    let key = domain::normalize_name(name);
     // IMMEDIATE: two callers cannot both miss the same new series.
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let existing: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM series WHERE name_key = ? ORDER BY id LIMIT 1")
-            .bind(&key)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let id = match existing {
-        Some((id,)) => id,
-        None => {
-            let (id,): (i64,) =
-                sqlx::query_as("INSERT INTO series (name, name_key) VALUES (?, ?) RETURNING id")
-                    .bind(name)
-                    .bind(&key)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            id
-        }
-    };
+    let id = crate::edit::series_get_or_create_tx(&mut tx, name).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -574,8 +558,10 @@ struct SummaryRow {
 
 /// SQL: when the viewer last read or listened to the work `w` (unix seconds), or NULL.
 pub(crate) fn last_read_sql(access: &Access, w: &str) -> String {
+    // CROSS JOIN keeps this order: the items of the work, then the position in each. The other way
+    // round every position of the viewer is looked at for every work.
     format!(
-        "(SELECT MAX(lp.updated_at) FROM progress lp JOIN items li ON li.id = lp.item_id \
+        "(SELECT MAX(lp.updated_at) FROM items li CROSS JOIN progress lp ON lp.item_id = li.id \
          WHERE lp.user_id = {} AND li.work_id = {w}.id)",
         access.user_id
     )
@@ -612,14 +598,14 @@ pub(crate) struct Extra {
 /// ` AND (title/subtitle/credit contains each word of text)` for the words of `text`.
 pub(crate) fn push_text_terms(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, text: &str) {
     for term in text.split_whitespace() {
-        qb.push(" AND (w.title LIKE ")
+        // The ids that match, found once (titles in `works_search`, names in `authors_name_key`).
+        qb.push(" AND (w.id IN (SELECT tw.id FROM works tw WHERE tw.title LIKE ")
             .push_bind(like_contains(term))
-            .push(" ESCAPE '\\' OR w.subtitle LIKE ")
+            .push(" ESCAPE '\\' OR tw.subtitle LIKE ")
             .push_bind(like_contains(term))
             .push(
-                " ESCAPE '\\' OR EXISTS (SELECT 1 FROM work_authors wa \
-                 JOIN authors a ON a.id = wa.author_id \
-                 WHERE wa.work_id = w.id AND a.name_key LIKE ",
+                " ESCAPE '\\') OR w.id IN (SELECT wa.work_id FROM authors a \
+                 CROSS JOIN work_authors wa ON wa.author_id = a.id WHERE a.name_key LIKE ",
             )
             .push_bind(like_contains(&domain::normalize_name(term)))
             .push(" ESCAPE '\\'))");
@@ -635,7 +621,7 @@ fn push_filters(
     // The access condition comes first and is never optional (ADR 0014).
     qb.push(" WHERE ").push(access.work_cond("w"));
     if filter.hidden_only {
-        qb.push(" AND NOT ").push(access.not_hidden_cond("w"));
+        qb.push(" AND ").push(access.hidden_cond("w"));
     } else if !filter.include_hidden {
         qb.push(" AND ").push(access.shown_cond("w"));
     }
@@ -645,25 +631,26 @@ fn push_filters(
             .push("))");
     }
     if let Some(author_id) = extra.author_id {
-        qb.push(
-            " AND EXISTS (SELECT 1 FROM work_authors x WHERE x.work_id = w.id AND x.author_id = ",
-        )
-        .push_bind(author_id)
-        .push(")");
+        qb.push(" AND w.id IN (SELECT x.work_id FROM work_authors x WHERE x.author_id = ")
+            .push_bind(author_id)
+            .push(")");
     }
     if let Some(series_id) = extra.series_id {
         qb.push(" AND w.series_id = ").push_bind(series_id);
     }
     if let Some(collection_id) = extra.collection_id {
-        qb.push(" AND EXISTS (SELECT 1 FROM collection_works xcw WHERE xcw.collection_id = ")
-            .push_bind(collection_id)
-            .push(" AND xcw.work_id = w.id AND xcw.deleted_at IS NULL)");
+        qb.push(
+            " AND w.id IN (SELECT xcw.work_id FROM collection_works xcw \
+             WHERE xcw.deleted_at IS NULL AND xcw.collection_id = ",
+        )
+        .push_bind(collection_id)
+        .push(")");
     }
     if extra.only_present {
         qb.push(format!(
             " AND EXISTS (SELECT 1 FROM items p WHERE p.work_id = w.id \
              AND p.missing_since IS NULL AND {})",
-            access.item_cond("p")
+            access.item_of_visible_work_cond("p")
         ));
     }
     push_items_match(qb, access, filter.library_id, filter.kind);
@@ -688,7 +675,7 @@ fn push_items_match(
     }
     qb.push(format!(
         " AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND {}",
-        access.item_cond("i")
+        access.item_of_visible_work_cond("i")
     ));
     if let Some(library_id) = library_id {
         qb.push(" AND i.library_id = ").push_bind(library_id);
@@ -726,22 +713,55 @@ pub struct Facets {
     pub languages: Vec<(String, i64)>,
 }
 
+/// Counts by value, most works first.
+fn ranked(counts: HashMap<String, i64>) -> Vec<(String, i64)> {
+    let mut list: Vec<(String, i64)> = counts.into_iter().collect();
+    list.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    list
+}
+
+/// The genres and the languages of the works that match `filter` and that the viewer may see,
+/// with counts. One pass over the works.
+async fn genres_and_languages(
+    db: &Db,
+    access: &Access,
+    filter: &WorkFilter,
+) -> Result<(Vec<(String, i64)>, Vec<(String, i64)>)> {
+    // Few different values, so few rows, however many works there are.
+    let mut qb = sqlx::QueryBuilder::new(format!(
+        "SELECT w.genres, w.language, COUNT(*) FROM {BROWSE}"
+    ));
+    push_filters(&mut qb, access, filter, &Extra::default());
+    qb.push(" GROUP BY w.genres, w.language");
+    let rows: Vec<(String, Option<String>, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
+    let mut genres: HashMap<String, i64> = HashMap::new();
+    let mut languages: HashMap<String, i64> = HashMap::new();
+    for (list, language, works) in rows {
+        // A set: a genre named twice is one work.
+        for slug in parse_string_array(&list)
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+        {
+            if domain::genre::is_genre(&slug) {
+                *genres.entry(slug).or_default() += works;
+            }
+        }
+        // `en` for `en-GB`.
+        let code = language.as_deref().and_then(|l| l.split(['-', '_']).next());
+        if let Some(code) = code.filter(|c| !c.is_empty()) {
+            *languages.entry(code.to_ascii_lowercase()).or_default() += works;
+        }
+    }
+    Ok((ranked(genres), ranked(languages)))
+}
+
 /// The genres of the works that match `filter` and that the viewer may see, with counts.
 pub async fn genre_counts(
     db: &Db,
     access: &Access,
     filter: &WorkFilter,
 ) -> Result<Vec<(String, i64)>> {
-    let mut qb = sqlx::QueryBuilder::new(
-        "SELECT g.value, COUNT(DISTINCT w.id) FROM works w JOIN json_each(w.genres) g",
-    );
-    push_filters(&mut qb, access, filter, &Extra::default());
-    qb.push(" GROUP BY g.value ORDER BY 2 DESC, 1");
-    let rows: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
-    Ok(rows
-        .into_iter()
-        .filter(|(slug, _)| domain::genre::is_genre(slug))
-        .collect())
+    Ok(genres_and_languages(db, access, filter).await?.0)
 }
 
 /// The libraries the filter narrows to: its `library_id`, or a `library_id` condition that must
@@ -763,11 +783,11 @@ fn chosen_libraries(filter: &WorkFilter) -> Vec<i64> {
 /// The genres, formats and languages of the works that match, under the same rules as
 /// [`search`].
 pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Facets> {
-    let genres = genre_counts(db, access, filter).await?;
+    let (genres, languages) = genres_and_languages(db, access, filter).await?;
 
     let mut qb = sqlx::QueryBuilder::new(format!(
-        "SELECT fi.kind, COUNT(DISTINCT w.id) FROM works w JOIN items fi ON fi.work_id = w.id AND {}",
-        access.item_cond("fi")
+        "SELECT fi.kind, COUNT(DISTINCT w.id) FROM {BROWSE} CROSS JOIN items fi ON fi.work_id = w.id AND {}",
+        access.item_of_visible_work_cond("fi")
     ));
     // With libraries chosen, only their items say which formats there are.
     let libraries = chosen_libraries(filter);
@@ -783,34 +803,59 @@ pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Fac
     qb.push(" GROUP BY fi.kind ORDER BY fi.kind");
     let kinds: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
 
-    let mut qb = sqlx::QueryBuilder::new(
-        "SELECT lower(substr(w.language, 1, instr(replace(w.language, '_', '-') || '-', '-') - 1)), \
-         COUNT(*) FROM works w",
-    );
-    push_filters(&mut qb, access, filter, &Extra::default());
-    qb.push(" AND w.language IS NOT NULL AND w.language <> '' GROUP BY 1 ORDER BY 2 DESC, 1");
-    let languages: Vec<(String, i64)> = qb.build_query_as().fetch_all(db.pool()).await?;
-
     Ok(Facets {
         genres,
         formats: kinds
             .into_iter()
             .filter_map(|(k, n)| Some((k.parse().ok()?, n)))
             .collect(),
-        languages: languages
-            .into_iter()
-            .filter(|(c, _)| !c.is_empty())
-            .collect(),
+        languages,
     })
 }
 
-/// ` ORDER BY ...` for the page query and [`ids`] (`s` is the joined series).
-fn push_order(
+/// What the order of [`push_order`] looks at besides the work `w`: goes after `FROM works w`.
+/// Joins at most one row to each work.
+fn push_order_join(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     access: &Access,
     extra: &Extra,
     sort: Sort,
 ) {
+    let user = access.user_id;
+    match sort.key {
+        SortKey::Series => {
+            qb.push(" LEFT JOIN series s ON s.id = w.series_id");
+        }
+        SortKey::Rating => {
+            qb.push(format!(
+                " LEFT JOIN reviews rv ON rv.user_id = {user} AND rv.work_id = w.id \
+                 AND rv.deleted_at IS NULL"
+            ));
+        }
+        SortKey::LastRead => {
+            // As `last_read_sql`, for all works at once.
+            qb.push(format!(
+                " LEFT JOIN (SELECT li.work_id AS work_id, MAX(lp.updated_at) AS read_at \
+                 FROM progress lp JOIN items li ON li.id = lp.item_id \
+                 WHERE lp.user_id = {user} GROUP BY li.work_id) lr ON lr.work_id = w.id"
+            ));
+        }
+        SortKey::Collection => {
+            qb.push(
+                " LEFT JOIN collection_works ocw ON ocw.work_id = w.id AND ocw.collection_id = ",
+            )
+            .push_bind(extra.collection_id.unwrap_or(0));
+        }
+        SortKey::Title
+        | SortKey::Added
+        | SortKey::Author
+        | SortKey::Published
+        | SortKey::SeriesIndex => {}
+    }
+}
+
+/// ` ORDER BY ...`, over the works `w` and what [`push_order_join`] joined to them.
+fn push_order(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, sort: Sort) {
     let dir = |default_desc: bool| {
         if default_desc != sort.reverse {
             " DESC"
@@ -820,65 +865,115 @@ fn push_order(
     };
     qb.push(" ORDER BY ");
     // Every order ends with the title and the id, so that pages do not overlap.
-    const BY_TITLE: &str = "w.title COLLATE folded, w.id";
+    const BY_TITLE: &str = "w.sort_title, w.id";
     match sort.key {
-        SortKey::Title => {
-            qb.push(format!(
-                "w.title COLLATE folded{}, w.id{}",
-                dir(false),
-                dir(false)
-            ));
-        }
-        SortKey::Author => {
-            // The stored key of the surname-first name (migration 0020).
-            qb.push(format!(
-                "w.author_sort_key IS NULL, w.author_sort_key{}, {BY_TITLE}",
-                dir(false)
-            ));
-        }
-        SortKey::Published => {
-            qb.push(format!(
-                "w.published_year IS NULL, w.published_year{}, {BY_TITLE}",
-                dir(true)
-            ));
-        }
-        SortKey::Added => {
-            qb.push(format!("w.created_at{}, {BY_TITLE}", dir(true)));
-        }
+        // The order of the index `works_browse`: nothing is sorted.
+        SortKey::Title => qb.push(format!("w.sort_title{0}, w.id{0}", dir(false))),
+        // The stored key of the surname-first name (migration 0020).
+        SortKey::Author => qb.push(format!(
+            "w.author_sort_key IS NULL, w.author_sort_key{}, {BY_TITLE}",
+            dir(false)
+        )),
+        SortKey::Published => qb.push(format!(
+            "w.published_year IS NULL, w.published_year{}, {BY_TITLE}",
+            dir(true)
+        )),
+        SortKey::Added => qb.push(format!("w.created_at{}, {BY_TITLE}", dir(true))),
         SortKey::Series => {
             let d = dir(false);
             qb.push(format!(
-                "w.series_id IS NULL, s.name COLLATE folded{d}, w.series_id, \
+                "w.series_id IS NULL, s.sort_name{d}, w.series_id, \
                  (w.volume_number IS NULL AND w.chapter_number IS NULL), \
                  w.volume_number IS NULL, w.volume_number{d}, \
                  w.chapter_number IS NULL, w.chapter_number{d}, \
                  w.series_index IS NULL, w.series_index{d}, {BY_TITLE}"
-            ));
+            ))
         }
-        SortKey::Rating => {
-            let rating = format!(
-                "(SELECT rv.rating_half_stars FROM reviews rv WHERE rv.user_id = {} \
-                 AND rv.work_id = w.id AND rv.deleted_at IS NULL)",
-                access.user_id
-            );
-            qb.push(format!(
-                "{rating} IS NULL, {rating}{}, {BY_TITLE}",
-                dir(true)
-            ));
-        }
-        SortKey::LastRead => {
-            let last = last_read_sql(access, "w");
-            qb.push(format!("{last} IS NULL, {last}{}, {BY_TITLE}", dir(true)));
-        }
-        SortKey::Collection => {
-            qb.push("(SELECT ocw.position FROM collection_works ocw WHERE ocw.collection_id = ")
-                .push_bind(extra.collection_id.unwrap_or(0))
-                .push(" AND ocw.work_id = w.id), w.title COLLATE folded, w.id");
-        }
-        SortKey::SeriesIndex => {
-            qb.push("w.series_index IS NULL, w.series_index, w.title COLLATE folded, w.id");
-        }
-    }
+        SortKey::Rating => qb.push(format!(
+            "rv.rating_half_stars IS NULL, rv.rating_half_stars{}, {BY_TITLE}",
+            dir(true)
+        )),
+        SortKey::LastRead => qb.push(format!(
+            "lr.read_at IS NULL, lr.read_at{}, {BY_TITLE}",
+            dir(true)
+        )),
+        SortKey::Collection => qb.push(format!("ocw.position, {BY_TITLE}")),
+        SortKey::SeriesIndex => qb.push(format!(
+            "w.series_index IS NULL, w.series_index, {BY_TITLE}"
+        )),
+    };
+}
+
+/// The works for a list, read from the index that has all that lists filter, sort and count by
+/// (migration 0024). Said out loud: left to itself, SQLite may take another one and then has to
+/// read `works` for every row, which takes ten times as long. A query with this may only name the
+/// columns of that index; the tests check it.
+pub(crate) const BROWSE: &str = "works w INDEXED BY works_browse";
+
+/// What the works of a list are read from: [`BROWSE`], or by id when only a few are asked for.
+fn source(extra: &Extra) -> &'static str {
+    let few = extra.ids.is_some()
+        || extra.author_id.is_some()
+        || extra.series_id.is_some()
+        || extra.collection_id.is_some();
+    if few { "works w" } else { BROWSE }
+}
+
+/// How many works match.
+fn count_query(
+    access: &Access,
+    filter: &WorkFilter,
+    extra: &Extra,
+) -> sqlx::QueryBuilder<sqlx::Sqlite> {
+    let mut qb = sqlx::QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", source(extra)));
+    push_filters(&mut qb, access, filter, extra);
+    qb
+}
+
+/// The ids of the works that match, in order. Whole works are only read for the few that are shown.
+fn ids_query(
+    access: &Access,
+    filter: &WorkFilter,
+    extra: &Extra,
+    limit: i64,
+    offset: i64,
+) -> sqlx::QueryBuilder<sqlx::Sqlite> {
+    let sort = filter.sort.unwrap_or_default();
+    let mut qb = sqlx::QueryBuilder::new(format!("SELECT w.id FROM {}", source(extra)));
+    push_order_join(&mut qb, access, extra, sort);
+    push_filters(&mut qb, access, filter, extra);
+    push_order(&mut qb, sort);
+    qb.push(" LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
+    qb
+}
+
+/// The ids of one page of the works that match, and how many match in all.
+async fn page_of_ids(
+    conn: &mut sqlx::SqliteConnection,
+    access: &Access,
+    filter: &WorkFilter,
+    extra: &Extra,
+    limit: i64,
+    offset: i64,
+) -> Result<IdPage> {
+    let ids: Vec<i64> = ids_query(access, filter, extra, limit, offset)
+        .build_query_scalar()
+        .fetch_all(&mut *conn)
+        .await?;
+    let found = i64::try_from(ids.len()).unwrap_or(i64::MAX);
+    // A page that is not full is the last one: it says how many there are.
+    let total = if found < limit && (found > 0 || offset == 0) {
+        offset.max(0) + found
+    } else {
+        count_query(access, filter, extra)
+            .build_query_scalar()
+            .fetch_one(&mut *conn)
+            .await?
+    };
+    Ok(IdPage { total, ids })
 }
 
 /// One page of the works that match `filter`, ordered by title (ignoring ASCII case), then id,
@@ -903,12 +998,11 @@ pub(crate) async fn search_ext(
     offset: i64,
 ) -> Result<WorkPage> {
     let mut tx = db.pool().begin().await?;
+    let IdPage { total, ids } = page_of_ids(&mut tx, access, filter, extra, limit, offset).await?;
+    let ids = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
 
-    let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM works w");
-    push_filters(&mut count, access, filter, extra);
-    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
-
-    let mut page = sqlx::QueryBuilder::new(format!(
+    // What a card shows, of the works of this page only.
+    let rows: Vec<SummaryRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT w.*, s.name AS series_name,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
                 NOT EXISTS (SELECT 1 FROM items i
@@ -927,27 +1021,18 @@ pub(crate) async fn search_ext(
                 (SELECT au.sort_name FROM work_authors aw JOIN authors au ON au.id = aw.author_id
                  WHERE aw.work_id = w.id AND aw.role = 'author'
                  ORDER BY aw.position LIMIT 1) AS author_sort
-         FROM works w LEFT JOIN series s ON s.id = w.series_id",
-        item_cond = access.item_cond("i"),
+         FROM json_each(?) page CROSS JOIN works w ON w.id = page.value
+         LEFT JOIN series s ON s.id = w.series_id
+         ORDER BY page.key",
+        item_cond = access.item_of_visible_work_cond("i"),
         user_id = access.user_id,
         may_identify = i64::from(access.may_identify()),
         last_read = last_read_sql(access, "w"),
-    ));
-    push_filters(&mut page, access, filter, extra);
-    push_order(&mut page, access, extra, filter.sort.unwrap_or_default());
-    page.push(" LIMIT ")
-        .push_bind(limit)
-        .push(" OFFSET ")
-        .push_bind(offset);
-    let rows: Vec<SummaryRow> = page.build_query_as().fetch_all(&mut *tx).await?;
+    )))
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
 
-    let ids = format!(
-        "[{}]",
-        rows.iter()
-            .map(|r| r.work.id.to_string())
-            .collect::<Vec<_>>()
-            .join(",")
-    );
     #[derive(FromRow)]
     struct Credit {
         work_id: i64,
@@ -1026,21 +1111,10 @@ pub struct IdPage {
 /// The ids of all the works [`search`] would list, in the same order, at most [`MAX_IDS`]. The
 /// conditions and the order are the ones of [`search`].
 pub async fn ids(db: &Db, access: &Access, filter: &WorkFilter) -> Result<IdPage> {
-    let extra = Extra::default();
     let mut tx = db.pool().begin().await?;
-    let mut count = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM works w");
-    push_filters(&mut count, access, filter, &extra);
-    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
-
-    let mut page = sqlx::QueryBuilder::new(
-        "SELECT w.id FROM works w LEFT JOIN series s ON s.id = w.series_id",
-    );
-    push_filters(&mut page, access, filter, &extra);
-    push_order(&mut page, access, &extra, filter.sort.unwrap_or_default());
-    page.push(" LIMIT ").push_bind(MAX_IDS);
-    let ids: Vec<i64> = page.build_query_scalar().fetch_all(&mut *tx).await?;
+    let page = page_of_ids(&mut tx, access, filter, &Extra::default(), MAX_IDS, 0).await?;
     tx.commit().await?;
-    Ok(IdPage { total, ids })
+    Ok(page)
 }
 
 /// The name of a series.
@@ -1050,4 +1124,191 @@ pub async fn series_name(db: &Db, id: i64) -> Result<Option<String>> {
         .fetch_optional(db.pool())
         .await?;
     Ok(name)
+}
+
+/// The query plans of the lists, which decide how long they take on a large library: on 20,000
+/// works a list that reads `works` instead of its index, or all positions of the reader for every
+/// work, took 0.4 to 17 seconds. SQLite plans without statistics here (nothing runs `ANALYZE`), so
+/// an empty database gives the plans of a full one.
+#[cfg(test)]
+pub(crate) mod plan_tests {
+    use super::*;
+
+    /// A line of `EXPLAIN QUERY PLAN`: of the query itself, or (`inner`) of a part of it.
+    #[derive(Debug)]
+    pub(crate) struct Step {
+        inner: bool,
+        pub(crate) what: String,
+    }
+
+    pub(crate) async fn plan(db: &Db, sql: &str) -> Vec<Step> {
+        let rows: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+                .fetch_all(db.pool())
+                .await
+                .unwrap_or_else(|e| panic!("{e}: {sql}"));
+        rows.into_iter()
+            .map(|(_, parent, _, what)| Step {
+                inner: parent != 0,
+                what,
+            })
+            .collect()
+    }
+
+    /// Is the list read from its index?
+    pub(crate) fn browses(plan: &[Step]) -> bool {
+        plan.iter()
+            .any(|s| s.what == "SCAN w USING COVERING INDEX works_browse")
+    }
+
+    /// Nothing is read from end to end but the index of the list, and small or indexed sets that
+    /// are made once.
+    pub(crate) fn assert_no_scans(plan: &[Step], what: &str) {
+        for line in plan.iter().map(|s| s.what.as_str()) {
+            if !line.starts_with("SCAN") {
+                continue;
+            }
+            let fine = line == "SCAN w USING COVERING INDEX works_browse"
+                || line == "SCAN ti USING INDEX items_trashed" // only trashed items are in it
+                || line == "SCAN tw USING COVERING INDEX works_search"
+                || line == "SCAN tw USING COVERING INDEX works_shelf"
+                || line == "SCAN a USING COVERING INDEX authors_name_key"
+                || line.contains("VIRTUAL TABLE") // json_each of a parameter or a column
+                || line.starts_with("SCAN (")
+                || line == "SCAN agg";
+            assert!(fine, "{what}: {line}\n{plan:#?}");
+        }
+    }
+
+    /// An ordinary user and one with every limit.
+    pub(crate) fn viewers() -> [Access; 2] {
+        [
+            Access::unrestricted(1),
+            Access {
+                libraries: Some(vec![1, 2]),
+                max_age_rank: Some(4),
+                ..Access::unrestricted(2)
+            },
+        ]
+    }
+
+    #[tokio::test]
+    async fn every_list_of_works_reads_its_index_only() {
+        let db = Db::open_in_memory().await.unwrap();
+        let mut filters = vec![WorkFilter::default()];
+        for sort in [
+            "title",
+            "added",
+            "series",
+            "rating",
+            "last_read",
+            "author",
+            "published",
+        ] {
+            for name in [sort.to_owned(), format!("-{sort}")] {
+                filters.push(WorkFilter {
+                    sort: Some(Sort::parse(&name).unwrap()),
+                    ..WorkFilter::default()
+                });
+            }
+        }
+        for expr in [
+            r#"{"kind": ["epub", "pdf"]}"#,
+            r#"{"library_id": 1}"#,
+            r#"{"author": "Le Guin"}"#,
+            r#"{"narrator": 3}"#,
+            r#"{"series": "Earthsea"}"#,
+            r#"{"genre": ["fantasy", "a word"]}"#,
+            r#"{"tag": "wizards"}"#,
+            r#"{"language": "en"}"#,
+            r#"{"age_rating": {"max": "Teen"}}"#,
+            r#"{"age_rating": "unrated"}"#,
+            r#"{"read_status": "unread"}"#,
+            r#"{"rating": {"min": 8}}"#,
+            r#"{"rating": "none"}"#,
+            r#"{"finished_on": {"from": "2026-01-01"}}"#,
+            r#"{"added_at": {"from": "2026-01-01"}}"#,
+            r#"{"has_progress": true}"#,
+            r#"{"has_progress": false}"#,
+            r#"{"in_collection": 3}"#,
+            r#"{"text": "left hand"}"#,
+            r#"{"match_state": "needs_review"}"#,
+            r#"{"any": [{"tag": "a"}, {"text": "b"}, {"has_progress": true}]}"#,
+        ] {
+            filters.push(WorkFilter {
+                expr: Some(Filter::parse(expr).unwrap()),
+                ..WorkFilter::default()
+            });
+        }
+        filters.push(WorkFilter {
+            q: Some("left hand".into()),
+            library_id: Some(1),
+            kind: Some(ItemKind::Epub),
+            ..WorkFilter::default()
+        });
+        for only in [true, false] {
+            filters.push(WorkFilter {
+                hidden_only: only,
+                include_hidden: true,
+                ..WorkFilter::default()
+            });
+        }
+        let extra = Extra::default();
+        for access in viewers() {
+            for filter in &filters {
+                let what = format!("{filter:?}");
+                let page = ids_query(&access, filter, &extra, 60, 0);
+                let page = plan(&db, page.sql().as_str()).await;
+                let count = plan(&db, count_query(&access, filter, &extra).sql().as_str()).await;
+                for plan in [&page, &count] {
+                    assert_no_scans(plan, &what);
+                    assert!(browses(plan), "{what}: {plan:#?}");
+                }
+                // The default order is that of the index: a page stops where it is full.
+                if filter.sort.is_none_or(|s| s.key == SortKey::Title) {
+                    assert!(
+                        !page
+                            .iter()
+                            .any(|s| !s.inner && s.what == "USE TEMP B-TREE FOR ORDER BY"),
+                        "{what}: {page:#?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_few_works_are_found_by_id() {
+        let db = Db::open_in_memory().await.unwrap();
+        for extra in [
+            Extra {
+                ids: Some("[1,2]".into()),
+                ..Extra::default()
+            },
+            Extra {
+                author_id: Some(1),
+                only_present: true,
+                ..Extra::default()
+            },
+            Extra {
+                series_id: Some(1),
+                ..Extra::default()
+            },
+            Extra {
+                collection_id: Some(1),
+                ..Extra::default()
+            },
+        ] {
+            for access in viewers() {
+                let filter = WorkFilter::default();
+                let page = ids_query(&access, &filter, &extra, 60, 0);
+                let plan = plan(&db, page.sql().as_str()).await;
+                assert!(
+                    plan.iter().any(|s| s.what.starts_with("SEARCH w USING")),
+                    "{extra:?}: {plan:#?}"
+                );
+                assert_no_scans(&plan, &format!("{extra:?}"));
+            }
+        }
+    }
 }

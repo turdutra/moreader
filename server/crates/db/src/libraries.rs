@@ -121,18 +121,25 @@ pub async fn item_count(db: &Db, id: i64) -> Result<i64> {
     Ok(n)
 }
 
-/// How many different works the viewer may see that have an item in the library.
-pub async fn work_count_visible(db: &Db, access: &crate::access::Access, id: i64) -> Result<i64> {
-    let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(DISTINCT i.work_id) FROM items i JOIN works w ON w.id = i.work_id
-         WHERE i.library_id = ? AND {} AND {}",
-        access.item_cond("i"),
+/// How many different works the viewer may see have an item in each library, by library id
+/// (without those that have none).
+pub async fn work_counts_visible(
+    db: &Db,
+    access: &crate::access::Access,
+) -> Result<std::collections::HashMap<i64, i64>> {
+    // CROSS JOIN keeps this order: works, then their items, each from an index that has all that
+    // is asked for (`works_browse`, `items_browse`).
+    let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.library_id, COUNT(DISTINCT w.id)
+         FROM {} CROSS JOIN items i ON i.work_id = w.id
+         WHERE {} AND {} GROUP BY i.library_id",
+        crate::works::BROWSE,
+        access.item_of_visible_work_cond("i"),
         access.work_cond("w")
     )))
-    .bind(id)
-    .fetch_one(db.pool())
+    .fetch_all(db.pool())
     .await?;
-    Ok(n)
+    Ok(rows.into_iter().collect())
 }
 
 /// How many different works have an item in the library (what `works::search` with this

@@ -323,6 +323,7 @@ pub(crate) async fn summary(
 ) -> Result<Json<Vec<LibrarySummary>>, ApiError> {
     let mut out = Vec::new();
     let hidden = db::hidden_libraries::list(&state.db, &user.access).await?;
+    let counts = libraries::work_counts_visible(&state.db, &user.access).await?;
     // Only the libraries the user may use, with the works they may see in them (ADR 0014).
     for library in libraries::list(&state.db).await? {
         if !user.access.can_use_library(library.id) {
@@ -330,7 +331,7 @@ pub(crate) async fn summary(
         }
         out.push(LibrarySummary {
             hidden: hidden.contains(&library.id),
-            work_count: libraries::work_count_visible(&state.db, &user.access, library.id).await?,
+            work_count: counts.get(&library.id).copied().unwrap_or(0),
             id: library.id,
             name: library.name,
             kind_hint: library.kind_hint.map(Into::into),

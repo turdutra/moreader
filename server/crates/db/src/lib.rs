@@ -84,12 +84,10 @@ impl From<sqlx::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The collation that orders titles and names without regard to case and accents. Only used in
-/// `ORDER BY`: nothing is indexed with it.
-pub(crate) const FOLDED: &str = "folded";
-
-fn folded_order(a: &str, b: &str) -> std::cmp::Ordering {
-    domain::link::fold(a).cmp(&domain::link::fold(b))
+/// The key that orders titles and names without regard to case and accents: `works.sort_title`,
+/// `series.sort_name` (migration 0024). Whoever stores a title or a series name stores it too.
+pub(crate) fn sort_key(text: &str) -> String {
+    domain::link::fold(text)
 }
 
 /// The migrations in `migrations/`, embedded in the binary.
@@ -157,6 +155,11 @@ async fn backfill_age_ratings(pool: &SqlitePool) -> Result<()> {
 const MAX_CONNECTIONS: u32 = 5;
 /// The page cache of one connection, in KiB.
 const CACHE_KIB: u32 = 2000;
+/// What the WAL file is cut back to once its content is in the database.
+const WAL_KEPT_BYTES: u32 = 16 * 1024 * 1024;
+/// How many rows a connection's thread may read ahead of whoever asked. With sqlx's default of 50
+/// the two threads wait for each other again and again over a long answer (a sync, a selection).
+const ROW_BUFFER: usize = 1000;
 
 /// Handle to the database. Cheap to clone (it wraps a connection pool).
 #[derive(Debug, Clone)]
@@ -178,9 +181,11 @@ impl Db {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
-            .collation(FOLDED, folded_order)
             // Negative: a size in KiB, not a number of pages. SQLite's default, said out loud.
             .pragma("cache_size", format!("-{CACHE_KIB}"))
+            // The WAL file keeps the size of the biggest write (an upgrade, a first scan) otherwise.
+            .pragma("journal_size_limit", WAL_KEPT_BYTES.to_string())
+            .row_buffer_size(ROW_BUFFER)
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
@@ -198,8 +203,7 @@ impl Db {
     pub async fn open_in_memory() -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .in_memory(true)
-            .foreign_keys(true)
-            .collation(FOLDED, folded_order);
+            .foreign_keys(true);
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .min_connections(1)
@@ -237,6 +241,21 @@ impl Db {
             "SELECT id, title FROM works WHERE title_key IS NULL",
             "UPDATE works SET title_key = ? WHERE id = ?",
             domain::link::title_key,
+        )
+        .await?;
+        // Rows from before migration 0024.
+        backfill_keys(
+            &pool,
+            "SELECT id, title FROM works WHERE sort_title IS NULL",
+            "UPDATE works SET sort_title = ? WHERE id = ?",
+            sort_key,
+        )
+        .await?;
+        backfill_keys(
+            &pool,
+            "SELECT id, name FROM series WHERE sort_name IS NULL",
+            "UPDATE series SET sort_name = ? WHERE id = ?",
+            sort_key,
         )
         .await?;
         backfill_age_ratings(&pool).await?;

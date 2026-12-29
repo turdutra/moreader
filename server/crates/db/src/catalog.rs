@@ -4,7 +4,7 @@
 use sqlx::FromRow;
 
 use crate::access::Access;
-use crate::works::{self, Extra, Sort, SortKey, WorkFilter, WorkPage};
+use crate::works::{self, BROWSE, Extra, Sort, SortKey, WorkFilter, WorkPage};
 use crate::{Db, Result};
 
 /// A filter with no conditions that orders by `key`.
@@ -119,30 +119,17 @@ pub struct CountedPage {
     pub rows: Vec<Counted>,
 }
 
-/// The people credited as authors (not narrators or translators) of at least one present work,
-/// by name, with their number of works.
-pub async fn authors(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<CountedPage> {
-    let from = format!(
-        "FROM authors a
-         JOIN work_authors wa ON wa.author_id = a.id AND wa.role = 'author'
-         JOIN works w ON w.id = wa.work_id
-         WHERE EXISTS (SELECT 1 FROM items i WHERE i.work_id = wa.work_id
-                       AND i.missing_since IS NULL AND {item})
-           AND {work} AND {shown}
-         GROUP BY a.id",
-        item = access.item_cond("i"),
-        work = access.work_cond("w"),
-        shown = access.shown_cond("w"),
-    );
+/// One page of the authors or series `agg` counted (`WITH agg (id, works) AS ...`), by name.
+async fn counted(db: &Db, agg: &str, table: &str, limit: i64, offset: i64) -> Result<CountedPage> {
     let mut tx = db.pool().begin().await?;
-    let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM (SELECT a.id {from})"
+    let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "{agg} SELECT COUNT(*) FROM agg"
     )))
     .fetch_one(&mut *tx)
     .await?;
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT a.id, a.name, COUNT(DISTINCT wa.work_id) AS works {from}
-         ORDER BY a.name_key, a.id LIMIT ? OFFSET ?"
+        "{agg} SELECT t.id, t.name, agg.works FROM agg JOIN {table} t ON t.id = agg.id
+         ORDER BY t.name_key, t.id LIMIT ? OFFSET ?"
     )))
     .bind(limit)
     .bind(offset)
@@ -152,34 +139,39 @@ pub async fn authors(db: &Db, access: &Access, limit: i64, offset: i64) -> Resul
     Ok(CountedPage { total, rows })
 }
 
-/// The series that have at least one present work, by name, with their number of works.
-pub async fn series(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<CountedPage> {
-    let from = format!(
-        "FROM series s JOIN works w ON w.series_id = s.id
-         WHERE EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id
-                       AND i.missing_since IS NULL AND {item})
-           AND {work} AND {shown}
-         GROUP BY s.id",
-        item = access.item_cond("i"),
+/// ` WHERE ...`: the works `w` that the viewer is shown and that have an item on disk.
+fn shown_and_present(access: &Access) -> String {
+    format!(
+        "WHERE {work} AND {shown}
+           AND EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id
+                       AND i.missing_since IS NULL AND {item})",
+        item = access.item_of_visible_work_cond("i"),
         work = access.work_cond("w"),
         shown = access.shown_cond("w"),
+    )
+}
+
+/// The people credited as authors (not narrators or translators) of at least one present work,
+/// by name, with their number of works.
+pub async fn authors(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<CountedPage> {
+    // CROSS JOIN: from the works (in `works_browse`) to their credits, not the other way round.
+    let agg = format!(
+        "WITH agg AS (SELECT wa.author_id AS id, COUNT(*) AS works
+             FROM {BROWSE} CROSS JOIN work_authors wa ON wa.work_id = w.id AND wa.role = 'author'
+             {} GROUP BY wa.author_id)",
+        shown_and_present(access)
     );
-    let mut tx = db.pool().begin().await?;
-    let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM (SELECT s.id {from})"
-    )))
-    .fetch_one(&mut *tx)
-    .await?;
-    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT s.id, s.name, COUNT(w.id) AS works {from}
-         ORDER BY s.name_key, s.id LIMIT ? OFFSET ?"
-    )))
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(CountedPage { total, rows })
+    counted(db, &agg, "authors", limit, offset).await
+}
+
+/// The series that have at least one present work, by name, with their number of works.
+pub async fn series(db: &Db, access: &Access, limit: i64, offset: i64) -> Result<CountedPage> {
+    let agg = format!(
+        "WITH agg AS (SELECT w.series_id AS id, COUNT(*) AS works FROM {BROWSE}
+             {} AND w.series_id IS NOT NULL GROUP BY w.series_id)",
+        shown_and_present(access)
+    );
+    counted(db, &agg, "series", limit, offset).await
 }
 
 /// The name of an author.

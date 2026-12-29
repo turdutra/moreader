@@ -85,16 +85,9 @@ async fn library_access_limits_works_items_and_files() {
     // Libraries.
     assert!(a.can_use_library(w.lib2) && !a.can_use_library(w.lib1));
     assert_eq!(
-        libraries::work_count_visible(&w.db, &a, w.lib1)
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        libraries::work_count_visible(&w.db, &a, w.lib2)
-            .await
-            .unwrap(),
-        2
+        libraries::work_counts_visible(&w.db, &a).await.unwrap(),
+        [(w.lib2, 2)].into(),
+        "nothing about the other library"
     );
     // 'some' with no library sees nothing; back to 'all' sees everything again (ids are kept).
     users::update(
