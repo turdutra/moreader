@@ -302,6 +302,7 @@ Nothing is sent by itself: **Menu > Crash reports**, which is there only when th
 shares all of them as a text file, or deletes them. Signing out deletes them too.
 
 - **Exceptions** are written while the app dies: version, phone, screen (as `book/{id}`, never which book), memory, stack.
+  Those of background work do not end the app and are kept as `background-error`, once for each place in a run.
 - **Native crashes, "app not responding" and being killed while in use** (out of memory, for one) are read from Android at
   the next start (Android 11+; the stack of a native crash from Android 12). The memory dumps and log lines Android
   keeps with a native crash are left out: they can hold a token or a book's text.

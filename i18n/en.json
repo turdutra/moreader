@@ -2010,7 +2010,7 @@
 			"menu_update_available": "Version {version} is available",
 			"menu_check_updates": "Check for updates",
 			"crash_reports": "Crash reports",
-			"crash_reports_body": "moreader stopped unexpectedly. The reports stay on this phone unless you share them. They can contain the address of your server and names of files.",
+			"crash_reports_body": "Something went wrong in moreader, or it stopped unexpectedly. The reports stay on this phone unless you share them. They can contain the address of your server and names of files.",
 			"crash_reports_delete": "@common.delete",
 			"update_title": "Updates",
 			"update_checking": "Checking for updates…",

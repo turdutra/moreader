@@ -1,5 +1,6 @@
 package app.moreader.data.download
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -54,14 +55,25 @@ class OpenBooks {
  * Keeps [downloads] in step with what is open, for as long as it is collected: an item that opens is marked as opened,
  * one that closes and was waiting to be removed goes.
  */
-suspend fun OpenBooks.follow(downloads: suspend () -> DownloadManager?) {
+suspend fun OpenBooks.follow(
+    /** Hears of an exception; what opens or closes next is still dealt with. */
+    onProblem: (Throwable) -> Unit = { throw it },
+    downloads: suspend () -> DownloadManager?,
+) {
     var before = emptySet<Long>()
     open.collect { now ->
-        val account = downloads()
-        if (account != null) {
-            for (id in now - before) account.markOpened(id)
-            if ((before - now).isNotEmpty()) account.removePending()
-        }
+        val was = before
         before = now
+        try {
+            val account = downloads()
+            if (account != null) {
+                for (id in now - was) account.markOpened(id)
+                if ((was - now).isNotEmpty()) account.removePending()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onProblem(e)
+        }
     }
 }

@@ -6,8 +6,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.preferencesDataStoreFile
+import android.util.Log
 import androidx.room.withTransaction
 import app.moreader.audio.ListeningOutbox
 import app.moreader.audio.PlaybackManager
@@ -19,6 +18,7 @@ import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.crash.CrashLog
+import app.moreader.data.ForgivingPreferences
 import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.api.MoreaderApi
@@ -65,6 +65,7 @@ import app.moreader.data.phone.PhoneIds
 import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.phone.PhoneOwner
+import app.moreader.data.preferencesFile
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
@@ -112,9 +113,11 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -126,6 +129,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
+import java.io.IOException
 
 private const val PAGE_CACHE_BYTES = 256L * 1024 * 1024
 
@@ -134,8 +138,37 @@ class AppContainer(
     private val context: Context,
     val crashes: CrashLog = CrashLog(context),
 ) {
-    /** Work that must outlive a screen: saving a position when the screen closes, listening time. */
-    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * Work that must outlive a screen: saving a position when the screen closes, listening time. An exception nobody
+     * expected there is written to the crash reports, but does not end the app: whoever reads or listens has nothing to
+     * do with it. An [Error] (out of memory, code that is missing) is not survived.
+     */
+    val appScope =
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Default +
+                CoroutineExceptionHandler { _, e ->
+                    val thread = Thread.currentThread()
+                    if (e is Error) thread.uncaughtExceptionHandler?.uncaughtException(thread, e) else crashes.caught(e)
+                },
+        )
+
+    private fun settingsFile(name: String) = ForgivingPreferences(preferencesFile(context, appScope, name))
+
+    /** Runs [block] for its own sake: what nobody expected is written to the crash reports, and holds nothing else back. */
+    private suspend fun quietly(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            Log.w("AppContainer", "the network or the disk failed, it is tried again later", e)
+        } catch (e: Exception) {
+            crashes.caught(e)
+        }
+    }
+
+    /** For a collector that lives as long as the app: a value it stumbles over must not be the last it sees. */
+    private suspend fun <T> Flow<T>.collectAll(each: suspend (T) -> Unit): Unit = collect { value -> quietly { each(value) } }
 
     /** A `moreader://invite` link the app was opened with, until a screen takes it (ADR 0021). */
     val pendingInvite = MutableStateFlow<String?>(null)
@@ -174,7 +207,7 @@ class AppContainer(
     val database: MoreaderDatabase by lazy { MoreaderDatabase.create(context) }
     private val tokens: TokenStore by lazy {
         EncryptedTokenStore(
-            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("secure_tokens") },
+            preferencesFile(context, appScope, "secure_tokens"),
             AndroidKeystoreCipher(),
         )
     }
@@ -247,7 +280,7 @@ class AppContainer(
     val networkPolicy by lazy { NetworkPolicy(AndroidNetworks(context)) }
 
     val downloadSettings: DownloadSettingsStore by lazy {
-        DownloadSettingsStore(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("downloads") })
+        DownloadSettingsStore(settingsFile("downloads"))
     }
 
     private val downloadScheduler by lazy {
@@ -263,9 +296,7 @@ class AppContainer(
     /** Light or dark on this device; the account's choice lands here (ADR 0025). */
     val appearance by lazy { AppearanceStore(context) }
     private val accountSettings by lazy {
-        AccountSettingsStore(
-            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("account_settings") },
-        )
+        AccountSettingsStore(settingsFile("account_settings"))
     }
 
     /** What the readers and the player have open: its download is not removed under it. */
@@ -362,7 +393,7 @@ class AppContainer(
                     downloads.checkForUpdates()
                 },
                 // What fails here (the disk, say) must not hold the resync back.
-                beforeResync = { runCatching { downloads.checkDeleted() }.onFailure { if (it is CancellationException) throw it } },
+                beforeResync = { quietly { downloads.checkDeleted() } },
                 onUnauthorized = onUnauthorized,
                 settings = settings,
             )
@@ -493,8 +524,8 @@ class AppContainer(
         } else {
             // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
             // Books the server deleted become books of the phone, and those it has again its own (ADR 0030).
-            runCatching { account.downloads.checkDeleted() }.onFailure { if (it is CancellationException) throw it }
-            account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks }
+            quietly { account.downloads.checkDeleted() }
+            quietly { account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks } }
         }
         return result
     }
@@ -519,9 +550,7 @@ class AppContainer(
             appScope = appScope,
             sessionProvider = ::currentPlaybackSession,
             httpClient = httpClient,
-            prefsStore = PlayerPrefsStore(
-                PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("player") },
-            ),
+            prefsStore = PlayerPrefsStore(settingsFile("player")),
             listeningOutbox = listeningOutbox,
             onUnauthorized = sessions::onUnauthorized,
             keepService = { sessionRouter.speaking },
@@ -531,7 +560,7 @@ class AppContainer(
                 player.state
                     .map { it.itemId }
                     .distinctUntilChanged()
-                    .collect(openBooks::player)
+                    .collectAll { openBooks.player(it) }
             }
         }
     }
@@ -572,9 +601,7 @@ class AppContainer(
 
     /** Dictionaries and models asked for that are not there yet (they wait for Wi-Fi, or lost the network). */
     private val pendingPacks: PendingPacks by lazy {
-        StoredPendingPacks(
-            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("pending_packs") },
-        )
+        StoredPendingPacks(settingsFile("pending_packs"))
     }
 
     /** Starts those again: at app start and when a network returns. The downloads check the Wi-Fi rule. */
@@ -585,7 +612,7 @@ class AppContainer(
     }
 
     val languagePrefs: LanguagePrefs by lazy {
-        LanguagePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("languages") })
+        LanguagePrefs(settingsFile("languages"))
     }
 
     private val dictionaries by lazy { LocalDictionaries(DictionaryFiles.dir(context.filesDir)) }
@@ -608,7 +635,7 @@ class AppContainer(
     private var languagesCreated = false
 
     val comicSettings: ComicSettingsStore by lazy {
-        ComicSettingsStore(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("comic_settings") })
+        ComicSettingsStore(settingsFile("comic_settings"))
     }
 
     /**
@@ -640,7 +667,7 @@ class AppContainer(
             downloader = ApkDownloader(http),
             packages = AndroidPackageInfos(context),
             installer = PackageInstallerApkInstaller(context),
-            prefs = UpdatePrefs(PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("updates") }),
+            prefs = UpdatePrefs(settingsFile("updates")),
             directory = context.cacheDir.resolve("updates"),
             currentVersion = BuildConfig.VERSION_NAME,
         )
@@ -652,7 +679,7 @@ class AppContainer(
         // Signing out (or a revoked session) stops the player and drops what was cached for the account;
         // signing in (or restoring) sends what an earlier run left in the outbox.
         appScope.launch {
-            sessions.state.collect { state ->
+            sessions.state.collectAll { state ->
                 if (state is SessionState.SignedIn) {
                     outboxRunner.start()
                     outboxRunner.kick(ignoreBackoff = true)
@@ -672,13 +699,13 @@ class AppContainer(
         watchWifi()
         // Back again: what waits goes out and what changed comes in.
         appScope.launch {
-            reachability.recoveries.filter { it > 0 }.collect {
+            reachability.recoveries.filter { it > 0 }.collectAll {
                 outboxRunner.kick(ignoreBackoff = true)
                 syncSoon()
             }
         }
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
-        appScope.launch { openBooks.follow { currentAccount()?.downloads } }
+        appScope.launch { openBooks.follow(crashes::caught) { currentAccount()?.downloads } }
         appScope.launch { followPhoneBooks() }
     }
 
@@ -686,9 +713,12 @@ class AppContainer(
     private suspend fun followPhoneBooks() {
         var before = emptySet<Long>()
         openBooks.open.collect { now ->
-            for (id in (now - before).filter(PhoneIds::isPhone)) phoneBooks.markOpened(id)
-            if ((before - now).any(PhoneIds::isPhone)) phoneBooks.removePending()
+            val was = before
             before = now
+            quietly {
+                for (id in (now - was).filter(PhoneIds::isPhone)) phoneBooks.markOpened(id)
+                if ((was - now).any(PhoneIds::isPhone)) phoneBooks.removePending()
+            }
         }
     }
 
@@ -734,9 +764,7 @@ class AppContainer(
 
     /** The reader's look, one set for every book on this device. */
     val readerPrefs: ReaderPrefsStore by lazy {
-        DataStoreReaderPrefsStore(
-            PreferenceDataStoreFactory.create(scope = appScope) { context.preferencesDataStoreFile("reader_prefs") },
-        )
+        DataStoreReaderPrefsStore(settingsFile("reader_prefs"))
     }
 
     /** Books are downloaded with [httpClient] into the cache, and the reader opens those local files (ADR 0013). */

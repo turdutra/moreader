@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import app.moreader.BuildConfig
@@ -11,13 +12,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Why the app stopped, kept on this phone as text files (`filesDir/crashes`) until the user shares or deletes them.
  * Nothing is sent by itself.
  *
- * - Exceptions nobody caught are written by [install]'s handler while the process dies.
+ * - Exceptions nobody caught are written by [install]'s handler while the process dies, those that the app survives by
+ *   [caught].
  * - What the process cannot write itself (a crash in native code such as PDFium, "app not responding", killed for memory
  *   while in use) Android remembers: [collectExits] reads that at the next start (Android 11+).
  */
@@ -30,6 +34,9 @@ class CrashLog(
     private val startedAt = now()
 
     @Volatile private var screen: String? = null
+
+    /** The places [caught] has reported in this run. */
+    private val reported = ConcurrentHashMap.newKeySet<String>()
 
     private val _count = MutableStateFlow(0)
 
@@ -73,9 +80,27 @@ class CrashLog(
         runCatching { context.getSystemService(ActivityManager::class.java).setProcessStateSummary(summary) }
     }
 
+    /**
+     * An exception that nobody expected but that did not end the app (work in the background, whose failure the user at
+     * most notices later). Kept like a crash, once for each place in a run: what fails with every page turned must not
+     * push out the other reports.
+     */
+    fun caught(error: Throwable) {
+        Log.e(TAG, "something went wrong, the app goes on", error)
+        val at = error.stackTrace.firstOrNull { it.className.startsWith("app.moreader") } ?: error.stackTrace.firstOrNull()
+        if (!reported.add("${error.javaClass.name} $at")) return
+        try {
+            write(Thread.currentThread(), error, "background-error")
+            recount()
+        } catch (_: IOException) {
+            // A full disk, perhaps the very reason: the log line above is all there is then.
+        }
+    }
+
     internal fun write(
         thread: Thread,
         error: Throwable,
+        kind: String = "exception",
     ) {
         val at = now()
         val memory = Runtime.getRuntime()
@@ -90,7 +115,7 @@ class CrashLog(
             |
             |
             """.trimMargin() + error.stackTraceToString()
-        save(at, "exception", body)
+        save(at, kind, body)
     }
 
     /** Reads what Android noted about earlier runs since the last look. Call off the main thread. */
@@ -167,6 +192,7 @@ class CrashLog(
 
     internal companion object {
         const val KEPT = 20
+        private const val TAG = "CrashLog"
         private const val MB = 1024 * 1024
         private const val SEEN = "seen"
         private const val PREVIEW = 3000

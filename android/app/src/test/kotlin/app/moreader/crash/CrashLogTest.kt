@@ -78,6 +78,21 @@ class CrashLogTest {
         assertTrue(passedOn)
     }
 
+    @Test fun `what the app survives is kept once for each place in a run`() {
+        fun fails(text: String) = IllegalStateException(text)
+        repeat(3) {
+            time += 1000
+            log.caught(fails("page $it"))
+        }
+        time += 1000
+        log.caught(IllegalArgumentException("something else"))
+
+        assertEquals(2, log.count.value)
+        val text = log.text()
+        for (part in listOf("background-error", "page 0", "something else")) assertTrue("$part in $text", part in text)
+        assertFalse("page 1" in text)
+    }
+
     @Test fun `only the newest reports are kept, newest first`() {
         repeat(CrashLog.KEPT + 5) {
             time += 1000
