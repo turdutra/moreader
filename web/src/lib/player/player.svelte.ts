@@ -374,6 +374,15 @@ export async function togglePlay(): Promise<void> {
 }
 
 /** Go to `position` seconds on the whole-book timeline (changes file when needed). */
+/**
+ * "Listen" on a book's page: from where I was, or pause and resume when it is the loaded one.
+ * While a moment of it is being listened to, "Listen" means from where I was.
+ */
+export function listenTo(itemId: number): void {
+	if (player.itemId === itemId && player.status === 'ready' && !visiting(itemId)) void togglePlay();
+	else void openAudio(itemId, { autoplay: true });
+}
+
 export function seek(position: number): void {
 	const a = audio;
 	if (!a || player.status !== 'ready') return;

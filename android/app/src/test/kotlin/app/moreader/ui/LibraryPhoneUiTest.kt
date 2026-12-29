@@ -88,6 +88,7 @@ class LibraryPhoneUiTest {
                 selectedWorkId = null,
                 onRefresh = {},
                 onOpenWork = { opened += it },
+                onContinue = {},
                 phoneBooks = phoneBooks,
             )
         }
@@ -199,6 +200,7 @@ class LibraryPhoneUiTest {
                     selectedWorkId = null,
                     onRefresh = {},
                     onOpenWork = {},
+                    onContinue = {},
                     phoneBooks = listOf(summary(-1, "Zebra"), summary(-2, "Zulu")),
                 )
             }
@@ -223,6 +225,7 @@ class LibraryPhoneUiTest {
                     selectedWorkId = null,
                     onRefresh = {},
                     onOpenWork = {},
+                    onContinue = {},
                     phoneBooks = listOf(summary(-1, "Book 150 on the phone"), summary(-2, "Book 190 on the phone")),
                 )
             }

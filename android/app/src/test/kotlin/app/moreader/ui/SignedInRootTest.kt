@@ -605,6 +605,48 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun `a book in the Continue row opens its reader at once, and back returns to the Library`() {
+        fake.json(
+            "GET",
+            "/api/v1/continue",
+            """[{"item_id":12,"work_id":1,"kind":"comic","title":"Half read",""" +
+                """"authors":[],"percent":50.0,"updated_at":5}]""",
+        )
+        fake.json("GET", "/api/v1/items/12/progress", "null")
+        fake.json(
+            "GET",
+            "/api/v1/items/12",
+            """{"id":12,"work_id":1,"work_title":"Half read","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}""",
+        )
+        fake.json("GET", "/api/v1/items/12/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg","width":100,"height":100}]}""")
+        show()
+        rule.waitForText("Half read")
+        rule.onNodeWithTag(LibraryTags.continueItem(12)).performClick()
+        rule.await { fake.requests.any { it.url.encodedPath == "/api/v1/items/12/pages" } }
+        rule.onNodeWithTag("tab-${R.string.tab_library}").assertDoesNotExist()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForText("Dune")
+        rule.onNodeWithTag(DetailTags.TITLE).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `an audiobook in the Continue row plays at once`() {
+        fake.json(
+            "GET",
+            "/api/v1/continue",
+            """[{"item_id":11,"work_id":1,"kind":"audio","title":"Half read",""" +
+                """"authors":[],"percent":50.0,"updated_at":5,"position_s":3725.0}]""",
+        )
+        show()
+        rule.waitForText("Half read")
+        rule.onNodeWithTag(LibraryTags.continueItem(11)).performClick()
+        rule.await { playback.calls == listOf("open 11 true") }
+        rule.onNodeWithTag(PlayerTags.FULL).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun `Read on a comic opens the reader`() {
         fake.json(
             "GET",

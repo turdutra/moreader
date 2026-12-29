@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -35,8 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.moreader.R
@@ -66,6 +69,7 @@ import java.util.Date
 
 object DetailTags {
     const val TITLE = "detail-title"
+    const val COVER = "detail-cover"
     const val DESCRIPTION = "detail-description"
     const val SERIES = "detail-series"
     const val VOLUME = "detail-volume"
@@ -199,12 +203,36 @@ fun WorkDetailScreen(
                             Modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            Header(work, sideBySide, state.personal, onOpenSeries, onGenre)
+                            val formats = formatsOf(work.items, state.progress)
+                            // A tap on the cover is a tap on the main button.
+                            val main = formatToOpen(formats, canRead = onRead != null)
+                            val openMain = {
+                                if (main != null) {
+                                    if (main.audio) onListen(main.item.id) else onRead?.invoke(main.item)
+                                }
+                            }
+                            Header(
+                                work,
+                                sideBySide,
+                                state.personal,
+                                onOpenSeries,
+                                onGenre,
+                                coverModifier =
+                                    if (main == null) {
+                                        Modifier
+                                    } else {
+                                        Modifier.clickable(
+                                            onClickLabel = primaryLabel(main).text(),
+                                            role = Role.Button,
+                                            onClick = openMain,
+                                        )
+                                    },
+                            )
                             // Keyed: on a tablet the pane is reused, and a half-done "clear the rating?" must not move to the next book.
                             key(work.summary.id) {
                                 BookActions(
                                     work = work,
-                                    formats = formatsOf(work.items, state.progress),
+                                    formats = formats,
                                     files = state.files,
                                     personal = state.personal,
                                     actions = personalActions,
@@ -257,12 +285,19 @@ private fun Header(
     personal: WorkPersonal?,
     onOpenSeries: (Long) -> Unit,
     onGenre: ((String) -> Unit)?,
+    /** Makes the cover open the book; empty when there is nothing to open. */
+    coverModifier: Modifier,
 ) {
     val cover: @Composable () -> Unit = {
         CoverImage(
             work.coverFullUrl,
             work.summary.title,
-            Modifier.width(if (sideBySide) 180.dp else 200.dp).aspectRatio(CoverAspect),
+            Modifier
+                .width(if (sideBySide) 180.dp else 200.dp)
+                .aspectRatio(CoverAspect)
+                .clip(RoundedCornerShape(6.dp))
+                .then(coverModifier)
+                .testTag(DetailTags.COVER),
         )
     }
     val facts: @Composable () -> Unit = { Facts(work, onOpenSeries, personal?.hidden == true, onGenre) }

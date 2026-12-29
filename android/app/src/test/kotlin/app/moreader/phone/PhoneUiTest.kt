@@ -197,6 +197,13 @@ class PhoneUiTest {
         assertEquals("remove", pageCalls.last())
     }
 
+    @Test fun `a tap on the cover reads the book`() {
+        rule.setContent { MoreaderTheme { PhoneBookScreen(PhoneBookState(row, loaded = true), pageActions(), onBack = null) } }
+
+        rule.onNodeWithTag(PhoneBookTags.COVER).performClick()
+        assertEquals(listOf("primary"), pageCalls)
+    }
+
     @Test fun `a book without clippings says so, and an audiobook is listened to`() {
         val audio = row.copy(kind = "audio")
         rule.setContent { MoreaderTheme { PhoneBookScreen(PhoneBookState(audio, loaded = true), pageActions(), onBack = null) } }

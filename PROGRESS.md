@@ -473,6 +473,10 @@
 - 2026-12-29: v0.3.0 prepared: deleting books (#49), crash reports (#47), faster (#55, #56), safer and steadier (#57, #59),
   offline changes that do not hold each other back. Migrations 0023 and 0024 (an older server cannot open the database afterwards).
   Not tried: a real phone, the NAS, Arthur's library.
+- 2026-12-29 16:07 UTC: v0.3.0 released from 41c13a0 (PR #60; image, signed APKs, notes). The Android tests failed once on `main` and
+  passed on a re-run: `ReaderViewModelTest` left view models at work after its end. Fixed.
+- 2026-12-29 (branch `feature/open-reader-directly`): a book in the app's Continue row opens the reader or the player at once, as on the
+  web, and the cover on a book's page opens what the main button opens (app and web).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

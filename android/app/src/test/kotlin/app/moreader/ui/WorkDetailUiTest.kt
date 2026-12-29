@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -140,6 +141,43 @@ class WorkDetailUiTest {
         rule.onNodeWithTag(DetailTags.format(11)).performClick()
         assertEquals(listOf(10L), opened)
         assertEquals(listOf(11L), listened)
+    }
+
+    @Test fun `a tap on the cover opens what the main button opens`() {
+        val opened = mutableListOf<Long>()
+        val listened = mutableListOf<Long>()
+        var progress by mutableStateOf(mapOf(10L to ItemProgress(42.4, null, null, updatedAt = 50)))
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(detail(book, items = items), false, progress = progress),
+                    {},
+                    onBack = {},
+                    onRead = { opened += it.id },
+                    onListen = { listened += it },
+                )
+            }
+        }
+        rule.onNodeWithTag(DetailTags.COVER).performClick()
+        assertEquals(listOf(10L), opened)
+        progress = mapOf(11L to ItemProgress(50.4, 3_725.0, null, updatedAt = 60))
+        rule.onNodeWithTag(DetailTags.COVER).performClick()
+        assertEquals(listOf(10L), opened)
+        assertEquals(listOf(11L), listened)
+    }
+
+    @Test fun `the cover of a book whose files are gone opens nothing`() {
+        rule.setContent {
+            MoreaderTheme {
+                WorkDetailScreen(
+                    WorkDetailState(detail(book, items = items.map { it.copy(missing = true) }), false),
+                    {},
+                    onBack = {},
+                    onRead = {},
+                )
+            }
+        }
+        rule.onNodeWithTag(DetailTags.COVER).assertHasNoClickAction()
     }
 
     @Test fun `without a reader there is no Read button`() {

@@ -18,6 +18,7 @@ import app.moreader.data.model.WorkSummary
 import app.moreader.support.continueItem
 import app.moreader.support.string
 import app.moreader.support.summary
+import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryTop
@@ -42,6 +43,7 @@ class LibraryUiTest {
     val rule = createComposeRule()
 
     private val opened = mutableListOf<Long>()
+    private val continued = mutableListOf<Long>()
     private val queries = mutableListOf<String>()
     private var filters = 0
 
@@ -54,6 +56,7 @@ class LibraryUiTest {
         query: String = "",
         kind: ItemKind? = null,
         offline: Boolean = false,
+        selection: CardSelection? = null,
     ) {
         val works = flowOf(data).collectAsLazyPagingItems()
         MoreaderTheme {
@@ -74,6 +77,8 @@ class LibraryUiTest {
                     selectedWorkId = null,
                     onRefresh = {},
                     onOpenWork = { opened += it },
+                    onContinue = { continued += it.itemId },
+                    selection = selection,
                 )
             }
         }
@@ -121,6 +126,29 @@ class LibraryUiTest {
         rule.onNodeWithText(string(R.string.continue_title)).assertIsDisplayed()
         rule.onNodeWithText("Half read").assertIsDisplayed()
         rule.onNodeWithText("EPUB · 41%").assertIsDisplayed()
+    }
+
+    @Test fun `a tap in the continue row goes on reading, not to the book's page`() {
+        rule.setContent {
+            Library(loaded(summary(1, "Dune")), continueItems = listOf(continueItem(9, "Half read", 41.0)))
+        }
+        rule.onNodeWithTag(LibraryTags.continueItem(90)).performClick()
+        assertEquals(listOf(90L), continued)
+        assertEquals(emptyList<Long>(), opened)
+    }
+
+    @Test fun `while selecting, a tap in the continue row selects the book`() {
+        val toggled = mutableListOf<Long>()
+        rule.setContent {
+            Library(
+                loaded(summary(1, "Dune")),
+                continueItems = listOf(continueItem(9, "Half read", 41.0)),
+                selection = CardSelection(true, emptySet()) { toggled += it },
+            )
+        }
+        rule.onNodeWithTag(LibraryTags.continueItem(90)).performClick()
+        assertEquals(listOf(9L), toggled)
+        assertEquals(emptyList<Long>(), continued)
     }
 
     @Test fun `the continue row is hidden while searching`() {

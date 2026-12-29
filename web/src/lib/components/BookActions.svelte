@@ -44,7 +44,7 @@
 	import { hasText, reviewReadId } from '../journal/timeline';
 	import { clippingsHref, journalHref } from '../journal/url';
 	import { listWorkClippings } from '../api/journal';
-	import { closePlayer, openAudio, player, togglePlay } from '../player/player.svelte';
+	import { closePlayer, listenTo, openAudio, player } from '../player/player.svelte';
 	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
@@ -172,13 +172,6 @@
 				})
 			: t('common.missingCapital')
 	);
-
-	function listen(itemId: number) {
-		// Listening to a moment of it: "Listen" here means from where I was.
-		if (player.itemId === itemId && player.status === 'ready' && !visiting(itemId))
-			void togglePlay();
-		else void openAudio(itemId, { autoplay: true });
-	}
 
 	function chooseFormat(id: string) {
 		const itemId = Number(id.slice('format:'.length));
@@ -395,7 +388,7 @@
 	{#if primary}
 		<div class="split">
 			{#if primary.audio}
-				<button class="btn" type="button" onclick={() => listen(primary.item.id)}>{label}</button>
+				<button class="btn" type="button" onclick={() => listenTo(primary.item.id)}>{label}</button>
 			{:else}
 				<a class="btn" href={readHref(primary.item.id)}>{label}</a>
 			{/if}

@@ -365,6 +365,15 @@ private fun PersonalLine(
     }
 }
 
+@Composable
+internal fun PrimaryLabel.text(): String =
+    when (this) {
+        PrimaryLabel.Read -> stringResource(R.string.read_start)
+        PrimaryLabel.Listen -> stringResource(R.string.action_listen)
+        is PrimaryLabel.ContinuePercent -> stringResource(R.string.read_continue, percent)
+        is PrimaryLabel.ContinueAt -> stringResource(R.string.action_listen_continue, formatClock(seconds))
+    }
+
 /** Read / Listen / Continue for the format used last, and behind ▾ all the formats with how far they are. */
 @Composable
 private fun ReadButton(
@@ -378,7 +387,7 @@ private fun ReadButton(
     }
     // Without a reader only the audiobooks can be opened.
     val usable = if (onRead == null) formats.filter { it.audio } else formats
-    val primary = primaryFormat(usable)
+    val primary = formatToOpen(formats, canRead = onRead != null)
     if (primary == null) {
         if (work.hasDetail && (work.items.isEmpty() || work.items.all { it.missing })) {
             Button(onClick = {}, enabled = false, modifier = Modifier.testTag(DetailTags.PRIMARY_MISSING)) {
@@ -395,14 +404,7 @@ private fun ReadButton(
             shape = if (choose) RoundedCornerShape(20.dp, 4.dp, 4.dp, 20.dp) else RoundedCornerShape(20.dp),
             modifier = Modifier.testTag(if (primary.audio) DetailTags.listen(primary.item.id) else DetailTags.read(primary.item.id)),
         ) {
-            Text(
-                when (val label = primaryLabel(primary)) {
-                    PrimaryLabel.Read -> stringResource(R.string.read_start)
-                    PrimaryLabel.Listen -> stringResource(R.string.action_listen)
-                    is PrimaryLabel.ContinuePercent -> stringResource(R.string.read_continue, label.percent)
-                    is PrimaryLabel.ContinueAt -> stringResource(R.string.action_listen_continue, formatClock(label.seconds))
-                },
-            )
+            Text(primaryLabel(primary).text())
         }
         if (choose) {
             Box {
