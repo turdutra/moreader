@@ -119,14 +119,14 @@ mod tests {
             ],
         )
         .await;
-        // Two had begun; the rest waits for every page.
+        // Two had begun; the rest waits for every page, and then begins in any order.
+        let (first, mut rest) = (&began[..6], began[6..].to_vec());
+        rest.sort_unstable();
         assert_eq!(
-            began,
-            [
-                "small 1", "small 2", "page 1", "page 2", "page 3", "page 4", "small 3", "small 4",
-                "small 5", "small 6"
-            ]
+            first,
+            ["small 1", "small 2", "page 1", "page 2", "page 3", "page 4"]
         );
+        assert_eq!(rest, ["small 3", "small 4", "small 5", "small 6"]);
     }
 
     #[tokio::test(start_paused = true)]
