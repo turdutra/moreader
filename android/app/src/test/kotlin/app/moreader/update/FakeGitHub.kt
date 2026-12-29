@@ -4,10 +4,7 @@ import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import mockwebserver3.MockResponse
 import okio.Buffer
-import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /** A stand-in for GitHub: the latest release and its files, over the app's real HTTP stack. */
 class FakeGitHub {
@@ -29,25 +26,15 @@ class FakeGitHub {
         prerelease: Boolean = false,
         abi: String = "arm64-v8a",
         notes: String = "Fixes.",
-        /** The release has a profile for the installation, for every Android from 9 on. */
-        profile: ByteArray? = null,
     ) {
         val version = tag.removePrefix("v")
-        val assets =
-            listOfNotNull(
-                """{"name":"moreader-$version-$abi.apk","size":$size,"digest":${digest?.let { "\"$it\"" }},""" +
-                    """"browser_download_url":"${url("download")}"}""",
-                profile?.let {
-                    """{"name":"moreader-$version-$abi-api28.dm","size":${it.size},"digest":"sha256:${sha256(it)}",""" +
-                        """"browser_download_url":"${url("profile")}"}"""
-                },
-            )
         server.json(
             "GET",
             "/latest",
-            """{"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,"body":"$notes","assets":[${assets.joinToString(",")}]}""",
+            """{"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,"body":"$notes","assets":[""" +
+                """{"name":"moreader-$version-$abi.apk","size":$size,"digest":${digest?.let { "\"$it\"" }},""" +
+                """"browser_download_url":"${url("download")}"}]}""",
         )
-        if (profile != null) server.on("GET", "/profile") { bytes(profile) }
     }
 
     fun serve(bytes: ByteArray = APK) = server.on("GET", "/download") { bytes(bytes) }
@@ -58,15 +45,6 @@ class FakeGitHub {
 
     companion object {
         val APK = ByteArray(200_000) { (it % 251).toByte() }
-
-        val PROFILE: ByteArray =
-            ByteArrayOutputStream()
-                .also { bytes ->
-                    ZipOutputStream(bytes).use {
-                        it.putNextEntry(ZipEntry("primary.prof"))
-                        it.write("pro\u0000015\u0000".toByteArray(Charsets.US_ASCII))
-                    }
-                }.toByteArray()
 
         fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
 

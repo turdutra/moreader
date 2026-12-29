@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 
@@ -63,9 +62,6 @@ sealed interface UpdateState {
 
 private const val CHECK_EVERY_MS = 24L * 60 * 60 * 1000
 
-/** For 20 KB after an APK of 30 MB; with no network the APK that is here already is not held up for longer. */
-private const val PROFILE_PATIENCE_MS = 10_000L
-
 /**
  * In-app updates of the side-loaded app: check, download, verify, install. All functions are called on the main
  * thread ([scope] runs there).
@@ -77,7 +73,7 @@ class UpdateController(
     private val packages: PackageInfos,
     private val installer: ApkInstaller,
     private val prefs: UpdatePrefs,
-    /** In the app's private cache; holds nothing but downloaded APKs and their profiles. */
+    /** In the app's private cache; holds nothing but downloaded APKs. */
     private val directory: File,
     private val currentVersion: String,
     private val now: () -> Long = System::currentTimeMillis,
@@ -96,9 +92,6 @@ class UpdateController(
 
     /** What was handed to Android, also when its dialog was closed before Android asked to confirm. */
     private var installing: AvailableUpdate? = null
-
-    /** The installation that is going on has a profile: if it fails, it is tried again without. */
-    private var withProfile = false
 
     /** On app start: at most once a day, and silent unless there is a newer version the user has not put off. */
     fun checkAutomatically(): Job? {
@@ -167,26 +160,7 @@ class UpdateController(
         downloadAndInstall(update)
     }
 
-    /** Fetched after the APK: it says what Android compiles while it installs. Whatever is wrong with it, the APK goes alone. */
-    private suspend fun profileOf(update: AvailableUpdate): File? {
-        val asset = update.profile ?: return null
-        val file = File(directory, "moreader-${update.version}.dm")
-        return try {
-            withTimeoutOrNull(PROFILE_PATIENCE_MS) { downloader.download(asset, file) { _, _ -> } }
-                ?.takeIf { withContext(io) { isInstallProfile(it) } }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: UpdateException) {
-            null
-        } catch (_: IOException) {
-            null
-        }
-    }
-
-    private fun downloadAndInstall(
-        update: AvailableUpdate,
-        plain: Boolean = false,
-    ) {
+    private fun downloadAndInstall(update: AvailableUpdate) {
         val previous = job
         mutable.value = UpdateState.Downloading(update, 0, update.asset.size)
         job =
@@ -211,15 +185,7 @@ class UpdateController(
                     prefs.setResumeInstall(false)
                     mutable.value = UpdateState.Installing(update)
                     installing = update
-                    val profile = if (plain) null else profileOf(update)
-                    withProfile = profile != null
-                    try {
-                        installer.install(apk, profile) { sessionId = it }
-                    } catch (e: UpdateException) {
-                        if (profile == null) throw e
-                        withProfile = false
-                        installer.install(apk) { sessionId = it }
-                    }
+                    installer.install(apk) { sessionId = it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: UpdateException) {
@@ -327,12 +293,6 @@ class UpdateController(
             }
 
             else -> {
-                if (withProfile && update != null) {
-                    // Android refuses an installation for a profile it cannot read. The APK is here and checked.
-                    withProfile = false
-                    downloadAndInstall(update, plain = true)
-                    return
-                }
                 removeDownloads()
                 mutable.value = UpdateState.Failed(UpdateError.Install, message)
             }

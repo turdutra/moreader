@@ -39,21 +39,14 @@ class UpdateControllerTest {
         object : ApkInstaller {
             var allowed = true
             val installed = mutableListOf<File>()
-            val profiles = mutableListOf<File?>()
-
-            /** An Android that will not take a profile. */
-            var refusesProfiles = false
             val abandoned = mutableListOf<Int>()
 
             override fun canInstall() = allowed
 
             override suspend fun install(
                 apk: File,
-                profile: File?,
                 onSession: (Int) -> Unit,
             ) {
-                profiles += profile
-                if (profile != null && refusesProfiles) throw UpdateException(UpdateError.Install)
                 onSession(41)
                 installed += apk
             }
@@ -254,63 +247,6 @@ class UpdateControllerTest {
         controller.onInstallStatus(41, PackageInstaller.STATUS_FAILURE_STORAGE, "no space", null)
         assertEquals(UpdateState.Failed(UpdateError.Install, "no space"), controller.state.value)
         assertFalse(File(directory, "moreader-0.2.0.apk").exists())
-    }
-
-    private fun startUpdate(count: Int = 1) {
-        controller.manual()
-        controller.update()
-        runBlocking { withTimeout(5_000) { while (installer.installed.size < count) kotlinx.coroutines.delay(10) } }
-    }
-
-    @Test fun `the profile of the release is installed with the APK`() {
-        github.release("v0.2.0", profile = FakeGitHub.PROFILE)
-        github.serve()
-        startUpdate()
-        val profile = installer.profiles.single()!!
-        assertTrue(FakeGitHub.PROFILE.contentEquals(profile.readBytes()))
-        controller.onInstallStatus(41, PackageInstaller.STATUS_SUCCESS, null, null)
-        assertFalse("cleaned up like the APK", profile.exists())
-    }
-
-    @Test fun `an installation that fails with the profile is made again without it, and only once`() {
-        github.release("v0.2.0", profile = FakeGitHub.PROFILE)
-        github.serve()
-        startUpdate()
-        controller.onInstallStatus(41, PackageInstaller.STATUS_FAILURE_INVALID, "INSTALL_FAILED_BAD_DEX_METADATA", null)
-        runBlocking { withTimeout(5_000) { while (installer.installed.size < 2) kotlinx.coroutines.delay(10) } }
-        assertNull(installer.profiles.last())
-        assertEquals("the APK is not downloaded again", 1, github.requests("/download").size)
-        controller.await<UpdateState.Installing>()
-
-        controller.onInstallStatus(41, PackageInstaller.STATUS_FAILURE_INVALID, "still no", null)
-        assertEquals(UpdateState.Failed(UpdateError.Install, "still no"), controller.state.value)
-        assertEquals(2, installer.installed.size)
-    }
-
-    @Test fun `a session that will not take the profile is made without it`() {
-        github.release("v0.2.0", profile = FakeGitHub.PROFILE)
-        github.serve()
-        installer.refusesProfiles = true
-        startUpdate()
-        assertEquals(2, installer.profiles.size)
-        assertNull(installer.profiles.last())
-        // It was not the profile that Android says no to now.
-        controller.onInstallStatus(41, PackageInstaller.STATUS_FAILURE_STORAGE, "no space", null)
-        assertEquals(UpdateState.Failed(UpdateError.Install, "no space"), controller.state.value)
-    }
-
-    @Test fun `a profile that cannot be had, or is none, does not stop the update`() {
-        github.release("v0.2.0", profile = FakeGitHub.PROFILE)
-        github.serve()
-        github.server.on("GET", "/profile") { FakeGitHub.bytes(ByteArray(0), code = 503) }
-        startUpdate()
-        assertNull(installer.profiles.single())
-        controller.onInstallStatus(41, PackageInstaller.STATUS_FAILURE_ABORTED, null, null)
-
-        github.release("v0.2.0", profile = "<html>".toByteArray())
-        controller.dismiss()
-        startUpdate(count = 2)
-        assertNull(installer.profiles.last())
     }
 
     @Test fun `an APK signed with another key is not installed`() {

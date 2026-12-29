@@ -30,7 +30,6 @@ class PackageInstallerApkInstallerTest {
         var size = 0L
         val abandoned = mutableListOf<Int>()
         val written = ByteArrayOutputStream()
-        val names = mutableListOf<String>()
         val events = mutableListOf<String>()
 
         override fun mine() = left
@@ -47,7 +46,6 @@ class PackageInstallerApkInstallerTest {
                     length: Long,
                 ): OutputStream {
                     size = length
-                    names += name
                     writeFails?.let { throw it }
                     return written
                 }
@@ -86,14 +84,6 @@ class PackageInstallerApkInstallerTest {
         assertEquals(bytes.size.toLong(), sessions.size)
         assertArrayEquals(bytes, sessions.written.toByteArray())
         assertEquals(listOf("fsync", "commit", "close"), sessions.events)
-    }
-
-    @Test fun `a profile goes into the same session under the same name`() {
-        val profile = File(folder.root, "p.dm").apply { writeText("a profile") }
-        runBlocking { installer.install(apk, profile) { told += it } }
-        assertEquals(listOf("moreader.apk", "moreader.dm"), sessions.names)
-        assertArrayEquals(bytes + profile.readBytes(), sessions.written.toByteArray())
-        assertEquals(listOf("fsync", "fsync", "commit", "close"), sessions.events)
     }
 
     @Test fun `a session Android will not create is a failed installation, not a crash`() =
