@@ -18,6 +18,9 @@ import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -237,8 +240,10 @@ class WorkDetailViewModel(
                 try {
                     val items = repository.refreshWork(workId)
                     served.value = items
-                    loadProgress(items)
-                    loadFiles(items)
+                    coroutineScope {
+                        launch { loadProgress(items) }
+                        launch { loadFiles(items) }
+                    }
                     null
                 } catch (e: CancellationException) {
                     throw e
@@ -325,33 +330,36 @@ class WorkDetailViewModel(
 
     /** The saved position of what can be listened to or read; a failure only means no "Continue at". */
     private suspend fun loadProgress(items: List<WorkItem>) {
-        val loaded = mutableMapOf<Long, ItemProgress>()
-        for (item in items.filter { !it.missing && it.isOpenable() }) {
-            try {
-                repository.progress(item.id)?.let { loaded[item.id] = it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // offline: the buttons just do not know where you were
-            }
-        }
-        progress.value = loaded
+        progress.value = ofEach(items.filter { !it.missing && it.isOpenable() }) { repository.progress(it.id) }
     }
 
     /** Sizes and names of the files; offline there are none, and the menus show no size. */
     private suspend fun loadFiles(items: List<WorkItem>) {
-        val loaded = mutableMapOf<Long, List<BookFile>>()
-        for (item in items) {
-            try {
-                loaded[item.id] = repository.files(item.id).map { BookFile(it.path, it.size, it.missing, it.durationS) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // offline
-            }
-        }
-        files.value = loaded
+        files.value =
+            ofEach(items) { item -> repository.files(item.id).map { BookFile(it.path, it.size, it.missing, it.durationS) } }
     }
+
+    /** Asks about all [items] at once; one that cannot be had (offline) is left out. */
+    private suspend fun <T : Any> ofEach(
+        items: List<WorkItem>,
+        ask: suspend (WorkItem) -> T?,
+    ): Map<Long, T> =
+        coroutineScope {
+            items
+                .map { item ->
+                    async {
+                        try {
+                            ask(item)?.let { item.id to it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+                .filterNotNull()
+                .toMap()
+        }
 }
 
 private fun ProgressInfoDto.toItemProgress() =

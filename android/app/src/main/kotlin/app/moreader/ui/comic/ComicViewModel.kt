@@ -11,6 +11,7 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.download.DownloadManifest
 import app.moreader.data.download.LocalDownloads
+import app.moreader.data.model.SeriesDetail
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesOrder
 import app.moreader.data.repo.SeriesRepository
@@ -23,10 +24,11 @@ import app.moreader.feature.comic.PageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -145,8 +147,15 @@ class ComicViewModel(
     private var moved = false
     private var watching: Job? = null
 
-    /** Set when the comic opened from the device: what to ask the server about afterwards. */
-    private var opened: Pair<DownloadManifest, ProgressInfoDto?>? = null
+    /** Set when the comic opened from the device: its stored place, to ask the server about afterwards. */
+    private var opened: StoredPlace? = null
+
+    private class StoredPlace(
+        val row: ProgressInfoDto?,
+    )
+
+    /** Set when the volume that follows is the stored series' word: the series and this comic's work, to ask again. */
+    private var seriesToAsk: Pair<Long, Long>? = null
 
     init {
         load()
@@ -161,7 +170,8 @@ class ComicViewModel(
                 shownPage = comic.startPage
                 moved = false
                 _state.value = ComicLoadState.Ready(comic)
-                opened?.let { (manifest, start) -> refreshLocal(manifest, start) }
+                opened?.let { refreshLocal(it.row) }
+                seriesToAsk?.let { (seriesId, workId) -> viewModelScope.launch { refreshNext(seriesId, workId) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -198,29 +208,57 @@ class ComicViewModel(
         val dir = downloads?.directory(itemId)
         val manifest = if (dir != null) downloads?.manifest(itemId)?.takeIf { it.kind == "comic" && it.pages.isNotEmpty() } else null
         if (manifest != null && dir != null) return openLocal(manifest, dir, spot)
-        val item = api.item(itemId)
-        val work = api.work(item.workId)
-        val progress = savedPosition()
-        this.progress?.startReading(itemId)
-        if (spot != null) _returnPage.value = startPage(progress).takeIf { progress != null }
-        val seriesDetail = work.series?.let {
-            runCatching { series.detail(it.id) }
-                .onFailure { e ->
-                    if (e is CancellationException) throw e
-                }.getOrNull()
-        }
-        val key = ComicSettingsStore.key(work.series?.id, work.id)
-        settingsKey = key
-        val settings = settingsStore.load(key) ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection)
-        val next = seriesDetail?.let { SeriesOrder.nextAfter(it.volumes, work.id) }
-        return ComicReady(
-            title = work.title,
-            source = ApiPageSource(api, itemId),
-            settings = settings,
-            startPage = spot ?: startPage(progress),
-            next = next?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) },
-        )
+        return openRemote(spot)
     }
+
+    /** What needs no other answer first is asked for together: every wait in a row is one more before the first page. */
+    private suspend fun openRemote(spot: Int?): ComicReady =
+        coroutineScope {
+            val source = ApiPageSource(api, itemId)
+            viewModelScope.launch {
+                try {
+                    source.pages()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The reader asks again, and says so when it fails.
+                }
+            }
+            val saved = async { savedPosition().also { progress?.startReading(itemId) } }
+            val work = api.work(api.item(itemId).workId)
+            val row = saved.await()
+            if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
+            // As stored from an earlier visit; what the server says now follows once the comic is open.
+            val stored = work.series?.let { series.cachedDetail(it.id) }
+            seriesToAsk = stored?.let { it.id to work.id }
+            val seriesDetail =
+                stored ?: work.series?.let {
+                    runCatching { series.detail(it.id) }
+                        .onFailure { e ->
+                            if (e is CancellationException) throw e
+                        }.getOrNull()
+                }
+            val key = ComicSettingsStore.key(work.series?.id, work.id)
+            settingsKey = key
+            val settings =
+                settingsStore.load(key) ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection)
+            ComicReady(
+                title = work.title,
+                source = source,
+                settings = settings,
+                startPage = spot ?: startPage(row),
+                next = seriesDetail?.let { nextOf(it, work.id) },
+            )
+        }
+
+    private fun nextOf(
+        series: SeriesDetail,
+        workId: Long,
+    ) = SeriesOrder
+        .nextAfter(
+            series.volumes,
+            workId,
+        )?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) }
 
     /** From the downloaded copy: the pages are files, the work (title, series, direction) comes from the manifest. */
     private suspend fun openLocal(
@@ -237,26 +275,22 @@ class ComicViewModel(
         val key = ComicSettingsStore.key(work?.series?.id, workId)
         settingsKey = key
         val settings = settingsStore.load(key) ?: ComicSettingsStore.initial(work?.readingDirection ?: seriesDetail?.readingDirection)
-        val next = seriesDetail?.let { SeriesOrder.nextAfter(it.volumes, workId) }
-        opened = manifest to progress
+        seriesToAsk = work?.series?.let { it.id to workId }
+        opened = StoredPlace(progress)
         return ComicReady(
             title = work?.title ?: manifest.item?.workTitle.orEmpty(),
             source = LocalPageSource(dir, manifest.pages),
             settings = settings,
             startPage = spot ?: startPage(progress),
-            next = next?.let { NextVolume(it.workId, it.itemId!!, it.title, it.volumeNumber, it.chapterNumber) },
+            next = seriesDetail?.let { nextOf(it, workId) },
         )
     }
 
-    /** What the server knows and the device does not yet: a newer place, and the volume that follows. */
-    private fun refreshLocal(
-        manifest: DownloadManifest,
-        start: ProgressInfoDto?,
-    ) {
+    /** What the server knows and the device does not yet: a newer place. */
+    private fun refreshLocal(start: ProgressInfoDto?) {
         watching?.cancel()
         watching =
             viewModelScope.launch {
-                launch { refreshNext(manifest) }
                 val store = progress ?: return@launch
                 val theirs = store.movedElsewhere(itemId, start) ?: return@launch
                 val page = startPage(theirs)
@@ -289,16 +323,14 @@ class ComicViewModel(
         _newer.value = null
     }
 
-    private suspend fun refreshNext(manifest: DownloadManifest) {
-        val id = manifest.work?.series?.id ?: return
+    /** The volume that follows, as the server says now. */
+    private suspend fun refreshNext(
+        seriesId: Long,
+        workId: Long,
+    ) {
         val detail =
-            runCatching { series.detail(id) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: return
-        val next = SeriesOrder.nextAfter(detail.volumes, manifest.workId) ?: return
-        val ready = state.first { it is ComicLoadState.Ready } as ComicLoadState.Ready
-        _state.value =
-            ComicLoadState.Ready(
-                ready.comic.copy(next = NextVolume(next.workId, next.itemId!!, next.title, next.volumeNumber, next.chapterNumber)),
-            )
+            runCatching { series.detail(seriesId) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: return
+        _state.update { if (it is ComicLoadState.Ready) ComicLoadState.Ready(it.comic.copy(next = nextOf(detail, workId))) else it }
     }
 
     /** The answer to "jump to the newer page?". */
