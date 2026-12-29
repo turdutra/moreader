@@ -112,6 +112,8 @@ class ComicViewModelTest {
             serve(
                 progress =
                     """{"item_id":200,"locator":{"type":"comic","page":37,"pages":180},"percent":20.5,"updated_at":1,"changed_at":1}""",
+                // Asked for after the page; "no such comic" would close the one that is open.
+                beforeStart = { fake.json("GET", "/api/v1/items/200/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg"}]}""") },
             )
         val comic = ready(vm).comic
         assertEquals("Akira v2", comic.title)
