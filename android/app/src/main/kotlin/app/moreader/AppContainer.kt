@@ -83,6 +83,7 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncResult
+import app.moreader.data.sync.SyncRuns
 import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
@@ -121,8 +122,6 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -463,15 +462,21 @@ class AppContainer(
         )
     }
 
-    private val syncGate = Mutex()
+    private val syncs = SyncRuns(appScope, round = ::syncRound)
+
+    /** Pulls the server's changes now (sign-in, app start, pull to refresh, a book that opens). */
+    suspend fun syncNow(): SyncResult? = syncs.now()
+
+    /** The same when there is only a hint of news: the network came back, the periodic job. */
+    suspend fun syncSoon(): SyncResult? = syncs.unlessJustDone()
 
     /**
-     * Pulls the server's changes now (app start, the network came back, pull to refresh). If the server cannot be
-     * reached a WorkManager job is queued that runs when there is a network, even if the process is gone by then.
+     * If the server cannot be reached a WorkManager job is queued that runs when there is a network, even if the process
+     * is gone by then.
      */
-    suspend fun syncNow(): SyncResult? {
+    private suspend fun syncRound(): SyncResult? {
         val account = currentAccount() ?: return null
-        val result = syncGate.withLock { account.sync.sync() }
+        val result = account.sync.sync()
         if (result is SyncResult.Offline) {
             runCatching { SyncScheduler.onceWhenOnline(context) }
         } else {
@@ -657,7 +662,7 @@ class AppContainer(
         appScope.launch {
             reachability.recoveries.filter { it > 0 }.collect {
                 outboxRunner.kick(ignoreBackoff = true)
-                syncNow()
+                syncSoon()
             }
         }
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
@@ -704,7 +709,7 @@ class AppContainer(
                         reachability.retryNow()
                         if (sessions.state.value is SessionState.SignedIn) {
                             outboxRunner.kick(ignoreBackoff = true)
-                            appScope.launch { syncNow() }
+                            appScope.launch { syncSoon() }
                             appScope.launch { runCatching { resumeLanguageDownloads() } }
                         }
                     }
