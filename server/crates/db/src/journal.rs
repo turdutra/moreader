@@ -163,13 +163,16 @@ pub(crate) async fn shelves(db: &Db, access: &Access, ids: &[i64]) -> Result<Has
     }
     let kinds: Vec<(i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT i.work_id AS work_id, i.kind AS kind FROM items i
-         WHERE i.work_id IN (SELECT value FROM json_each(?1)) AND {}
+         WHERE i.work_id IN (SELECT value FROM json_each(?1)) AND {} AND {}
          UNION
          SELECT g.work_id, g.kind FROM gone_work_kinds g
-         JOIN works w ON w.id = g.work_id AND w.gone_at IS NOT NULL
+         JOIN works w ON w.id = g.work_id AND (w.gone_at IS NOT NULL
+             OR ({} AND w.id IN (SELECT work_id FROM gone_work_libraries)))
          WHERE g.work_id IN (SELECT value FROM json_each(?1))
          ORDER BY work_id, kind",
-        access.item_cond("i")
+        access.kept_item_cond("i"),
+        crate::access::format_sql("i"),
+        crate::access::all_trashed_sql("w")
     )))
     .bind(&json)
     .fetch_all(db.pool())
@@ -188,8 +191,9 @@ pub async fn works(db: &Db, access: &Access, ids: &[i64]) -> Result<HashMap<i64,
     let rows: Vec<(i64, String, bool, bool, String, Option<String>)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT w.id, w.title, EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id),
-                w.gone_at IS NOT NULL, w.genres, w.language
+                {}, w.genres, w.language
          FROM works w WHERE w.id IN (SELECT value FROM json_each(?)) AND {}",
+            crate::access::gone_sql("w"),
             access.own_work_cond("w")
         )))
         .bind(&json)

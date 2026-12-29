@@ -65,7 +65,7 @@
 //! - `RUST_LOG` (default `info`).
 //!
 //! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
-//! and the image sets `MALLOC_ARENA_MAX=2`.
+//! and the image sets the `MALLOC_*` variables of glibc (see the Dockerfile).
 
 mod dict;
 mod purge;

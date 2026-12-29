@@ -1,5 +1,6 @@
 package app.moreader.ui.detail
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.AccountServices
@@ -17,6 +18,9 @@ import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -44,6 +49,33 @@ data class WorkDetailState(
     val personal: WorkPersonal? = null,
     /** The files of the items, by item id, once the server has listed them (sizes and the file details). */
     val files: Map<Long, List<BookFile>> = emptyMap(),
+    /** What "Delete…" can delete, as the server last said (ADR 0030); empty: no such entry. */
+    val deleteChoices: List<DeleteChoice> = emptyList(),
+    /** The open "Delete…" dialog. */
+    val deletion: Deletion? = null,
+    /** Something was deleted, the screen has not said so yet. */
+    val deleted: Deleted? = null,
+)
+
+/** The "Delete…" dialog. */
+data class Deletion(
+    val items: List<WorkItem>,
+    val choices: List<DeleteChoice>,
+    val selected: Int = 0,
+    /** The files of the items that can be deleted; null while they load (nothing can be confirmed yet). */
+    val files: Map<Long, List<BookFile>>? = null,
+    val busy: Boolean = false,
+    val error: LoadError? = null,
+) {
+    val choice: DeleteChoice get() = choices[selected]
+
+    /** What the chosen items have on disk. */
+    val chosenFiles: List<BookFile> get() = choice.itemIds.flatMap { files?.get(it).orEmpty() }.filterNot { it.missing }
+}
+
+data class Deleted(
+    val wholeBook: Boolean,
+    val title: String,
 )
 
 class WorkDetailViewModel(
@@ -59,6 +91,13 @@ class WorkDetailViewModel(
     private val progress = MutableStateFlow<Map<Long, ItemProgress>>(emptyMap())
 
     private val files = MutableStateFlow<Map<Long, List<BookFile>>>(emptyMap())
+
+    /** The items as the server last listed them: only they say what may be deleted. */
+    private val served = MutableStateFlow<List<WorkItem>>(emptyList())
+
+    private val deletion = MutableStateFlow<Deletion?>(null)
+
+    private val deleted = MutableStateFlow<Deleted?>(null)
 
     /** The items of the work, from the cache. */
     private val items = repository.observeWork(workId).map { it?.items.orEmpty() }.distinctUntilChanged()
@@ -116,10 +155,7 @@ class WorkDetailViewModel(
                 account.folders.observeFolders(),
                 account.folders.observeFoldersOf(workId),
                 requester.prompt,
-                account.clippings
-                    .observeAll()
-                    .map { all -> all.count { it.workId == workId } }
-                    .distinctUntilChanged(),
+                account.clippings.observeCount(workId),
             ) { m, folders, inside, prompt, clippings ->
                 m.copy(folders = folders.filter { !it.smart }, inFolders = inside, downloadPrompt = prompt, clippings = clippings)
             }
@@ -128,8 +164,21 @@ class WorkDetailViewModel(
     private val positions = combine(progress, localProgress) { loaded, local -> loaded + local }
 
     val state: StateFlow<WorkDetailState> =
-        combine(repository.observeWork(workId), refresh, positions, personal, files) { work, (busy, error), progress, personal, files ->
-            WorkDetailState(work, busy, error, progress, personal, files)
+        combine(
+            combine(repository.observeWork(workId), refresh, positions, personal, files) {
+                work,
+                (busy, error),
+                progress,
+                personal,
+                files,
+                ->
+                WorkDetailState(work, busy, error, progress, personal, files)
+            },
+            served,
+            deletion,
+            deleted,
+        ) { page, items, dialog, done ->
+            page.copy(deleteChoices = deleteChoices(items), deletion = dialog, deleted = done)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkDetailState())
 
     /** The screen's actions on the user's own data; null without an account. */
@@ -190,8 +239,11 @@ class WorkDetailViewModel(
             val error =
                 try {
                     val items = repository.refreshWork(workId)
-                    loadProgress(items)
-                    loadFiles(items)
+                    served.value = items
+                    coroutineScope {
+                        launch { loadProgress(items) }
+                        launch { loadFiles(items) }
+                    }
                     null
                 } catch (e: CancellationException) {
                     throw e
@@ -205,35 +257,109 @@ class WorkDetailViewModel(
         }
     }
 
-    /** The saved position of what can be listened to or read; a failure only means no "Continue at". */
-    private suspend fun loadProgress(items: List<WorkItem>) {
-        val loaded = mutableMapOf<Long, ItemProgress>()
-        for (item in items.filter { !it.missing && it.isOpenable() }) {
+    /** Opens "Delete…" and lists the files it is about. */
+    fun askDelete() {
+        val items = served.value
+        val choices = deleteChoices(items)
+        if (choices.isEmpty()) return
+        val dialog = Deletion(items, choices)
+        deletion.value = dialog
+        viewModelScope.launch {
             try {
-                repository.progress(item.id)?.let { loaded[item.id] = it }
+                val listed =
+                    items.filter { it.deletable }.associate { item ->
+                        item.id to repository.files(item.id).map { BookFile(it.path, it.size, it.missing, it.durationS) }
+                    }
+                deletion.update { it?.copy(files = listed) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // offline: the buttons just do not know where you were
+            } catch (e: Exception) {
+                deletion.update { it?.copy(error = e.toLoadError()) }
             }
         }
-        progress.value = loaded
+    }
+
+    fun chooseDelete(index: Int) {
+        deletion.update { if (it == null || it.busy || index !in it.choices.indices) it else it.copy(selected = index) }
+    }
+
+    fun dismissDelete() {
+        deletion.update { if (it?.busy == true) it else null }
+    }
+
+    fun confirmDelete() {
+        val dialog = deletion.value ?: return
+        if (dialog.busy || dialog.files == null) return
+        deletion.value = dialog.copy(busy = true, error = null)
+        val choice = dialog.choice
+        viewModelScope.launch {
+            try {
+                val title =
+                    repository
+                        .observeWork(workId)
+                        .first()
+                        ?.summary
+                        ?.title
+                        .orEmpty()
+                repository.deleteItems(choice.itemIds)
+                // Copies on this phone are dealt with as on every phone (ADR 0030); what fails now is done at a sync.
+                try {
+                    account?.downloads?.checkDeleted(choice.itemIds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("WorkDetail", "the copies stay for the next check", e)
+                }
+                served.update { list -> list.filterNot { it.id in choice.itemIds } }
+                if (choice.wholeBook) repository.forgetWork(workId)
+                deletion.value = null
+                deleted.value = Deleted(choice.wholeBook, title)
+                if (!choice.wholeBook) refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                deletion.update { it?.copy(busy = false, error = e.toLoadError()) }
+            }
+        }
+    }
+
+    /** The screen has said that something was deleted. */
+    fun deletedShown() {
+        deleted.value = null
+    }
+
+    /** The saved position of what can be listened to or read; a failure only means no "Continue at". */
+    private suspend fun loadProgress(items: List<WorkItem>) {
+        progress.value = ofEach(items.filter { !it.missing && it.isOpenable() }) { repository.progress(it.id) }
     }
 
     /** Sizes and names of the files; offline there are none, and the menus show no size. */
     private suspend fun loadFiles(items: List<WorkItem>) {
-        val loaded = mutableMapOf<Long, List<BookFile>>()
-        for (item in items) {
-            try {
-                loaded[item.id] = repository.files(item.id).map { BookFile(it.path, it.size, it.missing, it.durationS) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // offline
-            }
-        }
-        files.value = loaded
+        files.value =
+            ofEach(items) { item -> repository.files(item.id).map { BookFile(it.path, it.size, it.missing, it.durationS) } }
     }
+
+    /** Asks about all [items] at once; one that cannot be had (offline) is left out. */
+    private suspend fun <T : Any> ofEach(
+        items: List<WorkItem>,
+        ask: suspend (WorkItem) -> T?,
+    ): Map<Long, T> =
+        coroutineScope {
+            items
+                .map { item ->
+                    async {
+                        try {
+                            ask(item)?.let { item.id to it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+                .filterNotNull()
+                .toMap()
+        }
 }
 
 private fun ProgressInfoDto.toItemProgress() =

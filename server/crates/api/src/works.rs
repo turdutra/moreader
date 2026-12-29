@@ -191,6 +191,11 @@ pub struct ItemInfo {
     pub files_count: i64,
     /// The item's files are gone from the disk (they may come back, or be removed after 30 days).
     pub missing: bool,
+    /// May you delete it (`POST /api/v1/trash`, ADR 0030): you are an admin, its library allows
+    /// it, and it is not a comic made of a folder of images. Absent from older servers (means
+    /// false).
+    #[schema(required = false)]
+    pub deletable: bool,
     /// Unix seconds.
     pub added_at: i64,
 }
@@ -546,6 +551,12 @@ pub(crate) async fn get(
     Ok(Json(load_detail(&state.db, &user.access, id).await?))
 }
 
+/// A comic made of a folder of loose images (its path has no archive's extension).
+fn is_image_folder(item: &items::Item) -> bool {
+    item.kind == db::ItemKind::Comic
+        && crate::files::content_type_for(&item.root_path) == "application/octet-stream"
+}
+
 /// The detail of one work as `user_id` sees it (also what the editing routes answer with).
 pub(crate) async fn load_detail(
     db: &db::Db,
@@ -573,6 +584,16 @@ pub(crate) async fn load_detail(
             }),
         None => None,
     };
+    let delete_allowed: Vec<i64> = if access.admin {
+        db::libraries::list(db)
+            .await?
+            .into_iter()
+            .filter(|l| l.allow_delete)
+            .map(|l| l.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut item_infos = Vec::new();
     for item in items::for_work_visible(db, access, id).await? {
         item_infos.push(ItemInfo {
@@ -583,6 +604,7 @@ pub(crate) async fn load_detail(
             duration_s: item.duration_s,
             pages: item.pages,
             missing: item.missing_since.is_some(),
+            deletable: delete_allowed.contains(&item.library_id) && !is_image_folder(&item),
             added_at: item.added_at,
         });
     }

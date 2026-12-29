@@ -65,8 +65,12 @@ pub struct LibraryInfo {
     pub kind_hint: Option<LibraryKind>,
     /// Whether its books are looked up at the online metadata providers.
     pub metadata_lookups: bool,
-    /// Items (books in one format) found in it, missing ones included. A library can be deleted
-    /// only when this is 0.
+    /// Whether admins may delete books here (ADR 0030): the server then moves and deletes files
+    /// in the folder. False from older servers.
+    #[schema(required = false)]
+    pub allow_delete: bool,
+    /// Items (books in one format) found in it, missing ones and those in the trash included. A
+    /// library can be deleted only when this is 0.
     pub item_count: i64,
     /// Unix seconds.
     pub created_at: i64,
@@ -80,6 +84,7 @@ impl LibraryInfo {
             root: library.root,
             kind_hint: library.kind_hint.map(Into::into),
             metadata_lookups: library.metadata_lookups,
+            allow_delete: library.allow_delete,
             item_count,
             created_at: library.created_at,
         }
@@ -121,6 +126,9 @@ pub struct UpdateLibraryRequest {
     pub kind_hint: Option<LibraryKind>,
     /// Turn online metadata lookups for this library on or off.
     pub metadata_lookups: Option<bool>,
+    /// Allow admins to delete books here. Turning it on is refused when the server cannot write
+    /// to the folder. While it is off nothing in the folder is changed, its trash included.
+    pub allow_delete: Option<bool>,
 }
 
 /// The answer to a scan request.
@@ -394,7 +402,7 @@ pub(crate) async fn create(
         (status = 401, description = "Not signed in", body = ErrorBody),
         (status = 403, description = "Not an admin (`admin_required`) or CSRF header missing (`csrf`)", body = ErrorBody),
         (status = 404, description = "No such library", body = ErrorBody),
-        (status = 409, description = "The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`)", body = ErrorBody),
+        (status = 409, description = "The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`), or deleting cannot be allowed because the folder cannot be written to (`library_not_writable`, `library_unavailable`)", body = ErrorBody),
     )
 )]
 pub(crate) async fn update(
@@ -411,11 +419,18 @@ pub(crate) async fn update(
     if let Some(root) = &root {
         check_no_overlap(&libraries::list(&state.db).await?, root, Some(id)).await?;
     }
+    if req.allow_delete == Some(true) {
+        let stored = libraries::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("No such library."))?;
+        ingest::trash::check_writable(root.as_deref().unwrap_or(&stored.root)).await?;
+    }
     let change = LibraryUpdate {
         name,
         root: root.clone(),
         kind_hint: req.kind_hint.map(Into::into),
         metadata_lookups: req.metadata_lookups,
+        allow_delete: req.allow_delete,
     };
     let library = libraries::update(&state.db, id, &change)
         .await
@@ -459,7 +474,8 @@ pub(crate) async fn delete(
         DeleteOutcome::NotFound => Err(ApiError::not_found("No such library.")),
         DeleteOutcome::NotEmpty => Err(ApiError::conflict(
             "library_not_empty",
-            "This library still has books. Only an empty library can be deleted.",
+            "This library still has books (or something in its trash). Only an empty library \
+             can be deleted.",
         )),
     }
 }
@@ -820,6 +836,7 @@ mod tests {
             root: root.into(),
             kind_hint: None,
             metadata_lookups: true,
+            allow_delete: false,
             created_at: 0,
         };
         let others = [lib(1, "/books"), lib(2, "/audio")];
@@ -867,6 +884,7 @@ mod tests {
             root: link.to_str().unwrap().into(),
             kind_hint: None,
             metadata_lookups: true,
+            allow_delete: false,
             created_at: 0,
         };
         assert_eq!(

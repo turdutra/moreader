@@ -26,7 +26,6 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** The server answered with an error status. */
@@ -118,7 +117,7 @@ class MoreaderApi(
         )
 
     suspend fun logout() {
-        execute(request(Endpoints.logout, body = "")).use { }
+        execute(request(Endpoints.logout, body = "")) { }
     }
 
     suspend fun me(): UserInfoDto = get(Endpoints.me, UserInfoDto.serializer())
@@ -229,6 +228,40 @@ class MoreaderApi(
 
     suspend fun itemFiles(id: Long): List<FileDto> =
         get(Endpoints.listItemFiles, ListSerializer(FileDto.serializer()), pathArgs = idArg(id))
+
+    // ---- the trash (ADR 0030) ----
+
+    suspend fun deletedItems(itemIds: List<Long>): DeletedItemsDto =
+        send(
+            Endpoints.findDeletedItems,
+            DeletedItemsDto.serializer(),
+            body = json.encodeToString(DeletedItemsRequestDto.serializer(), DeletedItemsRequestDto(itemIds)),
+        )
+
+    suspend fun itemAnnotations(id: Long): List<BookmarkInfoDto> =
+        get(Endpoints.listItemAnnotations, ListSerializer(BookmarkInfoDto.serializer()), pathArgs = idArg(id))
+
+    /** Moves the files of these items to the trash: all of them or none. */
+    suspend fun deleteItems(itemIds: List<Long>): TrashListDto =
+        send(
+            Endpoints.deleteItems,
+            TrashListDto.serializer(),
+            patient = true,
+            body = json.encodeToString(DeleteItemsRequestDto.serializer(), DeleteItemsRequestDto(itemIds)),
+        )
+
+    suspend fun trash(): TrashListDto = get(Endpoints.listTrash, TrashListDto.serializer())
+
+    suspend fun restoreTrashEntry(id: Long): RestoredEntryDto =
+        execute(request(Endpoints.restoreTrashEntry, idArg(id), body = ""), client.forTransfers()) {
+            decode(it, RestoredEntryDto.serializer())
+        }
+
+    suspend fun deleteTrashEntry(id: Long) = sendNoContent(Endpoints.deleteTrashEntry, pathArgs = idArg(id))
+
+    /** Deleting many files takes a while. */
+    suspend fun emptyTrash(): EmptiedTrashDto =
+        execute(request(Endpoints.emptyTrash), client.forTransfers()) { decode(it, EmptiedTrashDto.serializer()) }
 
     suspend fun chapters(id: Long): List<ChapterDto> =
         get(Endpoints.listItemChapters, ListSerializer(ChapterDto.serializer()), pathArgs = idArg(id))
@@ -354,7 +387,7 @@ class MoreaderApi(
                 .url(url)
                 .header("Accept", "*/*")
         if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
-        val response = execute(builder.get().build(), client.forTransfers(), accept304 = ifNoneMatch != null)
+        val response = open(builder.get().build(), client.forTransfers(), accept304 = ifNoneMatch != null)
         return response.use {
             if (it.code == 304) return@use FileDownload(notModified = true, etag = ifNoneMatch)
             val total = it.body.contentLength()
@@ -768,7 +801,7 @@ class MoreaderApi(
         pathArgs: Map<String, String> = emptyMap(),
         body: String? = null,
     ) {
-        execute(request(endpoint, pathArgs, body = body)).use { }
+        execute(request(endpoint, pathArgs, body = body)) { }
     }
 
     private fun idArg(id: Long) = mapOf("id" to id.toString())
@@ -789,7 +822,7 @@ class MoreaderApi(
         always: Boolean = false,
     ): T {
         if (!always && reachability?.failsFast() == true) throw ServerUnreachableException("The server could not be reached just now")
-        return decode(execute(request(endpoint, pathArgs, query), if (patient) client.forTransfers() else client), serializer)
+        return execute(request(endpoint, pathArgs, query), if (patient) client.forTransfers() else client) { decode(it, serializer) }
     }
 
     private suspend fun <T> send(
@@ -798,7 +831,7 @@ class MoreaderApi(
         body: String,
         pathArgs: Map<String, String> = emptyMap(),
         patient: Boolean = false,
-    ): T = decode(execute(request(endpoint, pathArgs, body = body), if (patient) client.forTransfers() else client), serializer)
+    ): T = execute(request(endpoint, pathArgs, body = body), if (patient) client.forTransfers() else client) { decode(it, serializer) }
 
     private fun request(
         endpoint: Endpoint,
@@ -821,17 +854,16 @@ class MoreaderApi(
     private fun <T> decode(
         response: Response,
         serializer: kotlinx.serialization.KSerializer<T>,
-    ): T =
-        response.use {
-            val text = it.body.string()
-            try {
-                json.decodeFromString(serializer, text)
-            } catch (e: SerializationException) {
-                throw unreadable(it, text, e)
-            } catch (e: IllegalArgumentException) {
-                throw unreadable(it, text, e)
-            }
+    ): T {
+        val text = response.body.string()
+        return try {
+            json.decodeFromString(serializer, text)
+        } catch (e: SerializationException) {
+            throw unreadable(response, text, e)
+        } catch (e: IllegalArgumentException) {
+            throw unreadable(response, text, e)
         }
+    }
 
     /**
      * JSON of another shape is a version mismatch. Anything that is not JSON is not our server answering, once signed
@@ -852,37 +884,58 @@ class MoreaderApi(
         }
     }
 
-    /** Runs the call without blocking a thread, cancelling it with the coroutine. */
-    private suspend fun execute(
+    /**
+     * The answer of [request] as [read] makes it. The body is read and parsed on OkHttp's thread, not the caller's:
+     * the screens call from the main thread, where a list of books takes tens of milliseconds to parse and where
+     * Android forbids reading from the network.
+     */
+    private suspend fun <T> execute(
         request: Request,
         callClient: OkHttpClient = client,
-        accept304: Boolean = false,
-    ): Response {
-        val response =
-            suspendCancellableCoroutine { cont ->
-                val call = callClient.newCall(request)
-                cont.invokeOnCancellation { call.cancel() }
-                call.enqueue(
-                    object : Callback {
-                        override fun onFailure(
-                            call: Call,
-                            e: IOException,
-                        ) {
-                            if (cont.isActive) cont.resumeWithException(e)
-                        }
+        read: (Response) -> T,
+    ): T =
+        call(request, callClient) { response ->
+            response.use { if (it.isSuccessful) read(it) else throw errorOf(it) }
+        }
 
-                        override fun onResponse(
-                            call: Call,
-                            response: Response,
-                        ) {
-                            if (cont.isActive) cont.resume(response) else response.close()
-                        }
-                    },
-                )
-            }
-        if (response.isSuccessful || (accept304 && response.code == 304)) return response
-        response.use { throw errorOf(it) }
-    }
+    /** The answer with its body still to be read; the caller closes it. */
+    private suspend fun open(
+        request: Request,
+        callClient: OkHttpClient,
+        accept304: Boolean,
+    ): Response =
+        call(request, callClient) { response ->
+            if (response.isSuccessful || (accept304 && response.code == 304)) response else response.use { throw errorOf(it) }
+        }
+
+    /** Runs the call without blocking a thread, cancelling it with the coroutine; [take] runs on OkHttp's thread. */
+    private suspend fun <T> call(
+        request: Request,
+        callClient: OkHttpClient,
+        take: (Response) -> T,
+    ): T =
+        suspendCancellableCoroutine { cont ->
+            val call = callClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(
+                        call: Call,
+                        e: IOException,
+                    ) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(
+                        call: Call,
+                        response: Response,
+                    ) {
+                        val taken = runCatching { take(response) }
+                        if (cont.isActive) cont.resumeWith(taken) else (taken.getOrNull() as? Response)?.close()
+                    }
+                },
+            )
+        }
 
     private fun errorOf(response: Response): ApiException {
         val body = runCatching { response.body.string() }.getOrDefault("")

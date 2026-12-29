@@ -9,6 +9,7 @@ import app.moreader.data.api.ReadWorkDto
 import app.moreader.data.api.StatsInfoDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.JournalWorkEntity
+import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.export.AnnotationExporter
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -168,7 +170,7 @@ class JournalRepository(
                     progress = positions,
                 )
             JournalData(built, marks, names)
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     private fun cover(path: String?): String? = path?.let { mappers.coverUrls(it).firstOrNull() }
@@ -215,9 +217,14 @@ class JournalRepository(
             } while (page.items.isNotEmpty() && clipped < page.total)
             // The server does not say the volume and chapter here: what the library said of them is kept.
             val kept = journal.observeJournalWorks(serverId).first().associateBy { it.workId }
-            journal.upsertJournalWorks(
+            val stored =
+                works.keys
+                    .chunked(LibraryDao.QUERY_PART)
+                    .flatMap { db.library().worksByIds(serverId, it) }
+                    .associateBy { it.id }
+            val rows =
                 works.values.map {
-                    val listed = db.library().work(serverId, it.id)
+                    val listed = stored[it.id]
                     JournalWorkEntity(
                         serverId,
                         it.id,
@@ -232,8 +239,10 @@ class JournalRepository(
                         chapterNumber = listed?.chapterNumber ?: kept[it.id]?.chapterNumber,
                         comic = it.kinds?.contains(ItemKind.Comic),
                     )
-                },
-            )
+                }
+            // Mostly nothing changed since the last visit: then nothing is written and the timeline is not built again.
+            val changed = rows.filter { kept[it.workId] != it }
+            if (changed.isNotEmpty()) journal.upsertJournalWorks(changed)
             store(READING_KEY, ApiJson.encodeToString(progressSerializer, reading))
         }
 
@@ -325,7 +334,7 @@ class JournalRepository(
     private suspend fun store(
         key: String,
         json: String,
-    ) = journal.upsertCache(JournalCacheEntity(serverId, key, json, clock()))
+    ) = journal.putCache(JournalCacheEntity(serverId, key, json, clock()))
 
     private suspend fun quietly(block: suspend () -> Unit): Boolean =
         try {

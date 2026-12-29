@@ -8,7 +8,7 @@ services:
     # old number back (and restore the snapshot if the newer version migrated the database).
     # Releases are the `v*` git tags; `latest` follows the main branch and is for testing only.
     # For an image that can never change under you, append its digest: ...:0.1.0@sha256:...
-    image: ghcr.io/turdutra/moreader:0.2.1
+    image: ghcr.io/turdutra/moreader:0.2.2
     container_name: moreader
     restart: unless-stopped
     # TrueNAS "apps" user. It needs read access to the book datasets and write access to /config.
@@ -71,7 +71,7 @@ services:
       MOREADER_LIBRARIES: "Books=/books|ebooks,Audiobooks=/audiobooks|audiobooks"
       # Every library is scanned at startup and then every this many minutes (default 360 = 6 h;
       # 0 = only at startup and when an admin asks). Items that have been missing for more than
-      # 30 days (file moved away or deleted) are purged once a day. The books are never touched.
+      # 30 days (file moved away or deleted) are purged once a day. A scan never touches the books.
       # MOREADER_RESCAN_MINUTES: "360"
       # A scan reads only new and changed files (by size, modification time and inode). "1" makes the
       # startup scan read every file again: needed only if a file's content changed while all three
@@ -124,7 +124,9 @@ services:
       # from kaikki.org into /config/dictionaries (README, "Dictionaries").
 
     volumes:
-      # The libraries, read-only: the server never writes to them.
+      # The libraries, read-only: the server never writes to them. To delete books from moreader (they
+      # go to a trash first), remove `:ro`, give the `user` above write permission, and turn on
+      # "Allow deleting books" for the library on the Admin page (README, "Deleting books").
       - /mnt/POOL_main/media/books:/books:ro
       - /mnt/POOL_main/media/audiobooks:/audiobooks:ro
       # State. Must be writable by the `user` above.

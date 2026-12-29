@@ -883,4 +883,50 @@
     <string name="finish_month_and_year">Só mês e ano</string>
     <string name="finish_dont_remember">Não lembro</string>
     <string name="filter_unchecked">Alguns livros não puderam ser verificados.</string>
+    <string name="gear_delete">Excluir…</string>
+    <string name="delete_title">Excluir “%1$s”?</string>
+    <string name="delete_which">O que excluir</string>
+    <string name="delete_body_book">Os arquivos vão para a lixeira, de onde um administrador pode restaurá-los por 30 dias. O livro desaparece para todos os usuários; resenhas, datas e recortes continuam nos Diários.</string>
+    <string name="delete_body_format">Os arquivos vão para a lixeira, de onde um administrador pode restaurá-los por 30 dias. Este formato desaparece para todos os usuários.</string>
+    <string name="delete_whole_book">O livro inteiro</string>
+    <string name="delete_move_to_trash">Mover para a lixeira</string>
+    <string name="delete_moved">“%1$s” está na lixeira.</string>
+    <string name="trash_title">Lixeira</string>
+    <string name="trash_intro">Os livros excluídos ficam aqui por 30 dias. O espaço em disco só é liberado quando eles são excluídos de vez.</string>
+    <string name="trash_nothing">A lixeira está vazia.</string>
+    <string name="trash_deleted_by">Excluído por %1$s</string>
+    <plurals name="trash_days_left">
+        <item quantity="one">falta %1$d dia</item>
+        <item quantity="many">faltam %1$d dias</item>
+        <item quantity="other">faltam %1$d dias</item>
+    </plurals>
+    <string name="trash_locked">A biblioteca dele não permite mais excluir: ele fica aqui como está.</string>
+    <string name="trash_restore">Restaurar</string>
+    <string name="trash_restored">“%1$s” voltou para a biblioteca.</string>
+    <string name="trash_delete_forever">Excluir de vez</string>
+    <string name="trash_delete_forever_title">Excluir “%1$s” de vez?</string>
+    <string name="trash_delete_forever_body">Isso não pode ser desfeito.</string>
+    <string name="trash_empty_action">Esvaziar a lixeira</string>
+    <plurals name="trash_empty_title">
+        <item quantity="one">Excluir %1$d livro de vez?</item>
+        <item quantity="many">Excluir %1$d livros de vez?</item>
+        <item quantity="other">Excluir %1$d livros de vez?</item>
+    </plurals>
+    <plurals name="trash_empty_kept">
+        <item quantity="one">%1$d não pôde ser excluído e continua aqui.</item>
+        <item quantity="many">%1$d não puderam ser excluídos e continuam aqui.</item>
+        <item quantity="other">%1$d não puderam ser excluídos e continuam aqui.</item>
+    </plurals>
+    <string name="trash_unsupported">Seu servidor é antigo demais para a lixeira. Atualize-o para usá-la.</string>
+    <string name="server_error_delete_not_allowed">Não é permitido excluir livros nesta biblioteca.</string>
+    <string name="server_error_library_not_writable">O servidor não pode gravar na pasta da biblioteca. Monte-a sem “somente leitura” e dê permissão de gravação ao usuário do servidor.</string>
+    <string name="server_error_library_unavailable">A pasta da biblioteca não existe ou está vazia. Ela está montada?</string>
+    <string name="server_error_unsafe_path">O caminho deste arquivo passa por um link ou sai da pasta da biblioteca, então ele não foi alterado.</string>
+    <string name="server_error_file_changed">Um arquivo mudou desde a última varredura. Faça uma varredura da biblioteca e tente de novo.</string>
+    <string name="server_error_is_a_folder">Este quadrinho é uma pasta de imagens. Pastas só podem ser excluídas à mão.</string>
+    <string name="server_error_path_taken">Agora há outro arquivo no lugar dele: %1$s</string>
+    <string name="server_error_other_filesystem">Este arquivo está em outro disco ou dataset que a pasta da biblioteca, então não pode ir para a lixeira.</string>
+    <string name="server_error_trash_files_gone">Os arquivos não estão mais na pasta da lixeira.</string>
+    <string name="server_error_scan_running">Há uma varredura em andamento. Tente de novo quando ela terminar.</string>
+    <string name="server_error_partly_in_library">Uma parte deste livro ainda está na biblioteca. Restaure-o e depois exclua-o de novo.</string>
 </resources>

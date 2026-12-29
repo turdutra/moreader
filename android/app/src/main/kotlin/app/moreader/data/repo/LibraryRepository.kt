@@ -7,18 +7,22 @@ import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.CandidateDto
+import app.moreader.data.api.EmptiedTrashDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.RestoredEntryDto
 import app.moreader.data.api.SourceInfoDto
+import app.moreader.data.api.TrashListDto
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.MoreaderDatabase
-import app.moreader.data.db.WorkEntity
+import app.moreader.data.db.WorkKeys
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadState
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SortKey
 import app.moreader.data.model.Candidate
 import app.moreader.data.model.CandidateSearch
 import app.moreader.data.model.ContinueItem
@@ -95,12 +99,18 @@ class LibraryRepository(
         fun pager(
             cacheOnly: Boolean = false,
             first: WorkPageDto? = null,
+            /** The stored list, for the first source of this pager; each later one puts it together again. */
+            known: StoredList? = null,
         ): Flow<PagingData<WorkSummary>> {
             var seed = first
+            var ready = known
             val initial = maxOf(PAGE_SIZE, if (cacheOnly) loaded[list] ?: 0 else 0)
             return Pager(
                 PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = initial, enablePlaceholders = false),
             ) {
+                var stored = ready.also { ready = null }
+
+                suspend fun known(): StoredList = stored ?: storedList(query, filter, sort).also { stored = it }
                 WorksPagingSource(
                     api,
                     dao,
@@ -108,8 +118,12 @@ class LibraryRepository(
                     session.serverId,
                     query,
                     filter,
-                    { cachedWorks(query, filter, sort) },
-                    onOffline = { _offline.value = it },
+                    { known().ids },
+                    onOffline = {
+                        // The server's page has changed what is stored.
+                        if (!it) stored = null
+                        _offline.value = it
+                    },
                     onUnauthorized = onUnauthorized,
                     clock = clock,
                     includeHidden = includeHidden,
@@ -118,6 +132,10 @@ class LibraryRepository(
                     cacheOnly = cacheOnly,
                     first = { seed.also { seed = null } },
                     onLoaded = { loaded[list] = maxOf(loaded[list] ?: 0, it) },
+                    rows = { ids ->
+                        val here = known()
+                        dao.worksByIds(session.serverId, ids).map { it.withLocal(here.ratings, here.lastRead) }
+                    },
                 )
             }.flow
         }
@@ -133,12 +151,12 @@ class LibraryRepository(
             return all
         }
         return channelFlow {
-            val stored = cachedWorks(query, filter, sort)
-            if (stored.isEmpty()) {
+            val stored = storedList(query, filter, sort)
+            if (stored.ids.isEmpty()) {
                 pager().collect { send(it) }
                 return@channelFlow
             }
-            val local = launch { pager(cacheOnly = true).collect { send(it) } }
+            val local = launch { pager(cacheOnly = true, known = stored).collect { send(it) } }
             val answer =
                 try {
                     answerUpTo()
@@ -230,27 +248,57 @@ class LibraryRepository(
             false
         }
 
-    /** The cached works the search and [filter] leave, in [sort]'s order: what shows without the server. */
-    suspend fun cachedWorks(
+    /** A list of stored books: which, in what order, and what the phone knows better than the last answer. */
+    private class StoredList(
+        val ids: List<Long>,
+        val ratings: Map<Long, Int?>,
+        val lastRead: Map<Long, Long>,
+    )
+
+    /**
+     * The stored books the search and [filter] leave, in [sort]'s order: what shows without the server. Only their ids:
+     * the rows are read as they are scrolled to.
+     */
+    private suspend fun storedList(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+    ): StoredList =
+        withContext(Dispatchers.Default) {
+            val ratings = ratingsOf(db.journal().reviewsWithRemoved(session.serverId))
+            val lastRead = lastReadOf(db.journal().workProgress(session.serverId))
+            val order = sort.comparator
+            val ids =
+                storedKeys(query, filter, authors = sort.key == SortKey.Author)
+                    .map { it.sorting(ratings, lastRead, mappers::filedAs) }
+                    .sortedWith(order)
+                    .map { it.id }
+            StoredList(ids, ratings, lastRead)
+        }
+
+    private suspend fun storedKeys(
+        query: String?,
+        filter: LibraryFilter,
+        authors: Boolean = false,
+    ): List<WorkKeys> {
+        val rows = dao.rawWorkKeys(WorkQueries.keys(session.serverId, query, filter.showHidden, authors))
+        if (!filter.asksServer) return rows
+        val statuses = statusesOf(personal.allReadsWithRemoved(session.serverId))
+        // "On this phone" is not a question for the cache: those books are listed from their downloads.
+        val here = filter.copy(onPhone = false, showHidden = true)
+        return rows.filter { here.matches(it.facts(statuses)) }
+    }
+
+    /** The ids of the stored books the search and [filter] leave, in [sort]'s order. */
+    suspend fun cachedIds(
         query: String?,
         filter: LibraryFilter,
         sort: LibrarySort = LibrarySort.DEFAULT,
-    ): List<WorkEntity> {
-        val ratings = ratingsOf(db.journal().observeReviewsWithRemoved(session.serverId).first())
-        val lastRead = lastReadOf(db.journal().observeWorkProgress(session.serverId).first())
-        var rows = dao.rawWorks(WorkQueries.all(session.serverId, query, filter.showHidden)).map { it.withLocal(ratings, lastRead) }
-        if (filter.asksServer) {
-            val statuses = statusesOf(personal.allReadsWithRemoved(session.serverId))
-            // "On this phone" is not a question for the cache: those books are listed from their downloads.
-            val here = filter.copy(onPhone = false, showHidden = true)
-            rows = rows.filter { here.matches(it.facts(statuses)) }
-        }
-        val order = sort.comparator
-        return rows
-            .map { it to mappers.toModel(it).sorting }
-            .sortedWith { a, b -> order.compare(a.second, b.second) }
-            .map { it.first }
-    }
+    ): List<Long> = storedList(query, filter, sort).ids
+
+    /** The stored books [filter] leaves, by title. */
+    suspend fun cachedWorks(filter: LibraryFilter): List<WorkKeys> =
+        withContext(Dispatchers.Default) { storedKeys(null, filter).sortedWith(compareBy({ Mappers.sortKey(it.title) }, { it.id })) }
 
     /**
      * Every book [filter] leaves, for the views that count and filter by it (series, folders): from the server, else from
@@ -294,7 +342,7 @@ class LibraryRepository(
     }
 
     private suspend fun cachedMatching(filter: LibraryFilter) =
-        MatchingWorks.of(cachedWorks(null, filter).map { it.id to it.seriesId })
+        withContext(Dispatchers.Default) { MatchingWorks.of(storedKeys(null, filter).map { it.id to it.seriesId }) }
 
     fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
 
@@ -356,6 +404,7 @@ class LibraryRepository(
                     it.addedAt,
                     it.durationS,
                     it.pages?.toInt(),
+                    it.deletable,
                 )
             }
         }
@@ -375,6 +424,26 @@ class LibraryRepository(
             dto.items.map { mappers.itemEntity(dto.id, it) },
         )
     }
+
+    // ---- deleting and the trash (ADR 0030): online only, nothing is queued ----
+
+    /** Moves the files of these items to the trash. @throws java.io.IOException @throws ApiException */
+    suspend fun deleteItems(itemIds: List<Long>) {
+        guardedValue { api.deleteItems(itemIds) }
+        db.journal().deleteSimilar(session.serverId, session.user.id)
+    }
+
+    /** A book that was deleted as a whole leaves what is stored. */
+    suspend fun forgetWork(workId: Long) = dao.forgetWork(session.serverId, workId)
+
+    /** @throws java.io.IOException @throws ApiException */
+    suspend fun trash(): TrashListDto = guardedValue { api.trash() }
+
+    suspend fun restore(entryId: Long): RestoredEntryDto = guardedValue { api.restoreTrashEntry(entryId) }
+
+    suspend fun deleteForever(entryId: Long) = guardedValue { api.deleteTrashEntry(entryId) }
+
+    suspend fun emptyTrash(): EmptiedTrashDto = guardedValue { api.emptyTrash() }
 
     // ---- identify (ADR 0022): online only, nothing is queued ----
 

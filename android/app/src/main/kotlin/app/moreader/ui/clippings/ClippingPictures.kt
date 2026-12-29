@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.util.LruCache
 import app.moreader.data.journal.Clipping
 import app.moreader.data.journal.PageRect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** What a clipping card shows for a page or a region. */
@@ -88,7 +90,8 @@ class ClippingPictures(
                 if (full == null) {
                     ClippingPicture.Unavailable
                 } else {
-                    val picture = cropped(full, clipping.rect).atMost(width)
+                    // The cards ask from the main thread; scaling a page takes several frames.
+                    val picture = withContext(Dispatchers.Default) { cropped(full, clipping.rect).atMost(width) }
                     cache.put(key, picture)
                     ClippingPicture.Ready(picture)
                 }

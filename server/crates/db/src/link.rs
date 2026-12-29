@@ -184,20 +184,22 @@ impl Holdings {
 }
 
 /// The work with this ISBN or ASIN, like [`crate::works::find_by_identifiers`], leaving out the
-/// works that a file of `fingerprints` was split from. A gone work only when no other has it.
+/// works that a file of `fingerprints` was split from. A gone work, or one in the trash, only when
+/// no other has it.
 pub async fn find_by_identifiers(
     db: &Db,
     isbn: Option<&str>,
     asin: Option<&str>,
     fingerprints: &[String],
 ) -> Result<Option<i64>> {
-    let id = sqlx::query_scalar(
+    let id = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM works
          WHERE ((?1 IS NOT NULL AND isbn = ?1) OR (?2 IS NOT NULL AND asin = ?2))
            AND id NOT IN (SELECT work_id FROM unlinked_files
                           WHERE fingerprint IN (SELECT value FROM json_each(?3)))
-         ORDER BY gone_at IS NOT NULL, id LIMIT 1",
-    )
+         ORDER BY {}, id LIMIT 1",
+        crate::access::gone_sql("works")
+    )))
     .bind(isbn)
     .bind(asin)
     .bind(json_texts(fingerprints))

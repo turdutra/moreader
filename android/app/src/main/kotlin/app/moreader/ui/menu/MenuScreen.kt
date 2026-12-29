@@ -27,6 +27,7 @@ object MenuTags {
     const val SCREEN = "menu-screen"
     const val DOT = "menu-dot"
     const val DOWNLOADS = "menu-downloads"
+    const val TRASH = "menu-trash"
 }
 
 /** What each row of the Menu does; a row without its action is left out. */
@@ -40,6 +41,8 @@ class MenuActions(
     /** Only when there are reports. */
     val onCrashReports: (() -> Unit)? = null,
     val onSignOut: () -> Unit,
+    /** The trash (ADR 0030), for admins. */
+    val onTrash: (() -> Unit)? = null,
 )
 
 /** The Menu tab (ADR 0023): who is signed in where, then one plain list. */
@@ -72,6 +75,7 @@ fun MenuScreen(
             actions.onLanguages?.let { Row(R.string.menu_languages, it) }
             actions.onLibraries?.let { Row(R.string.menu_libraries, it) }
             actions.onAppearance?.let { Row(R.string.menu_appearance, it) }
+            actions.onTrash?.let { Row(R.string.trash_title, it, tag = MenuTags.TRASH) }
             actions.onCheckUpdates?.let {
                 Row(
                     R.string.menu_check_updates,

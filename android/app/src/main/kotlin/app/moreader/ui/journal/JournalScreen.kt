@@ -258,8 +258,8 @@ private fun Timeline(
 ) {
     val data = state.data ?: return
     val ui = state.ui
-    val shown = data.journal.filtered(ui.filter)
-    val rows = journalRows(shown)
+    // Not again for every letter typed into a review.
+    val rows = remember(data.journal, ui.filter) { journalRows(data.journal.filtered(ui.filter)) }
     val list = rememberLazyListState()
     // "For you" goes after "Reading now", before the months; not among search or filter results.
     val suggestions = forYou.takeUnless { ui.filter.active }.orEmpty()

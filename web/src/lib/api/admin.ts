@@ -47,7 +47,13 @@ export const createLibrary = (
 
 export const updateLibrary = (
 	id: number,
-	body: { name?: string; root?: string; kind_hint?: LibraryKind; metadata_lookups?: boolean },
+	body: {
+		name?: string;
+		root?: string;
+		kind_hint?: LibraryKind;
+		metadata_lookups?: boolean;
+		allow_delete?: boolean;
+	},
 	client: Api = api
 ): Promise<LibraryInfo> =>
 	call(client.PATCH('/api/v1/libraries/{id}', { params: { path: { id } }, body }));

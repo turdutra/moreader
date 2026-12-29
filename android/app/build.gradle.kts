@@ -105,6 +105,12 @@ android {
         buildConfig = true
     }
 
+    // The languages the app speaks. The libraries bring their few words ("Close sheet", "Play services is missing") in more
+    // than eighty, which only make the resources larger, and a screen of two languages on a phone set to a third.
+    androidResources {
+        localeFilters += listOf("en", "pt", "pt-rBR")
+    }
+
     // The app switches language itself (i18n/README.md): a bundle must not leave the other language out.
     bundle {
         language {

@@ -10,6 +10,8 @@ import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.WorkEntity
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.WorkSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
@@ -24,8 +26,8 @@ internal class WorksPagingSource(
     private val serverId: Long,
     private val query: String?,
     private val filter: LibraryFilter,
-    /** Everything cached that the search and [filter] leave, by title. */
-    private val cached: suspend () -> List<WorkEntity>,
+    /** The ids of everything cached that the search and [filter] leave, in the order of the list. */
+    private val cached: suspend () -> List<Long>,
     private val onOffline: (Boolean) -> Unit,
     private val onUnauthorized: () -> Unit,
     private val clock: () -> Long,
@@ -40,17 +42,25 @@ internal class WorksPagingSource(
     private val first: () -> WorkPageDto? = { null },
     /** How far into the list this source has loaded. */
     private val onLoaded: (Int) -> Unit = {},
+    /** The stored rows of some ids, in any order. */
+    private val rows: suspend (List<Long>) -> List<WorkEntity> = { dao.worksByIds(serverId, it) },
 ) : PagingSource<Int, WorkSummary>() {
     /**
      * The ids already given out by this source. The order can change between two pages (recently read, rating, another
      * device reading meanwhile) and the grid is keyed by id: none is given twice.
      */
-    private val emitted = LinkedHashSet<Long>()
+    private val emitted = HashSet<Long>()
+
+    /** The one given out last. */
+    private var last: Long? = null
 
     // Always restart from the top: pages are keyed by offset and nothing is loaded in front of a key.
     override fun getRefreshKey(state: PagingState<Int, WorkSummary>): Int? = null
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, WorkSummary> {
+    // Paging asks on the main thread, where neither the mapping of a page nor the order of the stored list belongs.
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, WorkSummary> = withContext(Dispatchers.Default) { read(params) }
+
+    private suspend fun read(params: LoadParams<Int>): LoadResult<Int, WorkSummary> {
         var offset = params.key ?: 0
         // The stored list can give as much as was on screen; the server has a limit per request.
         if (cacheOnly) return cachedPage(offset, params.loadSize.coerceAtLeast(1))
@@ -73,7 +83,7 @@ internal class WorksPagingSource(
             } while (shown.isEmpty() && next != null)
             onOffline(false)
             onLoaded(offset)
-            shown.forEach { emitted += it.id }
+            given(shown)
             LoadResult.Page(data = shown.map(mappers::toModel), prevKey = null, nextKey = next)
         } catch (e: IOException) {
             fromCache(offset, limit, e)
@@ -90,13 +100,13 @@ internal class WorksPagingSource(
         limit: Int,
         cause: Exception,
     ): LoadResult<Int, WorkSummary> {
-        val rows = cachedAfter(offset, limit)
-        if (rows.isEmpty() && offset == 0 && dao.rawWorks(WorkQueries.all(serverId, null)).isEmpty()) {
+        val ids = cachedAfter(offset, limit)
+        if (ids.isEmpty() && offset == 0 && !dao.hasWorks(serverId)) {
             // Nothing was ever loaded: an error with a retry button beats an empty library.
             return LoadResult.Error(cause)
         }
         onOffline(true)
-        return page(rows, offset, limit)
+        return page(ids, offset, limit)
     }
 
     private suspend fun cachedPage(
@@ -111,28 +121,36 @@ internal class WorksPagingSource(
     private suspend fun cachedAfter(
         offset: Int,
         limit: Int,
-    ): List<WorkEntity> {
+    ): List<Long> {
         val all = cached()
-        val last = emitted.lastOrNull()
-        val at = if (last == null) -1 else all.indexOfFirst { it.id == last }
-        return all
-            .drop(if (at >= 0) at + 1 else offset)
-            .filterNot { it.id in emitted }
-            .take(limit)
+        val at = last?.let(all::indexOf) ?: -1
+        val page = ArrayList<Long>(limit)
+        var next = if (at >= 0) at + 1 else offset
+        while (next < all.size && page.size < limit) all[next++].let { if (it !in emitted) page += it }
+        return page
     }
 
-    private fun page(
-        cached: List<WorkEntity>,
+    private suspend fun page(
+        ids: List<Long>,
         offset: Int,
         limit: Int,
     ): LoadResult<Int, WorkSummary> {
-        onLoaded(offset + cached.size)
-        cached.forEach { emitted += it.id }
+        val byId = ids.chunked(LibraryDao.QUERY_PART).flatMap { rows(it) }.associateBy { it.id }
+        // One that left the store since the order was made is passed over.
+        val found = ids.mapNotNull(byId::get)
+        onLoaded(offset + ids.size)
+        given(found)
+        ids.lastOrNull()?.let { last = it }
         return LoadResult.Page(
-            data = cached.map(mappers::toModel),
+            data = found.map(mappers::toModel),
             prevKey = null,
-            nextKey = if (cached.size < limit) null else offset + cached.size,
+            nextKey = if (ids.size < limit) null else offset + ids.size,
         )
+    }
+
+    private fun given(works: List<WorkEntity>) {
+        works.forEach { emitted += it.id }
+        works.lastOrNull()?.let { last = it.id }
     }
 
     private fun onlyIn(

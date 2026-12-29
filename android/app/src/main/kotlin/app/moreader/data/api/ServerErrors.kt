@@ -36,5 +36,15 @@ fun serverErrorRes(code: String?): Int? =
         "send_disabled" -> R.string.server_error_send_disabled
         "send_failed" -> R.string.server_error_send_failed
         "setup_complete" -> R.string.server_error_setup_complete
+        "delete_not_allowed" -> R.string.server_error_delete_not_allowed
+        "library_not_writable" -> R.string.server_error_library_not_writable
+        "library_unavailable" -> R.string.server_error_library_unavailable
+        "unsafe_path" -> R.string.server_error_unsafe_path
+        "file_changed" -> R.string.server_error_file_changed
+        "is_a_folder" -> R.string.server_error_is_a_folder
+        "other_filesystem" -> R.string.server_error_other_filesystem
+        "trash_files_gone" -> R.string.server_error_trash_files_gone
+        "partly_in_library" -> R.string.server_error_partly_in_library
+        "scan_running" -> R.string.server_error_scan_running
         else -> null
     }

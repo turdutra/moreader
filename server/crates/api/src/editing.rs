@@ -576,14 +576,17 @@ pub struct SplitResponse {
 )]
 pub(crate) async fn split(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    admin: AdminUser,
     ApiPath(item_id): ApiPath<i64>,
 ) -> Result<Json<SplitResponse>, ApiError> {
     let db = &state.db;
+    // Not one in the trash.
+    crate::access::require_item(&state, &admin.access, item_id).await?;
     let item = db::items::get(db, item_id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such item."))?;
-    if db::items::for_work(db, item.work_id).await?.len() < 2 {
+    let formats = db::items::for_work_visible(db, &admin.access, item.work_id).await?;
+    if formats.len() < 2 {
         return Err(ApiError::conflict(
             "only_item",
             "This is the only item of its work: there is nothing to split off.",

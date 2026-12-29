@@ -197,10 +197,16 @@ pub fn spawn_schedule(
     })
 }
 
-/// Purge the items missing for more than 30 days, waiting for a scan in progress to end. Logs and
+/// Delete for good what has been in the trash for more than 30 days (ADR 0030), and purge the items
+/// missing for more than 30 days, waiting for a scan in progress to end. Logs and
 /// swallows a failure.
 pub async fn purge_once(db: &Db, busy: &Mutex<()>, now: i64) {
     let _busy = busy.lock().await;
+    match ingest::trash::clean_up(db, now).await {
+        Ok(0) => {}
+        Ok(entries) => tracing::info!(entries, "deleted what was in the trash for 30 days"),
+        Err(e) => tracing::warn!(error = %e, "cannot empty the trash"),
+    }
     if let Err(e) = ingest::purge_missing(db, ingest::purge_cutoff(now)).await {
         tracing::warn!(error = %e, "cannot purge the items that have been missing for long");
     }

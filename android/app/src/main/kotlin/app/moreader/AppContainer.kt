@@ -56,6 +56,7 @@ import app.moreader.data.net.forTransfers
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.phone.DownloadKeeper
 import app.moreader.data.phone.DownloadsAndPhoneBooks
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.Media3AudioTags
@@ -83,6 +84,7 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncResult
+import app.moreader.data.sync.SyncRuns
 import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
@@ -109,6 +111,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -120,8 +123,6 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -149,13 +150,20 @@ class AppContainer(
     private suspend fun otherNamesResolve(): Boolean =
         withContext(Dispatchers.IO) { runCatching { BoundedDns().lookup("github.com") }.isSuccess }
 
-    val httpClient: OkHttpClient =
+    val httpClient: OkHttpClient by lazy {
         HttpClientFactory.create(
             cleartextPolicy,
             authState,
             userAgent = "moreader-android/${BuildConfig.VERSION_NAME}",
             reachability = { reachability },
         )
+    }
+
+    init {
+        // Made in the background while the stored session is read: it starts Android's TLS and reads the certificates,
+        // which would otherwise be done on the main thread before the first frame.
+        appScope.launch { httpClient }
+    }
 
     private suspend fun probeServer(): Boolean {
         val account = currentAccount() ?: return false
@@ -230,6 +238,7 @@ class AppContainer(
             onHiddenSent = hidden::onSent,
             onFolderCreated = folders::onCreated,
             journal = db.journal(),
+            onProgressSent = progress::onSent,
         ).all()
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
@@ -302,7 +311,8 @@ class AppContainer(
 
     private fun buildAccount(session: ActiveSession): AccountServices {
         val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
-        val writer = SyncWriter(outbox, session.serverId, session.user.id) { outboxRunner.kick() }
+        val writer =
+            SyncWriter(outbox, session.serverId, session.user.id, kickIn = { outboxRunner.kickIn(it) }) { outboxRunner.kick() }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
         val downloads =
@@ -318,6 +328,8 @@ class AppContainer(
                 onUnauthorized = onUnauthorized,
                 isOpen = openBooks::isOpen,
                 otherBytes = { phoneBooks.usedBytes() },
+                deletedCopies = DownloadKeeper(phoneBooks, database, session.serverId, session.user.id),
+                copiesDir = BookCache.dirFor(context.cacheDir, session.serverId),
             )
         val finished =
             FinishedDownloads(
@@ -349,6 +361,8 @@ class AppContainer(
                     downloads.verifyAccess()
                     downloads.checkForUpdates()
                 },
+                // What fails here (the disk, say) must not hold the resync back.
+                beforeResync = { runCatching { downloads.checkDeleted() }.onFailure { if (it is CancellationException) throw it } },
                 onUnauthorized = onUnauthorized,
                 settings = settings,
             )
@@ -377,7 +391,7 @@ class AppContainer(
                     writer,
                     PositionRule(api, database.journal(), session.serverId),
                     reachability,
-                    onUnauthorized,
+                    onUnauthorized = onUnauthorized,
                 ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer, transaction = { database.withTransaction { it() } }),
@@ -459,19 +473,27 @@ class AppContainer(
         )
     }
 
-    private val syncGate = Mutex()
+    private val syncs = SyncRuns(appScope, round = ::syncRound)
+
+    /** Pulls the server's changes now (sign-in, app start, pull to refresh, a book that opens). */
+    suspend fun syncNow(): SyncResult? = syncs.now()
+
+    /** The same when there is only a hint of news: the network came back, the periodic job. */
+    suspend fun syncSoon(): SyncResult? = syncs.unlessJustDone()
 
     /**
-     * Pulls the server's changes now (app start, the network came back, pull to refresh). If the server cannot be
-     * reached a WorkManager job is queued that runs when there is a network, even if the process is gone by then.
+     * If the server cannot be reached a WorkManager job is queued that runs when there is a network, even if the process
+     * is gone by then.
      */
-    suspend fun syncNow(): SyncResult? {
+    private suspend fun syncRound(): SyncResult? {
         val account = currentAccount() ?: return null
-        val result = syncGate.withLock { account.sync.sync() }
+        val result = account.sync.sync()
         if (result is SyncResult.Offline) {
             runCatching { SyncScheduler.onceWhenOnline(context) }
         } else {
             // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
+            // Books the server deleted become books of the phone, and those it has again its own (ADR 0030).
+            runCatching { account.downloads.checkDeleted() }.onFailure { if (it is CancellationException) throw it }
             account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks }
         }
         return result
@@ -652,7 +674,7 @@ class AppContainer(
         appScope.launch {
             reachability.recoveries.filter { it > 0 }.collect {
                 outboxRunner.kick(ignoreBackoff = true)
-                syncNow()
+                syncSoon()
             }
         }
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
@@ -699,7 +721,7 @@ class AppContainer(
                         reachability.retryNow()
                         if (sessions.state.value is SessionState.SignedIn) {
                             outboxRunner.kick(ignoreBackoff = true)
-                            appScope.launch { syncNow() }
+                            appScope.launch { syncSoon() }
                             appScope.launch { runCatching { resumeLanguageDownloads() } }
                         }
                     }

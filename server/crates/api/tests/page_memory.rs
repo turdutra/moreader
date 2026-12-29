@@ -3,11 +3,12 @@
 //! `just rss-check`, or by hand:
 //!
 //! ```text
-//! MALLOC_ARENA_MAX=2 cargo test --release -p api --test page_memory -- --ignored --nocapture
+//! MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=1048576 MALLOC_TRIM_THRESHOLD_=1048576 \
+//!     cargo test --release -p api --test page_memory -- --ignored --nocapture
 //! ```
 //!
-//! `MALLOC_ARENA_MAX=2` is what the image sets; without it glibc keeps hundreds of MB after the
-//! requests and the last assertion fails.
+//! Those are the settings of the image (Dockerfile); without them glibc keeps hundreds of MB after
+//! the requests and the last assertion fails.
 
 mod common;
 

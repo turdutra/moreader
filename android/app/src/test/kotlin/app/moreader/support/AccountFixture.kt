@@ -28,7 +28,9 @@ import app.moreader.data.net.Reachability
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxHandler
 import app.moreader.data.outbox.OutboxTarget
+import app.moreader.data.phone.DownloadKeeper
 import app.moreader.data.phone.LocalBooks
+import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
@@ -159,6 +161,7 @@ class AccountFixture(
     val annotations = AnnotationRepository(db.personal(), writer, { seconds }, newId = { "an-${++ids}" })
     val libraries = LibraryVisibilityRepository(db.visibility(), writer, api)
     val fetcher = FileFetcher(http.client)
+    val phone = PhoneBooks(filesDir, db, Media3AudioTags(context), isOpen = openBooks::isOpen, pdfCover = { null })
     val downloads =
         DownloadManager(
             filesDir,
@@ -173,6 +176,8 @@ class AccountFixture(
             { usableSpace },
             { now },
             openBooks::isOpen,
+            deletedCopies = DownloadKeeper(phone, db, serverId, userId, clock = { now }),
+            copiesDir = BookCache.dirFor(context.cacheDir, serverId),
         )
     val finished =
         FinishedDownloads(downloads, preference = { settings.afterFinish }, remember = { settings = settings.copy(afterFinish = it) })

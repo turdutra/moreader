@@ -1,6 +1,25 @@
 # Progress
 
 ## Done
+- 2026-12-29: Android efficiency audit, on `audit/android-performance`: the stored library is sorted once and off the main
+  thread, unchanged rows are not written, answers are parsed on OkHttp's thread, overlapping syncs share a round,
+  positions reach the server at most once a minute (ADR 0032), comics and book pages ask in parallel, the
+  player no longer recomposes the app, page bitmaps go when a comic closes, baseline profile. Rules to keep:
+  `android/README.md`, "Speed and memory". No schema change. Not run on a device: frame times, RAM and battery are
+  estimates; the full test, lint and release builds are left to CI. Proposals for the server: compress JSON, and a
+  position write that names the row it replaces.
+- 2026-12-28: ADR 0030, deleting books with a trash, on `feature/delete-books`: server (migration 0023, `db::trash`,
+  `ingest::trash`, `/api/v1/trash`, `allow_delete` on libraries, `deletable` on items), web ("Delete…" in the book's
+  gear, Trash on the Admin page), Android ("Delete…", Trash on the Menu tab). The server part was reviewed by a second
+  agent; its findings are fixed. Not tried: the NAS (ZFS, uid 568, a volume without `:ro`), a real phone; the e2e step
+  was not run locally. Decided by Arthur on 2026-12-28: a download of a deleted book
+  becomes a phone book, a temporary copy goes: `POST /api/v1/items/deleted` tells a deleted book from lost access,
+  `data/phone/DownloadKeeper` in the app does it (Room 14), and a restored book is linked back at the next sync.
+- 2026-12-24: idle memory of the server, on `server/idle-memory` (ADR 0018, "Idle memory"): the image sets two more
+  glibc variables, so freed buffers go back (heap after use 88 MB -> 24 MB, debug build, 1500 books); covers fetched
+  for the Inbox are kept 10 minutes and 16 MiB at most; `just rss-check` reads the settings from the Dockerfile and
+  its idle limit is 45 MB. In CI (release build): 49 -> 31 MB idle. Not tried on the NAS.
+  `malloc_trim` (8 to 13 MB more) needs `unsafe`: Arthur does not want it.
 - 2026-12-23: crash reports in the Android app, on `android/crash-reports` (Arthur: "sometimes the app crashes"): kept on
   the phone, Menu > Crash reports to share or delete, `mapping.txt` attached to each release (android/README.md, "Crash
   reports"). Not run on a device. Next: read the reports from Arthur's phone and fix what they show.
@@ -422,6 +441,8 @@
 
 - 2026-12-22 14:41 UTC: v0.2.1 released from 4b85244 (PR #46; image, signed APKs, notes; all CI green). No migration; the server is
   needed for similar books of a series. Not tried: a real phone, the real Hardcover API.
+
+- 2026-12-24: v0.2.2 prepared from PR #48: less idle memory. No migration, no change in the app.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.2.1"
+    "version": "0.2.2"
   },
   "paths": {
     "/api/v1/annotations/{id}": {
@@ -3475,6 +3475,75 @@
         ]
       }
     },
+    "/api/v1/items/deleted": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Which of these items were deleted from the library?",
+        "description": "For a client with a copy of a book that the server does not find any more. If the book was\ndeleted (ADR 0030; it is in the trash or gone for good), its reader may keep the copy. An id\nthat is not in the answer is of an item that is there, that never existed, or that you may not\nsee (any more): then the copy has to go.",
+        "operationId": "find_deleted_items",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletedItemsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 500 ids (`invalid_items`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}": {
       "get": {
         "tags": [
@@ -5042,7 +5111,7 @@
             }
           },
           "409": {
-            "description": "The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`)",
+            "description": "The folder is used by another library (`root_in_use`) or nests with one (`root_overlaps`), or deleting cannot be allowed because the folder cannot be written to (`library_not_writable`, `library_unavailable`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7833,6 +7902,352 @@
           },
           "503": {
             "description": "Busy (`server_busy`, `translator_busy`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trash": {
+      "get": {
+        "tags": [
+          "trash"
+        ],
+        "summary": "What is in the trash.",
+        "operationId": "list_trash",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "trash"
+        ],
+        "summary": "Delete items (books in one format).",
+        "description": "Their files move to the trash of their library, where they\nstay for 30 days. The items disappear for every user at once; what people wrote about the book\nstays in their Journal. All items are deleted or none. Not while a scan runs.",
+        "operationId": "delete_items",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteItemsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new entries of the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No items, or more than 100 (`invalid_items`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was deleted: the library does not allow it (`delete_not_allowed`) or cannot be written (`library_not_writable`, `library_unavailable`, `other_filesystem`, `unsafe_path`), a file is not what the last scan saw (`file_missing`, `file_changed`), it is a comic made of a folder of images (`is_a_folder`), or a scan is running (`scan_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "trash"
+        ],
+        "summary": "Delete everything in the trash for good, now.",
+        "operationId": "empty_trash",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptiedTrash"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A scan is running (`scan_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trash/{id}": {
+      "delete": {
+        "tags": [
+          "trash"
+        ],
+        "summary": "Delete an entry of the trash for good, now.",
+        "operationId": "delete_trash_entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It could not be deleted: a part of the book is still in the library after a deletion that stopped half way (`partly_in_library`: restore it), or see `POST /api/v1/trash`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trash/{id}/restore": {
+      "post": {
+        "tags": [
+          "trash"
+        ],
+        "summary": "Put an entry of the trash back: its files where they were, and the book in the library with\neverything everybody had on it.",
+        "operationId": "restore_trash_entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoredEntry"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`) or CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was changed: another file is in its place (`path_taken`), its files are not in the trash any more (`trash_files_gone`), or see `POST /api/v1/trash`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12265,6 +12680,54 @@
           "unknown"
         ]
       },
+      "DeleteItemsRequest": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The items to delete: 1 to 100, all of them or none."
+          }
+        }
+      },
+      "DeletedItems": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Those of them that were deleted, ascending."
+          }
+        }
+      },
+      "DeletedItemsRequest": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Items the client has a copy of and the server answered 404 for; at most 500."
+          }
+        }
+      },
       "DeviceInfo": {
         "type": "object",
         "description": "A signed-in device (session) of the current user.",
@@ -12602,6 +13065,27 @@
               "$ref": "#/components/schemas/DictionaryLanguage"
             },
             "description": "Languages offered for translations."
+          }
+        }
+      },
+      "EmptiedTrash": {
+        "type": "object",
+        "description": "What emptying the trash did.",
+        "required": [
+          "deleted",
+          "kept"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kept": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries that could not be deleted (their library does not allow it or cannot be written, or\ntheir files cannot be found).",
+            "minimum": 0
           }
         }
       },
@@ -13215,6 +13699,10 @@
             "format": "int64",
             "description": "Unix seconds."
           },
+          "deletable": {
+            "type": "boolean",
+            "description": "May you delete it (`POST /api/v1/trash`, ADR 0030): you are an admin, its library allows\nit, and it is not a comic made of a folder of images. Absent from older servers (means\nfalse)."
+          },
           "duration_s": {
             "type": [
               "number",
@@ -13641,6 +14129,10 @@
           "created_at"
         ],
         "properties": {
+          "allow_delete": {
+            "type": "boolean",
+            "description": "Whether admins may delete books here (ADR 0030): the server then moves and deletes files\nin the folder. False from older servers."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64",
@@ -13653,7 +14145,7 @@
           "item_count": {
             "type": "integer",
             "format": "int64",
-            "description": "Items (books in one format) found in it, missing ones included. A library can be deleted\nonly when this is 0."
+            "description": "Items (books in one format) found in it, missing ones and those in the trash included. A\nlibrary can be deleted only when this is 0."
           },
           "kind_hint": {
             "oneOf": [
@@ -14690,6 +15182,27 @@
           "revoke_app_passwords": {
             "type": "boolean",
             "description": "Also revoke the user's app passwords (OPDS, KOReader). Default false."
+          }
+        }
+      },
+      "RestoredEntry": {
+        "type": "object",
+        "description": "The book an entry was restored to.",
+        "properties": {
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Null when the item is not known any more: the scan that follows finds the files again."
           }
         }
       },
@@ -15821,6 +16334,121 @@
           }
         }
       },
+      "TrashEntry": {
+        "type": "object",
+        "description": "One format of a book in the trash.",
+        "required": [
+          "id",
+          "title",
+          "library_id",
+          "library",
+          "can_change",
+          "files",
+          "size",
+          "deleted_at",
+          "expires_at"
+        ],
+        "properties": {
+          "can_change": {
+            "type": "boolean",
+            "description": "The library allows it (`allow_delete`): it can be restored or deleted for good. While this\nis false the entry stays, also past `expires_at`."
+          },
+          "deleted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "deleted_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the admin who deleted it; null when that account is gone."
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds. After this it is deleted for good (once a day)."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashedFile"
+            },
+            "description": "Empty when the files were missing already."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "library": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes, all files together."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title of the book when it was deleted."
+          }
+        }
+      },
+      "TrashList": {
+        "type": "object",
+        "description": "What is in the trash, the last deleted first.",
+        "required": [
+          "entries",
+          "total_size"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashEntry"
+            }
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes, all entries together."
+          }
+        }
+      },
+      "TrashedFile": {
+        "type": "object",
+        "description": "A file in the trash.",
+        "required": [
+          "path",
+          "size"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Where it was, relative to the library folder, and where it goes back to."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes."
+          }
+        }
+      },
       "UiLanguage": {
         "type": "string",
         "description": "The language of the app.",
@@ -16010,6 +16638,13 @@
         "type": "object",
         "description": "Fields that are left out stay as they are.",
         "properties": {
+          "allow_delete": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Allow admins to delete books here. Turning it on is refused when the server cannot write\nto the folder. While it is off nothing in the folder is changed, its trash included."
+          },
           "kind_hint": {
             "oneOf": [
               {
@@ -17056,6 +17691,10 @@
     {
       "name": "libraries",
       "description": "Library folders and scan requests (admin only), and the folder-less summary for everyone"
+    },
+    {
+      "name": "trash",
+      "description": "Deleting books, and the trash they stay in for 30 days (admin only, ADR 0030)"
     },
     {
       "name": "works",

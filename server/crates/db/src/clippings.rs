@@ -24,7 +24,7 @@ pub struct Clipping {
     pub id: String,
     pub user_id: i64,
     pub work_id: i64,
-    /// `None` once the item was purged.
+    /// `None` once the item was purged, and while it is in the trash.
     pub item_id: Option<i64>,
     /// The kind of the item (`epub`, `comic`, ...).
     pub item_kind: Option<String>,
@@ -79,7 +79,12 @@ pub enum AddOutcome {
     Existing(Clipping),
 }
 
-const COLUMNS: &str = "c.*, i.kind AS item_kind, i.pages AS item_pages";
+/// An item in the trash (ADR 0030) is as good as gone: there is nowhere to open.
+const COLUMNS: &str = "c.id, c.user_id, c.work_id, c.kind, c.locator_json, c.quote, c.page_index,
+    c.rect_x, c.rect_y, c.rect_w, c.rect_h, c.position_s, c.span_s, c.note, c.source_highlight_id,
+    c.created_at, c.updated_at, c.deleted_at,
+    CASE WHEN i.trashed_at IS NULL THEN c.item_id END AS item_id,
+    i.kind AS item_kind, i.pages AS item_pages";
 const FROM: &str = "FROM clippings c JOIN works w ON w.id = c.work_id
     LEFT JOIN items i ON i.id = c.item_id";
 
@@ -90,7 +95,7 @@ fn visible_with(access: &Access, work: &str) -> String {
         "{work} AND ((c.item_id IS NULL AND {library})
               OR EXISTS (SELECT 1 FROM items ci WHERE ci.id = c.item_id AND {item}))",
         library = access.library_cond("c.library_id"),
-        item = access.item_cond("ci")
+        item = access.kept_item_cond("ci")
     )
 }
 
@@ -335,8 +340,10 @@ pub async fn all(db: &Db, access: &Access) -> Result<Vec<Clipping>> {
 pub const PREVIEWS: i64 = 3;
 
 /// The columns of a preview (the whole text: the caller cuts it).
-const PREVIEW_COLUMNS: &str = "c.id, c.work_id, c.kind, c.quote, c.note, c.item_id,
-    CASE WHEN c.item_id IS NULL THEN NULL ELSE i.kind END AS item_kind, c.page_index,
+const PREVIEW_COLUMNS: &str = "c.id, c.work_id, c.kind, c.quote, c.note,
+    CASE WHEN i.trashed_at IS NULL THEN c.item_id END AS item_id,
+    CASE WHEN c.item_id IS NOT NULL AND i.trashed_at IS NULL THEN i.kind END AS item_kind,
+    c.page_index,
     c.rect_x, c.rect_y, c.rect_w, c.rect_h, c.position_s, c.created_at";
 
 /// A clipping as a card of the Journal shows it.

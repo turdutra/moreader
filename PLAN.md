@@ -143,7 +143,7 @@ are only a hint. A book is identified by what is inside the file.**
 3. **The Inbox** (2026-12-21: the page is gone; its job moved to each book's ⚙ menu → Identify…, a
    "Needs review" badge on covers and a "Needs review" library filter, ADR 0014 note) (web screen): new books with low confidence, possible duplicates, and loose audio
    files. For each: accept the best candidate, pick another, search by hand, or merge/split.
-   Your choices are stored in the DB (never written into the files, the library is read-only),
+   Your choices are stored in the DB (never written into the files),
    and later scans respect them.
 4. **Moving and renaming must not lose anything.** Each file is recognised by a fingerprint
    (size + hash of the first and last 64 KB), not by its path. Move a file into a folder, rename it,
@@ -222,7 +222,8 @@ with the server before the Android app exists, and e-ink readers keep working af
 - TrueNAS 24.10+ runs Docker Compose custom apps. Ship a `compose.yaml`:
   - image `ghcr.io/<you>/moreader:<version>` built by GitHub Actions (multi-stage build, musl
     static binary, distroless or alpine base, under 30 MB).
-  - mount the datasets: `/books:ro`, `/audiobooks:ro`, `/config` (DB, covers, logs).
+  - mount the datasets: `/books:ro`, `/audiobooks:ro`, `/config` (DB, covers, logs). Without `:ro`
+    an admin can allow deleting books (ADR 0030).
   - `PUID`/`PGID` matching the dataset owner; port 8080.
 - Back up `/config` with ZFS snapshots. The DB is SQLite, so take snapshots with WAL checkpointing
   or use `VACUUM INTO` before the snapshot.

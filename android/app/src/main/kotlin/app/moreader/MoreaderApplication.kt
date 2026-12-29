@@ -1,6 +1,7 @@
 package app.moreader
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import app.moreader.crash.CrashLog
 import app.moreader.i18n.AppLocales
@@ -28,6 +29,12 @@ open class MoreaderApplication :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AppLocales.apply(this)
+    }
+
+    // The image loaders listen for this themselves.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) container.pictureCache.clear()
     }
 
     /** Covers load through the app's one HTTP client: bearer token, cleartext guard, no redirects. */

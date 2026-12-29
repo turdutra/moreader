@@ -177,6 +177,16 @@ export const en = {
 	'common.serverError.no_server_file': 'There is no file for this language in dictionaries/import.',
 	'common.serverError.scan_running': 'A scan is running. Try again when it has finished.',
 	'common.serverError.read_exists': 'This book is already in your Journal: write the review there.',
+	'common.serverError.delete_not_allowed': 'Deleting books is not allowed in this library.',
+	'common.serverError.library_not_writable': 'The server may not write to the library folder. Mount it without “read-only” and give the server\'s user write permission.',
+	'common.serverError.library_unavailable': 'The library folder is not there or empty. Is it mounted?',
+	'common.serverError.unsafe_path': 'The path of this file leads through a link or out of the library folder, so it was left alone.',
+	'common.serverError.file_changed': 'A file has changed since the last scan. Scan the library and try again.',
+	'common.serverError.is_a_folder': 'This comic is a folder of images. Folders can only be deleted by hand.',
+	'common.serverError.path_taken': 'There is another file in its place now: {detail}',
+	'common.serverError.other_filesystem': 'This file is on another disk or dataset than the library folder, so it cannot go to the trash.',
+	'common.serverError.trash_files_gone': 'The files are not in the trash folder any more.',
+	'common.serverError.partly_in_library': 'A part of this book is still in the library. Restore it, then delete it again.',
 	'common.books': '{count, plural, one {# book} other {# books}}',
 	'common.addToFolder': 'Add to folder…',
 	'common.saveSmartFolder': 'Save as smart folder…',
@@ -359,6 +369,28 @@ export const en = {
 	'common.abandonedInStarted': 'Abandoned in {month} · started {started}',
 	'common.abandonedOnLabel': 'Abandoned on',
 	'common.addAbandonDate': 'Add the date you stopped',
+	'common.deleteBook': 'Delete…',
+	'common.deleteBookTitle': 'Delete “{title}”?',
+	'common.deleteBookWhich': 'What to delete',
+	'common.deleteBookBody': 'The files move to the trash, where an admin can restore them for 30 days. The book disappears for every user; reviews, dates and clippings stay in their Journals.',
+	'common.deleteFormatBody': 'The files move to the trash, where an admin can restore them for 30 days. This format disappears for every user.',
+	'common.deleteWholeBook': 'The whole book',
+	'common.moveToTrash': 'Move to trash',
+	'common.movedToTrash': '“{title}” is in the trash.',
+	'common.trash': 'Trash',
+	'common.trashIntro': 'Deleted books stay here for 30 days. Their space on the disk is free only when they are deleted for good.',
+	'common.trashEmpty': 'The trash is empty.',
+	'common.trashDeletedBy': 'Deleted by {name}',
+	'common.trashDaysLeft': '{count, plural, one {# day left} other {# days left}}',
+	'common.trashLocked': 'Its library does not allow deleting any more: it stays here as it is.',
+	'common.restore': 'Restore',
+	'common.restored': '“{title}” is back in the library.',
+	'common.deleteForever': 'Delete for good',
+	'common.deleteForeverTitle': 'Delete “{title}” for good?',
+	'common.deleteForeverBody': 'This cannot be undone.',
+	'common.emptyTrash': 'Empty trash',
+	'common.emptyTrashTitle': '{count, plural, one {Delete # book for good?} other {Delete # books for good?}}',
+	'common.emptyTrashKept': '{count, plural, one {# could not be deleted and is still here.} other {# could not be deleted and are still here.}}',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -696,6 +728,8 @@ export const en = {
 	'web.libraries.onlyEmpty': 'Only an empty library can be deleted',
 	'web.libraries.addHeading': 'Add a library',
 	'web.libraries.namePlaceholder': 'Books',
+	'web.libraries.allowDelete': 'Allow deleting books',
+	'web.libraries.allowDeleteHint': 'Admins can then delete books from this library. The files go to a trash in its folder for 30 days. The server must be able to write to the folder.',
 	'web.users.you': '(you)',
 	'web.users.access': 'Access',
 	'web.users.of': 'of {name}',
@@ -1447,6 +1481,16 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.serverError.no_server_file': 'Não há arquivo para este idioma em dictionaries/import.',
 	'common.serverError.scan_running': 'Há uma varredura em andamento. Tente de novo quando ela terminar.',
 	'common.serverError.read_exists': 'Este livro já está no seu diário: escreva a resenha lá.',
+	'common.serverError.delete_not_allowed': 'Não é permitido excluir livros nesta biblioteca.',
+	'common.serverError.library_not_writable': 'O servidor não pode gravar na pasta da biblioteca. Monte-a sem “somente leitura” e dê permissão de gravação ao usuário do servidor.',
+	'common.serverError.library_unavailable': 'A pasta da biblioteca não existe ou está vazia. Ela está montada?',
+	'common.serverError.unsafe_path': 'O caminho deste arquivo passa por um link ou sai da pasta da biblioteca, então ele não foi alterado.',
+	'common.serverError.file_changed': 'Um arquivo mudou desde a última varredura. Faça uma varredura da biblioteca e tente de novo.',
+	'common.serverError.is_a_folder': 'Este quadrinho é uma pasta de imagens. Pastas só podem ser excluídas à mão.',
+	'common.serverError.path_taken': 'Agora há outro arquivo no lugar dele: {detail}',
+	'common.serverError.other_filesystem': 'Este arquivo está em outro disco ou dataset que a pasta da biblioteca, então não pode ir para a lixeira.',
+	'common.serverError.trash_files_gone': 'Os arquivos não estão mais na pasta da lixeira.',
+	'common.serverError.partly_in_library': 'Uma parte deste livro ainda está na biblioteca. Restaure-o e depois exclua-o de novo.',
 	'common.books': '{count, plural, one {# livro} other {# livros}}',
 	'common.addToFolder': 'Adicionar à pasta…',
 	'common.saveSmartFolder': 'Salvar como pasta inteligente…',
@@ -1629,6 +1673,28 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.abandonedInStarted': 'Abandonou em {month} · começou em {started}',
 	'common.abandonedOnLabel': 'Abandonou em',
 	'common.addAbandonDate': 'Informe quando parou',
+	'common.deleteBook': 'Excluir…',
+	'common.deleteBookTitle': 'Excluir “{title}”?',
+	'common.deleteBookWhich': 'O que excluir',
+	'common.deleteBookBody': 'Os arquivos vão para a lixeira, de onde um administrador pode restaurá-los por 30 dias. O livro desaparece para todos os usuários; resenhas, datas e recortes continuam nos Diários.',
+	'common.deleteFormatBody': 'Os arquivos vão para a lixeira, de onde um administrador pode restaurá-los por 30 dias. Este formato desaparece para todos os usuários.',
+	'common.deleteWholeBook': 'O livro inteiro',
+	'common.moveToTrash': 'Mover para a lixeira',
+	'common.movedToTrash': '“{title}” está na lixeira.',
+	'common.trash': 'Lixeira',
+	'common.trashIntro': 'Os livros excluídos ficam aqui por 30 dias. O espaço em disco só é liberado quando eles são excluídos de vez.',
+	'common.trashEmpty': 'A lixeira está vazia.',
+	'common.trashDeletedBy': 'Excluído por {name}',
+	'common.trashDaysLeft': '{count, plural, one {falta # dia} other {faltam # dias}}',
+	'common.trashLocked': 'A biblioteca dele não permite mais excluir: ele fica aqui como está.',
+	'common.restore': 'Restaurar',
+	'common.restored': '“{title}” voltou para a biblioteca.',
+	'common.deleteForever': 'Excluir de vez',
+	'common.deleteForeverTitle': 'Excluir “{title}” de vez?',
+	'common.deleteForeverBody': 'Isso não pode ser desfeito.',
+	'common.emptyTrash': 'Esvaziar a lixeira',
+	'common.emptyTrashTitle': '{count, plural, one {Excluir # livro de vez?} other {Excluir # livros de vez?}}',
+	'common.emptyTrashKept': '{count, plural, one {# não pôde ser excluído e continua aqui.} other {# não puderam ser excluídos e continuam aqui.}}',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -1966,6 +2032,8 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.libraries.onlyEmpty': 'Só é possível excluir uma biblioteca vazia',
 	'web.libraries.addHeading': 'Adicionar uma biblioteca',
 	'web.libraries.namePlaceholder': 'Livros',
+	'web.libraries.allowDelete': 'Permitir excluir livros',
+	'web.libraries.allowDeleteHint': 'Administradores podem então excluir livros desta biblioteca. Os arquivos ficam 30 dias em uma lixeira na pasta dela. O servidor precisa poder gravar na pasta.',
 	'web.users.you': '(você)',
 	'web.users.access': 'Acesso',
 	'web.users.of': 'de {name}',
@@ -2566,6 +2634,7 @@ export interface MessageArgs {
 	'common.serverError.root_overlaps': 'detail';
 	'common.serverError.not_a_comic': 'detail';
 	'common.serverError.unsupported_language': 'detail';
+	'common.serverError.path_taken': 'detail';
 	'common.books': 'count';
 	'common.selected': 'count';
 	'common.continueAt': 'where';
@@ -2595,6 +2664,14 @@ export interface MessageArgs {
 	'common.startedOn': 'date';
 	'common.abandonedIn': 'month';
 	'common.abandonedInStarted': 'month' | 'started';
+	'common.deleteBookTitle': 'title';
+	'common.movedToTrash': 'title';
+	'common.trashDeletedBy': 'name';
+	'common.trashDaysLeft': 'count';
+	'common.restored': 'title';
+	'common.deleteForeverTitle': 'title';
+	'common.emptyTrashTitle': 'count';
+	'common.emptyTrashKept': 'count';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

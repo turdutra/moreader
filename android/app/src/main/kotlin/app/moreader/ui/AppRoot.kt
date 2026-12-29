@@ -45,6 +45,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -86,7 +88,6 @@ import app.moreader.AccountServices
 import app.moreader.AppContainer
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
-import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.crash.CrashLog
@@ -151,9 +152,11 @@ import app.moreader.ui.common.LocalSeriesOnPhoneOnly
 import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.NoticeHost
 import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.label
 import app.moreader.ui.common.missingHere
+import app.moreader.ui.detail.DeleteActions
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
 import app.moreader.ui.downloads.DownloadPromptDialog
@@ -244,16 +247,20 @@ import app.moreader.ui.setup.SetupScreen
 import app.moreader.ui.setup.SetupViewModel
 import app.moreader.ui.similar.rememberSimilar
 import app.moreader.ui.theme.AppearanceStore
+import app.moreader.ui.trash.TrashScreen
+import app.moreader.ui.trash.TrashViewModel
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -529,6 +536,7 @@ private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_MENU = "menu"
 private const val ROUTE_STORAGE = "storage"
+private const val ROUTE_TRASH = "trash"
 
 /** The books on this device, opened from "Downloads and storage". */
 private const val ROUTE_DOWNLOADS = "downloads"
@@ -647,7 +655,7 @@ fun SignedInRoot(
     val seriesListViewModel: SeriesListViewModel =
         viewModel(
             key = "series-list-${session.serverId}-${session.user.id}-${session.signedInAt}",
-            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository) } },
+            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository, started = false) } },
         )
     val foldersViewModel: FoldersViewModel? =
         deps.account?.let { account ->
@@ -728,7 +736,10 @@ fun SignedInRoot(
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
-    val player by deps.playback.state.collectAsStateWithLifecycle()
+    // Only whether there is a book: the player's state changes twice a second while it plays, and what is read here
+    // recomposes the whole app.
+    val player = deps.playback.state.collectAsStateWithLifecycle()
+    val playerActive by remember(player) { derivedStateOf { player.value.active } }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     LaunchedEffect(route) {
@@ -736,7 +747,7 @@ fun SignedInRoot(
     }
     val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
-    val showMini = player.active && !fullScreen
+    val showMini = playerActive && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
     // Asked once, before the first download; every screen that can start one goes through it.
     val notificationPrompt = rememberNotificationPrompt()
@@ -753,6 +764,11 @@ fun SignedInRoot(
     // Leaving the Library ends the selection.
     LaunchedEffect(route) {
         if (route != null && route != ROUTE_LIBRARY) selectionViewModel?.clear()
+    }
+
+    // The decoded pages (up to 15% of the heap) are only for a comic that is open; the disk keeps their files.
+    LaunchedEffect(route) {
+        if (route != null && route != ROUTE_READER) deps.pageImageLoader.memoryCache?.clear()
     }
 
     // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
@@ -890,6 +906,10 @@ fun SignedInRoot(
         }
     }
 
+    // "… is in the trash": said after the page of the book is gone.
+    val notices = remember { Channel<String>(Channel.BUFFERED) }
+    val noticeFlow = remember(notices) { notices.receiveAsFlow() }
+
     var signingOut by rememberSaveable { mutableStateOf(false) }
     if (signingOut) {
         SignOutDialog(
@@ -897,7 +917,11 @@ fun SignedInRoot(
             onSignOut = { removePhoneBooks ->
                 scope.launch {
                     if (removePhoneBooks) {
-                        if (player.itemId?.let(PhoneIds::isPhone) == true) deps.playback.close()
+                        if (deps.playback.state.value.itemId
+                                ?.let(PhoneIds::isPhone) == true
+                        ) {
+                            deps.playback.close()
+                        }
                         deps.account?.phoneBooks?.deleteAll()
                     }
                     onSignOut()
@@ -983,6 +1007,7 @@ fun SignedInRoot(
                                         onClippings = { openClippings(workId = it) },
                                         onGenre = ::filterByGenre,
                                         onOpenSimilar = ::openWork,
+                                        onNotice = { notices.trySend(it) },
                                     )
                                 }
                             },
@@ -1062,6 +1087,7 @@ fun SignedInRoot(
                                 onClippings = { openClippings(workId = it) },
                                 onGenre = ::filterByGenre,
                                 onOpenSimilar = ::openSimilar,
+                                onNotice = { notices.trySend(it) },
                             )
                         }
                     }
@@ -1084,6 +1110,7 @@ fun SignedInRoot(
                             onClippings = { openClippings(workId = it) },
                             onGenre = ::filterByGenre,
                             onOpenSimilar = ::openSimilar,
+                            onNotice = { notices.trySend(it) },
                         )
                     }
                     composable(ROUTE_IDENTIFY, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -1266,8 +1293,12 @@ fun SignedInRoot(
                                     onCheckUpdates = deps.checkForUpdates,
                                     onCrashReports = if (crashCount > 0) ({ showingCrashes = true }) else null,
                                     onSignOut = { signingOut = true },
+                                    onTrash = if (session.user.role == Role.Admin) go(ROUTE_TRASH) else null,
                                 ),
                         )
+                    }
+                    composable(ROUTE_TRASH) {
+                        TrashRoute(session, libraryViewModel, onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_STORAGE) {
                         val account = deps.account ?: return@composable
@@ -1299,7 +1330,6 @@ fun SignedInRoot(
                         PlayerRoute(
                             session,
                             deps,
-                            player,
                             onClose = { navController.popBackStack() },
                             onShowClippings = { openClippings(workId = it) },
                         )
@@ -1446,6 +1476,7 @@ fun SignedInRoot(
                         }
                     }
                 }
+                NoticeHost(noticeFlow, Modifier.align(Alignment.BottomCenter))
                 deps.account?.let {
                     FinishedDownloadsHost(it.finished, Modifier.align(Alignment.BottomCenter))
                     ClippingSavedHost(
@@ -1456,12 +1487,9 @@ fun SignedInRoot(
                 }
             }
             if (showMini) {
-                MiniPlayer(
-                    state = player,
-                    onToggle = deps.playback::toggle,
+                MiniPlayerRoute(
+                    deps.playback,
                     onOpen = { navController.navigate(ROUTE_PLAYER) { launchSingleTop = true } },
-                    onClose = deps.playback::close,
-                    onRetry = { player.itemId?.let { deps.playback.open(it, play = true) } },
                     modifier = if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                 )
             }
@@ -1871,15 +1899,33 @@ private fun exportViewModel(
         factory = viewModelFactory { initializer { ExportViewModel(account?.exporter) } },
     )
 
+/** The bar of the loaded book. It reads the player's state itself, so that only this follows its position. */
+@Composable
+private fun MiniPlayerRoute(
+    playback: PlaybackPort,
+    onOpen: () -> Unit,
+    modifier: Modifier,
+) {
+    val player by playback.state.collectAsStateWithLifecycle()
+    MiniPlayer(
+        state = player,
+        onToggle = playback::toggle,
+        onOpen = onOpen,
+        onClose = playback::close,
+        onRetry = { player.itemId?.let { playback.open(it, play = true) } },
+        modifier = modifier,
+    )
+}
+
 /** The full player with the bookmarks of the book that is loaded. */
 @Composable
 private fun PlayerRoute(
     session: ActiveSession,
     deps: SignedInDeps,
-    player: PlayerUiState,
     onClose: () -> Unit,
     onShowClippings: (workId: Long?) -> Unit,
 ) {
+    val player by deps.playback.state.collectAsStateWithLifecycle()
     val account = deps.account
     val itemId = player.itemId
     val scope = rememberCoroutineScope()
@@ -2082,6 +2128,7 @@ private fun WorkDetailRoute(
     onClippings: (workId: Long) -> Unit,
     onGenre: (slug: String) -> Unit,
     onOpenSimilar: (Long) -> Unit,
+    onNotice: (String) -> Unit,
 ) {
     // A book from the phone (ADR 0024) has a page of its own.
     if (PhoneIds.isPhone(workId) && account != null) {
@@ -2099,6 +2146,19 @@ private fun WorkDetailRoute(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val noBrowser = stringResource(R.string.detail_no_browser)
+    val resources = LocalResources.current
+    val deleted = state.deleted
+    LaunchedEffect(deleted) {
+        if (deleted == null) return@LaunchedEffect
+        viewModel.deletedShown()
+        library.listChanged()
+        account?.similarShown?.clear()
+        if (deleted.wholeBook) {
+            onNotice(resources.getString(R.string.delete_moved, deleted.title))
+            // Beside the list there is no page to leave: the pane empties.
+            if (onBack != null) onBack() else library.select(null)
+        }
+    }
     WorkDetailScreen(
         state,
         personalActions =
@@ -2140,8 +2200,40 @@ private fun WorkDetailRoute(
             )
         },
         onOpenSeries = onOpenSeries,
+        deleteActions =
+            DeleteActions(
+                onAsk = viewModel::askDelete,
+                onChoose = viewModel::chooseDelete,
+                onConfirm = viewModel::confirmDelete,
+                onDismiss = viewModel::dismissDelete,
+            ),
     )
     ExportDialog(exporting, export::dismiss)
+}
+
+@Composable
+private fun TrashRoute(
+    session: ActiveSession,
+    library: LibraryViewModel,
+    onBack: () -> Unit,
+) {
+    val viewModel: TrashViewModel =
+        viewModel(
+            key = "trash-${session.serverId}-${session.user.id}-${session.signedInAt}",
+            factory = viewModelFactory { initializer { TrashViewModel(library.repository, library::listChanged) } },
+        )
+    // Each visit shows the trash as it is now.
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    TrashScreen(
+        state,
+        onBack = onBack,
+        onRefresh = viewModel::retry,
+        onRestore = viewModel::restore,
+        onDeleteForever = viewModel::deleteForever,
+        onEmpty = viewModel::emptyTrash,
+        onNoticeShown = viewModel::noticeShown,
+    )
 }
 
 @Composable
@@ -2428,6 +2520,8 @@ private fun SeriesLibraryView(
     LaunchedEffect(seriesSort) { series.setSort(seriesSort) }
     LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
+    // After the order and the filter are set, so that it is asked for once.
+    LaunchedEffect(series) { series.shown() }
     SeriesListScreen(
         state =
             if (filter.showHidden || hiddenHere.isEmpty()) {

@@ -76,26 +76,32 @@ class PageReporter(
 
 /**
  * A [PageReporter] tied to the composition: it flushes when the host screen pauses (onPause) and
- * when this leaves the composition, so a quick exit still saves the last page.
+ * when this leaves the composition, so a quick exit still saves the last page. [onLeave] is called after both.
  */
 @Composable
 fun rememberPageReporter(
     delayMs: Long = PageReporter.DEFAULT_DELAY_MS,
+    onLeave: () -> Unit = {},
     send: (page: Int, pages: Int) -> Unit,
 ): PageReporter {
     val scope = rememberCoroutineScope()
     val latestSend by rememberUpdatedState(send)
+    val latestLeave by rememberUpdatedState(onLeave)
     val reporter = remember(scope, delayMs) { PageReporter(scope, delayMs) { page, pages -> latestSend(page, pages) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, reporter) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_PAUSE) reporter.flush()
+                if (event == Lifecycle.Event.ON_PAUSE) {
+                    reporter.flush()
+                    latestLeave()
+                }
             }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
             reporter.flush()
+            latestLeave()
         }
     }
     return reporter

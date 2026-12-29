@@ -44,10 +44,11 @@
 	import { hasText, reviewReadId } from '../journal/timeline';
 	import { clippingsHref, journalHref } from '../journal/url';
 	import { listWorkClippings } from '../api/journal';
-	import { openAudio, player, togglePlay } from '../player/player.svelte';
+	import { closePlayer, openAudio, player, togglePlay } from '../player/player.svelte';
 	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
+	import DeleteBookDialog from './DeleteBookDialog.svelte';
 	import EditWorkDialog from './EditWorkDialog.svelte';
 	import FileDetailsDialog from './FileDetailsDialog.svelte';
 	import GearIcon from './GearIcon.svelte';
@@ -77,9 +78,21 @@
 		onchanged: () => Promise<void>;
 		/** Folders or hidden changed: what the page shows about them. */
 		onorganised?: (state: { hidden: boolean; folders: FolderRef[] }) => void;
+		/** The whole book was put in the trash. */
+		ondeleted?: () => void;
 	}
 
-	let { work, items, admin, organise, annotations, send, onchanged, onorganised }: Props = $props();
+	let {
+		work,
+		items,
+		admin,
+		organise,
+		annotations,
+		send,
+		onchanged,
+		onorganised,
+		ondeleted
+	}: Props = $props();
 
 	type Dialog =
 		| 'review'
@@ -91,7 +104,8 @@
 		| 'identify'
 		| 'edit'
 		| 'split'
-		| 'merge';
+		| 'merge'
+		| 'delete';
 	let dialog = $state<Dialog | null>(null);
 
 	let review = $state<ReviewInfo | null>(null);
@@ -295,6 +309,7 @@
 			hidden,
 			hasReview: (review?.body ?? '') !== '',
 			formats: items.length,
+			deletable: items.some((i) => i.item.deletable),
 			quarantined
 		})
 	);
@@ -352,6 +367,13 @@
 			return;
 		}
 		void goto(resolve('/works/[id]', { id: String(into) }));
+	}
+
+	function deleted(itemIds: number[], whole: boolean) {
+		dialog = null;
+		if (player.itemId !== null && itemIds.includes(player.itemId)) void closePlayer();
+		if (whole) ondeleted?.();
+		else void changed(t('common.movedToTrash', { title: work.title }));
 	}
 </script>
 
@@ -521,6 +543,13 @@
 	/>
 {:else if dialog === 'merge' && admin}
 	<MergeDialog {work} onmerged={merged} onclose={() => (dialog = null)} />
+{:else if dialog === 'delete' && admin}
+	<DeleteBookDialog
+		title={work.title}
+		{items}
+		ondeleted={deleted}
+		onclose={() => (dialog = null)}
+	/>
 {/if}
 
 <style>

@@ -23,6 +23,7 @@
 pub mod comics;
 pub mod cooldown;
 pub mod cover;
+mod cover_cache;
 pub mod fill;
 pub mod job;
 pub mod plan;
@@ -43,6 +44,7 @@ use metadata::{Kind, Query};
 
 use cooldown::Cooldowns;
 pub use cover::Downloaded;
+use cover_cache::CoverCache;
 pub use ssrf::CoverGuard;
 
 /// Settings of the matcher.
@@ -281,7 +283,7 @@ pub struct Matcher {
     /// Candidates seen in searches, so a person can apply one that was never stored.
     seen: Mutex<Cache<Candidate>>,
     /// Covers fetched for the Inbox, so reloading the page does not download them again.
-    covers: Mutex<Cache<Downloaded>>,
+    covers: CoverCache,
 }
 
 impl Matcher {
@@ -317,7 +319,7 @@ impl Matcher {
             guard,
             config,
             seen: Mutex::new(Cache::new(500)),
-            covers: Mutex::new(Cache::new(48)),
+            covers: CoverCache::default(),
         })
     }
 
@@ -827,12 +829,7 @@ impl Matcher {
         if self.require_lookups(work_id).await.is_err() {
             return Ok(None);
         }
-        if let Some(hit) = self
-            .covers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(provider, external_id)
-        {
+        if let Some(hit) = self.covers.get(provider, external_id) {
             return Ok(Some(hit));
         }
         let mut candidate =
@@ -860,10 +857,7 @@ impl Matcher {
         for url in candidate.cover_urls.iter().take(2) {
             match cover::download(&self.http, self.guard, url, self.config.max_cover_bytes).await {
                 Ok(image) => {
-                    self.covers
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .put((provider.to_owned(), external_id.to_owned()), image.clone());
+                    self.covers.put(provider, external_id, image.clone());
                     return Ok(Some(image));
                 }
                 Err(e) => tracing::debug!(provider, error = %e, "cannot fetch a candidate cover"),

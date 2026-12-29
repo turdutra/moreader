@@ -108,7 +108,9 @@ rss-check: web-build
     target=$(cd {{server}} && cargo metadata --no-deps --format-version 1 \
         | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).target_directory")
     bash scripts/rss-check.sh "$target/release/moreader"
-    cd {{server}} && MALLOC_ARENA_MAX=2 cargo test --release -p api --test page_memory --locked -- \
+    # The allocator settings of the image, as rss-check.sh uses them.
+    read -ra memory_env <<<"$(grep -oE '\bMALLOC_[A-Z_]+=[0-9]+' Dockerfile | xargs)"
+    cd {{server}} && env "${memory_env[@]}" cargo test --release -p api --test page_memory --locked -- \
         --ignored --nocapture
 
 # npm ci, but only when node_modules is missing or older than package-lock.json

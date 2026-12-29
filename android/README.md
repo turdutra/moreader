@@ -33,8 +33,8 @@ What works now:
   contents, progress slider, tap zones (outer quarters turn the page, the middle shows the bars) and swipe, and
   a settings sheet (paper/sepia/night/auto theme in the brand colours, text size, font including a
   dyslexia-friendly one for EPUB, line spacing, margins, pages or scroll, the book's own styles on or off, keep
-  the screen on). The position is saved to the server 5 s after you stop turning pages and when the screen
-  pauses, in the same Readium Locator format the web client writes, so a book continues where you left it on the
+  the screen on). The position is saved on the phone 5 s after you stop turning pages and sent to the server at most once
+  a minute, and when the screen pauses (ADR 0032), in the same Readium Locator format the web client writes, so a book continues where you left it on the
   other device. If another device saved a newer position meanwhile, the app asks whether to jump to it.
 - Local first (ADR 0015, amendment 3): what is stored shows at once and the server refreshes it afterwards; downloaded
   and cached books open without any request. "Offline" means the server cannot be reached properly (no route, DNS,
@@ -68,6 +68,15 @@ What works now:
   search and Continue row (not access control; downloads stay). Works offline through the outbox. The works list and
   detail say which libraries a book is in (`library_ids`), and the app keeps that with the cached work. The Continue
   row does not say, so the app fetches the detail of a book in it that is not cached yet.
+
+- **Deleting and the trash (ADR 0030).** "Delete…" is the last entry of a book's gear when the server says an item is
+  `deletable` (not cached: it needs an answer of the server); "Trash" on the Menu tab, for admins.
+- **Copies of deleted books (ADR 0030).** Before a download is removed for a 404/403, `POST /api/v1/items/deleted`
+  says whether the book was deleted; the same is asked about every download and cached copy after each sync. A deleted
+  complete download becomes a book from the phone (`data/phone/DownloadKeeper`, the reverse of the linker: position,
+  highlights and bookmarks go along, clippings do not); a temporary copy goes; anything not in the answer is removed
+  as before; without an answer nothing changes. Such a book is looked up again at each sync, whatever the setting for
+  new phone books, and linked back once restored. An open one waits until it is closed.
 
 ## Journal, clippings and three tabs (ADR 0023)
 
@@ -196,6 +205,29 @@ machine shares its memory with Rust builds. Use `--no-daemon`; raise the limits 
 Why compileSdk is 37.1 but targetSdk 36: current androidx (Compose 1.13, core 1.19, lifecycle 2.11) is
 built against API 37.1, and Gradle refuses to merge it into an app compiled against 36. `targetSdk` is what
 opts the app into new runtime behaviour, and it stays 36 until the changes of 37 have been tested on a device.
+
+## Speed and memory
+
+What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
+
+- **The main thread draws.** The view models run on it, and so does whatever a repository does for them unless it says
+  otherwise: answers are read and parsed on OkHttp's thread (`MoreaderApi.execute`), lists are put together on
+  `Dispatchers.Default` or `IO` (`flowOn`, `withContext`).
+- **Nothing is written that is as it was.** Every write to a table runs all the observed queries over it again, so
+  `upsertWorks`, the merges of a sync and `putCache` compare first.
+- **The stored library is a list of ids.** `LibraryRepository.storedList` reads only the columns that filter and sort,
+  once per list; the rows are read page by page.
+- **State that changes often is read where it is shown.** The player's state changes twice a second: `SignedInRoot`
+  reads only whether there is a book.
+- **The network is used in bursts.** Positions (ADR 0032), one sync round for all who ask at the same time (`SyncRuns`),
+  what needs no other answer asked for together.
+- **The start does little.** The HTTP client (TLS, certificates) is made in the background; ML Kit starts with the first
+  translation, the list of series is asked for when it is shown.
+- **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
+  and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
+  side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
+  when the phone is next idle and charging; without one it compiles only what was used until then. The rules are written
+  by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
 
 ## Release build and signing
 
@@ -440,7 +472,7 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 | `Timeline.kt` | the continuous timeline of a multi-file book (global position = start of the track + offset), chapters, resume rule; the same rules as `web/src/lib/player/timeline.ts` |
 | `SleepTimer.kt` | 15/30/45/60 minutes or end of chapter, with a 15-second fade-out (at 2x the chapter fade is in wall-clock time) |
 | `ListeningTracker.kt`, `ListeningOutbox.kt` | wall-clock listening time cut into chunks of 60 s with a UUID `client_id`; each chunk is stored in the app-wide outbox at once (with its book), so closing the player or opening another book loses nothing; a failed upload stays and is re-sent unchanged, so the server counts it once; a 4xx other than 408/429 is dropped |
-| `ProgressSaver.kt`, `ProgressBodies.kt` | `PUT /items/{id}/progress` at most every 15 s while playing, at once on pause/stop/close, the latest position only; a `409` is not an error: the server's row is reported (the player offers "Jump there") and the position is not sent again |
+| `ProgressSaver.kt`, `ProgressBodies.kt` | the position at most every 15 s while playing, at once on pause/stop/close, the latest one only; `ProgressStore.keep` stores each of them and sends one a minute (ADR 0032); a `409` is not an error: the server's row is reported (the player offers "Jump there") and the position is not sent again |
 | `AudiobookLoader.kt` | item + files + chapters + saved position, track order (track number, then natural file order), a chapter per file when the book has none |
 | `PlaybackManager.kt`, `PlaybackService.kt`, `ControllerPolicy.kt` | the ExoPlayer and the MediaSession around it; who may connect to the session |
 
@@ -490,7 +522,7 @@ separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a 
   decoded at about 480x18000 px: sharpness is traded for not crashing; cutting very tall images into tiles that
   are decoded on demand would keep all the pixels and is future work.) The two Coil loaders have explicit memory
   caches (`ImageMemory`): pages 15% and covers 10% of the heap class, 25% together, where Coil's default gives each
-  loader 25%.
+  loader 25%. The pages' one is emptied when the reader is left.
 - `ComicSettingsStore` keeps the reader settings per series (`series-<id>`, or `work-<id>` without one) in DataStore;
   the first time, the direction comes from the work's (or its series') `reading_direction`.
 - Progress is `{type:"comic", page, pages}` with `percent = page/pages` through `rememberPageReporter` (2 s debounce)

@@ -55,6 +55,9 @@ class LookupViewModel(
 
     val downloads: StateFlow<Map<LanguagePack, PackDownload>> = services.downloads.state
 
+    /** The book is closed: a loaded translation model is tens of megabytes. */
+    override fun onCleared() = services.translator.release()
+
     /** Known before the first selection, so that the popup opens with its buttons; reads this device only. */
     private val target: StateFlow<String?> = services.prefs.target.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 

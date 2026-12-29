@@ -106,14 +106,20 @@ abstract class LibraryDao {
 
     /**
      * What an answer does not say is kept from before: a book's details give no dates or filing name, and an older
-     * server no genres at all.
+     * server no genres at all. A book that is as it was is not written: every write to this table runs all the queries
+     * over it again, and a list that is only looked at mostly changes nothing.
      */
     @Transaction
     open suspend fun upsertWorks(works: List<WorkEntity>) {
-        putWorks(
-            works.map { new ->
-                val old = work(new.serverId, new.id) ?: return@map new
-                new.copy(
+        val known =
+            works
+                .groupBy({ it.serverId }, { it.id })
+                .flatMap { (serverId, ids) -> ids.distinct().chunked(QUERY_PART).flatMap { worksByIds(serverId, it) } }
+                .associateBy { it.serverId to it.id }
+        val changed =
+            works.mapNotNull { new ->
+                val old = known[new.serverId to new.id] ?: return@mapNotNull new
+                val merged = new.copy(
                     genres = new.genres ?: old.genres,
                     language = if (new.genres == null) new.language ?: old.language else new.language,
                     addedAt = new.addedAt ?: old.addedAt,
@@ -121,13 +127,28 @@ abstract class LibraryDao {
                     publishedYear = new.publishedYear ?: old.publishedYear,
                     authorSort = new.authorSort ?: old.authorSort.takeIf { new.contributorsJson == old.contributorsJson },
                 )
-            },
-        )
+                merged.takeIf { it != old.copy(cachedAt = it.cachedAt) }
+            }
+        if (changed.isNotEmpty()) putWorks(changed)
     }
+
+    /** In no order; at most [QUERY_PART] ids. */
+    @Query("SELECT * FROM works WHERE serverId = :serverId AND id IN (:ids)")
+    abstract suspend fun worksByIds(
+        serverId: Long,
+        ids: List<Long>,
+    ): List<WorkEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM works WHERE serverId = :serverId)")
+    abstract suspend fun hasWorks(serverId: Long): Boolean
 
     /** The caller builds the SQL (see [app.moreader.data.repo.WorkQueries]): search words and kind vary. */
     @RawQuery
     abstract suspend fun rawWorks(query: SupportSQLiteQuery): List<WorkEntity>
+
+    /** [rawWorks] without the columns a list is not filtered or sorted by (see [app.moreader.data.repo.WorkQueries]). */
+    @RawQuery
+    abstract suspend fun rawWorkKeys(query: SupportSQLiteQuery): List<WorkKeys>
 
     @Query("SELECT * FROM works WHERE serverId = :serverId AND id = :id")
     abstract fun observeWork(
@@ -204,6 +225,73 @@ abstract class LibraryDao {
         workId: Long,
     )
 
+    @Query("DELETE FROM works WHERE serverId = :serverId AND id = :workId")
+    abstract suspend fun deleteWork(
+        serverId: Long,
+        workId: Long,
+    )
+
+    @Query("DELETE FROM work_details WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun deleteDetail(
+        serverId: Long,
+        workId: Long,
+    )
+
+    @Query("DELETE FROM continue_entries WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun deleteContinueOf(
+        serverId: Long,
+        workId: Long,
+    )
+
+    /** Everything cached about one book. */
+    @Transaction
+    open suspend fun forgetWork(
+        serverId: Long,
+        workId: Long,
+    ) {
+        deleteWork(serverId, workId)
+        deleteDetail(serverId, workId)
+        deleteItemsOf(serverId, workId)
+        deleteContinueOf(serverId, workId)
+    }
+
+    @Query("DELETE FROM items WHERE serverId = :serverId AND id = :itemId")
+    abstract suspend fun deleteItem(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("DELETE FROM continue_entries WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun deleteContinueItem(
+        serverId: Long,
+        itemId: Long,
+    )
+
+    @Query("SELECT id FROM items WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun itemIdsOf(
+        serverId: Long,
+        workId: Long,
+    ): List<Long>
+
+    @Query("SELECT id FROM items WHERE serverId = :serverId AND workId IN (:workIds)")
+    abstract suspend fun itemIdsOfWorks(
+        serverId: Long,
+        workIds: List<Long>,
+    ): List<Long>
+
+    /** An item the server deleted leaves what is stored, and its book with it when it was the last (ADR 0030). */
+    @Transaction
+    open suspend fun forgetItem(
+        serverId: Long,
+        itemId: Long,
+        workId: Long?,
+    ) {
+        val work = item(serverId, itemId)?.workId ?: workId
+        deleteItem(serverId, itemId)
+        deleteContinueItem(serverId, itemId)
+        if (work != null && itemIdsOf(serverId, work).isEmpty()) forgetWork(serverId, work)
+    }
+
     /** The other books of a book's series whose detail is kept here. */
     @Query(
         "SELECT w.id FROM works w JOIN work_details d ON d.serverId = w.serverId AND d.workId = w.id " +
@@ -262,6 +350,11 @@ abstract class LibraryDao {
         deleteDetails(serverId)
         deleteItems(serverId)
         deleteContinue(serverId)
+    }
+
+    companion object {
+        /** SQLite takes at most 999 values in one query on older Androids. */
+        const val QUERY_PART = 500
     }
 }
 
@@ -365,7 +458,10 @@ abstract class OutboxDao {
     abstract suspend fun deleteAll()
 }
 
-/** The mirrors of the user's own data (ADR 0015). Merges are last-write-wins by `updatedAt`. */
+/**
+ * The mirrors of the user's own data (ADR 0015). Merges are last-write-wins by `updatedAt`. A row that is as it was is not
+ * written: the server's answers overlap by a few seconds, and every write runs all the queries over its table again.
+ */
 @Dao
 abstract class PersonalDao {
     // ---- progress ----
@@ -391,7 +487,7 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeProgress(row: ProgressEntity): Boolean {
         val current = progress(row.serverId, row.itemId)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertProgress(row)
         return true
     }
@@ -448,7 +544,7 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeRead(row: ReadEntity): Boolean {
         val current = read(row.serverId, row.id)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertRead(row)
         return true
     }
@@ -483,7 +579,7 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeReview(row: ReviewEntity): Boolean {
         val current = review(row.serverId, row.workId)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertReview(row)
         return true
     }
@@ -526,7 +622,7 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeHidden(row: HiddenWorkEntity): Boolean {
         val current = hidden(row.serverId, row.workId)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertHidden(row)
         return true
     }
@@ -553,7 +649,7 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeCollection(row: CollectionEntity): Boolean {
         val current = collection(row.serverId, row.id)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertCollection(row)
         return true
     }
@@ -600,16 +696,16 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeCollectionWork(row: CollectionWorkEntity): Boolean {
         val current = collectionWork(row.serverId, row.collectionId, row.workId)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertCollectionWork(row)
         return true
     }
 
-    @Query("SELECT COUNT(*) FROM collection_works WHERE serverId = :serverId AND collectionId = :collectionId AND deleted = 0")
-    abstract suspend fun countCollectionWorks(
-        serverId: Long,
-        collectionId: Long,
-    ): Int
+    /** How many books each folder that has any holds. */
+    @Query(
+        "SELECT collectionId, COUNT(*) AS works FROM collection_works WHERE serverId = :serverId AND deleted = 0 GROUP BY collectionId",
+    )
+    abstract suspend fun collectionSizes(serverId: Long): List<CollectionSize>
 
     @Query("UPDATE collections SET id = :newId WHERE serverId = :serverId AND id = :oldId")
     abstract suspend fun renameCollection(
@@ -687,6 +783,13 @@ abstract class PersonalDao {
         itemId: Long,
     ): List<AnnotationEntity>
 
+    /** With the removed ones: a book that changes sides takes those along (ADR 0030). */
+    @Query("SELECT * FROM annotations WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun allAnnotations(
+        serverId: Long,
+        itemId: Long,
+    ): List<AnnotationEntity>
+
     @Query("SELECT * FROM annotations WHERE serverId = :serverId AND id = :id")
     abstract suspend fun annotation(
         serverId: Long,
@@ -699,7 +802,7 @@ abstract class PersonalDao {
     @Transaction
     open suspend fun mergeAnnotation(row: AnnotationEntity): Boolean {
         val current = annotation(row.serverId, row.id)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertAnnotation(row)
         return true
     }
@@ -1101,6 +1204,12 @@ abstract class JournalDao {
     @Query("SELECT * FROM clippings WHERE serverId = :serverId AND deleted = 0 ORDER BY createdAt DESC, id")
     abstract fun observeClippings(serverId: Long): Flow<List<ClippingEntity>>
 
+    @Query("SELECT COUNT(*) FROM clippings WHERE serverId = :serverId AND workId = :workId AND deleted = 0")
+    abstract fun observeWorkClippingCount(
+        serverId: Long,
+        workId: Long,
+    ): Flow<Int>
+
     @Query("SELECT * FROM clippings WHERE serverId = :serverId AND itemId = :itemId AND deleted = 0 ORDER BY createdAt, id")
     abstract fun observeItemClippings(
         serverId: Long,
@@ -1142,7 +1251,7 @@ abstract class JournalDao {
     @Transaction
     open suspend fun mergeClipping(row: ClippingEntity): Boolean {
         val current = clipping(row.serverId, row.id)
-        if (current != null && current.updatedAt > row.updatedAt) return false
+        if (current != null && (current == row || current.updatedAt > row.updatedAt)) return false
         upsertClipping(row)
         return true
     }
@@ -1166,6 +1275,9 @@ abstract class JournalDao {
     @Query("SELECT * FROM reviews WHERE serverId = :serverId")
     abstract fun observeReviewsWithRemoved(serverId: Long): Flow<List<ReviewEntity>>
 
+    @Query("SELECT * FROM reviews WHERE serverId = :serverId")
+    abstract suspend fun reviewsWithRemoved(serverId: Long): List<ReviewEntity>
+
     /** Every review of the user (the timeline joins them to the reads). */
     @Query("SELECT * FROM reviews WHERE serverId = :serverId AND deleted = 0")
     abstract fun observeReviews(serverId: Long): Flow<List<ReviewEntity>>
@@ -1176,6 +1288,12 @@ abstract class JournalDao {
             "JOIN items i ON i.serverId = p.serverId AND i.id = p.itemId WHERE p.serverId = :serverId",
     )
     abstract fun observeWorkProgress(serverId: Long): Flow<List<WorkProgressRow>>
+
+    @Query(
+        "SELECT p.*, i.workId AS workId, i.kind AS itemKind FROM progress p " +
+            "JOIN items i ON i.serverId = p.serverId AND i.id = p.itemId WHERE p.serverId = :serverId",
+    )
+    abstract suspend fun workProgress(serverId: Long): List<WorkProgressRow>
 
     @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
     abstract fun observeCache(
@@ -1191,6 +1309,12 @@ abstract class JournalDao {
 
     @Upsert
     abstract suspend fun upsertCache(row: JournalCacheEntity)
+
+    /** [upsertCache], unless the same text is stored: every write to this table runs all the queries over it again. */
+    @Transaction
+    open suspend fun putCache(row: JournalCacheEntity) {
+        if (cache(row.serverId, row.key)?.json != row.json) upsertCache(row)
+    }
 
     @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` IN (:keys)")
     abstract suspend fun caches(
@@ -1267,6 +1391,17 @@ abstract class PhoneDao {
         itemId: Long,
     )
 
+    @Query(
+        "UPDATE phone_books SET ownerServerId = :serverId, ownerUserId = :userId, originItemId = :itemId, " +
+            "linkedServerId = :serverId, linkedItemId = :itemId WHERE id = :id",
+    )
+    abstract suspend fun setOrigin(
+        id: Long,
+        serverId: Long,
+        userId: Long,
+        itemId: Long,
+    )
+
     /** The works of this account's complete downloads, as cached: the Library's "On this phone" reads them. */
     @Query(
         "SELECT * FROM works WHERE serverId = :serverId AND id IN " +
@@ -1331,6 +1466,36 @@ abstract class PhoneDao {
         itemId: Long,
     )
 }
+
+/** What a stored list is filtered and sorted by, without the rest of a row of `works` and with no JSON to parse. */
+data class WorkKeys(
+    val id: Long,
+    val title: String,
+    val kinds: String,
+    val ratingHalfStars: Int?,
+    val readStatus: String?,
+    val seriesId: Long?,
+    val seriesName: String?,
+    val seriesIndex: Double?,
+    val volumeNumber: Double?,
+    val chapterNumber: Double?,
+    val libraryIds: String,
+    val genres: String?,
+    val language: String?,
+    val needsReview: Boolean,
+    val addedAt: Long?,
+    val lastReadAt: Long?,
+    val publishedYear: Int?,
+    val authorSort: String?,
+    /** Only for a list by author, and only of a book whose filing name is not known. */
+    val contributorsJson: String?,
+)
+
+/** See [PersonalDao.collectionSizes]. */
+data class CollectionSize(
+    val collectionId: Long,
+    val works: Int,
+)
 
 /** See [LibraryDao.seriesDates]. */
 data class SeriesDates(
