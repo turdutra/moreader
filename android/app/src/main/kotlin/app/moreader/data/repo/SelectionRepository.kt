@@ -7,6 +7,7 @@ import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibrarySort
 import app.moreader.data.library.READING_ORDER
 import app.moreader.data.library.SeriesSort
+import app.moreader.data.library.SortKey
 import app.moreader.data.library.groupEntries
 import app.moreader.data.library.ofSeries
 import app.moreader.data.phone.LocalBooks
@@ -53,8 +54,9 @@ class SelectionRepository(
             }
         }
         val server =
-            orNull {
-                val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
+            orNull(filter) {
+                // A shelf's own order is not one `/works/ids` has, and the order of the ids does not matter here.
+                val wire = sort.takeIf { it != LibrarySort.DEFAULT && it.key != SortKey.Shelf }?.wire
                 api.workIds(query, filter.serverFilter(), filter.showHidden, wire).ids
             } ?: library.cachedIds(query, filter, sort)
         return withContext(Dispatchers.Default) {
@@ -92,8 +94,9 @@ class SelectionRepository(
             }
         }
         val server =
-            orNull {
-                val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
+            orNull(filter) {
+                // A shelf's own order is not one `/works/ids` has, and the order of the ids does not matter here.
+                val wire = sort.takeIf { it != LibrarySort.DEFAULT && it.key != SortKey.Shelf }?.wire
                 api.libraryIds(query, filter.serverFilter(), filter.showHidden, wire).ids
             } ?: library.cachedEntryIds(query, filter, sort)
         return withContext(Dispatchers.Default) {
@@ -129,7 +132,7 @@ class SelectionRepository(
             }
         }
         val server =
-            orNull { api.libraryIds(query, filter.ofSeries(seriesId), filter.showHidden, null).ids }
+            orNull(filter) { api.libraryIds(query, filter.ofSeries(seriesId), filter.showHidden, null).ids }
                 ?: library.cachedSeriesBooks(query, filter, seriesId)
         val out = leftOut(filter)
         return server.filterNot { it in out }
@@ -147,7 +150,7 @@ class SelectionRepository(
     ): List<Long> {
         if (!filter.onPhone) {
             val wire = sort.takeIf { it != SeriesSort() }?.wire
-            orNull { api.seriesIds(query, filter.serverFilter(), filter.showHidden, wire).ids }?.let { return it }
+            orNull(filter) { api.seriesIds(query, filter.serverFilter(), filter.showHidden, wire).ids }?.let { return it }
         }
         val all = storedSeriesIds(query, filter, sort)
         if (!filter.narrows) return all
@@ -255,8 +258,21 @@ class SelectionRepository(
     /** Phone books cannot be hidden or put in a folder. */
     fun serverBooks(ids: Collection<Long>): List<Long> = ids.filterNot(PhoneIds::isPhone)
 
-    /** Null when the server cannot answer this: away, failing, or older than these routes. */
-    private suspend fun <T> orNull(block: suspend () -> T): T? =
+    /**
+     * Null when the server cannot answer this: away, failing, older than these routes, or asked about a [filter] with a
+     * shelf it does not know yet.
+     */
+    private suspend fun <T> orNull(
+        filter: LibraryFilter? = null,
+        block: suspend () -> T,
+    ): T? =
+        if (filter?.localOnly == true) {
+            null
+        } else {
+            answered(block)
+        }
+
+    private suspend fun <T> answered(block: suspend () -> T): T? =
         try {
             block()
         } catch (e: ApiException) {

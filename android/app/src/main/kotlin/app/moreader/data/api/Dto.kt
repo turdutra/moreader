@@ -29,6 +29,8 @@ data class ServerInfoDto(
 data class FeaturesDto(
     /** Books and series come in one list (ADR 0034). */
     @SerialName("library_entries") val libraryEntries: Boolean = false,
+    /** Shelves and one filter (ADR 0036). */
+    val shelves: Boolean = false,
 )
 
 @Serializable

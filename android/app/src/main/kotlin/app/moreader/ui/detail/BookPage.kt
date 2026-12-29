@@ -163,11 +163,13 @@ fun gearSections(
     hasReview: Boolean,
     identify: Boolean = false,
     delete: Boolean = false,
+    /** With shelves (ADR 0036) they are on the page itself. */
+    shelved: Boolean = false,
 ): GearSections {
     val mine =
         buildList {
             if (personal) {
-                add(GearEntry.Folders)
+                if (!shelved) add(GearEntry.Folders)
                 add(if (hidden) GearEntry.Unhide else GearEntry.Hide)
                 add(if (hasReview) GearEntry.EditReview else GearEntry.WriteReview)
                 add(GearEntry.Notes)

@@ -1,6 +1,6 @@
 # 0036: Shelves in place of folders, one list of filters, genres that can be corrected
 
-Status: accepted (2026-12-29; the owner asked for it). Server built; web client and Android not yet.
+Status: accepted (2026-12-29; the owner asked for it). Server and Android built; web client not yet.
 
 ## Context
 The Library has "Books · Folders" since ADR 0034. Folders (ADR 0014) are a tree of their own beside the books, and what

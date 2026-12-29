@@ -1,5 +1,6 @@
 package app.moreader.data.library
 
+import app.moreader.data.api.ApiJson
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import kotlinx.serialization.SerialName
@@ -16,6 +17,9 @@ import java.util.Locale
  * all must. The server is asked with its filter language, and [LibraryFilter.matches] says the same about what is on
  * the phone, so that a book shows or not whether or not the server answers. No Android, no IO.
  */
+
+/** How the server compares tags: ASCII case ignored, nothing else. */
+fun asciiLower(text: String): String = String(CharArray(text.length) { text[it].let { c -> if (c in 'A'..'Z') c + 32 else c } })
 
 /** The reading status of a book as the filter offers it. */
 @Serializable
@@ -59,6 +63,22 @@ data class FilterFacts(
     val needsReview: Boolean = false,
     val hidden: Boolean = false,
     val onPhone: Boolean = false,
+    /** The shelves the book is on (ADR 0036), at least of those the filter asks about. */
+    val shelves: Collection<Long> = emptyList(),
+    val tags: Collection<String> = emptyList(),
+    /** The book is among those of the filter's [LibraryFilter.rule], as far as the phone was told. */
+    val inRule: Boolean = false,
+)
+
+/** The formats that are one, "Ebook", with a server that has shelves (ADR 0036). */
+val EBOOK_KINDS = setOf(ItemKind.Epub, ItemKind.Pdf, ItemKind.Mobi, ItemKind.Fb2)
+
+/** A saved filter (a smart folder) whose rules say more than the sheet can tick: the server's JSON, applied as it is. */
+@Serializable
+data class SavedRule(
+    val id: Long,
+    val name: String,
+    val json: String,
 )
 
 @Serializable
@@ -74,21 +94,41 @@ data class LibraryFilter(
     val needsReview: Boolean = false,
     /** Only what is on this device; its default stays here too. */
     val onPhone: Boolean = false,
+    /** Shelf ids (ADR 0036); negative for a shelf the server does not know yet. */
+    val shelves: Set<Long> = emptySet(),
+    val tags: Set<String> = emptySet(),
+    val rule: SavedRule? = null,
+    /** These ticks are a saved filter's, applied as it is. */
+    val savedFrom: Boolean = false,
+    /** A saved filter names a shelf that is gone: nothing is shown, and the line says why. */
+    val shelfGone: Boolean = false,
 ) {
+    /** Only the phone can answer: a shelf in it has not reached the server. */
+    val localOnly: Boolean get() = shelfGone || shelves.any { it < 0 }
+
+    /** [count] as the Filter button of a server with shelves shows it: Ebook is one choice. */
+    val shelvedCount: Int
+        get() = count - if (formats.containsAll(EBOOK_KINDS)) EBOOK_KINDS.size - 1 else 0
+
+    /** A stored choice with some of the ebook formats means Ebook. */
+    fun withEbooks(): LibraryFilter = if (formats.any { it in EBOOK_KINDS }) copy(formats = formats + EBOOK_KINDS) else this
+
     /** How many choices are on: what the Filter button shows. */
     val count: Int
         get() =
-            formats.size + genres.size + statuses.size + libraries.size + languages.size +
+            formats.size + genres.size + statuses.size + libraries.size + languages.size + shelves.size + tags.size +
+                (if (rule != null) 1 else 0) +
                 listOf(showHidden, needsReview, onPhone).count { it }
 
     /** Whether the list can be narrower than without it (Show hidden only adds). */
     val narrows: Boolean
         get() = formats.isNotEmpty() || genres.isNotEmpty() || statuses.isNotEmpty() || libraries.isNotEmpty() ||
-            languages.isNotEmpty() || needsReview || onPhone
+            languages.isNotEmpty() || needsReview || onPhone || shelves.isNotEmpty() || tags.isNotEmpty() || rule != null ||
+            shelfGone
 
     /** Whether the server has to be given a filter. */
     val asksServer: Boolean
-        get() = copy(showHidden = false, onPhone = false).count > 0
+        get() = shelfGone || copy(showHidden = false, onPhone = false).count > 0
 
     /** The server's filter language (`POST /filters/validate` lists its fields); null when nothing needs saying. */
     fun serverFilter(): JsonObject? {
@@ -112,6 +152,15 @@ data class LibraryFilter(
                 }
                 if (languages.isNotEmpty()) add(anyOf("language", languages.sorted().take(MAX_GROUP)))
                 if (needsReview) add(buildJsonObject { put("match_state", JsonPrimitive("needs_review")) })
+                // At the top level, where `sort=shelf` looks for its one shelf.
+                val known = shelves.filter { it > 0 }.sorted().take(MAX_GROUP)
+                if (known.isNotEmpty()) {
+                    add(buildJsonObject { put("in_collection", buildJsonArray { known.forEach { add(it) } }) })
+                }
+                if (tags.isNotEmpty()) {
+                    add(buildJsonObject { put("tag", buildJsonArray { tags.sorted().take(MAX_GROUP).forEach { add(it) } }) })
+                }
+                rule?.let { saved -> runCatching { ApiJson.parseToJsonElement(saved.json) }.getOrNull()?.let { add(it) } }
             }
         return buildJsonObject { put("all", all) }
     }
@@ -125,6 +174,7 @@ data class LibraryFilter(
 
     /** What the server would answer, for a book on the phone. */
     fun matches(book: FilterFacts): Boolean {
+        if (shelfGone) return false
         if (!showHidden && book.hidden) return false
         if (onPhone && !book.onPhone) return false
         if (formats.isNotEmpty() && book.kinds.none { it in formats }) return false
@@ -135,6 +185,12 @@ data class LibraryFilter(
             val language = book.language?.lowercase(Locale.ROOT) ?: return false
             if (languages.map { it.lowercase(Locale.ROOT) }.none { language == it || language.startsWith("$it-") }) return false
         }
+        if (shelves.isNotEmpty() && book.shelves.none { it in shelves }) return false
+        if (tags.isNotEmpty()) {
+            val wanted = tags.mapTo(HashSet(), ::asciiLower)
+            if (book.tags.none { asciiLower(it) in wanted }) return false
+        }
+        if (rule != null && !book.inRule) return false
         return !needsReview || book.needsReview
     }
 

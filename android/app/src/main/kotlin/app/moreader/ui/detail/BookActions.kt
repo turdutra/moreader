@@ -49,6 +49,7 @@ import app.moreader.data.download.DownloadState
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
+import app.moreader.ui.common.LocalShelved
 import app.moreader.ui.common.formatBytes
 import app.moreader.ui.common.formatClock
 import app.moreader.ui.common.label
@@ -165,7 +166,7 @@ internal fun BookActions(
         if (mine != null && actions != null) {
             Downloads(formats, mine.downloads, actions)
             if (body.isNotBlank() && onJournal == null) Review(body) { dialog = BookDialog.EditReview }
-            val inside = mine.folders.filter { it.id in mine.inFolders }
+            val inside = if (LocalShelved.current) emptyList() else mine.folders.filter { it.id in mine.inFolders }
             if (inside.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.personal_in_folders), style = MaterialTheme.typography.bodySmall)
@@ -264,6 +265,7 @@ internal fun BookGear(
             body.isNotBlank(),
             onIdentify != null,
             onDelete != null,
+            shelved = LocalShelved.current,
         ),
         offline = offline,
         onOpen = { if (offline && (onIdentify != null || onDelete != null)) onRetry() },

@@ -51,6 +51,8 @@ data class WorkPersonalActions(
     val onDeleteMark: (item: WorkItem, markId: String) -> Unit = { _, _ -> },
     /** The Markdown export of the whole book, asked through one of its items. */
     val onExportNotes: (itemId: Long) -> Unit = {},
+    /** A new shelf with this book on it (ADR 0036). */
+    val onNewShelf: (name: String) -> Unit = {},
 )
 
 object PersonalTags {

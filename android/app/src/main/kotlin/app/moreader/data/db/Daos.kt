@@ -10,6 +10,12 @@ import androidx.room.Upsert
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
+data class DetailTagsRow(
+    val workId: Long,
+    val tagsJson: String,
+    val cachedAt: Long,
+)
+
 @Dao
 abstract class ServerDao {
     @Query("SELECT * FROM servers WHERE id = :id")
@@ -397,6 +403,14 @@ abstract class OutboxDao {
         userId: Long,
         dedupeKey: String,
     ): String?
+
+    /** How many changes of these kinds still wait, for as long as it is watched. */
+    @Query("SELECT COUNT(*) FROM outbox WHERE server_id = :serverId AND user_id = :userId AND kind IN (:kinds)")
+    abstract fun observeWaitingKind(
+        serverId: Long,
+        userId: Long,
+        kinds: Set<String>,
+    ): Flow<Int>
 
     @Query("SELECT EXISTS(SELECT 1 FROM outbox WHERE server_id = :serverId AND user_id = :userId AND kind IN (:kinds))")
     abstract suspend fun waitingKind(
@@ -1330,6 +1344,17 @@ abstract class JournalDao {
             "JOIN items i ON i.serverId = p.serverId AND i.id = p.itemId WHERE p.serverId = :serverId",
     )
     abstract suspend fun workProgress(serverId: Long): List<WorkProgressRow>
+
+    /** The tags of the books whose page was opened, for the filter without the server (ADR 0036). */
+    @Query("SELECT workId, tagsJson, cachedAt FROM work_details WHERE serverId = :serverId AND tagsJson != '[]'")
+    abstract suspend fun detailTags(serverId: Long): List<DetailTagsRow>
+
+    /** When each book's page was last asked for, to tell whether it is newer than an answer about a tag. */
+    @Query("SELECT workId FROM work_details WHERE serverId = :serverId AND cachedAt > :since")
+    abstract suspend fun detailsSince(
+        serverId: Long,
+        since: Long,
+    ): List<Long>
 
     @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` = :key")
     abstract fun observeCache(

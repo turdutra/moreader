@@ -52,16 +52,20 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.library.ShelfLibrary
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.FolderException
+import app.moreader.ui.common.LocalShelved
 import app.moreader.ui.common.message
 import app.moreader.ui.folders.treeOf
+import app.moreader.ui.shelves.ShelfPickerSheet
 
 object SelectionTags {
     const val MENU = "selection-menu"
     const val SELECT = "selection-select"
     const val SELECT_ALL = "selection-select-all"
     const val ADD_TO_FOLDER = "selection-add-to-folder"
+    const val REMOVE_FROM_SHELF = "selection-remove-from-shelf"
     const val HIDE = "selection-hide"
     const val UNHIDE = "selection-unhide"
     const val CLEAR = "selection-clear"
@@ -211,6 +215,8 @@ fun SelectionMenu(
     onHide: () -> Unit,
     onUnhide: () -> Unit,
     onClear: () -> Unit,
+    /** Set while the Library is filtered by one shelf (ADR 0036). */
+    onRemoveFromShelf: (() -> Unit)? = null,
     /** "Add books from this phone"; null where books cannot be added. */
     onAddBooks: (() -> Unit)? = null,
 ) {
@@ -246,7 +252,11 @@ fun SelectionMenu(
             val any = selection.ids.isNotEmpty()
             val all = matchCount?.let { stringResource(R.string.sel_all_count, it.toString()) } ?: stringResource(R.string.sel_all)
             if (any) {
-                entry(stringResource(R.string.sel_add_to_folder), SelectionTags.ADD_TO_FOLDER, !busy, onAddToFolder)
+                val add = if (LocalShelved.current) R.string.shelf_add_to else R.string.sel_add_to_folder
+                entry(stringResource(add), SelectionTags.ADD_TO_FOLDER, !busy, onAddToFolder)
+                if (onRemoveFromShelf != null) {
+                    entry(stringResource(R.string.shelf_remove_from), SelectionTags.REMOVE_FROM_SHELF, !busy, onRemoveFromShelf)
+                }
                 entry(stringResource(R.string.sel_hide), SelectionTags.HIDE, !busy, onHide)
                 if (canUnhide) entry(stringResource(R.string.sel_unhide), SelectionTags.UNHIDE, !busy, onUnhide)
                 entry(all, SelectionTags.SELECT_ALL, action = onSelectAll)
@@ -296,6 +306,9 @@ fun SelectionDialogs(
     onConfirmHide: () -> Unit,
     onFolder: (app.moreader.data.sync.Folder) -> Unit,
     onDismiss: () -> Unit,
+    /** With shelves (ADR 0036): a shelf by its path, and a new one. */
+    onShelf: (app.moreader.data.sync.Folder, name: String) -> Unit = { folder, _ -> onFolder(folder) },
+    onNewShelf: (String) -> Unit = {},
 ) {
     when (dialog) {
         null -> {}
@@ -316,6 +329,18 @@ fun SelectionDialogs(
         }
 
         is SelectionDialog.ChooseFolder -> {
+            if (LocalShelved.current) {
+                val shelves = remember(dialog) { ShelfLibrary.shelvesOf(dialog.folders) }
+                ShelfPickerSheet(
+                    stringResource(R.string.shelf_add_to_title),
+                    shelves,
+                    ticked = null,
+                    onPick = { shelf, _ -> dialog.folders.firstOrNull { it.id == shelf.id }?.let { onShelf(it, shelf.name) } },
+                    onNew = onNewShelf,
+                    onDismiss = onDismiss,
+                )
+                return
+            }
             AlertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text(stringResource(R.string.sel_add_to_folder)) },

@@ -331,12 +331,38 @@ class SelectionViewModel(
             }
         }
 
-    fun addToFolder(folder: Folder) {
+    /** [name] is what is said of it: a shelf's is its path. */
+    fun addToFolder(
+        folder: Folder,
+        name: String = folder.name,
+    ) {
         val asked = _dialog.value as? SelectionDialog.ChooseFolder ?: return
         _dialog.value = null
         act { _, stamp ->
             folders.addWorks(folder.id, asked.workIds)
-            done(SelectionMessage(addedTo = folder.name, skipped = asked.skipped), stamp)
+            done(SelectionMessage(addedTo = name, skipped = asked.skipped), stamp)
+        }
+    }
+
+    /** Takes the selected books off the shelf the Library is filtered by (ADR 0036). Their files and pages stay. */
+    fun removeFromShelf(shelf: Long) =
+        act { now, stamp ->
+            val (works, _) = targets(now, stamp, includeHidden = true) ?: return@act
+            works.forEach { folders.removeWork(shelf, it) }
+            if (stamp == changes) clear()
+            matching = null
+            _matchCount.value = null
+            forgetSeries()
+            onChanged()
+        }
+
+    /** A new shelf (ADR 0036) with the books that were asked about. */
+    fun addToNewShelf(name: String) {
+        val asked = _dialog.value as? SelectionDialog.ChooseFolder ?: return
+        _dialog.value = null
+        act { _, stamp ->
+            folders.createShelf(name, asked.workIds)
+            done(SelectionMessage(addedTo = name.trim(), skipped = asked.skipped), stamp)
         }
     }
 

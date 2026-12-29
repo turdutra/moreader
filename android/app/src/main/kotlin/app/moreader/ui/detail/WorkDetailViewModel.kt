@@ -57,6 +57,15 @@ data class WorkDetailState(
     val deletion: Deletion? = null,
     /** Something was deleted, the screen has not said so yet. */
     val deleted: Deleted? = null,
+    /** A correction of the genres and tags on its way (ADR 0036). */
+    val about: AboutSave = AboutSave(),
+)
+
+data class AboutSave(
+    val busy: Boolean = false,
+    val error: LoadError? = null,
+    /** How many were stored: the sheet closes when this grows. */
+    val done: Int = 0,
 )
 
 /** The "Delete…" dialog. */
@@ -100,6 +109,8 @@ class WorkDetailViewModel(
     private val deletion = MutableStateFlow<Deletion?>(null)
 
     private val deleted = MutableStateFlow<Deleted?>(null)
+
+    private val about = MutableStateFlow(AboutSave())
 
     /** The items of the work, from the cache. */
     private val items = repository.observeWork(workId).map { it?.items.orEmpty() }.distinctUntilChanged()
@@ -179,8 +190,9 @@ class WorkDetailViewModel(
             served,
             deletion,
             deleted,
-        ) { page, items, dialog, done ->
-            page.copy(deleteChoices = deleteChoices(items), deletion = dialog, deleted = done)
+            about,
+        ) { page, items, dialog, done, saving ->
+            page.copy(deleteChoices = deleteChoices(items), deletion = dialog, deleted = done, about = saving)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkDetailState())
 
     /** The screen's actions on the user's own data; null without an account. */
@@ -205,6 +217,16 @@ class WorkDetailViewModel(
                         } catch (e: FolderException) {
                             // Removed or changed on another device a moment ago: the list of folders on screen says so.
                             Log.w("WorkDetail", "the folder cannot take the change", e)
+                        }
+                    }
+                },
+                onNewShelf = { name ->
+                    launchIt {
+                        try {
+                            a.folders.createShelf(name, listOf(workId))
+                        } catch (e: FolderException) {
+                            // The sheet only sends a name; one that is too long is left as it was typed.
+                            Log.w("WorkDetail", "the shelf was not made", e)
                         }
                     }
                 },
@@ -266,6 +288,30 @@ class WorkDetailViewModel(
                 }
             refresh.value = false to error
             if (error == LoadError.Offline) later.later(seen, ::refresh) else later.succeeded()
+        }
+    }
+
+    /** Sends what changed of the genres and tags; [asFound] hands both back to the automatic ones. Online only. */
+    fun saveAbout(
+        genres: List<String>?,
+        tags: List<String>?,
+        asFound: Boolean = false,
+    ) {
+        if (about.value.busy) return
+        if (genres == null && tags == null && !asFound) {
+            about.update { AboutSave(done = it.done + 1) }
+            return
+        }
+        about.update { AboutSave(busy = true, done = it.done) }
+        viewModelScope.launch {
+            try {
+                repository.correctAbout(workId, genres, tags, asFound)
+                about.update { AboutSave(done = it.done + 1) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                about.update { AboutSave(error = e.toLoadError(), done = it.done) }
+            }
         }
     }
 

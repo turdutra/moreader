@@ -1,6 +1,12 @@
 # Progress
 
 ## Done
+- 2026-12-29: shelves and one filter, Android (ADR 0036, on `feature/shelves-android`; no Room migration): with
+  `features.shelves` the Library is one list; shelves on a book's page, in the selection menu and in the Filter sheet;
+  "My order"; genres and tags corrected on a book's page; Ebook on cards. Older servers keep the old screens. The unit
+  tests of the areas touched and ktlint pass; the full suite and Android lint are left to CI; not run on a device. Open:
+  book lists carry no tags, so a tag never filtered by cannot be fully answered offline (the server would have to send
+  `tags` with each book). "Download all" of a folder has no place with shelves. Next: web client.
 - 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
   and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,
   `sort=shelf`, `features.shelves`. Not run: web checks, `just android-test`, crates other than `db` and `api`.

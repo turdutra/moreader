@@ -10,10 +10,18 @@ import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibraryFilters
 import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.Membership
+import app.moreader.data.library.SavedFilter
+import app.moreader.data.library.SavedRule
 import app.moreader.data.library.SeriesSort
 import app.moreader.data.library.SeriesSortKey
+import app.moreader.data.library.ShelfChoice
+import app.moreader.data.library.ShelfLibrary
 import app.moreader.data.library.SortKey
+import app.moreader.data.library.TagChoice
 import app.moreader.data.library.entryOrder
+import app.moreader.data.library.filterFromRules
+import app.moreader.data.library.onShelves
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.LibraryCard
 import app.moreader.data.model.SeriesEntry
@@ -25,6 +33,7 @@ import app.moreader.data.repo.MatchingWorks
 import app.moreader.data.repo.PhoneCopies
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.ui.common.LibraryTap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -41,6 +50,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -57,7 +67,18 @@ import kotlinx.coroutines.launch
 private fun shownView(
     view: LibraryView,
     entries: Boolean?,
-) = if (view == LibraryView.Series && entries == true) LibraryView.Books else view
+    shelved: Boolean = false,
+) = if (shelved || (view == LibraryView.Series && entries == true)) LibraryView.Books else view
+
+/** A reading list's books in its order, with what the search and the filter leave ("My order", ADR 0036). */
+data class ShelfOrder(
+    val shelf: Long,
+    val books: List<WorkSummary>,
+    /** Books can be moved: nothing but the shelf narrows the list. */
+    val movable: Boolean = true,
+    /** Books on the shelf whose details this phone does not have yet. */
+    val unknown: Int = 0,
+)
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
@@ -75,6 +96,8 @@ class LibraryViewModel(
     private val filters: LibraryFilters? = null,
     /** Whose choices this device keeps: "server:user". */
     private val account: String = "",
+    /** Shelves and saved filters (ADR 0036); null when there is no account. */
+    private val library: ShelfLibrary? = null,
 ) : ViewModel() {
     private val _view = MutableStateFlow(viewStore.lastView())
 
@@ -98,9 +121,22 @@ class LibraryViewModel(
                 ?: flowOf(false)
         ).stateIn(viewModelScope, SharingStarted.Eagerly, if (filters == null) false else null)
 
+    /**
+     * Whether the server has shelves and one filter (ADR 0036): the Library is then one list. An older server keeps the
+     * Folders view and the screens that go with it; once none is left to support, those go (ui/folders, `FilterSheet`'s
+     * six formats, the folder dialogs of the book pages).
+     */
+    val shelved: StateFlow<Boolean> =
+        (filters?.shelved ?: flowOf(false)).map { it == true }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     /** Books, series or folders; a saved "Series" is "Books" where the series are among the books. */
     val view: StateFlow<LibraryView> =
-        combine(_view, entries, ::shownView).stateIn(viewModelScope, SharingStarted.Eagerly, shownView(_view.value, entries.value))
+        combine(_view, entries, shelved, ::shownView)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, shownView(_view.value, entries.value, shelved.value))
+
+    private val shelfList: Flow<List<ShelfChoice>> = library?.shelves ?: flowOf(emptyList())
+
+    private val createdShelves: Flow<Map<Long, Long>> = library?.created ?: flowOf(emptyMap())
 
     /** Each view remembers its own search while the app runs; the filter is the same in all three. */
     private val queries = MutableStateFlow<Map<LibraryView, String>>(emptyMap())
@@ -111,8 +147,8 @@ class LibraryViewModel(
     private val onPhoneDefault = MutableStateFlow(viewStore.onPhoneByDefault(account))
 
     private val defaultFilter: Flow<LibraryFilter> =
-        combine(filters?.saved ?: flowOf(LibraryFilter.NONE), onPhoneDefault) { saved, onPhone ->
-            saved.copy(onPhone = onPhone && local != null)
+        combine(filters?.saved ?: flowOf(LibraryFilter.NONE), onPhoneDefault, shelved) { saved, onPhone, shelves ->
+            (if (shelves) saved.withEbooks() else saved).copy(onPhone = onPhone && local != null)
         }.distinctUntilChanged()
 
     /** Applied in this run of the app; null: the default, also when it changes (another device's "Make default"). */
@@ -120,8 +156,34 @@ class LibraryViewModel(
 
     /** Null until the stored default was read, so that no unfiltered list flashes past. */
     private val active: StateFlow<LibraryFilter?> =
-        combine(applied, defaultFilter) { chosen, default -> chosen ?: default }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        combine(applied, defaultFilter, shelved, shelfList, createdShelves) { chosen, default, shelves, known, created ->
+            val filter = chosen ?: default
+            if (!shelves || library == null) {
+                filter
+            } else {
+                filter.onShelves(known.mapTo(HashSet()) { it.id }, created, library.synced())
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** What changes a list that is filtered by shelves: what is on them, and whether the server knows. */
+    private data class ShelfState(
+        val waiting: Boolean = false,
+        val members: Set<Pair<Long, Long>> = emptySet(),
+    )
+
+    private val shelfState: Flow<ShelfState> =
+        active
+            .filterNotNull()
+            .map { it.shelves }
+            .distinctUntilChanged()
+            .flatMapLatest { ids ->
+                val source = library
+                if (ids.isEmpty() || source == null) {
+                    flowOf(ShelfState())
+                } else {
+                    combine(source.waiting, source.members(ids), ::ShelfState)
+                }
+            }.distinctUntilChanged()
 
     /** The filter in force, for all three views. */
     val filter: StateFlow<LibraryFilter> =
@@ -132,9 +194,17 @@ class LibraryViewModel(
         combine(applied, defaultFilter) { chosen, default -> chosen != null && chosen != default }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    private val uses = MutableStateFlow(viewStore.useCounts(account))
+
     val options: StateFlow<FilterOptions> =
-        (filters?.options ?: flowOf(FilterOptions()))
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilterOptions())
+        combine(filters?.options ?: flowOf(FilterOptions()), shelfList, library?.saved ?: flowOf(emptyList()), uses) {
+            options,
+            shelves,
+            saved,
+            used,
+            ->
+            if (options.shelved) options.copy(shelves = shelves, saved = saved, uses = used) else options
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilterOptions())
 
     /** When the filter sheet opens: asks for the genres and libraries there are now. */
     fun refreshOptions() {
@@ -144,7 +214,9 @@ class LibraryViewModel(
 
     /** "Apply": until the app is closed. */
     fun applyFilter(filter: LibraryFilter) {
-        val before = this.filter.value
+        // What was applied a moment ago counts, also before [LibraryViewModel.filter] has caught up.
+        val before = applied.value ?: this.filter.value
+        if (shelved.value) countUses(before, filter)
         applied.value = filter
         if (filter.showHidden != before.showHidden) refreshContinue()
     }
@@ -156,10 +228,108 @@ class LibraryViewModel(
     }
 
     /** A genre tapped on a book page: the books of that genre, applied like a choice in the sheet. */
-    fun showGenre(slug: String) {
+    fun showGenre(slug: String) = show(LibraryFilter(genres = setOf(slug)))
+
+    fun showTag(tag: String) = show(LibraryFilter(tags = setOf(tag)))
+
+    fun showShelf(id: Long) = show(LibraryFilter(shelves = setOf(id)))
+
+    /** A tap on a shelf, genre or tag of a book's page. */
+    fun show(tap: LibraryTap) =
+        when (tap) {
+            is LibraryTap.Shelf -> showShelf(tap.id)
+            is LibraryTap.Genre -> showGenre(tap.slug)
+            is LibraryTap.Tag -> showTag(tap.tag)
+        }
+
+    private fun show(only: LibraryFilter) {
         onViewChange(LibraryView.Books)
         queries.value = queries.value - LibraryView.Books
-        applyFilter(LibraryFilter(genres = setOf(slug), showHidden = filter.value.showHidden))
+        applyFilter(only.copy(showHidden = filter.value.showHidden))
+    }
+
+    /** What is ticked now and was not before counts as one use of it. */
+    private fun countUses(
+        before: LibraryFilter,
+        after: LibraryFilter,
+    ) {
+        val fresh =
+            (after.shelves - before.shelves).map(FilterOptions::useKey) + (after.genres - before.genres).map(FilterOptions::useKey)
+        if (fresh.isEmpty()) return
+        val counts = uses.value.toMutableMap()
+        fresh.forEach { counts[it] = (counts[it] ?: 0) + 1 }
+        uses.value = counts
+        viewStore.setUseCounts(account, counts)
+    }
+
+    // ---- saved filters and shelves (ADR 0036) ----
+
+    /** A saved filter shows as ticks where the sheet can say it, else as its rules under its name. */
+    fun applySaved(saved: SavedFilter) {
+        val ticks = filterFromRules(saved.json) ?: LibraryFilter(rule = SavedRule(saved.id, saved.name, saved.json))
+        applyFilter(ticks.copy(showHidden = filter.value.showHidden, savedFrom = true))
+    }
+
+    private val _shelfProblem = MutableStateFlow<Throwable?>(null)
+
+    /** Why the last change of a shelf or saved filter could not be made. */
+    val shelfProblem: StateFlow<Throwable?> = _shelfProblem
+
+    fun shelfProblemShown() {
+        _shelfProblem.value = null
+    }
+
+    private fun onShelves(change: suspend ShelfLibrary.() -> Unit) {
+        val source = library ?: return
+        viewModelScope.launch {
+            try {
+                source.change()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _shelfProblem.value = e
+            }
+        }
+    }
+
+    fun renameShelf(
+        id: Long,
+        name: String,
+    ) = onShelves { rename(id, name) }
+
+    fun setShelfOrdered(
+        id: Long,
+        ordered: Boolean,
+    ) = onShelves { setOrdered(id, ordered) }
+
+    fun deleteShelf(id: Long) = onShelves { delete(id) }
+
+    fun renameSaved(
+        id: Long,
+        name: String,
+    ) = onShelves { renameSaved(id, name) }
+
+    fun deleteSaved(id: Long) = onShelves { deleteSaved(id) }
+
+    /** "Save this filter": needs the server, and says so when it cannot. */
+    fun saveFilter(
+        name: String,
+        filter: LibraryFilter,
+    ) = onShelves { saveFilter(name, filter) }
+
+    private val tagQuery = MutableStateFlow("")
+
+    /** The tags that contain what was typed in the sheet; null while nothing was. */
+    val foundTags: StateFlow<List<TagChoice>?> =
+        tagQuery
+            .map { it.trim() }
+            .debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }
+            .distinctUntilChanged()
+            .mapLatest { if (it.isEmpty()) null else filters?.findTags(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun onTagQuery(query: String) {
+        tagQuery.value = query
     }
 
     fun clearFilter() = applyFilter(LibraryFilter.NONE)
@@ -187,8 +357,18 @@ class LibraryViewModel(
 
     /** Null until the stored default was read, so that no list in the wrong order flashes past. */
     private val activeSort: StateFlow<LibrarySort?> =
-        combine(appliedSort, defaultSortFlow) { chosen, default -> chosen ?: default }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        combine(appliedSort, defaultSortFlow, orderedShelf()) { chosen, default, shelf ->
+            chosen?.takeUnless { it.key == SortKey.Shelf && shelf == null } ?: default
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The reading list "My order" is offered for: the filter's one shelf, when it keeps an order. */
+    private fun orderedShelf(): Flow<Long?> =
+        combine(active, shelved, shelfList) { filter, shelves, known ->
+            val id = filter?.shelves?.singleOrNull()
+            id?.takeIf { shelves && filter.rule == null && known.any { it.id == id && it.ordered } }
+        }.distinctUntilChanged()
+
+    val myOrderShelf: StateFlow<Long?> = orderedShelf().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val sort: StateFlow<LibrarySort> =
         activeSort.map { it ?: LibrarySort.DEFAULT }.stateIn(viewModelScope, SharingStarted.Eagerly, LibrarySort.DEFAULT)
@@ -252,13 +432,32 @@ class LibraryViewModel(
         combine(active.filterNotNull().map { it.onPhone }.distinctUntilChanged(), showHidden, ::Pair)
             .flatMapLatest { (on, hiddenToo) ->
                 if (on && local != null) {
-                    combine(local.onThisPhone(hiddenToo), localFilter, phoneOrder) { all, (query, filter), (order, cards) ->
-                        all.matching(query, filter, inSeriesName = cards).sortedBy(order, cards)
+                    combine(local.onThisPhone(hiddenToo), localFilter, phoneOrder, shelfState) {
+                        all,
+                        (query, filter),
+                        (order, cards),
+                        _,
+                        ->
+                        onPhoneMatching(all, query, filter, cards).sortedBy(order, cards)
                     }
                 } else {
                     flowOf(emptyList())
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The search and filter for the books on this phone, with what their rows do not say (ADR 0036). */
+    private suspend fun onPhoneMatching(
+        books: List<WorkSummary>,
+        query: String,
+        filter: LibraryFilter,
+        inSeriesName: Boolean = false,
+    ): List<WorkSummary> {
+        if (!Membership.needed(filter)) return books.matching(query, filter, inSeriesName)
+        val member = repository.membership(filter)
+        return books
+            .map { book -> book.facts?.let { book.copy(facts = member.add(it, book.id)) } ?: book }
+            .matching(query, filter, inSeriesName)
+    }
 
     /** [onThisPhone] as the grid shows it: the same books, a series' put together (ADR 0034). */
     val onThisPhoneCards: StateFlow<List<LibraryCard>> =
@@ -272,7 +471,7 @@ class LibraryViewModel(
             val source = local
             if (filter.onPhone && source != null) {
                 source.onThisPhone(filter.showHidden).map { books ->
-                    books.matching("", filter).filter { it.series?.id == seriesId }.mapTo(HashSet()) { it.id }
+                    onPhoneMatching(books, "", filter).filter { it.series?.id == seriesId }.mapTo(HashSet()) { it.id }
                 }
             } else {
                 repository.matchingOfSeries(seriesId, filter)
@@ -314,6 +513,7 @@ class LibraryViewModel(
         /** The server came back, or the user asked while it was away: load again. */
         val again: Int,
         val entries: Boolean = false,
+        val shelf: ShelfState = ShelfState(),
     )
 
     private val reachability = repository.reachability
@@ -421,19 +621,21 @@ class LibraryViewModel(
     val works: Flow<PagingData<LibraryCard>> =
         combine(
             bookQuery.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
-            combine(serverFilter, activeSort.filterNotNull(), ::Pair),
+            // A shelf's own order is shown from the shelf ([shelfOrder]), not paged.
+            combine(serverFilter, activeSort.filterNotNull().map { if (it.key == SortKey.Shelf) LibrarySort.DEFAULT else it }, ::Pair),
             hiddenLibraries,
             combine(sent, again, entries.filterNotNull()) { a, b, c -> Triple(a, b, c) },
-        ) { query, (filter, sort), libraries, (sent, again, cards) ->
-            GridKey(query.trim(), filter, sort, libraries, sent, again, cards)
+            shelfState,
+        ) { query, (filter, sort), libraries, (sent, again, cards), shelf ->
+            GridKey(query.trim(), filter, sort, libraries, sent, again, cards, shelf)
         }.distinctUntilChanged()
             .flatMapLatest {
                 val query = it.query.ifEmpty { null }
                 if (it.entries) {
-                    repository.entries(query, it.filter, it.hiddenLibraries, it.sort)
+                    repository.entries(query, it.filter, it.hiddenLibraries, it.sort, storedOnly = it.shelf.waiting)
                 } else {
                     repository
-                        .works(query, it.filter, it.hiddenLibraries, it.sort)
+                        .works(query, it.filter, it.hiddenLibraries, it.sort, storedOnly = it.shelf.waiting)
                         .map { page -> page.map<WorkSummary, LibraryCard> { work -> work } }
                 }
             }.cachedIn(viewModelScope)
@@ -466,7 +668,7 @@ class LibraryViewModel(
 
                     filter.onPhone && local != null -> {
                         local.onThisPhone(filter.showHidden).map { books ->
-                            MatchingWorks.of(books.matching("", filter).map { it.id to it.series?.id })
+                            MatchingWorks.of(onPhoneMatching(books, "", filter).map { it.id to it.series?.id })
                         }
                     }
 
@@ -504,6 +706,20 @@ class LibraryViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
+        keepForOffline()
+        // A shelf made here keeps what was counted for it under the server's id.
+        viewModelScope.launch {
+            createdShelves.collect { created ->
+                val counts = uses.value.toMutableMap()
+                for ((temporary, real) in created) {
+                    counts.remove(FilterOptions.useKey(temporary))?.let { counts[FilterOptions.useKey(real)] = it }
+                }
+                if (counts != uses.value) {
+                    uses.value = counts
+                    viewStore.setUseCounts(account, counts)
+                }
+            }
+        }
         refreshContinue()
         askAgainAfterOneFailure()
         checkStoredBooks()
@@ -542,9 +758,99 @@ class LibraryViewModel(
      * the filter line says so while the server does not answer for them.
      */
     val unchecked: StateFlow<Boolean> =
-        combine(filter, offline, repository.observeUnchecked()) { filter, away, unknown ->
-            unknown > 0 && (away || filter.onPhone) && (filter.genres.isNotEmpty() || filter.languages.isNotEmpty())
+        combine(filter, offline, repository.observeUnchecked(), shelfState) { filter, away, unknown, _ ->
+            val local = away || filter.onPhone
+            local &&
+                (
+                    (unknown > 0 && (filter.genres.isNotEmpty() || filter.languages.isNotEmpty())) ||
+                        // A tag or saved filter the server was never asked about.
+                        ((filter.tags.isNotEmpty() || filter.rule != null) && !repository.membership(filter).complete)
+                )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** What is asked about ahead, so that the filter says the same without the server. */
+    private data class Kept(
+        val tags: Set<String>,
+        val rule: SavedRule?,
+        val shelves: Set<Long>,
+        val again: Int,
+    )
+
+    private fun keepForOffline() {
+        viewModelScope.launch {
+            combine(shelved, active.filterNotNull(), defaultFilter, again) { shelves, now, default, again ->
+                if (shelves) {
+                    Kept(now.tags + default.tags, now.rule, (now.shelves + default.shelves).filterTo(HashSet()) { it > 0 }, again)
+                } else {
+                    Kept(emptySet(), null, emptySet(), 0)
+                }
+            }.distinctUntilChanged()
+                .collectLatest { kept ->
+                    if (kept.tags.isNotEmpty() || kept.rule != null) repository.keepAnswers(kept.tags, kept.rule)
+                    kept.shelves.forEach { library?.keep(it) }
+                }
+        }
+    }
+
+    /** "My order": the reading list's books as it keeps them; null when another sort is in force. */
+    val shelfOrder: StateFlow<ShelfOrder?> =
+        combine(myOrderShelf, activeSort.map { it?.key == SortKey.Shelf }.distinctUntilChanged()) { shelf, mine ->
+            shelf?.takeIf { mine }
+        }.distinctUntilChanged()
+            .flatMapLatest { shelf ->
+                val source = library
+                if (shelf == null || source == null) {
+                    flowOf(null)
+                } else {
+                    combine(source.books(shelf), source.bookIds(shelf), leftByShelfSearch(), hiddenHere, excluded) {
+                        books,
+                        ids,
+                        left,
+                        hidden,
+                        unticked,
+                        ->
+                        val out = if (filter.value.showHidden) emptySet() else hidden + unticked
+                        ShelfOrder(
+                            shelf,
+                            books.filter { (left == null || it.id in left) && it.id !in out },
+                            movable = left == null,
+                            unknown = (ids.size - books.size).coerceAtLeast(0),
+                        )
+                    }
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The books the search and the rest of the filter leave on the shelf; null: all of them. */
+    private fun leftByShelfSearch(): Flow<Set<Long>?> =
+        combine(queries.map { it[LibraryView.Books].orEmpty().trim() }, active.filterNotNull(), shelfState, ::Triple)
+            .distinctUntilChanged()
+            .flatMapLatest { (query, filter, shelf) ->
+                flow {
+                    if (query.isEmpty() && !filter.copy(shelves = emptySet()).narrows) {
+                        emit(null)
+                        return@flow
+                    }
+                    val phone = if (filter.onPhone) repository.onThisPhone().first() else null
+
+                    fun Collection<Long>.here() = filterTo(HashSet()) { phone == null || it in phone }
+                    emit(repository.cachedIds(query.ifEmpty { null }, filter).here())
+                    if (!shelf.waiting) repository.shelfOrderIds(query.ifEmpty { null }, filter)?.let { emit(it.here()) }
+                }
+            }
+
+    fun removeFromShelf(
+        shelf: Long,
+        workId: Long,
+    ) = onShelves { remove(shelf, listOf(workId)) }
+
+    /** Moves a book of "My order" one place up (-1) or down (+1). */
+    fun moveInShelf(
+        workId: Long,
+        delta: Int,
+    ) {
+        val order = shelfOrder.value ?: return
+        onShelves { move(order.shelf, bookIds(order.shelf).first(), order.books.map { it.id }, workId, delta) }
+    }
 
     /** Once after an update: the stored books are asked about again, so that they have genres and languages. */
     private fun checkStoredBooks() {
@@ -553,7 +859,7 @@ class LibraryViewModel(
             if (repository.observeUnchecked().first() == 0) return@launch
             source.options.first { it.newServer }
             // Each time the server comes back, until it has answered for all of them.
-            (reachability?.recoveries ?: flowOf(0)).first { repository.checkStoredBooks() }
+            (reachability?.recoveries ?: flowOf(0)).firstOrNull { repository.checkStoredBooks() }
         }
     }
 

@@ -18,6 +18,14 @@ interface LibraryViewStore {
         account: String,
         value: Boolean,
     )
+
+    /** How often [account] filtered by each shelf and genre on this phone (ADR 0036), by key. */
+    fun useCounts(account: String): Map<String, Int>
+
+    fun setUseCounts(
+        account: String,
+        counts: Map<String, Int>,
+    )
 }
 
 class PreferencesViewStore(
@@ -52,11 +60,27 @@ class PreferencesViewStore(
         preferences.edit().putBoolean(key(account), value).apply()
     }
 
+    override fun useCounts(account: String): Map<String, Int> =
+        preferences
+            .getStringSet("$USES:$account", emptySet())
+            .orEmpty()
+            .mapNotNull { entry ->
+                entry.substringAfterLast('=').toIntOrNull()?.let { entry.substringBeforeLast('=') to it }
+            }.toMap()
+
+    override fun setUseCounts(
+        account: String,
+        counts: Map<String, Int>,
+    ) {
+        preferences.edit().putStringSet("$USES:$account", counts.map { "${it.key}=${it.value}" }.toSet()).apply()
+    }
+
     private fun key(account: String) = "$ON_PHONE:$account"
 
     private companion object {
         const val KEY = "view"
         const val ON_PHONE = "on_phone_by_default"
+        const val USES = "filter_uses"
     }
 }
 
@@ -65,6 +89,16 @@ class VolatileViewStore(
     private var view: LibraryView = LibraryView.Books,
 ) : LibraryViewStore {
     private val onPhone = mutableSetOf<String>()
+    private val uses = mutableMapOf<String, Map<String, Int>>()
+
+    override fun useCounts(account: String): Map<String, Int> = uses[account].orEmpty()
+
+    override fun setUseCounts(
+        account: String,
+        counts: Map<String, Int>,
+    ) {
+        uses[account] = counts
+    }
 
     override fun lastView(): LibraryView = view
 
