@@ -8,11 +8,13 @@ import app.moreader.data.sync.FolderException
 import app.moreader.data.sync.FolderRepository
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -28,22 +30,24 @@ data class FoldersState(
     val message: FolderException? = null,
 )
 
-/** The folders as a tree: parents first, siblings in their order, a folder whose parent is gone shown at the top. */
+/** The folders as a tree: parents first, siblings in their order, a folder whose parent is gone shown at the top. Every folder once. */
 fun treeOf(folders: List<Folder>): List<FolderRow> {
     val ids = folders.map { it.id }.toSet()
     val byParent = folders.groupBy { it.parentId?.takeIf { p -> p in ids } }
     val out = mutableListOf<FolderRow>()
+    val shown = HashSet<Long>()
 
-    fun walk(
-        parent: Long?,
+    fun show(
+        folder: Folder,
         depth: Int,
     ) {
-        for (f in byParent[parent].orEmpty()) {
-            out += FolderRow(f, depth)
-            walk(f.id, depth + 1)
-        }
+        if (!shown.add(folder.id)) return
+        out += FolderRow(folder, depth)
+        byParent[folder.id].orEmpty().forEach { show(it, depth + 1) }
     }
-    walk(null, 0)
+    byParent[null].orEmpty().forEach { show(it, 0) }
+    // Two devices can each have moved a folder into the other's: such a circle hangs under nothing, and is still shown.
+    folders.forEach { show(it, 0) }
     return out
 }
 
@@ -120,6 +124,8 @@ data class FolderState(
     val works: List<WorkSummary> = emptyList(),
     /** Works in the folder whose details are not cached yet (offline, never loaded). */
     val unknownWorks: Int = 0,
+    /** Why the last change could not be made (the folder is gone, say). */
+    val message: FolderException? = null,
 )
 
 /** One folder: its works in order, remove, reorder (reading lists) and download all. */
@@ -128,21 +134,39 @@ class FolderViewModel(
     private val folderId: Long,
     val downloads: DownloadRequester?,
 ) : ViewModel() {
+    private val message = MutableStateFlow<FolderException?>(null)
+
+    /** A folder opened just after it was made gets its id from the server while it is on screen. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val state: StateFlow<FolderState> =
-        combine(
-            repository.observeFolders(),
-            repository.observeWorks(folderId),
-            repository.observeWorkIds(folderId),
-        ) { folders, works, ids ->
-            FolderState(folders.firstOrNull { it.id == folderId }, works, (ids.size - works.size).coerceAtLeast(0))
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FolderState())
+        repository
+            .observeId(folderId)
+            .flatMapLatest { id ->
+                combine(
+                    repository.observeFolders(),
+                    repository.observeWorks(id),
+                    repository.observeWorkIds(id),
+                    message,
+                ) { folders, works, ids, message ->
+                    FolderState(folders.firstOrNull { it.id == id }, works, (ids.size - works.size).coerceAtLeast(0), message)
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FolderState())
 
     init {
         viewModelScope.launch { repository.refreshWorks(folderId) }
     }
 
-    fun remove(workId: Long) {
-        viewModelScope.launch { repository.removeWork(folderId, workId) }
+    fun remove(workId: Long) = change { repository.removeWork(folderId, workId) }
+
+    private fun change(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+                message.value = null
+            } catch (e: FolderException) {
+                message.value = e
+            }
+        }
     }
 
     /** Moves a work one place up (-1) or down (+1) in a reading list. */
@@ -157,7 +181,7 @@ class FolderViewModel(
         val to = from + delta
         if (from < 0 || to !in order.indices) return
         order.add(to, order.removeAt(from))
-        viewModelScope.launch { repository.reorder(folderId, order) }
+        change { repository.reorder(folderId, order) }
     }
 
     /**
@@ -171,7 +195,7 @@ class FolderViewModel(
                 if (state.value.folder?.smart == true) {
                     state.value.works.map { it.id }
                 } else {
-                    repository.observeWorkIds(folderId).first()
+                    repository.observeWorkIds(repository.observeId(folderId).first()).first()
                 }
             if (ids.isNotEmpty()) requester.request(ids)
         }

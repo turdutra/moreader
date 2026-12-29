@@ -60,6 +60,8 @@ class SyncRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Where the account's settings in the feed go (ADR 0025). */
     private val settings: AccountSettingsRepository? = null,
+    /** Whether the login this is for is still signed in: an answer that comes after it ended is not stored. */
+    private val current: () -> Boolean = { true },
 ) {
     private val personal = db.personal()
     private val mutex = Mutex()
@@ -73,6 +75,7 @@ class SyncRepository(
                 var state = personal.syncState(serverId, userId) ?: SyncStateEntity(serverId, userId, 0, 0, 0)
                 var changes = api.changes(state.changesSince)
                 var resynced = false
+                if (!current()) return@withLock SignedOutMeanwhile
                 if (changes.resync) {
                     // Fetch it all again; a `resync` on that answer is not asked for again (nothing is older than 0).
                     beforeResync()
@@ -83,7 +86,11 @@ class SyncRepository(
                 }
                 val progress = api.progressSince(state.progressSince)
                 var rows = 0
+                var kept = true
                 db.withTransaction {
+                    // Asked in here: a sign-out that begins now wipes after this transaction.
+                    kept = current()
+                    if (!kept) return@withTransaction
                     rows += apply(changes)
                     applyLibraries(changes, librariesBefore)
                     // A position that waits to be sent (or for the user's answer) is not replaced behind their back.
@@ -96,6 +103,7 @@ class SyncRepository(
                     )
                     personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                 }
+                if (!kept) return@withLock SignedOutMeanwhile
                 changes.settings?.let { server -> settingsBefore?.let { settings?.receive(server, it) } }
                 if (resynced) afterResync()
                 SyncResult.Done(rows, resynced, waiting)
@@ -175,6 +183,8 @@ class SyncRepository(
     }
 
     companion object {
+        private val SignedOutMeanwhile = SyncResult.Failed(IllegalStateException("signed out during the sync"))
+
         /** Tombstones are kept this long (the outbox keeps rows for 30 days, so none can still wait on one). */
         const val TOMBSTONE_KEEP_SECONDS = 35L * 24 * 60 * 60
     }

@@ -13,6 +13,7 @@ import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
+import app.moreader.data.sync.FolderException
 import app.moreader.data.sync.Mark
 import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
@@ -197,7 +198,14 @@ class WorkDetailViewModel(
                 onRemoveDownload = { id -> launchIt { a.downloads.delete(id) } },
                 onRetryDownload = { id -> launchIt { a.downloads.retry(id) } },
                 onToggleFolder = { folder, add ->
-                    launchIt { if (add) a.folders.addWorks(folder, listOf(workId)) else a.folders.removeWork(folder, workId) }
+                    launchIt {
+                        try {
+                            if (add) a.folders.addWorks(folder, listOf(workId)) else a.folders.removeWork(folder, workId)
+                        } catch (e: FolderException) {
+                            // Removed or changed on another device a moment ago: the list of folders on screen says so.
+                            Log.w("WorkDetail", "the folder cannot take the change", e)
+                        }
+                    }
                 },
                 onConfirmDownload = { requester?.confirm() },
                 onDismissDownload = { requester?.dismiss() },
