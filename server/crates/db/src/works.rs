@@ -258,6 +258,24 @@ pub async fn delete(db: &Db, id: i64) -> Result<bool> {
     Ok(done.rows_affected() > 0)
 }
 
+/// Delete the works made before `before` (unix seconds) that never got an item: the server was
+/// stopped between the two, and the next scan made another work for the book. One that somebody
+/// keeps something on stays, and so does a gone work. Returns how many went.
+pub async fn delete_without_items(db: &Db, before: i64) -> Result<u64> {
+    let done = sqlx::query(
+        "DELETE FROM works
+         WHERE gone_at IS NULL AND created_at < ?
+           AND NOT EXISTS (SELECT 1 FROM items i WHERE i.work_id = works.id)
+           AND NOT EXISTS (SELECT 1 FROM reads r WHERE r.work_id = works.id)
+           AND NOT EXISTS (SELECT 1 FROM reviews v WHERE v.work_id = works.id)
+           AND NOT EXISTS (SELECT 1 FROM clippings c WHERE c.work_id = works.id)",
+    )
+    .bind(before)
+    .execute(db.pool())
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// Does the work exist?
 pub async fn exists(db: &Db, id: i64) -> Result<bool> {
     let found: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM works WHERE id = ?)")

@@ -209,12 +209,12 @@ pub async fn scan_library(
             .map(|q| root.join(OsStr::from_bytes(&q.path)))
             .collect::<HashSet<_>>(),
     );
+    let had_files = rows.iter().any(|r| r.missing_since.is_none());
     drop(rows);
 
     let (scan_root, scan_options) = (root.clone(), options.clone());
     let report =
         tokio::task::spawn_blocking(move || scanner::scan_with(&[scan_root], &scan_options))
-    let had_files = rows.iter().any(|r| r.missing_since.is_none());
             .await?;
     // Parsers that were given up on: remember them before anything else can go wrong.
     record_timeouts(db, &options).await?;
@@ -227,17 +227,17 @@ pub async fn scan_library(
     // An entry about a file that is gone is of no use. Not when the scan found nothing at all:
     // that may be an empty mount point, and the files are still to come back.
     let found_something = !report.items.is_empty() || !report.unchanged.is_empty();
-    if found_something {
-        for entry in &set_aside {
-            if root
-                .join(OsStr::from_bytes(&entry.path))
-                .symlink_metadata()
     if had_files && !found_something && is_empty(&root).await? {
         return Err(Error::RootUnavailable {
             path: root.to_string_lossy().into_owned(),
             message: "it is empty, and there were books in it. Is it mounted?".to_owned(),
         });
     }
+    if found_something {
+        for entry in &set_aside {
+            if root
+                .join(OsStr::from_bytes(&entry.path))
+                .symlink_metadata()
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             {
                 quarantine::remove(db, entry.id).await?;
@@ -253,11 +253,6 @@ pub async fn scan_library(
     summary
 }
 
-/// The files a scan may leave unopened: those that are not missing and were read with the
-/// current fingerprint scheme.
-fn known_files(root: &Path, rows: &[LibraryFile]) -> HashMap<PathBuf, KnownFile> {
-    let current = format!("{}:", scanner::fingerprint::VERSION);
-    rows.iter()
 /// Is there nothing in this folder? That is what a mount point looks like without its mount. A folder
 /// that cannot be read any more does not count as empty.
 async fn is_empty(folder: &Path) -> Result<bool> {
@@ -268,6 +263,11 @@ async fn is_empty(folder: &Path) -> Result<bool> {
     .await?)
 }
 
+/// The files a scan may leave unopened: those that are not missing and were read with the
+/// current fingerprint scheme.
+fn known_files(root: &Path, rows: &[LibraryFile]) -> HashMap<PathBuf, KnownFile> {
+    let current = format!("{}:", scanner::fingerprint::VERSION);
+    rows.iter()
         .filter(|r| r.missing_since.is_none() && r.fingerprint.starts_with(&current))
         .filter_map(|r| {
             let stat = FileStat {
@@ -890,7 +890,18 @@ pub fn purge_cutoff(now: i64) -> i64 {
 /// their credits and cover rows; the cover files stay on disk and are overwritten if the id is
 /// reused). A work somebody has a read, review or clipping of stays, as a gone work (ADR 0023).
 /// Not scheduled by anything here: the caller decides when.
+///
+/// Also deletes the works that a scan made and never gave a file, because the server was stopped
+/// between the two. Not beside a scan.
 pub async fn purge_missing(db: &Db, older_than: i64) -> Result<PurgeSummary> {
+    let unfinished =
+        db::works::delete_without_items(db, unix_now() - UNFINISHED_AFTER_SECS).await?;
+    if unfinished > 0 {
+        tracing::info!(
+            works = unfinished,
+            "deleted books without files, left by a scan that was stopped"
+        );
+    }
     let purged = db::items::purge_missing(db, older_than).await?;
     if purged.items > 0 {
         tracing::info!(
