@@ -22,6 +22,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -90,6 +91,9 @@ class ClippingRepository(
     val saved: SharedFlow<String> = _saved
 
     fun observeAll(): Flow<List<Clipping>> = journal.observeClippings(serverId).map { rows -> rows.map { it.toClipping() } }
+
+    /** How many clippings of the server's book [workId] there are. */
+    fun observeCount(workId: Long): Flow<Int> = journal.observeWorkClippingCount(serverId, workId).distinctUntilChanged()
 
     fun observeItem(itemId: Long): Flow<List<Clipping>> =
         journal.observeItemClippings(ownerOf(itemId), itemId).map { rows -> rows.map { it.toClipping() } }

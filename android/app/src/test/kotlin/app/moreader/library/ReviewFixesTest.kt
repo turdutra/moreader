@@ -14,7 +14,6 @@ import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.Mappers
-import app.moreader.data.repo.WorkQueries
 import app.moreader.data.repo.WorksPagingSource
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
@@ -66,13 +65,7 @@ class ReviewFixesTest {
             a.serverId,
             null,
             LibraryFilter.NONE,
-            {
-                val rows = a.db
-                    .library()
-                    .rawWorks(WorkQueries.all(a.serverId, null))
-                    .associateBy { it.id }
-                order().mapNotNull(rows::get)
-            },
+            { order() },
             {},
             {},
             { 0L },

@@ -52,6 +52,8 @@ class OutboxHandlers(
     private val onHiddenSent: () -> Unit = {},
     /** A folder made offline got its id from the server. */
     private val onFolderCreated: (temporary: Long, real: Long) -> Unit = { _, _ -> },
+    /** The server took the waiting position of an item. */
+    private val onProgressSent: (itemId: Long) -> Unit = {},
 ) {
     private val rule = journal?.let { PositionRule(api, it, serverId) }
 
@@ -214,6 +216,7 @@ class OutboxHandlers(
             is PutProgressResult.Saved -> {
                 personal.mergeProgress(result.info.toEntity(serverId))
                 rule.setBase(op.itemId, result.info)
+                onProgressSent(op.itemId)
             }
 
             is PutProgressResult.Stale -> {

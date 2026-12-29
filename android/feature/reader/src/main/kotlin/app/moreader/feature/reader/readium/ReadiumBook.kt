@@ -9,6 +9,9 @@ import app.moreader.feature.reader.R
 import app.moreader.feature.reader.safety.MarkupSanitizer
 import app.moreader.feature.reader.safety.RemoteReferences
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.readium.adapter.pdfium.document.PdfiumDocumentFactory
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
@@ -130,8 +133,22 @@ class ReadiumBook internal constructor(
          * Opens [file] with Readium. The bytes are already on the device (downloaded with the app's
          * HTTP client): Readium reads them through its file resource factory, never over the network.
          * Every HTML page of an EPUB goes through [MarkupSanitizer] first (see [sanitizingContainer]).
+         * Readium reads the file on a thread of its own but parses the package and the contents where it is called:
+         * the reader opens a book from the main thread, so that is done elsewhere.
          */
         suspend fun open(
+            context: Context,
+            file: File,
+            format: BookFormat,
+        ): Try<ReadiumBook, BookOpenError> =
+            withContext(Dispatchers.Default) {
+                parse(context, file, format).also {
+                    // The reader was left meanwhile: nobody gets the book, so nobody would close it.
+                    if (!isActive) (it as? Try.Success)?.value?.close()
+                }
+            }
+
+        private suspend fun parse(
             context: Context,
             file: File,
             format: BookFormat,

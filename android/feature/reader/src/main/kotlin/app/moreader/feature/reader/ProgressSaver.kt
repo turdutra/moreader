@@ -45,11 +45,11 @@ class ProgressSaver<T : Any>(
             }
     }
 
-    /** Sends the waiting position now, if there is one. */
-    fun flush() {
+    /** Sends the waiting position now, if there is one. The job ends when nothing is being sent any more. */
+    fun flush(): Job? {
         timer?.cancel()
         timer = null
-        dispatch()
+        return dispatch()
     }
 
     /** Forgets the waiting position without sending it. */
@@ -59,22 +59,21 @@ class ProgressSaver<T : Any>(
         pending = null
     }
 
-    private fun dispatch() {
-        if (inFlight?.isActive == true) {
+    private fun dispatch(): Job? {
+        val running = inFlight?.takeIf { it.isActive }
+        if (running != null) {
             // One save at a time: send the waiting one as soon as the running one is done.
-            val running = inFlight
-            timer =
-                scope.launch {
-                    running?.join()
+            return scope
+                .launch {
+                    running.join()
                     timer = null
-                    dispatch()
-                }
-            return
+                    dispatch()?.join()
+                }.also { timer = it }
         }
-        val value = pending ?: return
+        val value = pending ?: return null
         pending = null
-        inFlight =
-            scope.launch {
+        return scope
+            .launch {
                 val saved =
                     try {
                         send(value)
@@ -88,7 +87,7 @@ class ProgressSaver<T : Any>(
                 } else if (pending == null) {
                     pending = value
                 }
-            }
+            }.also { inFlight = it }
     }
 
     companion object {

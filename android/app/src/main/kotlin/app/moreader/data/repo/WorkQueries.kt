@@ -5,9 +5,11 @@ import app.moreader.data.db.EXCLUDED_WORKS_SQL
 import app.moreader.data.db.ReadEntity
 import app.moreader.data.db.ReviewEntity
 import app.moreader.data.db.WorkEntity
+import app.moreader.data.db.WorkKeys
 import app.moreader.data.db.WorkProgressRow
 import app.moreader.data.library.FilterFacts
 import app.moreader.data.library.FilterStatus
+import app.moreader.data.library.SortValues
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadStatus
 import java.util.Locale
@@ -22,9 +24,32 @@ internal object WorkQueries {
         serverId: Long,
         query: String?,
         includeHidden: Boolean = true,
+    ): SimpleSQLiteQuery = select("*", serverId, query, includeHidden, order = " ORDER BY sortTitle, id")
+
+    /** Only what the list is filtered and sorted by ([WorkKeys]), in no order. [authors]: it is sorted by author. */
+    fun keys(
+        serverId: Long,
+        query: String?,
+        includeHidden: Boolean,
+        authors: Boolean,
+    ): SimpleSQLiteQuery {
+        val names = if (authors) "CASE WHEN authorSort IS NULL THEN contributorsJson END" else "NULL"
+        return select("$KEYS, $names AS contributorsJson", serverId, query, includeHidden, order = "")
+    }
+
+    private const val KEYS =
+        "id, title, kinds, ratingHalfStars, readStatus, seriesId, seriesName, seriesIndex, volumeNumber, chapterNumber, " +
+            "libraryIds, genres, language, needsReview, addedAt, lastReadAt, publishedYear, authorSort"
+
+    private fun select(
+        columns: String,
+        serverId: Long,
+        query: String?,
+        includeHidden: Boolean,
+        order: String,
     ): SimpleSQLiteQuery {
         val args = mutableListOf<Any>(serverId)
-        val sql = StringBuilder("SELECT * FROM works WHERE serverId = ?")
+        val sql = StringBuilder("SELECT ").append(columns).append(" FROM works WHERE serverId = ?")
         // Every word must appear. instr() instead of LIKE: no wildcard characters to escape.
         query.orEmpty().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach {
             sql.append(" AND instr(searchText, ?) > 0")
@@ -36,7 +61,7 @@ internal object WorkQueries {
             sql.append(" AND id NOT IN (").append(EXCLUDED_WORKS_SQL.replace(":serverId", "?")).append(')')
             repeat(EXCLUDED_WORKS_SQL.split(":serverId").size - 1) { args += serverId }
         }
-        sql.append(" ORDER BY sortTitle, id")
+        sql.append(order)
         return SimpleSQLiteQuery(sql.toString(), args.toTypedArray())
     }
 }
@@ -67,22 +92,36 @@ internal fun WorkEntity.facts(
     statuses: Map<Long, ReadStatus?>,
     hidden: Boolean = false,
     onPhone: Boolean = false,
-): FilterFacts {
-    val cached = readStatus?.let { raw -> ReadStatus.entries.firstOrNull { it.wire == raw } }
-    return FilterFacts(
-        kinds = kinds.split(',').filter { it.isNotEmpty() }.map { wire ->
-            ItemKind.entries.firstOrNull { it.wire == wire }
-                ?: ItemKind.Unknown
-        },
-        genres = genres.orEmpty().split(',').filter { it.isNotEmpty() },
-        status = FilterStatus.of(if (id in statuses) statuses[id] else cached),
-        libraries = libraryIds.split(',').mapNotNull { it.toLongOrNull() },
-        language = language,
-        needsReview = needsReview,
-        hidden = hidden,
-        onPhone = onPhone,
-    )
-}
+): FilterFacts =
+    factsOf(kinds, genres, statusOf(id, readStatus, statuses), libraryIds, language, needsReview).copy(hidden = hidden, onPhone = onPhone)
+
+internal fun WorkKeys.facts(statuses: Map<Long, ReadStatus?>): FilterFacts =
+    factsOf(kinds, genres, statusOf(id, readStatus, statuses), libraryIds, language, needsReview)
+
+private fun statusOf(
+    id: Long,
+    cached: String?,
+    statuses: Map<Long, ReadStatus?>,
+): ReadStatus? = if (id in statuses) statuses[id] else cached?.let { raw -> ReadStatus.entries.firstOrNull { it.wire == raw } }
+
+private fun factsOf(
+    kinds: String,
+    genres: String?,
+    status: ReadStatus?,
+    libraryIds: String,
+    language: String?,
+    needsReview: Boolean,
+) = FilterFacts(
+    kinds = kinds.split(',').filter { it.isNotEmpty() }.map { wire ->
+        ItemKind.entries.firstOrNull { it.wire == wire }
+            ?: ItemKind.Unknown
+    },
+    genres = genres.orEmpty().split(',').filter { it.isNotEmpty() },
+    status = FilterStatus.of(status),
+    libraries = libraryIds.split(',').mapNotNull { it.toLongOrNull() },
+    language = language,
+    needsReview = needsReview,
+)
 
 /**
  * A cached work with what the phone knows better than the last answer: a rating given here, and a position saved here
@@ -91,13 +130,36 @@ internal fun WorkEntity.facts(
 internal fun WorkEntity.withLocal(
     ratings: Map<Long, Int?>,
     lastRead: Map<Long, Long>,
-): WorkEntity {
-    val here = lastRead[id]
-    return copy(
+): WorkEntity =
+    copy(
         ratingHalfStars = if (id in ratings) ratings[id] else ratingHalfStars,
-        lastReadAt = if (here != null && here > (lastReadAt ?: 0)) here else lastReadAt,
+        lastReadAt = later(lastReadAt, lastRead[id]),
     )
-}
+
+/** What a stored list sorts [this] by, with the same local knowledge as [withLocal]. */
+internal fun WorkKeys.sorting(
+    ratings: Map<Long, Int?>,
+    lastRead: Map<Long, Long>,
+    firstAuthor: (contributorsJson: String) -> String?,
+) = SortValues(
+    id = id,
+    title = title,
+    author = authorSort ?: contributorsJson?.let(firstAuthor),
+    addedAt = addedAt,
+    lastReadAt = later(lastReadAt, lastRead[id]),
+    publishedYear = publishedYear,
+    rating = if (id in ratings) ratings[id] else ratingHalfStars,
+    seriesId = seriesId,
+    seriesName = seriesName,
+    volume = volumeNumber,
+    chapter = chapterNumber,
+    seriesIndex = seriesIndex,
+)
+
+private fun later(
+    stored: Long?,
+    here: Long?,
+): Long? = if (here != null && here > (stored ?: 0)) here else stored
 
 internal fun ratingsOf(reviews: List<ReviewEntity>): Map<Long, Int?> =
     reviews.associate { it.workId to it.ratingHalfStars.takeUnless { _ -> it.deleted } }

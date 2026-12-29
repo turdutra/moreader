@@ -2,6 +2,7 @@ package app.moreader.api
 
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.BadResponseException
+import app.moreader.data.api.MoreaderApi
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
@@ -14,6 +15,10 @@ import app.moreader.support.TestHttp
 import app.moreader.support.expectThrows
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +26,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
 
 class MoreaderApiTest {
     private val fake = FakeServer()
@@ -42,6 +48,37 @@ class MoreaderApiTest {
             assertEquals("Shelf", info.name)
             assertEquals("1.2.3", info.version)
             assertTrue(info.setupRequired)
+        }
+
+    @Test fun `an answer is read on another thread than the caller's`() =
+        runTest {
+            fake.json("GET", "/api/v1/info", """{"name":"Shelf","version":"1.2.3","setup_required":true}""")
+            fake.json("GET", "/api/v1/auth/me", """{"error":"unauthorized","message":"no"}""", 401)
+            val base = api().baseUrl
+            val readers = CopyOnWriteArraySet<Thread>()
+            val watched =
+                http.client
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        val response = chain.proceed(chain.request())
+                        val body = response.body
+                        val source =
+                            object : ForwardingSource(body.source()) {
+                                override fun read(
+                                    sink: Buffer,
+                                    byteCount: Long,
+                                ): Long {
+                                    readers += Thread.currentThread()
+                                    return super.read(sink, byteCount)
+                                }
+                            }
+                        response.newBuilder().body(source.buffer().asResponseBody(body.contentType(), body.contentLength())).build()
+                    }.build()
+            val api = MoreaderApi(base, watched)
+            assertEquals("Shelf", api.info().name)
+            expectThrows<ApiException> { api.me() }
+            assertTrue(readers.isNotEmpty())
+            assertFalse("the main thread must not wait for the network or parse", Thread.currentThread() in readers)
         }
 
     @Test fun `login sends the credentials and device name as json`() =

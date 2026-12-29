@@ -53,7 +53,7 @@ class SelectionRepository(
             orNull {
                 val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
                 api.workIds(query, filter.serverFilter(), filter.showHidden, wire).ids
-            } ?: library.cachedWorks(query, filter, sort).map { it.id }
+            } ?: library.cachedIds(query, filter, sort)
         return withContext(Dispatchers.Default) {
             // What was hidden or unticked here may not have reached the server yet.
             val out =
@@ -112,7 +112,7 @@ class SelectionRepository(
         series.cachedPage(query, filter.showHidden, sort)?.let { page -> return page.items.map { it.id } }
         // The list was never opened: the series of the stored books, by name.
         return library
-            .cachedWorks(null, LibraryFilter(showHidden = filter.showHidden))
+            .cachedWorks(LibraryFilter(showHidden = filter.showHidden))
             .filter { it.seriesId != null && (query == null || it.seriesName.orEmpty().contains(query, ignoreCase = true)) }
             .sortedBy { it.seriesName.orEmpty().lowercase() }
             .mapNotNull { it.seriesId }
@@ -155,18 +155,22 @@ class SelectionRepository(
                 if (includeHidden) {
                     null
                 } else {
-                    library.cachedWorks(null, LibraryFilter(showHidden = false)).mapTo(HashSet()) { it.id }
+                    library.cachedIds(null, LibraryFilter(showHidden = false)).toHashSet()
                 }
             val cached =
                 library
-                    .cachedWorks(null, LibraryFilter(showHidden = true))
+                    .cachedWorks(LibraryFilter(showHidden = true))
                     .filter { it.seriesId in wanted }
                     .groupBy { it.seriesId!! }
             val all = mutableListOf<Long>()
             for (id in seriesIds) {
                 val here =
                     cached[id].orEmpty().sortedWith(
-                        compareBy<app.moreader.data.db.WorkEntity> { it.seriesIndex ?: Double.MAX_VALUE }.thenBy { it.sortTitle },
+                        compareBy<app.moreader.data.db.WorkKeys> { it.seriesIndex ?: Double.MAX_VALUE }.thenBy {
+                            Mappers.sortKey(
+                                it.title,
+                            )
+                        },
                     )
                 val listed = details[id]
                 if (listed != null) {

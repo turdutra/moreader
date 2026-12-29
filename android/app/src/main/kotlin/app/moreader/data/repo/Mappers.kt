@@ -160,12 +160,13 @@ class Mappers(
         ord = ord,
     )
 
-    fun toModel(e: WorkEntity) =
-        WorkSummary(
+    fun toModel(e: WorkEntity): WorkSummary {
+        val people = contributors(e.contributorsJson)
+        return WorkSummary(
             id = e.id,
             title = e.title,
             subtitle = e.subtitle,
-            contributors = contributors(e.contributorsJson),
+            contributors = people,
             coverUrl = coverUrl(e.coverPath, THUMB),
             kinds =
                 e.kinds
@@ -182,11 +183,7 @@ class Mappers(
                 SortValues(
                     id = e.id,
                     title = e.title,
-                    author =
-                        e.authorSort
-                            ?: contributors(e.contributorsJson)
-                                .firstOrNull { it.role == ContributorRole.Author }
-                                ?.let { authorSort(it.name) },
+                    author = e.authorSort ?: filedAs(people),
                     addedAt = e.addedAt,
                     lastReadAt = e.lastReadAt,
                     publishedYear = e.publishedYear,
@@ -198,6 +195,13 @@ class Mappers(
                     seriesIndex = e.seriesIndex,
                 ),
         )
+    }
+
+    /** The filing name of the first author of a stored `contributorsJson`, for a book whose server says none. */
+    fun filedAs(contributorsJson: String): String? = filedAs(contributors(contributorsJson))
+
+    private fun filedAs(people: List<Contributor>): String? =
+        people.firstOrNull { it.role == ContributorRole.Author }?.let { authorSort(it.name) }
 
     fun toModel(
         work: WorkEntity,

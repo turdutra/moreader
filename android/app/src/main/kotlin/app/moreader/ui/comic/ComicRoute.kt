@@ -60,7 +60,8 @@ fun ComicRoute(
                     null
                 }
             key(comic.jumps) {
-                val reporter = rememberPageReporter { page, pages -> viewModel.onPage(page, pages) }
+                val reporter =
+                    rememberPageReporter(onLeave = viewModel::leave) { page, pages -> viewModel.onPage(page, pages) }
                 ComicReader(
                     source = comic.source,
                     settings = comic.settings,

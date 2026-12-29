@@ -1,6 +1,7 @@
 package app.moreader.comic
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.repo.SeriesRepository
@@ -8,6 +9,7 @@ import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.ReaderTheme
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
+import app.moreader.support.expectThrows
 import app.moreader.ui.comic.ComicLoadState
 import app.moreader.ui.comic.ComicViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +33,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import app.moreader.feature.comic.ReadingDirection as ReaderDirection
+
+private const val ITEM =
+    """{"id":200,"work_id":20,"work_title":"Akira v2","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}"""
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -69,12 +76,9 @@ class ComicViewModelTest {
                 """{"id":30,"title":"Akira v3","kinds":["comic"],"missing":true,"item_id":300,"volume_number":3.0},""" +
                 """{"id":40,"title":"Akira v4","kinds":["comic"],"missing":false,"item_id":400,"volume_number":4.0}""",
         visit: (suspend () -> Int?)? = null,
+        beforeStart: () -> Unit = {},
     ): ComicViewModel {
-        fake.json(
-            "GET",
-            "/api/v1/items/200",
-            """{"id":200,"work_id":20,"work_title":"Akira v2","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}""",
-        )
+        fake.json("GET", "/api/v1/items/200", ITEM)
         fake.json("GET", "/api/v1/works/20", work)
         fake.json("GET", "/api/v1/items/200/progress", progress)
         fake.json(
@@ -83,6 +87,7 @@ class ComicViewModelTest {
             """{"id":5,"name":"Akira","work_count":4,"finished_count":0,"authors":[],"genres":[],"tags":[],"reading_direction":"rtl","works":[$seriesWorks]}""",
         )
         fake.json("PUT", "/api/v1/items/200/progress", """{"item_id":200,"locator":{},"percent":1.0,"updated_at":1,"changed_at":1}""")
+        beforeStart()
         fake.start()
         val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
         return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 }, visit = visit)
@@ -156,6 +161,39 @@ class ComicViewModelTest {
         assertEquals("work-20", ComicSettingsStore.key(null, 20))
         assertEquals(ReaderDirection.WEBTOON, ComicSettingsStore.initial(ReadingDirection.Webtoon).direction)
         assertEquals(ReaderDirection.LTR, ComicSettingsStore.initial(null).direction)
+    }
+
+    @Test fun `what needs no other answer is asked for together, and the page list only once`() {
+        settings = store()
+        val together = CountDownLatch(3)
+
+        fun waiting(
+            path: String,
+            body: String,
+        ) = fake.on("GET", path) {
+            together.countDown()
+            // One after the other they would never meet here.
+            if (together.await(10, TimeUnit.SECONDS)) FakeServer.jsonResponse(body) else FakeServer.jsonResponse("{}", 500)
+        }
+        val vm = serve(beforeStart = {
+            waiting("/api/v1/items/200", ITEM)
+            waiting("/api/v1/items/200/progress", "null")
+            waiting("/api/v1/items/200/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg"}]}""")
+        })
+        val comic = ready(vm).comic
+        assertEquals("Akira v2", comic.title)
+        assertEquals(1, runBlocking { comic.source.pages() }.size)
+        assertEquals(1, fake.requests.count { it.url.encodedPath.endsWith("/pages") })
+    }
+
+    @Test fun `a page list that failed is asked for again by the reader`() {
+        settings = store()
+        val comic = ready(serve()).comic // no route for the pages
+        runBlocking {
+            expectThrows<ApiException> { comic.source.pages() }
+            fake.json("GET", "/api/v1/items/200/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg"}]}""")
+            assertEquals(1, comic.source.pages().size)
+        }
     }
 
     @Test fun `a page change is saved with the 409 rule of the progress API`() {

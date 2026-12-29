@@ -79,7 +79,11 @@ class FolderRepository(
         created[temporary] = real
     }
 
-    fun observeFolders(): Flow<List<Folder>> = personal.observeCollections(serverId).map { rows -> rows.map { it.toFolder() } }
+    fun observeFolders(): Flow<List<Folder>> =
+        personal.observeCollections(serverId).map { rows ->
+            val sizes = personal.collectionSizes(serverId).associate { it.collectionId to it.works }
+            rows.map { it.toFolder(sizes[it.id] ?: 0) }
+        }
 
     /** What a smart folder held when the server last answered (its filter is evaluated there, nothing is mirrored). */
     private val smartWorks = MutableStateFlow<Map<Long, List<WorkSummary>>>(emptyMap())
@@ -388,7 +392,7 @@ class FolderRepository(
         return clean
     }
 
-    private suspend fun CollectionEntity.toFolder() =
+    private fun CollectionEntity.toFolder(works: Int) =
         Folder(
             id = id,
             parentId = parentId,
@@ -396,7 +400,7 @@ class FolderRepository(
             description = description,
             ordered = ordered,
             smart = kind == "smart",
-            workCount = personal.countCollectionWorks(serverId, id),
+            workCount = works,
             pending = id < 0,
             filterJson = filterJson.takeIf { kind == "smart" },
         )

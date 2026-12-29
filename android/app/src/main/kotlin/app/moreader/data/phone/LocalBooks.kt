@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -65,7 +66,9 @@ class LocalBooks(
     private val ratings = db.journal().observeReviewsWithRemoved(serverId).map(::ratingsOf)
     private val lastRead = db.journal().observeWorkProgress(serverId).map(::lastReadOf)
 
-    private fun complete(rows: List<DownloadEntity>) = rows.filter { it.state == DownloadState.COMPLETE }
+    /** The complete downloads. The table changes twice a second while another one is on its way; these do not. */
+    private val completed =
+        downloads.observeAll(serverId, userId).map { rows -> rows.filter { it.state == DownloadState.COMPLETE } }.distinctUntilChanged()
 
     private data class Mine(
         val rows: List<DownloadEntity>,
@@ -101,13 +104,15 @@ class LocalBooks(
      * download of its server item is left out (the server's book shows), until that download is gone.
      */
     fun phoneBooks(): Flow<List<WorkSummary>> =
-        combine(phone.observeAll(), downloads.observeAll(serverId, userId), positioned) { books, rows, read ->
-            val have = complete(rows).map { it.itemId }.toSet()
+        combine(phone.observeAll(), completed, positioned) { books, rows, read ->
+            val have = rows.map { it.itemId }.toSet()
             books
                 .filterNot { it.linkedServerId == serverId && it.linkedItemId in have }
                 .map { it.toSummary(reading = PhoneIds.itemId(it.id) in read) }
         }.map { books -> books.sortedForLibrary() }
             .distinctUntilChanged()
+            // Looks for the covers on the disk: not on the main thread, which collects this.
+            .flowOn(Dispatchers.IO)
 
     /**
      * "On this phone": the server's books with a complete download, those still here from
@@ -118,7 +123,7 @@ class LocalBooks(
     fun onThisPhone(includeHidden: Boolean = false): Flow<List<WorkSummary>> =
         combine(
             phoneBooks(),
-            combine(downloads.observeAll(serverId, userId), reads, ratings, lastRead) { rows, statuses, ratings, lastRead ->
+            combine(completed, reads, ratings, lastRead) { rows, statuses, ratings, lastRead ->
                 Mine(rows, statuses, ratings, lastRead)
             },
             combine(phone.observeDownloadedWorks(serverId, userId), opened()) { downloaded, opened ->
@@ -130,7 +135,7 @@ class LocalBooks(
             val left = if (includeHidden) emptySet() else hidden.toSet() + excluded.toSet()
             val cached = stored.works.associate { it.id to it.withLocal(ratings, lastRead) }
             val served =
-                complete(rows).groupBy { it.workId }.filterKeys { it !in left }.map { (workId, group) ->
+                rows.groupBy { it.workId }.filterKeys { it !in left }.map { (workId, group) ->
                     val kinds = group.map { kindOf(it.kind) }.distinct()
                     val first = group.first()
                     val cover = group.firstNotNullOfOrNull { coverOf(it.itemId) }
@@ -152,7 +157,7 @@ class LocalBooks(
                     toModel(work).copy(kinds = kinds, facts = facts.copy(kinds = kinds), temporary = true)
                 }
             (served + temporary + phoneBooks).sortedForLibrary()
-        }.distinctUntilChanged()
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     private fun PhoneBookEntity.toSummary(reading: Boolean): WorkSummary {
         val itemId = PhoneIds.itemId(id)
