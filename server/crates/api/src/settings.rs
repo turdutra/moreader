@@ -18,6 +18,8 @@ use crate::works::ItemKind;
 const MAX_FILTER_VALUES: usize = 100;
 /// The longest value of the default filter.
 const MAX_FILTER_VALUE_CHARS: usize = 40;
+/// The longest tag: as long as a book's tag can be.
+const MAX_TAG_CHARS: usize = 60;
 
 /// A reading status of the Library's filter. "Not started" is `unread` and `want`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -53,6 +55,15 @@ pub struct LibraryFilter {
     /// Only for who may identify books; false for everyone else.
     #[serde(default)]
     pub needs_review: bool,
+    /// Folder ids (your own or shared normal folders). Always in the answers of a server that has
+    /// shelves; a `PATCH` without it keeps what is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub shelves: Option<Vec<i64>>,
+    /// As `shelves`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub tags: Option<Vec<String>>,
 }
 
 impl LibraryFilter {
@@ -66,6 +77,14 @@ impl LibraryFilter {
                     || list
                         .iter()
                         .any(|v| v.chars().count() > MAX_FILTER_VALUE_CHARS)
+            });
+        let too_big = too_big
+            || self
+                .shelves
+                .as_ref()
+                .is_some_and(|l| l.len() > MAX_FILTER_VALUES)
+            || self.tags.as_ref().is_some_and(|l| {
+                l.len() > MAX_FILTER_VALUES || l.iter().any(|v| v.chars().count() > MAX_TAG_CHARS)
             });
         if too_big {
             return Err(ApiError::bad_request(
@@ -100,11 +119,15 @@ impl LibraryFilter {
         unique(&mut self.statuses);
         unique(&mut self.libraries);
         unique(&mut self.languages);
+        self.shelves.iter_mut().for_each(unique);
+        self.tags.iter_mut().for_each(unique);
         Ok(self)
     }
 
     /// What of the stored filter applies to this viewer now.
-    fn for_viewer(mut self, access: &Access, existing: &[i64]) -> Self {
+    fn for_viewer(mut self, access: &Access, existing: &[i64], shelves: Vec<i64>) -> Self {
+        self.shelves = Some(shelves);
+        self.tags.get_or_insert_default();
         self.genres.retain(|g| domain::genre::is_genre(g));
         self.libraries
             .retain(|id| existing.contains(id) && access.can_use_library(*id));
@@ -199,15 +222,23 @@ impl AccountSettings {
                 .collect(),
             None => Vec::new(),
         };
+        let library_filter = match s
+            .library_filter
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<LibraryFilter>(json).ok())
+        {
+            Some(f) => {
+                let wanted = f.shelves.as_deref().unwrap_or_default();
+                let shelves = db::collections::usable(db, access.user_id, wanted).await?;
+                Some(f.for_viewer(access, &existing, shelves))
+            }
+            None => None,
+        };
         Ok(Self {
             library_sort: s
                 .library_sort
                 .filter(|sort| db::works::Sort::parse(sort).is_ok()),
-            library_filter: s
-                .library_filter
-                .as_deref()
-                .and_then(|json| serde_json::from_str::<LibraryFilter>(json).ok())
-                .map(|f| f.for_viewer(access, &existing)),
+            library_filter,
             ui_language: s.ui_language.as_deref().and_then(UiLanguage::parse),
             appearance: s.appearance.as_deref().and_then(Appearance::parse),
             translation_target: s.translation_target,
@@ -233,7 +264,8 @@ pub struct UpdateSettingsRequest {
     pub dictionaries: Option<Vec<String>>,
     #[serde(default)]
     pub setup_done: Option<bool>,
-    /// The whole default filter of the Library; `null` removes it.
+    /// The whole default filter of the Library; `null` removes it. `shelves` and `tags` alone
+    /// stay as stored when they are left out (clients from before them), and go with `[]`.
     #[serde(default, deserialize_with = "crate::reviews::double_option")]
     #[schema(value_type = Option<LibraryFilter>)]
     pub library_filter: Option<Option<LibraryFilter>>,

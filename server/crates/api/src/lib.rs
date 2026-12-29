@@ -196,6 +196,11 @@ pub struct Features {
     /// means false).
     #[schema(required = false)]
     pub library_entries: bool,
+    /// Shelves (ADR 0036): `tags` and `shelves` in the facets and in the default filter, lists in
+    /// `tag` and `in_collection`, `sort=shelf`, and correcting genres and tags without being an
+    /// admin. Always sent; optional here because older servers do not have it.
+    #[schema(required = false)]
+    pub shelves: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -218,6 +223,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             send_to_ereader: state.mail().is_some(),
             translate: state.translator().is_some(),
             library_entries: true,
+            shelves: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()

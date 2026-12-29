@@ -11,10 +11,11 @@ use std::collections::HashMap;
 use sqlx::{FromRow, QueryBuilder, Sqlite};
 
 use crate::access::Access;
+use crate::filter::Filter;
 use crate::series::SeriesRow;
 use crate::works::{
-    BROWSE, Extra, IdPage, MAX_IDS, Sort, SortKey, WorkFilter, WorkSummary, details, push_filters,
-    push_order_join,
+    BROWSE, Extra, IdPage, MAX_IDS, Sort, SortKey, WorkFilter, WorkSummary, details, page_of_ids,
+    push_filters, push_order_join, search_ext,
 };
 use crate::{Db, Result};
 
@@ -165,6 +166,25 @@ fn keys_query(
     qb
 }
 
+/// In the order of a shelf ([`SortKey::Collection`]) there are no series entries: the books are
+/// listed one by one, as [`crate::works::search`] does. `None` for every other order.
+fn shelf_order(filter: &WorkFilter) -> Option<Extra> {
+    if filter.sort?.key != SortKey::Collection {
+        return None;
+    }
+    Some(Extra {
+        // The caller checks that there is one; with none, nothing is listed.
+        collection_id: Some(
+            filter
+                .expr
+                .as_ref()
+                .and_then(Filter::top_shelf)
+                .unwrap_or(0),
+        ),
+        ..extra()
+    })
+}
+
 /// One page of the entries that match `filter`, with both totals, from one snapshot.
 pub async fn search(
     db: &Db,
@@ -173,6 +193,18 @@ pub async fn search(
     limit: i64,
     offset: i64,
 ) -> Result<EntryPage> {
+    if let Some(extra) = shelf_order(filter) {
+        let page = search_ext(db, access, filter, &extra, limit, offset).await?;
+        return Ok(EntryPage {
+            total: page.total,
+            work_total: page.total,
+            entries: page
+                .works
+                .into_iter()
+                .map(|w| Entry::Work(Box::new(w)))
+                .collect(),
+        });
+    }
     let mut tx = db.pool().begin().await?;
     let keys: Vec<Key> = keys_query(access, filter, limit, offset)
         .build_query_as()
@@ -250,6 +282,12 @@ fn series_works_query(
 /// The ids of the works of all entries, in the order of [`search`], the works of a series together
 /// in reading order; at most [`MAX_IDS`]. `total` counts all works that match.
 pub async fn ids(db: &Db, access: &Access, filter: &WorkFilter) -> Result<IdPage> {
+    if let Some(extra) = shelf_order(filter) {
+        let mut tx = db.pool().begin().await?;
+        let page = page_of_ids(&mut tx, access, filter, &extra, MAX_IDS, 0).await?;
+        tx.commit().await?;
+        return Ok(page);
+    }
     let mut tx = db.pool().begin().await?;
     // Every entry has a work: no more entries than that are needed.
     let keys: Vec<Key> = keys_query(access, filter, MAX_IDS, 0)

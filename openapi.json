@@ -2580,7 +2580,7 @@
         "tags": [
           "works"
         ],
-        "summary": "The genres, formats and languages of the books you can see, with counts.",
+        "summary": "The genres, formats, languages and tags of the books you can see, and your folders, with counts.",
         "operationId": "get_facets",
         "parameters": [
           {
@@ -2627,6 +2627,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "tag_q",
+            "in": "query",
+            "description": "`GET /api/v1/facets` only: name the tags that contain this (case, accents and punctuation\nignored), not only the most used.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -2901,7 +2910,7 @@
           "works"
         ],
         "summary": "Check a filter without saving it, and count what it matches for you.",
-        "description": "Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,\n`series` (a name or an id), `genre`, `tag`, `language`, `age_rating` (`\"Teen\"`,\n`{\"max\": \"Teen\"}` or `\"unrated\"`), `read_status` (`unread want reading finished abandoned`),\n`rating` (`{\"min\": 1..10, \"max\": 1..10}` in half stars, or `\"none\"`), `finished_on` and\n`added_at` (`{\"from\": \"2026-01-01\", \"to\": \"2026-12-31\"}`), `has_progress`, `in_collection`\n(a folder id) and `text`. Combine them with `{\"all\": [...]}` and `{\"any\": [...]}`. A bad\nfilter is answered with `valid: false`, not an HTTP error.",
+        "description": "Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,\n`series` (a name or an id), `genre`, `tag` (these two and `language` also take a list: any of\nthem), `language`, `age_rating` (`\"Teen\"`,\n`{\"max\": \"Teen\"}` or `\"unrated\"`), `read_status` (`unread want reading finished abandoned`),\n`rating` (`{\"min\": 1..10, \"max\": 1..10}` in half stars, or `\"none\"`), `finished_on` and\n`added_at` (`{\"from\": \"2026-01-01\", \"to\": \"2026-12-31\"}`), `has_progress`, `in_collection`\n(a folder id or a list) and `text`. Combine them with `{\"all\": [...]}` and `{\"any\": [...]}`. A bad\nfilter is answered with `valid: false`, not an HTTP error.",
         "operationId": "validate_filter",
         "requestBody": {
           "content": {
@@ -2996,6 +3005,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "tag_q",
+            "in": "query",
+            "description": "`GET /api/v1/facets` only: name the tags that contain this (case, accents and punctuation\nignored), not only the most used.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5286,7 +5304,7 @@
           "works"
         ],
         "summary": "The books and series, ordered by title.",
-        "description": "As `GET /api/v1/works`, but two or more matching books of one series are one series entry, and\neach word of `q` may also be in the name of the series. A series sorts among the books by its\nname (`title`), the author of its first matching book (`author`), its newest matching book\n(`added`, `published`), your best rating (`rating`) or your latest read (`last_read`);\n`series` lists the series by name, then the other books by title.",
+        "description": "As `GET /api/v1/works`, but two or more matching books of one series are one series entry, and\neach word of `q` may also be in the name of the series. A series sorts among the books by its\nname (`title`), the author of its first matching book (`author`), its newest matching book\n(`added`, `published`), your best rating (`rating`) or your latest read (`last_read`);\n`series` lists the series by name, then the other books by title.\n\n`shelf` needs exactly one folder in the filter (`in_collection`, on its own or in the outermost\n`all`) and lists its books in the folder's order, every one as a book, without series entries.",
         "operationId": "list_library",
         "parameters": [
           {
@@ -5349,7 +5367,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "`title` (default), `author` (first author), `added` (newest first), `published` (newest\nyear first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);\na `-` in front reverses it (`-title`). Works without the value come last either way, ties\nare by title; case and accents do not matter.",
+            "description": "`title` (default), `author` (first author), `added` (newest first), `published` (newest\nyear first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);\na `-` in front reverses it (`-title`). Works without the value come last either way, ties\nare by title; case and accents do not matter. `GET /api/v1/library` also takes `shelf`\n(`-shelf`): the order of the one folder in the filter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5376,7 +5394,7 @@
             }
           },
           "400": {
-            "description": "Bad query parameter (`invalid_request`)",
+            "description": "Bad query parameter (`invalid_request`, `invalid_sort`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5481,7 +5499,7 @@
             }
           },
           "400": {
-            "description": "Bad query parameter (`invalid_request`)",
+            "description": "Bad query parameter (`invalid_request`, `invalid_sort`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9087,7 +9105,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "`title` (default), `author` (first author), `added` (newest first), `published` (newest\nyear first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);\na `-` in front reverses it (`-title`). Works without the value come last either way, ties\nare by title; case and accents do not matter.",
+            "description": "`title` (default), `author` (first author), `added` (newest first), `published` (newest\nyear first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);\na `-` in front reverses it (`-title`). Works without the value come last either way, ties\nare by title; case and accents do not matter. `GET /api/v1/library` also takes `shelf`\n(`-shelf`): the order of the one folder in the filter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9450,6 +9468,7 @@
           "metadata"
         ],
         "summary": "Edit a work by hand. Every field that is set becomes locked, so metadata matching leaves it\nalone from now on (`unlock` hands fields back). Answers with the work as it is now.",
+        "description": "Admins only, except that who may identify books (ADR 0022) may send `genres`, `tags` and\n`unlock` of those two, with nothing else, for a book they can see.",
         "operationId": "edit_work",
         "parameters": [
           {
@@ -9514,7 +9533,7 @@
             }
           },
           "404": {
-            "description": "No such work",
+            "description": "No such work, or one you cannot see",
             "content": {
               "application/json": {
                 "schema": {
@@ -13455,6 +13474,20 @@
             "items": {
               "$ref": "#/components/schemas/LanguageCount"
             }
+          },
+          "shelves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShelfCount"
+            },
+            "description": "Your own normal folders, by name, also those with a count of 0. Always sent, as `tags`."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCount"
+            },
+            "description": "At most 50, most books first. Always sent; optional here because older servers do not have\nit."
           }
         }
       },
@@ -13472,6 +13505,10 @@
           "send_to_ereader": {
             "type": "boolean",
             "description": "Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set\nthe SMTP environment variables."
+          },
+          "shelves": {
+            "type": "boolean",
+            "description": "Shelves (ADR 0036): `tags` and `shelves` in the facets and in the default filter, lists in\n`tag` and `in_collection`, `sort=shelf`, and correcting genres and tags without being an\nadmin. Always sent; optional here because older servers do not have it."
           },
           "translate": {
             "type": "boolean",
@@ -14355,6 +14392,14 @@
             "type": "boolean",
             "description": "Only for who may identify books; false for everyone else."
           },
+          "shelves": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Folder ids (your own or shared normal folders). Always in the answers of a server that has\nshelves; a `PATCH` without it keeps what is stored."
+          },
           "show_hidden": {
             "type": "boolean"
           },
@@ -14363,6 +14408,13 @@
             "items": {
               "$ref": "#/components/schemas/FilterStatus"
             }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "As `shelves`."
           }
         }
       },
@@ -16318,6 +16370,36 @@
           }
         }
       },
+      "ShelfCount": {
+        "type": "object",
+        "description": "One of your folders and how many of the matching books are in it.",
+        "required": [
+          "id",
+          "name",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "As stored. With `parent_id`, clients can show the path of a folder inside another."
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "ShowResponse": {
         "type": "object",
         "description": "The answer of `POST /api/v1/me/hidden/remove`.",
@@ -16553,6 +16635,24 @@
               "$ref": "#/components/schemas/YearCount"
             },
             "description": "Every year from your first to your last finished read, also those with none."
+          }
+        }
+      },
+      "TagCount": {
+        "type": "object",
+        "description": "A tag and how many books have it.",
+        "required": [
+          "tag",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag": {
+            "type": "string",
+            "description": "As the `tag` filter takes it (ASCII case ignored)."
           }
         }
       },
@@ -17049,7 +17149,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/LibraryFilter",
-                "description": "The whole default filter of the Library; `null` removes it."
+                "description": "The whole default filter of the Library; `null` removes it. `shelves` and `tags` alone\nstay as stored when they are left out (clients from before them), and go with `[]`."
               },
               {
                 "type": "null"

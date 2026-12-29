@@ -98,7 +98,8 @@ async fn the_default_filter_is_checked_and_what_no_longer_applies_is_left_out() 
     // The unknown genre and the library that is not there are left out.
     let want = json!({
         "formats": ["epub"], "genres": ["fantasy"], "statuses": ["unread", "want"],
-        "libraries": [], "languages": ["en"], "show_hidden": true, "needs_review": true
+        "libraries": [], "languages": ["en"], "show_hidden": true, "needs_review": true,
+        "shelves": [], "tags": []
     });
     assert_eq!(saved["library_filter"], want);
     assert_eq!(get(&lib, uri).await["library_filter"], want);
