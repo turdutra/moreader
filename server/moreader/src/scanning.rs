@@ -16,6 +16,8 @@ use ingest::{FsCoverSink, IngestSummary, ScanOptions};
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
 use tokio::task::JoinHandle;
 
+use crate::config_dir::CleanUpClock;
+
 /// `MOREADER_RESCAN_MINUTES` when it is not set: every 6 hours.
 pub const DEFAULT_RESCAN_MINUTES: u64 = 360;
 /// How often missing items are purged.
@@ -65,8 +67,6 @@ fn counts(s: &IngestSummary) -> ScanCounts {
     }
 }
 
-/// Runs the scans that the queue asks for.
-pub struct ScanWorker {
 /// The most problems with single files that one scan writes to the log.
 const LOGGED_PROBLEMS: usize = 20;
 /// So many books gone at once are more likely a folder that is not there than so many deletions.
@@ -92,6 +92,8 @@ fn report_problems(library: &str, summary: &IngestSummary) {
     }
 }
 
+/// Runs the scans that the queue asks for.
+pub struct ScanWorker {
     pub db: Db,
     pub covers: FsCoverSink,
     pub board: Arc<ScanBoard>,
@@ -222,7 +224,8 @@ pub fn spawn_schedule(
 
 /// Delete for good what has been in the trash for more than 30 days (ADR 0030), and purge the items
 /// missing for more than 30 days, waiting for a scan in progress to end. Logs and
-/// swallows a failure.
+/// swallows a failure. The caller has asked whether `now` can be trusted
+/// ([`CleanUpClock::may_delete`]).
 pub async fn purge_once(db: &Db, busy: &Mutex<()>, now: i64) {
     let _busy = busy.lock().await;
     match ingest::trash::clean_up(db, now).await {
@@ -254,11 +257,14 @@ pub fn spawn_link_pass(db: Db, config_dir: PathBuf, busy: OwnedMutexGuard<()>) -
 }
 
 /// Purge once a day (the first time a few minutes after the start).
-pub fn spawn_purge(db: Db, busy: Arc<Mutex<()>>) -> JoinHandle<()> {
+pub fn spawn_purge(db: Db, busy: Arc<Mutex<()>>, clock: CleanUpClock) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::time::sleep(FIRST_PURGE_AFTER).await;
         loop {
-            purge_once(&db, &busy, unix_now()).await;
+            let now = unix_now();
+            if clock.may_delete(now) {
+                purge_once(&db, &busy, now).await;
+            }
             tokio::time::sleep(PURGE_EVERY).await;
         }
     })
