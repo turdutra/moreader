@@ -19,6 +19,7 @@ import app.moreader.data.sync.OutboxKinds
 import app.moreader.feature.reader.BookFormat
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
+import app.moreader.support.stop
 import app.moreader.ui.comic.ComicLoadState
 import app.moreader.ui.comic.ComicViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +30,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.JsonObject
@@ -73,7 +73,7 @@ class OfflineReadersTest {
     private val track = ByteArray(1500) { (it * 3).toByte() }
 
     @Before fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(Dispatchers.Unconfined)
         fake.start()
         filesDir = folder.newFolder("files")
         a = AccountFixture(fake, filesDir)
@@ -143,7 +143,10 @@ class OfflineReadersTest {
         fake.stop() // from here on there is no server
     }
 
+    private val models = mutableListOf<ComicViewModel>()
+
     @After fun tearDown() {
+        stop(models)
         Dispatchers.resetMain()
         runBlocking { saveJob.children.toList().joinAll() }
         saveScope.cancel()
@@ -236,7 +239,7 @@ class OfflineReadersTest {
                 progress = a.progress,
                 downloads = a.downloads,
                 bookmarkStore = a.bookmarks,
-            )
+            ).also { models += it }
         val end = System.currentTimeMillis() + 10_000
         var state = vm.state.value
         while (state !is ComicLoadState.Ready && System.currentTimeMillis() < end) {
