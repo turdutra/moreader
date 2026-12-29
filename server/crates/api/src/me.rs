@@ -14,7 +14,7 @@ use crate::error::{ApiError, ApiQuery, ErrorBody};
 use crate::reviews::{ReadInfo, ReadStatus, ReviewInfo};
 use crate::session::AuthUser;
 use crate::settings::AccountSettings;
-use crate::state::{AppState, sync_time, unix_now};
+use crate::state::{AppState, sync_since, sync_time, unix_now};
 use crate::works::ContributorInfo;
 use crate::works::{ItemKind, SeriesRef};
 
@@ -487,7 +487,7 @@ pub(crate) async fn changes(
     let access = &user.access;
     // A change of access since the client's last read: answer as for `since=0` and say so.
     let resync = access.resync_needed(since);
-    let since = if resync { 0 } else { since };
+    let since = sync_since(since, resync);
     let review_rows = reviews::changed_since(&state.db, access, since).await?;
     let read_rows = reads::changed_since(&state.db, access, since).await?;
     let collection_rows = collections::changed_since(&state.db, user.id, since).await?;

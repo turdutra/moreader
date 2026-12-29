@@ -366,6 +366,17 @@ pub(crate) fn unix_now() -> i64 {
 /// from it get some rows twice, which is harmless (they merge by `updated_at`).
 pub const SYNC_MARGIN_SECS: i64 = 5;
 
+/// The `since` of a sync, or 0 (everything) when a part cannot be told from it: after a change of
+/// access (`resync`), and when it is in the future. The latter comes from an answer given while the
+/// server's clock was ahead; what changed since it was put right would never reach the client.
+pub(crate) fn sync_since(since: i64, resync: bool) -> i64 {
+    if resync || since > unix_now() {
+        0
+    } else {
+        since
+    }
+}
+
 /// The `server_time` to hand out in a sync answer: [`SYNC_MARGIN_SECS`] behind the clock, never
 /// below 0.
 pub(crate) fn sync_time() -> i64 {
