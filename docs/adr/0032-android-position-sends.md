@@ -1,6 +1,6 @@
 # 0032: Android tells the server a position at most once a minute
 
-Status: proposed (2026-12-29). Changes one sentence of ADR 0013 ("Saving") and of ADR 0015 ("sent right away") for the
+Status: accepted (2026-12-29). Changes one sentence of ADR 0013 ("Saving") and of ADR 0015 ("sent right away") for the
 Android app; the server and the web client are as before.
 
 ## Context

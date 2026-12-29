@@ -45,6 +45,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -253,7 +254,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -731,12 +731,8 @@ fun SignedInRoot(
     val scope = rememberCoroutineScope()
     // Only whether there is a book: the player's state changes twice a second while it plays, and what is read here
     // recomposes the whole app.
-    val playerActive by
-        remember(deps) {
-            deps.playback.state
-                .map { it.active }
-                .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(deps.playback.state.value.active)
+    val player = deps.playback.state.collectAsStateWithLifecycle()
+    val playerActive by remember(player) { derivedStateOf { player.value.active } }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
