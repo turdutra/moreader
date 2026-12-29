@@ -1,6 +1,7 @@
 package app.moreader.translate
 
 import android.content.Context
+import android.util.Log
 import app.moreader.data.lang.Translation
 import app.moreader.data.lang.Translator
 import app.moreader.data.lang.primaryLanguage
@@ -23,6 +24,8 @@ import com.google.mlkit.nl.translate.Translator as MlKitClient
 /** English is part of the engine: it needs no downloaded model. */
 private const val BUILT_IN = "en"
 
+private const val TAG = "MlKitTranslator"
+
 /**
  * [Translator] over ML Kit's on-device translation (ADR 0007). The text never leaves the phone; the models are
  * fetched from Google when the user asks for them on the Languages screen, never by a translation. ML Kit needs
@@ -35,12 +38,35 @@ class MlKitTranslator(
 
     // Everything of ML Kit is behind this, so it is also where ML Kit starts: its own provider, which would do that
     // whenever the app starts, is taken out of the manifest.
-    override val available: Boolean by lazy {
-        runCatching {
-            val served = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) == ConnectionResult.SUCCESS
-            if (served) MlKitEngine.initialize(app)
-            served
-        }.getOrDefault(false)
+    override val available: Boolean
+        get() = started || start()
+
+    @Volatile
+    private var started = false
+
+    /** Asked again as long as the answer is no: Play services can be in the middle of an update when it is first asked. */
+    @Synchronized
+    private fun start(): Boolean {
+        if (started) return true
+        started =
+            try {
+                val served = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) == ConnectionResult.SUCCESS
+                if (served) initializeOnce()
+                served
+            } catch (e: Exception) {
+                Log.w(TAG, "ML Kit cannot start", e)
+                false
+            }
+        return started
+    }
+
+    /** ML Kit throws when it is started a second time in one process: then it runs, which is all that is asked. */
+    private fun initializeOnce() {
+        try {
+            MlKitEngine.initialize(app)
+        } catch (e: IllegalStateException) {
+            Log.i(TAG, "ML Kit runs already", e)
+        }
     }
 
     private var client: Pair<Pair<String, String>, MlKitClient>? = null
