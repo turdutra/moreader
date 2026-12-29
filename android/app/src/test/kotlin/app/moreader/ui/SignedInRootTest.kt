@@ -124,11 +124,8 @@ class SignedInRootTest {
         fake.start()
     }
 
-    @After fun tearDown() {
-        fixture?.close()
-        db.close()
-        fake.stop()
-    }
+    // The databases are not closed: the screens still load in the background when a test ends, and the app never closes its own.
+    @After fun tearDown() = fake.stop()
 
     private fun detail(
         id: Int,
