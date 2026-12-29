@@ -235,10 +235,10 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
 - **A book is opened once.** `ReaderBook` is a value: a screen that describes the same book again (a setting changed, a
   question came up) must not have it parsed and laid out from the start.
 - **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
-  and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
-  side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
-  when the phone is next idle and charging; without one it compiles only what was used until then. The rules are written
-  by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
+  and the libraries that bring no profile of their own. After an update Android starts over with interpreted code, unless
+  the profile comes with the update (see "Updating the app"). Otherwise a side-loaded app hands its profile over the first
+  time it runs (`androidx.profileinstaller`), and Android compiles it when the phone is next idle and charging. The rules
+  are written by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
 
 ## Measuring on a phone
 
@@ -347,6 +347,10 @@ The app is side-loaded, so it updates itself from the GitHub releases (`app.more
   `versionCode`.
 - **Installing:** the first time, Android asks you to allow moreader to install apps ("Install unknown apps"); then
   it asks you to confirm. moreader closes while it is replaced; open it again. Nothing is lost.
+- **Compiled at once:** the release also has a profile for each APK (`moreader-<version>-<abi>-api28.dm` for Android 9 to 11,
+  `-api31.dm` from 12 on, made by Gradle). It goes into the same installation session, and Android compiles the app while it
+  installs it (`dumpsys package dexopt` says `speed-profile`, `install-dm`). A profile that is missing, does not match its digest, is not
+  one, or is refused by Android changes nothing: the APK is installed without it. After a refusal Android asks once more.
 - **Debug builds** are signed with another key: they are offered releases but refuse to install them.
 - **From 0.1.5 or older:** those have no updater, install the next release by hand once.
 

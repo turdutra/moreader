@@ -35,6 +35,8 @@ data class AvailableUpdate(
     /** The release notes as plain text. */
     val notes: String,
     val asset: GitHubAsset,
+    /** What Android may compile while it installs [asset]; null: the release has none for this phone. */
+    val profile: GitHubAsset? = null,
 )
 
 private val DIGEST = Regex("sha256:([0-9a-fA-F]{64})")

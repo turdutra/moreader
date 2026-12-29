@@ -27,11 +27,12 @@ interface ApkInstaller {
     fun canInstall(): Boolean
 
     /**
-     * Hands [apk] to Android. What becomes of it arrives at [UpdateInstallReceiver], with the session id that
-     * [onSession] is told before anything can arrive.
+     * Hands [apk] to Android, with the [profile] of what to compile right away, if there is one. What becomes of it
+     * arrives at [UpdateInstallReceiver], with the session id that [onSession] is told before anything can arrive.
      */
     suspend fun install(
         apk: File,
+        profile: File? = null,
         onSession: (Int) -> Unit,
     )
 
@@ -103,6 +104,7 @@ class PackageInstallerApkInstaller(
 
     override suspend fun install(
         apk: File,
+        profile: File?,
         onSession: (Int) -> Unit,
     ) {
         var created: Int? = null
@@ -113,16 +115,15 @@ class PackageInstallerApkInstaller(
                     sessions.mine().forEach(::abandon)
                     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                     params.setAppPackageName(context.packageName)
-                    params.setSize(apk.length())
+                    params.setSize(apk.length() + (profile?.length() ?: 0))
                     sessions.create(params).also { created = it }
                 }
             onSession(id)
             withContext(io) {
                 sessions.open(id).use { session ->
-                    session.openWrite("moreader.apk", apk.length()).use { output ->
-                        apk.inputStream().use { it.copyTo(output) }
-                        session.fsync(output)
-                    }
+                    session.write("moreader.apk", apk)
+                    // Android finds the two belong together by their name.
+                    if (profile != null) session.write("moreader.dm", profile)
                     session.commit(statusIntent(id).intentSender)
                 }
             }
@@ -138,6 +139,14 @@ class PackageInstallerApkInstaller(
             created?.let(::abandon)
             throw UpdateException(UpdateError.Install, e)
         }
+    }
+
+    private fun InstallSession.write(
+        name: String,
+        file: File,
+    ) = openWrite(name, file.length()).use { output ->
+        file.inputStream().use { it.copyTo(output) }
+        fsync(output)
     }
 
     override fun abandon(sessionId: Int) {

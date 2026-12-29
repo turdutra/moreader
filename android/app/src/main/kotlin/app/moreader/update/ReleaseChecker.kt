@@ -88,6 +88,6 @@ class ReleaseChecker(
             release.apkFor(latest, abis)
                 // Releases are built for this device, so its file is not there yet: ask again at the next start.
                 ?: return CheckResult.Failed(UpdateError.NoApkForDevice, counts = releasedAbi(abis) == null)
-        return CheckResult.Available(AvailableUpdate(latest, plainNotes(release.body.orEmpty()), asset))
+        return CheckResult.Available(AvailableUpdate(latest, plainNotes(release.body.orEmpty()), asset, release.profileFor(latest, abis)))
     }
 }

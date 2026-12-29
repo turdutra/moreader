@@ -67,6 +67,12 @@ tap, not in 390. "Remove animations" of the phone makes them none.
 **A test app** (`assemblePerf`, `app.moreader.perf`) sits beside the real one and writes timing marks to the log;
 `android/tools/perf.py` drives it. In every other build the marks are inline functions with empty bodies.
 
+**An update brings its profile.** The release has the profile Gradle makes for each APK (`.dm`), and the updater puts it into the
+same installation session (Android 9 on): Android compiles the app while it installs it, not some night later. It is only
+advice: missing, unreadable, or refused by Android, the APK is installed alone. Worth about 60 ms at a cold start (167 to 107 ms on
+the phone) until that night, and nothing for opening books. The updater that asks for it has to be installed first: the first
+update to gain is the one after it.
+
 ## Consequences
 - Round trips before the first image of a comic is asked for (tests, a server 200 ms away): 4 before; now 0 for one read here
   before, 1 for one that was only looked at, 2 for one that is not known here.
@@ -82,4 +88,5 @@ tap, not in 390. "Remove animations" of the phone makes them none.
   nobody opens. For the owner to decide.
 - **More connections kept open**: of use over plain http only, and after a change of network each is one more that is dead
   (tried: recovery after an outage took over 20 s in the tests).
+- **Making the `.dm` on the phone** from the profile inside the APK: its format is Android's own business; Gradle writes the right one.
 - **Going on with a download after the book was closed**: data for a book that was only looked into.
