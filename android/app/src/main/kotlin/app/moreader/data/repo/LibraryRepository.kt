@@ -73,6 +73,7 @@ class LibraryRepository(
     private val downloads: DownloadManager? = null,
     /** Books kept from reading them online: they open without the server too. */
     private val booksDir: File? = null,
+    private val recentFiles: RecentFiles? = null,
 ) : KnownComics {
     private val dao = db.library()
     private val personal = db.personal()
@@ -552,7 +553,7 @@ class LibraryRepository(
         }
 
     /** The files of an item (names and sizes), from the server. @throws java.io.IOException @throws ApiException */
-    suspend fun files(itemId: Long): List<FileDto> = guardedValue { api.itemFiles(itemId) }
+    suspend fun files(itemId: Long): List<FileDto> = guardedValue { api.itemFiles(itemId).also { recentFiles?.put(itemId, it) } }
 
     private suspend fun <T> guardedValue(block: suspend () -> T): T =
         try {

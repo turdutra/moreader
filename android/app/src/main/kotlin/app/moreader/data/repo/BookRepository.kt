@@ -78,6 +78,8 @@ class BookRepository(
     private val progress: ProgressStore? = null,
     /** Whether the login this is for is still signed in: a download that ends after it is not kept. */
     private val signedIn: () -> Boolean = { true },
+    /** The files the page of a book has just been told of. */
+    private val recentFiles: RecentFiles? = null,
 ) {
     private companion object {
         /** By cache folder and item: shared by every repository, as they share the files. */
@@ -117,6 +119,17 @@ class BookRepository(
         downloads?.bookFile(itemId)?.let { return LocalBook(it.file, format, it.sourceName) }
         // A book from the phone (ADR 0024) is only on the phone.
         if (PhoneIds.isPhone(itemId)) throw NoReadableFileException()
+        val told = recentFiles?.get(itemId)?.firstOrNull { !it.missing }
+        if (told != null) {
+            // Only for one opening: what is checked again later is asked for again.
+            recentFiles.forget(itemId)
+            try {
+                return fetch(itemId, format, told, onProgress)
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                // Another file by now: the server says which.
+            }
+        }
         val file =
             try {
                 guarded { api.itemFiles(itemId) }.firstOrNull { !it.missing } ?: throw NoReadableFileException()
@@ -125,6 +138,16 @@ class BookRepository(
                 // The server is unreachable: a copy from an earlier read is better than nothing.
                 return cachedCopy(itemId, format) ?: throw e
             }
+        return fetch(itemId, format, file, onProgress)
+    }
+
+    /** The copy of [file] in the cache, downloaded unless it is there and still what the server has. */
+    private suspend fun fetch(
+        itemId: Long,
+        format: BookFormat,
+        file: FileDto,
+        onProgress: (bytes: Long, total: Long) -> Unit,
+    ): LocalBook {
         val target = cacheFile(itemId, file)
         val etagFile = File(target.path + ".etag")
         val known = if (target.isFile && target.length() == file.size) etagFile.takeIf { it.isFile }?.readText()?.trim() else null

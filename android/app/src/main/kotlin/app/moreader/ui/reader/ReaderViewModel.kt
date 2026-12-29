@@ -23,6 +23,8 @@ import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -136,27 +138,9 @@ class ReaderViewModel(
             try {
                 // A book on the device opens at once, at the place stored here: nothing waits for the network.
                 val here = timed({ "book.here" }) { repository.onDevice(itemId, kind) }
-                val book =
-                    here ?: timed({ "book.fetch" }) {
-                        repository.prepare(itemId, kind) { bytes, total ->
-                            _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
-                        }
-                    }
+                val (book, asked) = if (here != null) here to null else fetch(format)
                 val spot = visit?.invoke()
                 visiting = spot != null
-                val asked =
-                    if (here != null) {
-                        null
-                    } else {
-                        // It came from the server just now. A position that cannot be read is no reason not to open it.
-                        try {
-                            timed({ "book.position" }) { repository.position(itemId, book.format) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
                 val row = timed({ "book.begin" }) { repository.startReading(itemId) }
                 val saved =
                     if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
@@ -175,6 +159,29 @@ class ReaderViewModel(
             }
         }
     }
+
+    /** The book from the server, and the place it keeps, which is asked for while the book is on its way. */
+    private suspend fun fetch(format: BookFormat): Pair<LocalBook, BookPosition?> =
+        coroutineScope {
+            val place =
+                async {
+                    // A position that cannot be read is no reason not to open the book.
+                    try {
+                        timed({ "book.position" }) { repository.position(itemId, format) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            val book =
+                timed({ "book.fetch" }) {
+                    repository.prepare(itemId, kind) { bytes, total ->
+                        _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
+                    }
+                }
+            book to place.await()
+        }
 
     /** When another device turns out to be further, the reader is asked. */
     private fun watchServer(

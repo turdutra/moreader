@@ -99,8 +99,11 @@ import kotlinx.serialization.json.JsonObject
 import org.readium.r2.shared.util.Try
 import java.io.File
 
-/** A book on the device, ready to open. The app downloads it with its own HTTP client. */
-class ReaderBook(
+/**
+ * A book on the device, ready to open. The app downloads it with its own HTTP client. Two that name the same file are the
+ * same book: the screen that describes it anew when a setting changes must not have it opened again from the start.
+ */
+data class ReaderBook(
     val file: File,
     val format: BookFormat,
     val title: String,

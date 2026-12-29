@@ -33,7 +33,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -85,7 +84,8 @@ class OfflineAlwaysTest {
     private lateinit var reachability: Reachability
 
     @Before fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        // Real time: a request that failed before the server was known to be away is made again after a pause (Reachability).
+        Dispatchers.setMain(Dispatchers.Unconfined)
         fake.json("GET", "/api/v1/info", Json.SERVER_INFO)
         fake.start()
         reachability = Reachability(scope, probe = { a.api.info().let { true } }, failFastMs = 100, delaysMs = listOf(100), settleMs = 50)

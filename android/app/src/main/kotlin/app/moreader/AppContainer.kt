@@ -791,6 +791,7 @@ class AppContainer(
             downloads = account.local,
             progress = account.progress,
             signedIn = { sessions.isCurrent(session.generation) },
+            recentFiles = account.recentFiles,
         )
     }
 
@@ -805,6 +806,7 @@ class AppContainer(
             reachability = reachability,
             downloads = account.downloads,
             booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
+            recentFiles = account.recentFiles,
         )
     }
 

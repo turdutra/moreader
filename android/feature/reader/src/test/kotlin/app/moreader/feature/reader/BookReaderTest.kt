@@ -162,6 +162,27 @@ class BookReaderTest {
         rule.onNodeWithTag(ReaderTags.TOP_BAR).assertIsDisplayed()
     }
 
+    @Test fun `a book is opened once, also when its screen is drawn again with other settings`() {
+        rule.setContent {
+            BookReader(
+                // As the app's screen does: described anew each time.
+                book = ReaderBook(epub, BookFormat.Epub, "Mini Book"),
+                start = null,
+                prefs = prefs,
+                onPrefsChange = { prefs = it },
+                onPosition = { positions += it },
+                onFlush = { flushes++ },
+                onExit = { exits++ },
+            )
+        }
+        rule.waitUntil(10_000) { webViews().isNotEmpty() }
+        val before = webViews()
+        prefs = prefs.copy(theme = ReaderTheme.Sepia)
+        rule.waitForIdle()
+        rule.waitUntil(10_000) { webViews().isNotEmpty() }
+        assertEquals("the same web views", before, webViews())
+    }
+
     @Test fun `a book that ends its web views again and again is given up with a reason`() {
         show(ReaderBook(epub, BookFormat.Epub, "Mini Book"))
         repeat(4) {

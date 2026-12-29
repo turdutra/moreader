@@ -15,6 +15,7 @@ import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.Mappers
+import app.moreader.data.repo.RecentFiles
 import app.moreader.data.repo.SimilarBook
 import app.moreader.data.repo.SimilarRepository
 import app.moreader.data.sync.AnnotationRepository
@@ -67,6 +68,9 @@ class AccountServices(
     /** The Library's default filter and what it offers; null in tests that need none. */
     val filters: LibraryFilters? = null,
 ) {
+    /** What the page of a book learned about its files, for the reader it leads to. */
+    val recentFiles = RecentFiles()
+
     /**
      * The rows of suggestions already shown (ADR 0027), by book (0: "For you") or series: a page that is opened again with Back
      * has its row in the first frame, so its scroll position holds. Used on the main thread only.

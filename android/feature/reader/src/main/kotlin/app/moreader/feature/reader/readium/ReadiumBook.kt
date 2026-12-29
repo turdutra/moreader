@@ -14,7 +14,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import org.readium.adapter.pdfium.document.PdfiumDocumentFactory
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Publication
@@ -194,24 +193,29 @@ class ReadiumBook internal constructor(
                         )
                     }
                 }
+            val pdfs = LeanPdfFactory(context.applicationContext)
             val parser =
                 CompositePublicationParser(
                     EpubParser(httpClient = NoNetworkHttpClient),
-                    PdfParser(context.applicationContext, PdfiumDocumentFactory(context.applicationContext)),
+                    PdfParser(context.applicationContext, pdfs),
                 )
             val opener = PublicationOpener(parser, emptyList<ContentProtection>())
             val publication =
                 when (
                     val result =
-                        opener.open(
-                            asset,
-                            allowUserInteraction = false,
-                            onCreatePublication = {
-                                if (format == BookFormat.Epub) {
-                                    sanitizingContainer(context.getString(R.string.reader_unsafe_section))
-                                }
-                            },
-                        )
+                        try {
+                            opener.open(
+                                asset,
+                                allowUserInteraction = false,
+                                onCreatePublication = {
+                                    if (format == BookFormat.Epub) {
+                                        sanitizingContainer(context.getString(R.string.reader_unsafe_section))
+                                    }
+                                },
+                            )
+                        } finally {
+                            pdfs.close()
+                        }
                 ) {
                     is Try.Success -> {
                         result.value
