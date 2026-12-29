@@ -1135,10 +1135,13 @@ pub async fn series_name(db: &Db, id: i64) -> Result<Option<String>> {
 pub(crate) mod plan_tests {
     use super::*;
 
-    /// A line of `EXPLAIN QUERY PLAN`: of the query itself, or (`inner`) of a part of it.
+    /// A line of `EXPLAIN QUERY PLAN`.
     #[derive(Debug)]
     pub(crate) struct Step {
+        /// Of a part of the query, not of the query itself.
         inner: bool,
+        /// Done for every work (or series), not once for the whole query.
+        repeated: bool,
         pub(crate) what: String,
     }
 
@@ -1148,10 +1151,30 @@ pub(crate) mod plan_tests {
                 .fetch_all(db.pool())
                 .await
                 .unwrap_or_else(|e| panic!("{e}: {sql}"));
-        rows.into_iter()
+        let parts: HashMap<i64, (i64, &str)> =
+            rows.iter().map(|r| (r.0, (r.1, r.3.as_str()))).collect();
+        let once = |mut parent: i64| {
+            while let Some((above, what)) = parts.get(&parent) {
+                if [
+                    "LIST SUBQUERY",
+                    "SCALAR SUBQUERY",
+                    "MATERIALIZE",
+                    "CO-ROUTINE",
+                ]
+                .iter()
+                .any(|made_once| what.starts_with(made_once))
+                {
+                    return true;
+                }
+                parent = *above;
+            }
+            false
+        };
+        rows.iter()
             .map(|(_, parent, _, what)| Step {
-                inner: parent != 0,
-                what,
+                inner: *parent != 0,
+                repeated: !once(*parent),
+                what: what.clone(),
             })
             .collect()
     }
@@ -1171,6 +1194,7 @@ pub(crate) mod plan_tests {
             }
             let fine = line == "SCAN w USING COVERING INDEX works_browse"
                 || line == "SCAN ti USING INDEX items_trashed" // only trashed items are in it
+                || line == "SCAN lw USING COVERING INDEX works_browse"
                 || line == "SCAN tw USING COVERING INDEX works_search"
                 || line == "SCAN tw USING COVERING INDEX works_shelf"
                 || line == "SCAN a USING COVERING INDEX authors_name_key"
@@ -1178,6 +1202,19 @@ pub(crate) mod plan_tests {
                 || line.starts_with("SCAN (")
                 || line == "SCAN agg";
             assert!(fine, "{what}: {line}\n{plan:#?}");
+        }
+        // What is asked for every work is asked about that work. "All reads of this user between
+        // two dates", for each of 8,000 works, took half a second.
+        let asked = |s: &&Step| s.repeated && !s.what.starts_with("SEARCH w ");
+        for step in plan.iter().filter(asked) {
+            // `(id=?`: an index SQLite makes for one query.
+            let keys = ["work_id=?", "rowid=?", "item_id=?", "library_id=?", "(id=?"];
+            let by_key = keys.iter().any(|key| step.what.contains(key));
+            assert!(
+                by_key || !step.what.starts_with("SEARCH"),
+                "{what}: {}\n{plan:#?}",
+                step.what
+            );
         }
     }
 

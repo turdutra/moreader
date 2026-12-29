@@ -149,8 +149,9 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filt
     qb.push(" WHERE 1");
     if let Some(library_id) = filter.library_id {
         qb.push(format!(
-            " AND EXISTS (SELECT 1 FROM works lw JOIN items li ON li.work_id = lw.id \
-             WHERE lw.series_id = s.id AND {} AND {} AND li.library_id = ",
+            " AND s.id IN (SELECT lw.series_id FROM works lw INDEXED BY works_browse \
+             CROSS JOIN items li ON li.work_id = lw.id \
+             WHERE lw.series_id IS NOT NULL AND {} AND {} AND li.library_id = ",
             access.work_cond("lw"),
             access.item_of_visible_work_cond("li")
         ))
@@ -487,6 +488,7 @@ mod tests {
             for sort in ["name", "added", "last_read"] {
                 let filter = SeriesFilter {
                     q: Some("earth".into()),
+                    library_id: Some(1),
                     kind: Some(ItemKind::Comic),
                     sort: SeriesSort::parse(sort).unwrap(),
                     ..SeriesFilter::default()

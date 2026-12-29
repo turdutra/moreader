@@ -6,7 +6,7 @@
 //! cargo test --release -p api --test large_library -- --ignored --nocapture
 //! ```
 //!
-//! - `MOREADER_BENCH_WORKS` (default 20000): how many works to make.
+//! - `MOREADER_BENCH_WORKS` (default 20000, at least 8000): how many works to make.
 //! - `MOREADER_BENCH_DB`: keep the database in this file, and use it if it is there. A copy of one
 //!   made by an older version measures the upgrade too.
 //! - `MOREADER_BENCH_ONLY`: only the routes whose name contains this text.
@@ -275,6 +275,10 @@ async fn timings() {
         ),
         ("works, a genre", filter(r#"{"genre":"fantasy"}"#)),
         ("works, a language", filter(r#"{"language":"en"}"#)),
+        (
+            "works, finished in",
+            filter(r#"{"finished_on":{"from":"2012-01-01","to":"2015-06-01"}}"#),
+        ),
         ("works, unread", filter(r#"{"read_status":"unread"}"#)),
         (
             "works, needs review",
@@ -287,6 +291,10 @@ async fn timings() {
         (
             "series, last read",
             "/api/v1/series?limit=60&sort=last_read".to_owned(),
+        ),
+        (
+            "series, a library",
+            "/api/v1/series?limit=60&library_id=1".to_owned(),
         ),
         ("series/ids", "/api/v1/series/ids".to_owned()),
         ("a series", "/api/v1/series/5".to_owned()),
@@ -303,6 +311,10 @@ async fn timings() {
             "/api/v1/me/journal?limit=30&include_clipped=true&q=winter".to_owned(),
         ),
         ("journal summary", "/api/v1/me/journal/summary".to_owned()),
+        (
+            "clippings of a series",
+            "/api/v1/series/5/clippings".to_owned(),
+        ),
         ("clippings", "/api/v1/me/clippings?limit=50".to_owned()),
         ("annotations", "/api/v1/me/annotations?limit=50".to_owned()),
         ("reads", "/api/v1/me/reads?limit=50".to_owned()),

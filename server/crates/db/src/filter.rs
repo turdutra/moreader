@@ -738,18 +738,18 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             ))
             .push("))");
         }
+        // What the viewer did is a list of a few works, made once; asked per work, SQLite may look
+        // through all of it for each.
         Cond::Rating(RatingTest::None) => {
             qb.push(format!(
-                "NOT EXISTS (SELECT 1 FROM reviews fv WHERE fv.user_id = {me} \
-                 AND fv.work_id = w.id AND fv.deleted_at IS NULL \
-                 AND fv.rating_half_stars IS NOT NULL)"
+                "w.id NOT IN (SELECT fv.work_id FROM reviews fv WHERE fv.user_id = {me} \
+                 AND fv.deleted_at IS NULL AND fv.rating_half_stars IS NOT NULL)"
             ));
         }
         Cond::Rating(RatingTest::Between { min, max }) => {
             qb.push(format!(
-                "EXISTS (SELECT 1 FROM reviews fv WHERE fv.user_id = {me} \
-                 AND fv.work_id = w.id AND fv.deleted_at IS NULL \
-                 AND fv.rating_half_stars BETWEEN "
+                "w.id IN (SELECT fv.work_id FROM reviews fv WHERE fv.user_id = {me} \
+                 AND fv.deleted_at IS NULL AND fv.rating_half_stars BETWEEN "
             ))
             .push_bind(*min)
             .push(" AND ")
@@ -758,7 +758,7 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
         }
         Cond::FinishedOn { from, to } => {
             qb.push(format!(
-                "EXISTS (SELECT 1 FROM reads fr WHERE fr.user_id = {me} AND fr.work_id = w.id \
+                "w.id IN (SELECT fr.work_id FROM reads fr WHERE fr.user_id = {me} \
                  AND fr.deleted_at IS NULL AND fr.status = 'finished'"
             ));
             if let Some(from) = from {

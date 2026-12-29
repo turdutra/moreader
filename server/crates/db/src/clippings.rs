@@ -285,7 +285,11 @@ pub async fn page(
         kind = when(filter.kind.is_some(), "c.kind = ?2", "?2"),
         work = when(filter.work_id.is_some(), "c.work_id = ?3", "?3"),
         text = when(q.is_some(), "instr(c.search_text, ?4) > 0", "?4"),
-        series = when(filter.series_id.is_some(), "w.series_id = ?5", "?5"),
+        series = when(
+            filter.series_id.is_some(),
+            "c.work_id IN (SELECT sw.id FROM works sw WHERE sw.series_id = ?5)",
+            "?5"
+        ),
         visible = visible(access),
     );
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {from}")))
