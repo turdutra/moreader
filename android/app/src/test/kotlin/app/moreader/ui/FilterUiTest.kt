@@ -3,6 +3,7 @@ package app.moreader.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -28,6 +29,7 @@ import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.SortTags
 import app.moreader.ui.theme.MoreaderTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +85,47 @@ class FilterUiTest {
         rule.onNodeWithTag(FilterTags.format(ItemKind.Audio)).performClick()
         rule.onNodeWithTag(FilterTags.DEFAULT).performClick()
         assertEquals(listOf(LibraryFilter(formats = setOf(ItemKind.Audio))), made)
+    }
+
+    @Test fun `what changes most often comes first`() {
+        sheet(offered = options.copy(mayIdentify = true))
+        val order =
+            listOf(
+                FilterTags.ON_PHONE,
+                FilterTags.status(FilterStatus.Reading),
+                FilterTags.format(ItemKind.Epub),
+                FilterTags.genre("fantasy"),
+                FilterTags.language("pt-BR"),
+                FilterTags.SHOW_HIDDEN,
+            )
+        val tops = order.map { rule.onNodeWithTag(it).getUnclippedBoundsInRoot().top }
+        assertEquals(tops.sorted(), tops)
+        assertEquals(order.size, tops.toSet().size)
+        val reading = rule.onNodeWithTag(FilterTags.status(FilterStatus.Reading)).getUnclippedBoundsInRoot()
+        val notStarted = rule.onNodeWithTag(FilterTags.status(FilterStatus.NotStarted)).getUnclippedBoundsInRoot()
+        assertTrue("Reading is offered first", reading.left < notStarted.left)
+    }
+
+    @Test fun `the genres of most books and the ticked one are listed, the others after Show all`() {
+        val genres = listOf("adventure", "comedy", "drama", "fantasy", "history", "horror", "mystery", "romance", "thriller", "travel")
+        sheet(
+            LibraryFilter(genres = setOf("adventure")),
+            options.copy(genres = genres.mapIndexed { i, slug -> GenreCount(slug, i + 1L) }),
+        )
+        rule.onNodeWithTag(FilterTags.genre("travel")).assertExists()
+        rule.onNodeWithTag(FilterTags.genre("adventure")).assertExists()
+        rule.onNodeWithTag(FilterTags.genre("comedy")).assertDoesNotExist()
+        // Unticking it does not take it away from under the finger.
+        rule.onNodeWithTag(FilterTags.genre("adventure")).performScrollTo().performClick()
+        rule.onNodeWithTag(FilterTags.genre("adventure")).assertExists()
+
+        rule.onNodeWithTag(FilterTags.ALL_GENRES).performScrollTo().performClick()
+        rule.onNodeWithTag(FilterTags.genre("comedy")).assertExists()
+    }
+
+    @Test fun `few genres need no Show all`() {
+        sheet()
+        rule.onNodeWithTag(FilterTags.ALL_GENRES).assertDoesNotExist()
     }
 
     @Test fun `an older server offers no Make default, and Needs review only to who may identify`() {
