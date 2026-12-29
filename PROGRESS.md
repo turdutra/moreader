@@ -7,8 +7,8 @@
   one, and the player only offers a place in the book that is open; background work, damaged settings files and answers
   the app cannot read no longer end it (they go to the crash reports or show a message); signing out finishes what was
   cut short; downloads and phone books that lost files or their database are repaired. Rules to keep: `android/README.md`,
-  "Standing firm". No schema change, no new decision. Not run on a device; the full test, lint and release builds are left
-  to CI. Next, for Arthur to decide: whether one change the server keeps failing on may hold back the others (ADR 0015),
+  "Standing firm". No schema change, no new decision. Unit tests and ktlint pass; Android lint and the release build
+  are left to CI; not run on a device. Next, for Arthur to decide: whether one change the server keeps failing on may hold back the others (ADR 0015),
   and ids made on the phone for reads and folders (server).
 - 2026-12-29: Android efficiency audit, on `audit/android-performance`: the stored library is sorted once and off the main
   thread, unchanged rows are not written, answers are parsed on OkHttp's thread, overlapping syncs share a round,
