@@ -1,6 +1,13 @@
 # Progress
 
 ## Done
+- 2026-12-29: the first page and the first bytes, server, on `audit/server-first-page` (ADR 0037, proposed; no migration, the
+  API unchanged): a comic is listed from its directory alone and what that says is kept in the page cache, a 7z or RAR
+  sends each page as soon as it is unpacked, heavy PNG pages become JPEGs also at the same size, pages go before thumbnails, answers are
+  sent at once (`TCP_NODELAY`), a small piece of a book costs one query. On an imitated cold disk: list 2.6 s -> 0.04 s
+  (211 -> 2 places read), first page 2.6 s -> 0.1 to 0.4 s, a range of 4 KB 44 -> 0.9 ms. Not tried: the NAS, real `.cbr` files.
+  Log: `logs/perf-server-2.md`. Proposals: the app need not wait for the list (`pages` of the item is the count);
+  the scan could keep the index of CBT and CBR files, whose first opening still reads one place per page.
 - 2026-12-29: books and series in one list, web (ADR 0034): the Library is Books · Folders; a series card (a book card
   with covers stacked behind it) stands among the books, selecting it selects its matching books, and the Series view,
   its sorting and its texts are gone. `?view=series` and `/series` open Books. Unit tests and the browser smoke test
