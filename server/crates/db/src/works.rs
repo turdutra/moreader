@@ -613,9 +613,35 @@ pub(crate) struct Extra {
     pub collection_id: Option<i64>,
 }
 
+/// The most words of one search that are looked for. A pasted title has fewer that count.
+pub(crate) const MAX_SEARCH_WORDS: usize = 16;
+
+/// The words a search has to find. Each costs a look through every title and name, so one that is
+/// a part of another is left out (what has "cathedral" has "the"), and of more than
+/// [`MAX_SEARCH_WORDS`] the longest are taken.
+pub(crate) fn search_words(text: &str) -> Vec<&str> {
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    // As titles and as names are compared.
+    let mut kept: Vec<(&str, String, String)> = Vec::new();
+    for word in words {
+        if kept.len() == MAX_SEARCH_WORDS {
+            break;
+        }
+        let (title, name) = (word.to_ascii_lowercase(), domain::normalize_name(word));
+        if !kept
+            .iter()
+            .any(|(_, t, n)| t.contains(&title) && n.contains(&name))
+        {
+            kept.push((word, title, name));
+        }
+    }
+    kept.into_iter().map(|(word, ..)| word).collect()
+}
+
 /// ` AND (title/subtitle/credit contains each word of text)` for the words of `text`.
 pub(crate) fn push_text_terms(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, text: &str) {
-    for term in text.split_whitespace() {
+    for term in search_words(text) {
         // The ids that match, found once (titles in `works_search`, names in `authors_name_key`).
         qb.push(" AND (w.id IN (SELECT tw.id FROM works tw WHERE tw.title LIKE ")
             .push_bind(like_contains(term))
@@ -1367,5 +1393,38 @@ pub(crate) mod plan_tests {
                 assert_no_scans(&plan, &format!("{extra:?}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::{MAX_SEARCH_WORDS, search_words};
+
+    #[test]
+    fn a_word_that_is_part_of_another_is_not_looked_for() {
+        assert_eq!(search_words("the Cathedral  cathedral the"), ["Cathedral"]);
+        assert_eq!(search_words("  "), Vec::<&str>::new());
+        // As titles and as names are compared: 'é' is not a kind of 'e' in either.
+        assert_eq!(search_words("caf\u{e9} e"), ["caf\u{e9}", "e"]);
+    }
+
+    #[test]
+    fn a_long_title_is_looked_for_whole_and_a_list_of_letters_is_not() {
+        let title = "The Strange Case of Dr Jekyll and Mr Hyde and Other Tales of Terror";
+        let words = search_words(title);
+        assert!(words.len() >= 11, "{words:?}");
+        for word in title.split(' ') {
+            assert!(
+                words
+                    .iter()
+                    .any(|w| w.to_lowercase().contains(&word.to_lowercase())),
+                "{word} is looked for"
+            );
+        }
+        let letters: String = ('a'..='z')
+            .chain('0'..='9')
+            .flat_map(|c| [c, ' '])
+            .collect();
+        assert_eq!(search_words(&letters).len(), MAX_SEARCH_WORDS);
     }
 }

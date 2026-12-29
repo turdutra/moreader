@@ -299,7 +299,8 @@ pub struct ListWorksQuery {
     /// How many works to skip (default 0).
     offset: Option<i64>,
     /// Search: every word must appear in the title, subtitle or a credited person's name,
-    /// ignoring case (letters beyond ASCII are case-folded in names only).
+    /// ignoring case (letters beyond ASCII are case-folded in names only). Of more than 16
+    /// different words the longest count.
     q: Option<String>,
     /// Only works that have an item in this library.
     library_id: Option<i64>,
@@ -414,7 +415,7 @@ pub(crate) async fn parse_expr(
     };
     let parsed = Filter::parse(text).map_err(invalid_filter)?;
     filter::check_references(&state.db, access, &parsed)
-        .await
+        .await?
         .map_err(invalid_filter)?;
     Ok(Some(parsed))
 }
@@ -733,7 +734,7 @@ pub(crate) async fn validate_filter(
         Ok(f) => f,
         Err(e) => return Ok(Json(bad(e))),
     };
-    if let Err(e) = filter::check_references(&state.db, &user.access, &parsed).await {
+    if let Err(e) = filter::check_references(&state.db, &user.access, &parsed).await? {
         return Ok(Json(bad(e)));
     }
     let probe = WorkFilter {
