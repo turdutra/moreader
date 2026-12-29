@@ -120,6 +120,10 @@ class ComicViewModel(
 ) : ViewModel() {
     /** The page of the clipping while visiting, else null. */
     private var visiting: Int? = null
+    private var visited = false
+
+    /** It turned out to be in another book than this phone knew, and was opened again: once, or it could go round in circles. */
+    private var reopened = false
 
     private val _returnPage = MutableStateFlow<Int?>(null)
 
@@ -128,6 +132,7 @@ class ComicViewModel(
 
     /** "Back to where I was", or the user turned a page: what is shown from now is where they are. */
     fun endVisit() {
+        if (visiting != null) visited = true
         visiting = null
         _returnPage.value = null
     }
@@ -239,7 +244,7 @@ class ComicViewModel(
             .getOrNull()
 
     private suspend fun open(): ComicReady {
-        val spot = visit?.invoke()
+        val spot = if (visited) null else visit?.invoke()
         visiting = spot
         val dir = downloads?.directory(itemId)
         val manifest = if (dir != null) downloads?.manifest(itemId)?.takeIf { it.kind == "comic" && it.pages.isNotEmpty() } else null
@@ -275,7 +280,7 @@ class ComicViewModel(
         val source = ApiPageSource(api, itemId).apply { expect(pages, page) }
         closeWhenAway()
         askList(source)
-        askWork(direction, follow = own == null)
+        askWork(comic.workId, direction, follow = own == null)
         return ComicReady(
             title = comic.title,
             source = source,
@@ -301,13 +306,21 @@ class ComicViewModel(
         asks.launch {
             afterThePage()
             try {
-                source.list()
+                recount(source.list().size)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 refused(e)
             }
         }
+    }
+
+    /**
+     * The comic has another number of [pages] than was counted when its book was looked at. A place that was saved meanwhile
+     * is said again: page 100 of 100 is a comic that was finished, and the next opening begins it anew.
+     */
+    private fun recount(pages: Int) {
+        if (moved && shownPages != pages && shownPage <= pages) onPage(shownPage, pages)
     }
 
     /** The question about the place tells first that the server is away: with nothing to see the comic closes and says so. */
@@ -322,10 +335,12 @@ class ComicViewModel(
     private fun close(why: LoadError) = _state.update { if (it is ComicLoadState.Ready) ComicLoadState.Failed(why) else it }
 
     /**
-     * What the server says about the book now, kept for the next time. To [follow]: nobody has chosen how to read the
-     * series, so a direction other than [was] is taken over, unless a page is on screen already.
+     * What the server says about the book now, kept for the next time. When the item belongs to another book than [workId] by
+     * now, the title, the series and what follows are that one's: it is opened again as what it is. To [follow]: nobody has
+     * chosen how to read the series, so a direction other than [was] is taken over, unless a page is on screen already.
      */
     private fun askWork(
+        workId: Long,
         was: ReadingDirection?,
         follow: Boolean,
     ) {
@@ -341,6 +356,11 @@ class ComicViewModel(
                     return@launch
                 }
             keep(work)
+            if (work.id != workId && !reopened) {
+                reopened = true
+                load()
+                return@launch
+            }
             val now = work.readingDirection ?: return@launch
             if (!follow || now == was || moved || pageShown.value) return@launch
             _state.update {

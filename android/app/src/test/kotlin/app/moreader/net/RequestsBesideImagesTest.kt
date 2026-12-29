@@ -12,8 +12,10 @@ import app.moreader.support.TestHttp
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
@@ -132,6 +134,26 @@ class RequestsBesideImagesTest {
         assertEquals(3, sockets.size)
         assertEquals("TCP_NODELAY on each", listOf(true, true, true), sockets.map { it.tcpNoDelay })
     }
+
+    @Test fun `a page is not lost with the one who asked for it first`() =
+        runBlocking {
+            val downloads = AtomicInteger()
+            fake.on("GET", "/api/v1/items/1/pages/2") {
+                if (downloads.incrementAndGet() == 1) slow.await(20, TimeUnit.SECONDS)
+                MockResponse.Builder().addHeader("Content-Type", "image/jpeg").body("not really a picture").build()
+            }
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val loader = ImageLoader.Builder(context).components { add(imagesFrom { http.client.forTransfers().forImages() }) }.build()
+            val request = ImageRequest.Builder(context).data(fake.baseUrl.resolve("/api/v1/items/1/pages/2").toString()).build()
+            // Fetched ahead, then laid out; then what fetched it ahead ends, as it does when the page is turned.
+            val ahead = async(Dispatchers.Default) { loader.execute(request) }
+            withTimeout(10_000) { while (downloads.get() == 0) delay(10) }
+            val shown = async(Dispatchers.Default) { loader.execute(request) }
+            delay(200)
+            ahead.cancel()
+            withTimeout(5_000) { shown.await() }
+            assertEquals(2, downloads.get())
+        }
 
     @Test fun `a page fetched ahead and laid out at the same moment is downloaded once`() =
         runBlocking {
