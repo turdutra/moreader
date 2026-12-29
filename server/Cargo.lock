@@ -3740,12 +3740,14 @@ dependencies = [
  "api",
  "axum",
  "db",
+ "flate2",
  "http-body-util",
  "percent-encoding",
  "rust-embed",
  "serde_json",
  "tokio",
  "tower",
+ "tracing",
 ]
 
 [[package]]

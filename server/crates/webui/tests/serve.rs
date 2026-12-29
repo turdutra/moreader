@@ -42,6 +42,16 @@ async fn fake_app() -> Router {
             "_app/immutable/entry/app.abc123.js",
             ("text/javascript", "console.log(1)"),
         ),
+        // What `precompress` leaves next to a file (not real Brotli: nobody decodes it here).
+        (
+            "_app/immutable/entry/app.abc123.js.br",
+            ("application/octet-stream", "packed-br"),
+        ),
+        (
+            "_app/immutable/entry/app.abc123.js.gz",
+            ("application/gzip", "packed-gz!"),
+        ),
+        ("with-meta-csp.html.gz", ("application/gzip", "page")),
     ]);
     webui::with_security_headers(api_router().await.merge(webui::router_with(Fake(files))))
 }
@@ -88,6 +98,63 @@ async fn hashed_asset_has_its_content_type_and_a_long_cache() {
         "public, max-age=31536000, immutable"
     );
     assert_eq!(body, b"console.log(1)");
+}
+
+#[tokio::test]
+async fn a_browser_gets_the_compressed_copy_it_accepts() {
+    const JS: &str = "/_app/immutable/entry/app.abc123.js";
+    let app = fake_app().await;
+    let ask = async |uri: &str, accept: &str, etag: &str| {
+        let request = Request::get(uri)
+            .header(header::ACCEPT_ENCODING, accept)
+            .header(header::IF_NONE_MATCH, etag)
+            .body(Body::empty())
+            .unwrap();
+        let (parts, body) = app.clone().oneshot(request).await.unwrap().into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes().to_vec();
+        (Response::from_parts(parts, Body::empty()), bytes)
+    };
+
+    for (accept, coding, body) in [
+        ("gzip, deflate, br, zstd", Some("br"), "packed-br"),
+        ("br;q=1.0, gzip;q=0.8", Some("br"), "packed-br"),
+        ("gzip, deflate", Some("gzip"), "packed-gz!"),
+        ("br;q=0, GZIP", Some("gzip"), "packed-gz!"),
+        ("identity", None, "console.log(1)"),
+        ("*", None, "console.log(1)"),
+        ("", None, "console.log(1)"),
+    ] {
+        let (r, bytes) = ask(JS, accept, "").await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(bytes, body.as_bytes(), "{accept}");
+        let got = r.headers().get(header::CONTENT_ENCODING);
+        assert_eq!(got.map(|v| v.to_str().unwrap()), coding, "{accept}");
+        // The type of the file itself, and caches must tell the copies apart.
+        assert_eq!(header_of(&r, header::CONTENT_TYPE), "text/javascript");
+        assert_eq!(header_of(&r, header::VARY), "accept-encoding");
+        assert_eq!(
+            header_of(&r, header::CACHE_CONTROL),
+            "public, max-age=31536000, immutable"
+        );
+        // Each copy has its own tag.
+        let etag = header_of(&r, header::ETAG).to_owned();
+        assert_eq!(
+            ask(JS, accept, &etag).await.0.status(),
+            StatusCode::NOT_MODIFIED
+        );
+        let other = if coding.is_none() { "br" } else { "identity" };
+        assert_eq!(ask(JS, other, &etag).await.0.status(), StatusCode::OK);
+    }
+
+    // A file without copies, and a page whose CSP is inside the compressed bytes.
+    let (r, _) = ask("/favicon.svg", "br, gzip", "").await;
+    assert!(!r.headers().contains_key(header::CONTENT_ENCODING));
+    let (r, _) = ask("/with-meta-csp.html", "br, gzip", "").await;
+    assert_eq!(header_of(&r, header::CONTENT_ENCODING), "gzip");
+    assert_eq!(
+        header_of(&r, header::CONTENT_SECURITY_POLICY),
+        "frame-ancestors 'self'"
+    );
 }
 
 #[tokio::test]
@@ -361,5 +428,100 @@ async fn embedded_page_csp_allows_its_own_inline_script() {
         assert_eq!(csp, "frame-ancestors 'self'");
     } else {
         assert_eq!(csp, webui::DEFAULT_CSP);
+    }
+}
+
+/// What a compressed answer holds.
+fn unpacked(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .read_to_end(&mut out)
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn long_json_and_feeds_are_compressed_for_who_takes_it() {
+    use axum::routing::get;
+    use axum::{Json, response::IntoResponse};
+    let long = "the same words again and again. ".repeat(20_000);
+    let files = webui::with_compression(
+        Router::new()
+            .route("/long", {
+                let long = long.clone();
+                get(async move || Json(long))
+            })
+            .route("/list", get(async || Json(vec!["a title"; 500])))
+            .route("/short", get(async || Json("short")))
+            .route(
+                "/feed",
+                get(async || {
+                    let feed = "<entry/>".repeat(1000);
+                    (
+                        [(header::CONTENT_TYPE, "application/atom+xml;charset=utf-8")],
+                        feed,
+                    )
+                }),
+            )
+            .route(
+                "/book",
+                get(async || {
+                    (
+                        [(header::CONTENT_TYPE, "application/epub+zip")],
+                        vec![0_u8; 9000],
+                    )
+                }),
+            )
+            // As `api::serve` answers: a text file with its ranges and tag.
+            .route(
+                "/text-file",
+                get(async || {
+                    let headers = [
+                        (header::CONTENT_TYPE, "text/plain"),
+                        (header::ACCEPT_RANGES, "bytes"),
+                        (header::ETAG, "\"x\""),
+                    ];
+                    (headers, "a book as text ".repeat(1000))
+                }),
+            )
+            .route(
+                "/failed",
+                get(async || (StatusCode::NOT_FOUND, Json("no".repeat(2000))).into_response()),
+            ),
+    );
+    let ask = async |uri: &str, accept: &str| {
+        let request = Request::get(uri)
+            .header(header::ACCEPT_ENCODING, accept)
+            .body(Body::empty())
+            .unwrap();
+        let (parts, body) = files.clone().oneshot(request).await.unwrap().into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes().to_vec();
+        (Response::from_parts(parts, Body::empty()), bytes)
+    };
+
+    for uri in ["/long", "/list", "/feed"] {
+        let (plain, whole) = ask(uri, "identity").await;
+        assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
+        assert_eq!(header_of(&plain, header::VARY), "accept-encoding");
+        let (packed, bytes) = ask(uri, "gzip").await;
+        assert_eq!(header_of(&packed, header::CONTENT_ENCODING), "gzip");
+        assert_eq!(header_of(&packed, header::VARY), "accept-encoding");
+        assert_eq!(
+            packed.headers()[header::CONTENT_TYPE],
+            plain.headers()[header::CONTENT_TYPE]
+        );
+        if let Some(length) = packed.headers().get(header::CONTENT_LENGTH) {
+            assert_eq!(length.to_str().unwrap(), bytes.len().to_string());
+        }
+        assert!(bytes.len() * 5 < whole.len(), "{uri}");
+        assert!(unpacked(&bytes) == whole, "{uri}");
+    }
+    for uri in ["/short", "/book", "/text-file", "/failed"] {
+        let (r, _) = ask(uri, "gzip, br").await;
+        assert!(
+            !r.headers().contains_key(header::CONTENT_ENCODING),
+            "{uri} must be sent as it is"
+        );
     }
 }
