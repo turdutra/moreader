@@ -2392,7 +2392,7 @@ test('the language can be changed to Portuguese and back', async () => {
 	// The choice stays after a reload.
 	await page.goto('/?view=books');
 	await expect(page.getByRole('heading', { name: 'Biblioteca', level: 1 })).toBeAttached();
-	await expect(page.getByPlaceholder('Buscar título ou autor…')).toBeVisible();
+	await expect(page.getByPlaceholder('Buscar título, autor ou série…')).toBeVisible();
 	await expect(page.getByRole('status').filter({ hasText: /\d+ livros?/ })).toBeVisible();
 
 	// Back to what the browser says (the tests run in en-US).
