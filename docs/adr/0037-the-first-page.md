@@ -1,6 +1,6 @@
 # 0037: The first page and the first bytes
 
-Status: proposed (2026-12-29)
+Status: accepted (2026-12-29)
 
 Extends ADR 0012 (pages) and ADR 0018 (memory). The API stays as it is.
 
